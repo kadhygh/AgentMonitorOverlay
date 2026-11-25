@@ -1,6 +1,6 @@
 # Gemini 接入：经 Antigravity CLI（`agy acp`）做第四种会话运行时（2026-11-24）
 
-> 状态：进行中。11-24 用户定主做 `agy`、先按实测到的接口接好，账号验证回头再测。第 1 段（Host 运行时、设置页、界面分支，测试功能「Gemini（Antigravity）」后面，默认关）、第 2 段（平台环境页装 / 更新 agy）、第 3 段（中转服务的 agy 镜像）做完（11-24 用户：「第二第三都做完，回头我再让别人试」）；第 4 段等用户验证 Google 账号。代码里叫 agy（运行时 `agy`、Host `runtime/agy`），界面上叫「Antigravity · Gemini」（渠道名 Gemini，运行时标签 Antigravity）。
+> 状态：进行中。11-24 用户定主做 `agy`、先按实测到的接口接好，账号验证回头再测。第 1 段（Host 运行时、设置页、界面分支，测试功能「Gemini（Antigravity）」后面，默认关）、第 2 段（平台环境页装 / 更新 agy）、第 3 段（中转服务的 agy 镜像）做完（11-24 用户：「第二第三都做完，回头我再让别人试」）。第 4 段（真模型）**暂停**：11-25 和 ybf 拉了协作「gemini优化」在他的机器上测了一轮（结果见下面「真机测过的」），dhy 11-25 决定暂停这个协作，等他本机的 Google 账号能用了再在本机接着测。代码里叫 agy（运行时 `agy`、Host `runtime/agy`），界面上叫「Antigravity · Gemini」（渠道名 Gemini，运行时标签 Antigravity）。
 
 ## 用户说的（11-24）
 
@@ -12,7 +12,7 @@
 
 - Gemini CLI 0.71.1（npm `@google/gemini-cli`，11-24 当天还在发版）：ACP 握手正常，Google 登录也成功，但服务器拒绝：「This client is no longer supported for Gemini Code Assist for individuals … migrate to the Antigravity suite」。GitHub 上的说法（转述 Google 博客，原文未读）：2026-06-18 起个人账号（免费、AI Pro、Ultra）不能再用 Gemini CLI，只剩付费 API Key、Vertex、Code Assist Standard / Enterprise。
 - Antigravity CLI 1.5.16（winget `Google.AntigravityCLI`，闭源 Go 单文件约 240 MB）：有 `agy acp`；免费个人账号能登录（11-24 实测）；一个账号里能选 Gemini 3.8 Flash、Claude Sonnet 4.6 / Opus 4.6、GPT-OSS 120B。免费额度按周、很紧，具体数字 Google 没公布（第三方文章说的，未验证）。
-- 本机这个 Google 账号第一次发消息时被挡：`PERMISSION_DENIED 403: Verify your account to continue`，要用户自己在浏览器里做一次账号验证（11-24 用户手边没设备，回头做）。所以**真模型这一轮没跑通过**，下面「回头要实测的」都还没验证。
+- 本机这个 Google 账号第一次发消息时被挡：`PERMISSION_DENIED 403: Verify your account to continue`，要用户自己在浏览器里做一次账号验证（11-24 用户手边没设备，回头做）。所以本机的真模型一直没跑通过；11-25 在 ybf 的机器上测过的见下面「真机测过的」。
 
 ## 实测到的 `agy acp`（spikes/gemini/a00–a02，11-24）
 
@@ -55,17 +55,69 @@
 | 3 | 中转服务镜像 + 环境页「团队服务器」来源 | 不要（部署要问用户） |
 | 4 | 账号验证后：真模型跑一遍工具、审批、MCP、取消、续接、额度；按结果修 | 要 |
 
-## 回头要实测的（现在都是未验证）
+## 真机测过的（11-25，ybf 的机器，agy 1.5.16，Gemini 4 Neon；协作「gemini优化」，#号是那里的消息）
 
-- 免费额度：一周多少，用完时 ACP 回什么错误，`tier` 和 `/usage` 里能读到什么（左下角额度要不要接）。11-25（协作「gemini优化」事项 6，调查见 `out/agy-usage/report.md`）先按 ACP 草案和 t3code 的记录做了，都是「agy 给了才显示」：`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取、`outputTokens` 当作不含思考，`totalTokens` 对不上时照它改口径，`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）；refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉。ybf 真机上碰到过一次（11-25，事项 5 #414，是生图工具报的、这一轮没停）：原话 `RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.`——重置是相对时长（按「现在 + 时长」算，绝对时刻的写法也认），额度按模型算（左下角只在用完的模型正在用时标满，认不出是哪个模型就不标；文字没写模型时取这一轮会话用的模型），只看这一轮自己的结束（refusal、prompt 报错），工具结果里的不算；`_meta.antigravity` 里有套餐名时设置页显示。都没调 Google 的接口。**还等真机（事项 5）**：`usage` 是不是在 prompt 返回里、两个口径对不对；chunk 的粒度（决定速度估得准不准）；额度用完时的原话、在哪个消息里、重置时间的写法；套餐名在哪个响应的 `_meta`、长什么样。
+- **委派回报「内容同上」修好了**（ybf 在 0.9.88 上实测，#418）：执行会话中途发了 #617，最后的回报 #618 开头是「这一轮做完了（这一轮里它还发给你 #617）。它最后的回复：」，后面是完整的汇报。
+- **agy 对所有 MCP 服务器的工具有一个共用的总预算，超了从最大的工具开始挤掉，被挤掉的工具模型完全看不见**（ybf 的探测 4 轮 #437，真实会话 #439）。
+  - 探测（`out/agy-tools-probe/`，一个 stdio 服务器带合成工具）：
+
+    | 轮 | 挂的工具 | 结果 |
+    |---|---|---|
+    | 2 | 9 个合成工具，最大 4033 B，最多 17 个参数 | 全看得到 |
+    | 3 | 只挂 cowork_post / cowork_matter / session_start 的副本，加一个小工具 | 全看得到 |
+    | 4 | AMO 69 个工具的副本全挂，task_get 的说明撑到 5609 B 成最大 | 只缺 task_get，原来缺的 3 个都在 |
+
+    所以既不是按单个工具的体积，也不是按参数个数。
+  - 真实会话（0.9.88，3 个 MCP 服务器）：amo 看得到 66 个，pencil 看得到 11 个（缓存了 13 个）。把两边的缓存文件放在一起按字节排，缺的正好是最大的 5 个：pencil/batch_design 13228、amo/session_start 4242、pencil/batch_get 3978、amo/cowork_matter 3794、amo/cowork_post 2880；第 6 个 amo/duty_save 2632 起都在。
+  - 上限按缓存字节估在 58.5～61.2 KB 之间：真实会话总量 86641 B，挤掉 5 个后剩 58519 B 放得下，再加 cowork_post 的 61399 B 放不下；探测第 4 轮 55646 B 放得下，61254 B 放不下。agy 可能是按 token 算的（推断）。
+  - 看得到的工具都在系统提示 `<mcp_servers>` 的 Eager 组里，没有 Lazy 组，也没有 `call_mcp_tool`：被挤掉的不是改成按需加载，而是彻底看不见。
+- **enum 里有空串会让整轮报 400**（#437 第 1 轮，原文）：`INVALID_ARGUMENT (code 400): * GenerateContentRequest.tools[0].function_declarations[23].parameters.properties[gate].enum[0]: cannot be empty`。0.9.88 的 cowork_matter 的 gate 就有 `""`，只是它当时被挤掉了才没报错；`58c599cf` 已改成 `"none"`，`mcp/tool-schemas.test.ts` 拦住任何工具的 enum 里出现 `""`。
+- **一次额度用完的原话**（#414，生图工具报的，这一轮没有停）：`RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.`。重置时间是相对时长（`reset after 4h24m40s`），额度按模型算（`on this model`）。
+- **默认思考强度显示成 high，是 ybf 自己在 agy 设置里设的**（#398），不是 Studio 改的。
+- **AMO 的 HTTP MCP 连得上**（#418）：新开的 Gemini 会话里能用 66 个 amo 工具，agy 把 69 个工具的 schema 都缓存到了 `~/.gemini/antigravity-cli/mcp/amo/`。所以不用做 stdio 转接。
+
+## 11-25 查 agy 二进制得到的（1.5.16，`rg -a`；没写「推断」的都有原文）
+
+- **eager 开关**：`~/.gemini/config/mcp_config.json` 里每个服务器条目有 `tools`（`tools.<工具名>.eager`、`.background`）、`enabledTools`、`disabledTools`、`disabled`、`timeoutSeconds`、`url` / `serverUrl`（Go 结构体的 json tag）。更新说明原文：“MCP tools that are loaded up front (marked eager in `mcp_config.json`)”。
+  - `force_all_tools_eager`（`McpServerSpec`）和 `enable_lazy_load`（`McpToolConfig`）只出现在内部 protobuf 里，没有对应的配置键。推断：用户配不了，由服务端实验开关决定。
+  - 和 MCP、eager 有关的环境变量或启动参数：没有（看过所有 `AGY_*`、`ANTIGRAVITY_*`）。
+  - ACP `session/new` 的 mcpServers 条目里加 `tools: {名: {eager: true}}`、`_meta`、`forceAllToolsEager`：本机试过（`out/agy-tools-probe/eager-test.mjs`，不发 prompt），都不报错，缓存文件和日志都没有变化。有没有生效**未验证**。
+  - 用户自己的 `mcp_config.json` 不去改（要改先问人）。
+  - eager 的工具是不是不计入预算：看不出来。推断：eager 只是「一开始就作为函数声明加载」，照样计入预算。
+- **预算的数字**：没找到 MCP / customization 预算的具体数字（字节、token 都没有）。只有给规则的 “a dedicated 20,000-token budget”，以及 protobuf 字段 `customization_token_budget`（没有默认值的文字）。
+- **超预算时给模型的说法**：“The following items were excluded due to context budget limits: ”。`acp-server-*.log` 里没有 evict 一类的字样。
+- **AMO 在 agy 会话里的总量**（按 agy 缓存的格式量：name + description + 带 `$schema` 的 parameters，duty_save 量出 2632，和 ybf 读到的一样）：
+  - 主控和执行拿到的工具一样，都是 69 个。0.9.88 是 59037 B（ybf 读到 59219 B），其中说明占 34779 B，`$schema` 占 69 × 52 B；`58c599cf` 换成简短说明后是 53487 B。
+  - 最大的 15 个（`58c599cf` 之后）：duty_save 2632、view_open 2230、cowork_read 2206、cowork_matter 2096、cowork_post 1940、cowork_ask 1669、task_plan_propose 1552、cowork_board 1415、mailbox_send 1402、team_ask 1293、mcp_server_save 1285、session_send 1224、review_open 1202、session_start 1201、canvas_items_post 1107。
+  - 再压的估算（只在 agy 会话里做）：
+
+    | 做法 | 总量 |
+    |---|---|
+    | 所有说明截到 300 B 以内，全文放进 amo_guide 对应的节 | 41038 B |
+    | 去掉管理类 16 个工具 | 41741 B |
+    | 两条一起做（主控，53 个工具） | 32758 B |
+    | 再去掉只有主控用的 15 个（执行，38 个工具） | 22146 B |
+
+    - **管理类**：issue_* 5 个、duty_* 3 个、prompt_template_* 3 个、project_add / project_remove / project_group_save / project_group_delete、mcp_server_save，都是「人要求时才用」。
+    - **只有主控用的**：cowork_matter / cowork_ask / cowork_conclude / cowork_board、task_plan_propose、topic_doc_write、task_message、canvas_* 8 个。cowork_conclude 是 cowork_matter close 的旧名，agy 会话里可以直接不给。
+    - **不能去掉的**：amo_whoami、amo_guide、cowork_read / cowork_post / cowork_mark、mailbox_send / mailbox_read / mailbox_mark、decision_request（agy 没有自己的提问通道）、task_get、board_list、task_note_add、handoff_submit、checklist_check、view_open / review_open；主控另外还要 cowork_matter、cowork_ask、session_start、session_send。
+
+## 还没做（修法方向，等第 4 段接着测时定）
+
+- 把 agy 会话里 amo 的总量压到 35～40 KB，给用户的其他 MCP 服务器留余量（ybf 的建议，#439）。做法是上面那张表：说明统一截短、全文进 amo_guide；管理类工具不给；执行不给只有主控用的工具。改动在 `mcp/agy-tools.ts`，按角色卡区分主控和执行；`tool-schemas.test.ts` 改成断言总字节数。
+- 如果 `session/new` 能带 eager 或优先级，就把 amo 的工具标成优先（要先验证 ACP 能不能传，见下）。
+- 会话开始后，按缓存目录 `~/.gemini/antigravity-cli/mcp/` 和估出的预算算出哪些工具会被挤掉，在 Studio 里提示（ybf 的建议，#439）。
+
+## 还没验证
+
+- `58c599cf` 把 3 个工具换成简短说明后，真机能不能看到它们（预算是共用的：要看 amo 的总量和用户别的服务器有多大）。
+- ACP `session/new` 条目里带 `tools.<名>.eager` 有没有用、eager 了是不是就不被挤（测法：在探测第 4 轮的配置上给 copy_task_get 加 eager，看它还缺不缺）。
+- 用量和额度：每一轮的 usage 在哪个消息里、两个口径对不对、流式块推送的粒度（决定速度估得准不准）、套餐名在哪个响应的 `_meta`、免费额度一周多少，以及一轮本身因为额度用完停下时 agy 怎么说、在哪个消息里（#414 那次是工具报的，这一轮没停）。事项 5 的 /usage 截图和 `out/agy-usage/turn-probe.mjs` 都还没跑。
+  - 已经先做了的（11-25，协作事项 6，调查见 `out/agy-usage/report.md`）：按 ACP 草案和 t3code 的记录做，都是「agy 给了才显示」，没调 Google 的接口。`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取，`outputTokens` 当作不含思考；`totalTokens` 对不上时按它改口径；`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）。refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时，说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉。重置时间按 #414 的相对时长算（绝对时刻的写法也认）；额度按模型算（左下角只在用完的那个模型正在用时标满，认不出是哪个模型就不标，文字里没写模型时取这一轮会话用的模型）；只看这一轮自己的结束（refusal、prompt 报错），工具结果里的不算；`_meta.antigravity` 里有套餐名时，设置页显示出来。
 - 工具调用的 ACP 形态和审批选项（option 的 kind、id）；MCP 工具调用会不会经 request_permission 问。
-- AMO 的 HTTP MCP 真能连上；连不上就做 stdio 转接。
 - 一轮在跑时再发消息（排队）、取消、进程退出后续接。
 - `AGY_CLI_DISABLE_AUTO_UPDATE` 真的关掉了自更新。
 - 通过 agy 用 Claude / GPT-OSS 模型是否也吃同一份 Google 额度。
-- AMO 的 69 个工具 agy 只认 66 个（11-25 ybf 那边实测）：缺的 cowork_post（`const`）、cowork_matter（`"null"` 类型）、session_start（带类型的 additionalProperties）各有一种只有它用的 schema 写法，是 ybf 的主控比对缓存的 schema 推断的，没单改验证过。已改掉这三种写法，`mcp/tool-schemas.test.ts` 拦住以后的新工具；真机能不能看到这 3 个，待 ybf 装测试包后验证。
-  - 0.9.88 实测仍缺这 3 个（agy 缓存的 schema 已经是新写法）。新的推断有两个，要分开测：一是按体积，缺的正好是最大的 3 个定义（4242 / 3794 / 2880 字节，能用的最大是 duty_save 2632）；二是按顶层参数个数（13 / 17 / 13 个，能用的最多 8 个）。`out/agy-tools-probe/`（主工作区，不进 git）把这两个变量拆开测，等 ybf 跑。改法先按体积做，只对 agy 会话生效（`mcp/agy-tools.ts`）：这 3 个工具换成简短说明（压到 2.4 KB 以下），完整说明放进 amo_guide 的 collab 节；每个工具的定义不超过 2632 字节，由测试拦住。参数个数先不动。
-  - agy 1.5.16 的二进制里查到：MCP 工具默认按需加载（`call_mcp_tool`：“Call a lazy-loaded MCP tool. Read the tool's schema file…”），`mcp_config.json` 里每个工具可以设 `tools.<名字>.eager`；有一个让 MCP 工具被挤掉的总预算（“…so large rule sets no longer evict skills, workflows, subagents, or MCP tools”）。没找到按单个工具的体积或参数个数过滤的明文阈值。
 
 ## 条款
 
