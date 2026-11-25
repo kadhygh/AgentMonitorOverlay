@@ -14,9 +14,9 @@
 //   [[fail]]            the prompt fails
 //   [[usage]]           the prompt's answer carries the turn's tokens (ACP draft end-turn-token-usage; USAGE below)
 //   [[chunks]]          the reply comes in 4 chunks, 150 ms apart
-//   [[quota]]           the quota ran out: agy says so in the reply (reason:QUOTA_EXHAUSTED, quotaResetTimeStamp 2 h
-//                       from now) and ends the turn as a refusal (t3code's notes)
-//   [[quota-error]]     the quota ran out: the prompt fails with RESOURCE_EXHAUSTED and quotaResetDelay 1h30m0s
+//   [[quota]]           the quota ran out: agy says so in the reply (QUOTA below) and ends the turn as a refusal
+//   [[quota-error]]     the quota ran out: the prompt fails with QUOTA's words
+//   [[tool-quota]]      a tool (generate_image) fails with QUOTA's words; the reply tells of it and the turn ends as usual
 //   [[refuse]]          a refusal that is not about the quota
 // initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
 // session/new and resume name the plan in _meta.antigravity.tier.
@@ -63,6 +63,8 @@ const AVAILABLE = [
 /** [[usage]]'s tokens: total = input (with the cache reads) + output + thought, as Gemini's API counts them. */
 const USAGE = { totalTokens: 12500, inputTokens: 12000, outputTokens: 300, thoughtTokens: 200, cachedReadTokens: 8000 };
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** What a real agy said when a model's quota ran out (ybf, 11-25, 事项 5 #414); the delay counts down on each retry. */
+const QUOTA = "transport error (ResourceExhausted, HTTP 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.: RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.";
 function tierMeta() {
   return process.env.FAKE_AGY_TIER ? { _meta: { antigravity: { tier: { id: "g1-pro-tier", name: process.env.FAKE_AGY_TIER } } } } : {};
 }
@@ -145,7 +147,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   const usage = (used: number) => update(a.id, { sessionUpdate: "usage_update", used, size: 1048576 });
 
   if (text.includes("[[fail]]")) throw new RpcError(-32603, "Internal error: fake agy failed");
-  if (text.includes("[[quota-error]]")) throw new RpcError(-32603, "RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. quotaResetDelay:1h30m0s");
+  if (text.includes("[[quota-error]]")) throw new RpcError(-32603, QUOTA);
   update(a.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "想一想" } });
 
   if (text.includes("[[env]]")) {
@@ -179,9 +181,13 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
     reply(`MOCK-AGY: ${tool} ${ok ? "allowed" : "rejected"}`);
   } else if (text.includes("[[quota]]")) {
-    const at = new Date(Date.now() + 2 * 3_600_000).toISOString();
-    reply(`Error: model gemini-3.8-flash is out of quota. reason:QUOTA_EXHAUSTED quotaResetTimeStamp:"${at}"`);
+    reply(`error: ${QUOTA}`);
     return { stopReason: "refusal" };
+  } else if (text.includes("[[tool-quota]]")) {
+    const call = { toolCallId: randomUUID(), title: "generate_image", kind: "other", status: "in_progress", rawInput: { prompt: "a cat" } };
+    update(a.id, { sessionUpdate: "tool_call", ...call });
+    update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: "failed", content: [{ type: "content", content: { type: "text", text: `error generating image: ${QUOTA}` } }] });
+    reply("MOCK-AGY: generate_image failed: RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model.");
   } else if (text.includes("[[refuse]]")) {
     reply("MOCK-AGY: no");
     return { stopReason: "refusal" };

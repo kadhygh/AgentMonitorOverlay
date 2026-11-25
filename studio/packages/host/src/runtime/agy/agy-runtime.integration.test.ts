@@ -249,7 +249,10 @@ describe("agy runtime", () => {
       expect(turn?.decode).toBeUndefined();
     });
 
-    it("says a used-up quota (a refusal) as such, marks 左下角's 额度 until a turn goes through", async () => {
+    // ybf's agy, 11-25: "…on this model. Your quota will reset after 4h24m40s." (testkit QUOTA).
+    const RESET_MS = (4 * 3600 + 24 * 60 + 40) * 1000;
+
+    it("says a used-up quota (a refusal) as such, marks 左下角's 额度 for that model until a turn goes through", async () => {
       const host = await boot();
       expect(await agyUsage(host)).toBeUndefined();
       const s = await start(host, "[[quota]]");
@@ -259,10 +262,36 @@ describe("agy runtime", () => {
       expect(said[0]).toMatch(/^Gemini 额度用完了，约 (\d\d-\d\d )?\d\d:\d\d 重置$/);
       expect(said.join()).not.toContain("模型拒绝");
       const u = await agyUsage(host);
-      expect(u?.windows).toEqual([{ label: "额度", usedPercent: 100, resetsAt: expect.any(String) }]);
-      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + 2 * 3_600_000))).toBeLessThan(60_000);
+      expect(u?.windows).toEqual([{ label: "Gemini 3.8 Flash 额度", usedPercent: 100, resetsAt: expect.any(String) }]);
+      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + RESET_MS))).toBeLessThan(60_000);
       await send(host, s.id, "你好");
       await until(() => items(host, s.id), (l) => turns(l).length === 2 && turns(l)[1]!.state === "completed");
+      expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    it("marks 左下角 only while the model that ran out is in use", async () => {
+      const host = await boot();
+      await call(host, "PUT", "/api/agy", { extraModels: ["claude-sonnet-4-6"] });
+      const s = await start(host, "你好");
+      await idle(host, s.id);
+      await call(host, "PATCH", `/api/sessions/${s.id}/options`, { model: "claude-sonnet-4-6" });
+      await send(host, s.id, "[[quota]]");
+      await until(() => items(host, s.id), (l) => turns(l).length === 2 && turns(l)[1]!.state !== "running");
+      expect(notices(await items(host, s.id)).at(-1)).toMatch(/^Gemini 额度用完了/);
+      expect((await agyUsage(host))?.windows[0]?.label).toBe("Claude Sonnet 4.6 (Thinking) 额度");
+      // The session goes back to Gemini: nothing in use ran out.
+      await call(host, "PATCH", `/api/sessions/${s.id}/options`, { model: "gemini-3.8-flash" });
+      expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    it("does not take a tool's quota error for the session's (the turn goes on)", async () => {
+      const host = await boot();
+      const s = await start(host, "[[tool-quota]]");
+      await idle(host, s.id);
+      const list = await items(host, s.id);
+      expect(turns(list)[0]?.state).toBe("completed");
+      expect(notices(list)).toEqual([]);
+      expect(list.find((i) => i.type === "tool")).toMatchObject({ status: "failed", detail: expect.stringContaining("RESOURCE_EXHAUSTED") });
       expect(await agyUsage(host)).toBeUndefined();
     });
 
@@ -276,7 +305,7 @@ describe("agy runtime", () => {
       expect(errors[0]).toMatch(/^Gemini 额度用完了，约 (\d\d-\d\d )?\d\d:\d\d 重置$/);
       expect(turns(list)[0]).toMatchObject({ state: "failed", error: errors[0] });
       const u = await agyUsage(host);
-      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + 90 * 60_000))).toBeLessThan(60_000);
+      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + RESET_MS))).toBeLessThan(60_000);
     });
 
     it("keeps 「模型拒绝了这个请求」 for a refusal that is not about the quota", async () => {

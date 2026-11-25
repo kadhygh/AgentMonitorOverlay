@@ -46,23 +46,38 @@ export function turnUsage(u: AcpTurnUsage | null | undefined): Pick<TurnUsage, "
   return { input, cachedInput: Math.min(cached, input), output, reasoning: Math.min(thought, output) };
 }
 
-/** The quota ran out, and when it comes back (null when the text does not say). */
+/**
+ * The quota ran out, and when it comes back (null when the text does not say). The quota is a model's (ybf's agy,
+ * 11-25: "You have exhausted your capacity on this model"); `model` is the one the text names, null when it names none
+ * (the caller then takes the session's model).
+ */
 export interface QuotaHit {
   resetsAt: string | null;
+  model: string | null;
 }
 
 /** agy's words for a used-up quota (its binary: QUOTA_EXHAUSTED, RESOURCE_EXHAUSTED, "model %s is out of quota until %s"). */
-const QUOTA_WORDS = /QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED|out of quota/i;
-
-/** Whether `text` (a refusal's or a failed prompt's) says the quota ran out; with the reset time when it gives one. */
-export function quotaHit(text: string, now: Date): QuotaHit | null {
-  if (!text || !QUOTA_WORDS.test(text)) return null;
-  return { resetsAt: resetTime(text, now) };
-}
+const QUOTA_WORDS = /QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED|out of quota|exhausted your capacity/i;
 
 /**
- * The reset time a quota error gives, as an ISO time: `quotaResetTimeStamp:"…"` (t3code's notes), "out of quota until
- * <time>" (agy's binary), or a delay — `quotaResetDelay:"1h2m3s"`, `retryDelay:"42s"`, "Resets in 4m42s." — from now.
+ * Whether `text` says the quota ran out; with the reset time when it gives one. Only for the turn's own end (a refusal,
+ * a failed prompt): a tool's result saying so (ybf, 11-25: the image tool's 429, which agy told its model, and the turn
+ * went on) is not the session's quota running out — callers never hand tool output here.
+ */
+export function quotaHit(text: string, now: Date): QuotaHit | null {
+  if (!text || !QUOTA_WORDS.test(text)) return null;
+  const named = /\bmodel\s+([\w.:/-]+)\s+is out of quota/i.exec(text);
+  return { resetsAt: resetTime(text, now), model: named ? named[1]! : null };
+}
+
+/** A run of durations: "4h24m40s", "42s", "500ms", "4m 42s". */
+const DURATION = "((?:[0-9.]+\\s*(?:ms|h|m|s)(?![a-z])\\s*)+)";
+
+/**
+ * The reset time a quota error gives, as an ISO time. A delay from now — what a real agy said (ybf, 11-25: "Your quota
+ * will reset after 4h24m40s.", counting down on each retry), `quotaResetDelay:"1h2m3s"`, `retryDelay:"42s"`, "Resets in
+ * 4m42s." — or a moment: `quotaResetTimeStamp:"…"` (t3code's notes), "out of quota until <time>" (agy's binary, its
+ * form unseen: a delay there is read as one too). Null when none reads.
  */
 export function resetTime(text: string, now: Date): string | null {
   const stamp = /quotaResetTime(?:Stamp)?\\?"?\s*[:=]\s*\\?"?([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:Z|[+-][0-9]{2}:?[0-9]{2})?)/i.exec(text);
@@ -71,7 +86,10 @@ export function resetTime(text: string, now: Date): string | null {
   const until = /out of quota until\s+([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.]+(?:\s*(?:Z|UTC|[+-][0-9]{2}:?[0-9]{2}))?)/i.exec(text);
   const untilAt = until ? Date.parse(until[1]!.replace(" UTC", "Z").replace(/^(\S+) /, "$1T")) : NaN;
   if (Number.isFinite(untilAt)) return new Date(untilAt).toISOString();
-  const delay = /(?:quotaResetDelay|retryDelay)\\?"?\s*[:=]\s*\\?"?((?:[0-9.]+(?:ms|h|m|s))+)/i.exec(text) ?? /resets? in\s+((?:[0-9.]+\s*(?:ms|h|m|s)\s*)+)/i.exec(text);
+  const delay =
+    new RegExp(`(?:reset|resets)\\s+(?:after|in)\\s+${DURATION}`, "i").exec(text) ??
+    /(?:quotaResetDelay|retryDelay)\\?"?\s*[:=]\s*\\?"?((?:[0-9.]+(?:ms|h|m|s))+)/i.exec(text) ??
+    new RegExp(`out of quota until\\s+${DURATION}`, "i").exec(text);
   const ms = delay ? durationMs(delay[1]!) : null;
   return ms !== null ? new Date(now.getTime() + ms).toISOString() : null;
 }

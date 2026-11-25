@@ -57,7 +57,7 @@
 
 ## 回头要实测的（现在都是未验证）
 
-- 免费额度：一周多少，用完时 ACP 回什么错误，`tier` 和 `/usage` 里能读到什么（左下角额度要不要接）。11-25（协作「gemini优化」事项 6，调查见 `out/agy-usage/report.md`）先按 ACP 草案和 t3code 的记录做了，都是「agy 给了才显示」：`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取、`outputTokens` 当作不含思考，`totalTokens` 对不上时照它改口径，`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）；refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉；`_meta.antigravity` 里有套餐名时设置页显示。都没调 Google 的接口。**还等真机（事项 5）**：`usage` 是不是在 prompt 返回里、两个口径对不对；chunk 的粒度（决定速度估得准不准）；额度用完时的原话、在哪个消息里、重置时间的写法；套餐名在哪个响应的 `_meta`、长什么样。
+- 免费额度：一周多少，用完时 ACP 回什么错误，`tier` 和 `/usage` 里能读到什么（左下角额度要不要接）。11-25（协作「gemini优化」事项 6，调查见 `out/agy-usage/report.md`）先按 ACP 草案和 t3code 的记录做了，都是「agy 给了才显示」：`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取、`outputTokens` 当作不含思考，`totalTokens` 对不上时照它改口径，`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）；refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉。ybf 真机上碰到过一次（11-25，事项 5 #414，是生图工具报的、这一轮没停）：原话 `RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.`——重置是相对时长（按「现在 + 时长」算，绝对时刻的写法也认），额度按模型算（左下角只在用完的模型正在用时标满，认不出是哪个模型就不标；文字没写模型时取这一轮会话用的模型），只看这一轮自己的结束（refusal、prompt 报错），工具结果里的不算；`_meta.antigravity` 里有套餐名时设置页显示。都没调 Google 的接口。**还等真机（事项 5）**：`usage` 是不是在 prompt 返回里、两个口径对不对；chunk 的粒度（决定速度估得准不准）；额度用完时的原话、在哪个消息里、重置时间的写法；套餐名在哪个响应的 `_meta`、长什么样。
 - 工具调用的 ACP 形态和审批选项（option 的 kind、id）；MCP 工具调用会不会经 request_permission 问。
 - AMO 的 HTTP MCP 真能连上；连不上就做 stdio 转接。
 - 一轮在跑时再发消息（排队）、取消、进程退出后续接。

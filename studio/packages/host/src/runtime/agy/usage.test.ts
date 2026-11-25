@@ -34,11 +34,18 @@ describe("a used-up quota", () => {
   const now = new Date("2026-11-25T10:00:00Z");
 
   it("is told by agy's words, not by any refusal", () => {
-    expect(quotaHit("reason:QUOTA_EXHAUSTED", now)).toEqual({ resetsAt: null });
-    expect(quotaHit("RESOURCE_EXHAUSTED (code 429)", now)).toEqual({ resetsAt: null });
-    expect(quotaHit("model gemini-3.8-flash is out of quota", now)).toEqual({ resetsAt: null });
+    expect(quotaHit("reason:QUOTA_EXHAUSTED", now)).toEqual({ resetsAt: null, model: null });
+    expect(quotaHit("RESOURCE_EXHAUSTED (code 429)", now)).toEqual({ resetsAt: null, model: null });
+    expect(quotaHit("model gemini-3.8-flash is out of quota", now)).toEqual({ resetsAt: null, model: "gemini-3.8-flash" });
     expect(quotaHit("I cannot help with that.", now)).toBeNull();
     expect(quotaHit("", now)).toBeNull();
+  });
+
+  it("reads what a real agy said (ybf, 11-25): a delay from now, the model not named", () => {
+    const said = "transport error (ResourceExhausted, HTTP 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.: RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.";
+    expect(quotaHit(said, now)).toEqual({ resetsAt: "2026-11-25T14:24:40.000Z", model: null });
+    expect(quotaHit("You have exhausted your capacity on this model. Your quota will reset after 40s.", now)).toEqual({ resetsAt: "2026-11-25T10:00:40.000Z", model: null });
+    expect(quotaHit("You have exhausted your capacity on this model.", now)).toEqual({ resetsAt: null, model: null });
   });
 
   it("reads the reset time agy gives", () => {
@@ -46,6 +53,8 @@ describe("a used-up quota", () => {
     // In a JSON-encoded error (the prompt's error data).
     expect(resetTime('{"details":"reason:QUOTA_EXHAUSTED, \\"quotaResetTimeStamp\\":\\"2026-11-25T12:00:00Z\\""}', now)).toBe("2026-11-25T12:00:00.000Z");
     expect(resetTime("model gemini is out of quota until 2026-11-25T18:00:00Z", now)).toBe("2026-11-25T18:00:00.000Z");
+    expect(resetTime("model gemini is out of quota until 2026-11-25 18:00:00 UTC", now)).toBe("2026-11-25T18:00:00.000Z");
+    expect(resetTime("model gemini is out of quota until 2h5m", now)).toBe("2026-11-25T12:05:00.000Z");
     expect(resetTime("quotaResetDelay:1h30m0s", now)).toBe("2026-11-25T11:30:00.000Z");
     expect(resetTime('retryDelay:"42s"', now)).toBe("2026-11-25T10:00:42.000Z");
     expect(resetTime("You are out of quota. Resets in 4m42s.", now)).toBe("2026-11-25T10:04:42.000Z");
@@ -56,9 +65,9 @@ describe("a used-up quota", () => {
 
   it("is said with the reset time when there is one", () => {
     const local = new Date(2026, 10, 25, 9, 0);
-    expect(quotaText({ resetsAt: new Date(2026, 10, 25, 14, 30).toISOString() }, local)).toBe("Gemini 额度用完了，约 14:30 重置");
-    expect(quotaText({ resetsAt: new Date(2026, 10, 26, 8, 5).toISOString() }, local)).toBe("Gemini 额度用完了，约 11-26 08:05 重置");
-    expect(quotaText({ resetsAt: null }, local)).toBe("Gemini 额度用完了");
+    expect(quotaText({ resetsAt: new Date(2026, 10, 25, 14, 30).toISOString(), model: null }, local)).toBe("Gemini 额度用完了，约 14:30 重置");
+    expect(quotaText({ resetsAt: new Date(2026, 10, 26, 8, 5).toISOString(), model: null }, local)).toBe("Gemini 额度用完了，约 11-26 08:05 重置");
+    expect(quotaText({ resetsAt: null, model: null }, local)).toBe("Gemini 额度用完了");
   });
 });
 

@@ -240,7 +240,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /**
    * 左下角's 额度 (事项 6): agy says nothing of its quota over ACP and Studio asks Google nothing (plans/agy.md「条款」),
    * so this is only what a turn ran into — used up, with the reset time when agy gave one — until that time passes or a
-   * turn goes through again. Otherwise nothing (null), as before.
+   * turn goes through again. The quota is a model's (ybf's agy, 11-25: "on this model"), so it shows only while that
+   * model is in use: a live session's, or the one a new Gemini session gets; not when the model is not known. Otherwise
+   * nothing (null), as before.
    */
   async usage(profileId: Id): Promise<AccountUsage | null> {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
@@ -251,7 +253,28 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.store.deleteKv(AGY_QUOTA_KEY);
       return null;
     }
-    return { profileId, label: profile.label, windows: [{ label: "额度", usedPercent: 100, resetsAt: hit.resetsAt }], note: hit.resetsAt ? null : "额度用完了，agy 没说几点重置", updatedAt: hit.at };
+    if (!hit.model || !this.modelsInUse(profile).has(hit.model)) return null;
+    const name = agyOffered(this.offered()).find((m) => m.id === hit.model)?.label ?? hit.model;
+    return { profileId, label: profile.label, windows: [{ label: `${name} 额度`, usedPercent: 100, resetsAt: hit.resetsAt }], note: hit.resetsAt ? null : `${name} 的额度用完了，agy 没说几点重置`, updatedAt: hit.at };
+  }
+
+  /** The model a session runs on: its own pick, else agy's current one. */
+  private modelOf(session: Session | undefined): string | null {
+    const offered = this.offered();
+    return session?.options.model || (offered ? currentModel(offered) : undefined) || null;
+  }
+
+  /** The models in use: the live sessions' and the one a new session of `profile` gets. */
+  private modelsInUse(profile: ModelProfile): Set<string> {
+    const offered = this.offered();
+    const out = new Set<string>();
+    const fresh = profile.model || (offered ? currentModel(offered) : undefined);
+    if (fresh) out.add(fresh);
+    for (const id of this.live.keys()) {
+      const m = this.modelOf(this.store.getSession(id));
+      if (m) out.add(m);
+    }
+    return out;
   }
 
   async rename(sessionId: Id, title: string): Promise<Session> {
@@ -539,15 +562,19 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       error = undefined;
     }
     for (const w of live.waiting.values()) this.settleWaiting(sessionId, live, w, "cancelled");
-    // A used-up quota (事项 6): agy ends the turn as a refusal or the prompt fails, saying why in words (t3code's notes:
-    // reason:QUOTA_EXHAUSTED and a reset time). Said as such instead of 「模型拒绝了这个请求」 or agy's raw error, and
+    // A used-up quota (事项 6): agy ends the turn as a refusal or the prompt fails, saying why in words (t3code's notes;
+    // ybf's agy, 11-25: "RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will
+    // reset after 4h24m40s."). Only the turn's own end is read — its answer, its reply text, the prompt's error — never a
+    // tool's result: a tool hitting a quota (ybf's was the image model's) is told to the model and the turn goes on. Said as such instead of 「模型拒绝了这个请求」 or agy's raw error, and
     // kept for 左下角's 额度 until the reset time. A turn that went through clears it.
     const now = this.now();
     const quota = error ? quotaHit(failure ?? error, now) : stopReason === "refusal" ? quotaHit(`${JSON.stringify(answer ?? {})}\n${live.transcript.turnText()}`, now) : null;
     let note: string | undefined;
     if (quota) {
       this.emit("log", `agy quota used up in ${sessionId}: ${(failure ?? error ?? live.transcript.turnText()).slice(0, 500)}`);
-      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt: quota.resetsAt }));
+      // Whose quota: the model the text names, else the one this turn ran on (the turn itself stopped on it).
+      const model = quota.model ?? this.modelOf(this.store.getSession(sessionId));
+      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt: quota.resetsAt, model }));
       if (error) error = quotaText(quota, now);
       else note = quotaText(quota, now);
     } else if (!error && stopReason === "end_turn" && this.store.getKv(AGY_QUOTA_KEY)) this.store.deleteKv(AGY_QUOTA_KEY);
