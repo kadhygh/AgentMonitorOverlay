@@ -64,6 +64,8 @@
 - `AGY_CLI_DISABLE_AUTO_UPDATE` 真的关掉了自更新。
 - 通过 agy 用 Claude / GPT-OSS 模型是否也吃同一份 Google 额度。
 - AMO 的 69 个工具 agy 只认 66 个（11-25 ybf 那边实测）：缺的 cowork_post（`const`）、cowork_matter（`"null"` 类型）、session_start（带类型的 additionalProperties）各有一种只有它用的 schema 写法，是 ybf 的主控比对缓存的 schema 推断的，没单改验证过。已改掉这三种写法，`mcp/tool-schemas.test.ts` 拦住以后的新工具；真机能不能看到这 3 个，待 ybf 装测试包后验证。
+  - 0.9.88 实测仍缺这 3 个（agy 缓存的 schema 已经是新写法）。新的推断有两个，要分开测：一是按体积，缺的正好是最大的 3 个定义（4242 / 3794 / 2880 字节，能用的最大是 duty_save 2632）；二是按顶层参数个数（13 / 17 / 13 个，能用的最多 8 个）。`out/agy-tools-probe/`（主工作区，不进 git）把这两个变量拆开测，等 ybf 跑。改法先按体积做，只对 agy 会话生效（`mcp/agy-tools.ts`）：这 3 个工具换成简短说明（压到 2.4 KB 以下），完整说明放进 amo_guide 的 collab 节；每个工具的定义不超过 2632 字节，由测试拦住。参数个数先不动。
+  - agy 1.5.16 的二进制里查到：MCP 工具默认按需加载（`call_mcp_tool`：“Call a lazy-loaded MCP tool. Read the tool's schema file…”），`mcp_config.json` 里每个工具可以设 `tools.<名字>.eager`；有一个让 MCP 工具被挤掉的总预算（“…so large rule sets no longer evict skills, workflows, subagents, or MCP tools”）。没找到按单个工具的体积或参数个数过滤的明文阈值。
 
 ## 条款
 

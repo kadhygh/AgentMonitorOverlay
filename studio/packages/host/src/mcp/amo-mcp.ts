@@ -5,6 +5,7 @@ import type { HostService } from "../service.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "./identity.js";
 import { AMO_MCP_NAME, amoInstructions, amoToolsFor, type McpCaller } from "./tools.js";
 import { PROMPTED_WRITE_TOOLS } from "./names.js";
+import { agyTools } from "./agy-tools.js";
 import { recordRole, roleCard } from "../features/guide/role.js";
 
 // AMO MCP over Streamable HTTP, stateless (one server per request), served by the Host at /mcp. Codex sessions reach
@@ -22,7 +23,9 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   const acp = dsh || runtime === "agy";
   const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions: acp && caller ? dshInstructions(service, caller.sessionId, connecting) : amoInstructions(service) });
   const prompted = new Set<string>(PROMPTED_WRITE_TOOLS);
-  for (const t of amoToolsFor(service, caller)) {
+  const tools = amoToolsFor(service, caller);
+  // agy: short definitions for the long tools (agy-tools.ts), the whole descriptions in amo_guide's collab section.
+  for (const t of runtime === "agy" ? agyTools(tools) : tools) {
     if (dsh && prompted.has(t.name)) continue;
     const annotations = { readOnlyHint: t.readOnly, destructiveHint: false, openWorldHint: false };
     server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>) => t.run(args));

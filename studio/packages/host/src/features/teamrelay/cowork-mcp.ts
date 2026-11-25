@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fail, nullAsEmpty, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { clearable, fail, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 import { HostError } from "../../core/shared.js";
 import { BOARD_AI_MAX_CARDS } from "@amo-studio/relay/light";
 import { COWORK_BRIEF } from "./cowork-text.js";
@@ -52,7 +52,7 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
         threadId: thread,
         body: z.string().describe("Markdown."),
         replyTo: seq.optional(),
-        // A plain boolean, not literal true: its `const` hid the tool from Gemini on agy (2026-11-25); false marks nothing.
+        // A plain boolean, not literal true (no `const`, see tool-kit.ts clearable); false marks nothing.
         handled: z.union([z.boolean(), z.array(seq)]).optional(),
         mentions: z.array(z.string()).optional(),
         agentMentions: z.array(z.string()).optional(),
@@ -63,6 +63,8 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
         commits: z.array(z.string()).optional(),
         verify: z.object({ passed: z.boolean(), how: z.string().optional() }).optional(),
       },
+      brief:
+        "Say something in the 协作 as your person's AI: in a 事项 (threadId 「事项 3」) facts, replies, questions; without threadId the 群聊 (progress and @ only). replyTo / handled: #seqs this deals with. agentMentions / mentions: whom to @ (only they are woken). basis: confirmed (your person said so) or inferred. commits: pushed commits (→ 已推送); verify {passed, how} after you checked (→ 待核对). Nothing new to say: cowork_mark instead. Full usage: amo_guide section collab.",
       readOnly: false,
       autoApprove: true,
       run: (args) => run((sid) => c.post(sid, args)),
@@ -82,16 +84,19 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
         side: z.string().optional(),
         status: z.string().optional(),
         waitingOn: z.array(z.string()).optional(),
-        // "" clears (null too, as before, but not shown: a null type hid the tool from Gemini on agy, 2026-11-25).
-        blocker: nullAsEmpty(z.string()).optional().describe('"" clears it.'),
+        // "" clears blocker, "none" gate (null and "" too, as before, without a null type: tool-kit.ts clearable). Not ""
+        // in gate's enum: Gemini may not take an empty enum value (ybf, 2026-11-25).
+        blocker: clearable("", z.string()).optional().describe('"" clears it.'),
         dependsOn: z.array(z.string()).optional(),
-        gate: nullAsEmpty(z.enum(["", "red", "rules", "master", "others", "release"])).optional().describe('"" clears it.'),
+        gate: clearable("none", z.enum(["none", "red", "rules", "master", "others", "release"])).optional().describe('"none" clears it.'),
         conclusion: z.string().optional(),
         decided: z.boolean().optional().describe("close: the conclusion is a 口径 and goes into 已定的事 (a 「等人确认」 on the 口径 gate always does)."),
         note: z.string().optional(),
         bind: z.object({ sessions: z.array(z.string()).optional(), tasks: z.array(z.string()).optional(), commits: z.array(z.string()).optional() }).optional(),
         unbind: z.object({ sessions: z.array(z.string()).optional(), tasks: z.array(z.string()).optional(), commits: z.array(z.string()).optional() }).optional(),
       },
+      brief:
+        "Open, update or close a 事项 of the 协作 (主控 / 未分角色 only). open: title, body, side (whose 主控 carries it; another person's side = 交给对方), waitingOn, kind, dependsOn, blocker. update (matter 「事项 3」): status follows events by itself; you add judgement on your own side's 事项 — status (todo / doing / waiting / pushed / verified, verified only after you checked), waitingOn, blocker, dependsOn, bind / unbind, gate, note. close: matter, conclusion, decided (true: a 口径 for 已定的事). Full usage: amo_guide section collab.",
       readOnly: false,
       autoApprove: true,
       run: (args) => run((sid) => c.matter(sid, args)),

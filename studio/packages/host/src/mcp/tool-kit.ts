@@ -38,6 +38,11 @@ export interface AmoTool {
   approvalNote?(args: Record<string, unknown>): string | undefined;
   /** A write that waits for the runtime (session_start) answers with a promise. */
   run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
+  /**
+   * A short description for Gemini on agy (mcp/agy-tools.ts), where a long tool definition may be why the tool does not
+   * show (2026-11-25); there `description` comes with amo_guide's collab section instead. Other clients get `description`.
+   */
+  brief?: string;
 }
 
 /** An item's words; an image has none (callers and tests that read a result as text). */
@@ -58,11 +63,12 @@ export function answer(read: () => unknown): ToolResult {
 export const fail = (text: string): ToolResult => ({ content: [{ type: "text", text }], isError: true });
 
 /**
- * A field that "" clears and that still takes null (as callers sent before), without a null type in its JSON Schema.
- * Gemini on agy drops a whole tool whose schema has `const`, a `"null"` type or a typed additionalProperties (2026-11-25:
- * cowork_post, cowork_matter and session_start were missing there); tool-schemas.test.ts keeps every tool clear of them.
+ * A field that `cleared` clears and that still takes null and "" for it (as callers sent before), without a null type in
+ * its JSON Schema. A `const`, a `"null"` type or a typed additionalProperties were the first guess for the three tools
+ * Gemini on agy did not show (2026-11-25); taking them out did not bring the tools back (0.9.88), but no client needs
+ * them, so tool-schemas.test.ts still keeps every tool clear of them.
  */
-export const nullAsEmpty = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === null ? "" : v), schema);
+export const clearable = <T extends z.ZodType>(cleared: string, schema: T) => z.preprocess((v) => (v === null || v === "" ? cleared : v), schema);
 
 /** Runs a write for the caller; Studio's own refusals become readable tool errors. */
 export function write(caller: McpCaller | null, run: (caller: McpCaller) => unknown): ToolResult {
