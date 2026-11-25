@@ -1,6 +1,6 @@
 import type { AgyStatus } from "@amo-studio/protocol";
 import { agyCandidates } from "@amo-studio/locate";
-import { AGY_MODELS_KEY, agySignIn, readAgyCheck, readAgyModels, resolveAgy } from "../../runtime/agy/install.js";
+import { AGY_MODELS_KEY, agySignIn, readAgyCheck, readAgyModels, readAgyTier, resolveAgy } from "../../runtime/agy/install.js";
 import { agyOffered } from "../../runtime/agy/agy-runtime.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -26,6 +26,7 @@ export class AgyFeature extends Feature {
       login: this.loginState,
       extraModels: readAgyModels(this.store),
       offered: agyOffered(runtime?.offered() ?? null),
+      tier: readAgyTier(this.store),
     };
   }
 

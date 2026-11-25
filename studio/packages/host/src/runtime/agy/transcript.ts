@@ -2,6 +2,7 @@ import type { ApprovalKind, FileDiff, Id, SessionItem, ToolFields, ToolKind, Too
 import { newId } from "../../store/store.js";
 import type { RuntimeCore } from "../runtime.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
+import { turnUsage, type AcpTurnUsage } from "./usage.js";
 
 // An agy session's ACP updates as Studio rows (plans/agy.md, 2026-11-24). Unlike DSH's (whole blocks per message), agy
 // is taken to stream text as deltas (t3code's driver merges them; not seen here yet — the account was not verified, so
@@ -30,6 +31,15 @@ export class AgyTranscript {
   /** The row being written: more text of the same kind (and message, when agy names one) joins it. */
   private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id } | null = null;
   private readonly tools = new Map<string, { itemId: Id; fields: Omit<ToolFields, "status">; rawInput: unknown }>();
+  /**
+   * For the turn's speed (2026-11-25, 事项 6): agy gives tokens only for the whole turn, so Studio times the text it
+   * streams — a run of message and thought chunks with nothing else between, from its first chunk to its last — and
+   * adds the runs up. `run` is the one going on.
+   */
+  private run: { from: number; to: number } | null = null;
+  private streamedMs = 0;
+  /** The turn's reply text (cut), for telling a refusal that is a used-up quota. */
+  private said = "";
 
   constructor(
     private readonly core: RuntimeCore,
@@ -50,31 +60,58 @@ export class AgyTranscript {
     const item = this.core.appendItem(this.sessionId, { type: "turn", turnId, state: "running", startedAt: this.core.now().toISOString() }, { method: "session/prompt", turnId });
     this.turn = { turnId, itemId: item.id };
     this.last = null;
+    this.run = null;
+    this.streamedMs = 0;
+    this.said = "";
   }
 
-  /** The prompt settled: its stop reason (or the error) ends the turn; tools still running were cut off. */
-  closeTurn(stopReason: string, error?: string): void {
+  /** What agy wrote in this turn so far (its first 4,000 characters). */
+  turnText(): string {
+    return this.said;
+  }
+
+  /**
+   * The prompt settled: its stop reason (or the error) ends the turn; tools still running were cut off. `usage`: the
+   * turn's tokens agy gave with its answer (usage.ts turnUsage), with the speed estimated from the streamed text when
+   * there is output. `note`: what to say instead of the stop reason's usual words (a used-up quota's refusal).
+   */
+  closeTurn(stopReason: string, error?: string, more: { usage?: AcpTurnUsage; note?: string } = {}): void {
     const turn = this.turn;
     this.turn = null;
     this.last = null;
+    this.endRun();
     if (!turn) return;
     const state = error ? "failed" : stopReason === "cancelled" ? "interrupted" : "completed";
     const endedAt = this.core.now().toISOString();
-    this.core.updateItem(turn.itemId, (it) => (it.type === "turn" ? { ...it, state, endedAt, ...(error ? { error } : {}) } : it));
+    const tokens = turnUsage(more.usage);
+    const decode = tokens?.output && this.streamedMs > 0 ? { decode: { ms: this.streamedMs, tokens: tokens.output, basis: "chunks" as const } } : {};
+    this.core.updateItem(turn.itemId, (it) =>
+      it.type === "turn" ? { ...it, state, endedAt, ...(error ? { error } : {}), ...(tokens ? { usage: { ...(it.usage ?? {}), ...tokens } } : {}), ...decode } : it,
+    );
     for (const [callId, t] of this.tools) {
       this.core.updateItem(t.itemId, (it) => (it.type === "tool" && it.status === "running" ? { ...it, status: "declined" } : it));
       this.tools.delete(callId);
     }
-    const note = STOP_NOTES[stopReason];
+    const note = more.note ?? STOP_NOTES[stopReason];
     if (note && !error) this.core.appendItem(this.sessionId, { type: "notice", level: "warning", message: note }, { method: "session/prompt", turnId: turn.turnId });
   }
 
+  private endRun(): void {
+    if (this.run) this.streamedMs += this.run.to - this.run.from;
+    this.run = null;
+  }
+
   update(u: AcpUpdate): void {
+    if (u.sessionUpdate !== "agent_message_chunk" && u.sessionUpdate !== "agent_thought_chunk") this.endRun();
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
         const text = blockText(u.content);
         if (!text) return;
+        const at = this.core.now().getTime();
+        if (this.run) this.run.to = at;
+        else this.run = { from: at, to: at };
+        if (u.sessionUpdate === "agent_message_chunk" && this.said.length < 4000) this.said = (this.said + text).slice(0, 4000);
         const type = u.sessionUpdate === "agent_message_chunk" ? "agent" : "reasoning";
         const last = this.last;
         if (last && last.type === type && (!u.messageId || !last.messageId || last.messageId === u.messageId)) {
@@ -110,11 +147,13 @@ export class AgyTranscript {
         return;
       }
       case "usage_update": {
+        // Only the context in use (ACP's usage_update has no tokens of the turn): input and output stay 0 until the
+        // turn's end brings them, and a turn left at 0 shows no 「用量」 (ui turns.ts shownUsage).
         if (!this.turn || typeof u.used !== "number") return;
         const context = u.used;
         const window = typeof u.size === "number" ? u.size : undefined;
         this.core.updateItem(this.turn.itemId, (it) =>
-          it.type === "turn" ? { ...it, usage: { input: it.usage?.input ?? 0, cachedInput: it.usage?.cachedInput ?? 0, output: it.usage?.output ?? 0, reasoning: 0, context, ...(window ? { contextWindow: window } : {}) } } : it,
+          it.type === "turn" ? { ...it, usage: { input: it.usage?.input ?? 0, cachedInput: it.usage?.cachedInput ?? 0, output: it.usage?.output ?? 0, reasoning: it.usage?.reasoning ?? 0, context, ...(window ? { contextWindow: window } : {}) } } : it,
         );
         return;
       }

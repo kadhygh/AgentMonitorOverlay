@@ -652,6 +652,11 @@ export interface AgyStatus {
   extraModels: string[];
   /** Every model agy offered at the last 「检查」 or session, for 设置 to list. */
   offered: Array<{ id: string; label: string }>;
+  /**
+   * The plan (套餐) agy named in `_meta.antigravity` of its initialize or session/new answer (2026-11-25), e.g. "Google AI
+   * Pro"; null when it named none (agy 1.5.16 on an unverified account names none). Never asked for separately.
+   */
+  tier?: string | null;
 }
 
 export interface AgyCheck {

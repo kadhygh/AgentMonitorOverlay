@@ -1,0 +1,126 @@
+// What agy tells of a turn's tokens, of its quota running out and of the person's plan (2026-11-25, 协作「gemini优化」
+// 事项 6; out/agy-usage/report.md). None of it has been seen from a real agy yet (the account here was never verified,
+// so no turn ran): the shapes follow ACP's draft (RFD end-turn-token-usage), the strings in agy's binary and t3code's
+// notes. Each is shown only when agy gave it — never a guessed number. To be checked on a real turn: 协作事项 5.
+// Nothing here asks Google anything: no quota endpoint, no token of agy's is read (plans/agy.md「条款」).
+
+import type { TurnUsage } from "@amo-studio/protocol";
+
+/** ACP's draft `usage` at the end of a turn (session/prompt's answer). */
+export interface AcpTurnUsage {
+  totalTokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  thoughtTokens?: number;
+  cachedReadTokens?: number;
+  cachedWriteTokens?: number;
+}
+
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+/**
+ * A turn's tokens in Studio's terms: `input` with the cache reads in it (as Codex, Claude and DSH count it),
+ * `cachedInput` the cache reads, `output` with the thinking in it ("其中推理" is a part of it), `reasoning` the
+ * thinking. Null when agy gave no input and no output (then the turn shows no 「用量」 rather than 「用量 0」).
+ *
+ * 待真机确认（协作事项 5）: whether agy's `inputTokens` holds the cache reads and its `outputTokens` the thinking. Taken
+ * as Gemini's API counts them — the prompt count holds the cached part, the thinking is counted apart from the output —
+ * unless `totalTokens` says otherwise: when the total has no room for the thinking besides input and output, the
+ * thinking is in the output already; when it has room for the cache reads too, they were not in the input.
+ */
+export function turnUsage(u: AcpTurnUsage | null | undefined): Pick<TurnUsage, "input" | "cachedInput" | "output" | "reasoning"> | null {
+  if (!u || typeof u !== "object") return null;
+  let input = num(u.inputTokens);
+  let output = num(u.outputTokens);
+  const thought = num(u.thoughtTokens);
+  const cached = num(u.cachedReadTokens);
+  const total = num(u.totalTokens);
+  if (!input && !output) return null;
+  let room = total ? total - input - output : null;
+  const thoughtApart = thought > 0 && (room === null || room >= thought);
+  if (thoughtApart) {
+    output += thought;
+    if (room !== null) room -= thought;
+  }
+  if (cached > 0 && room !== null && room >= cached) input += cached;
+  return { input, cachedInput: Math.min(cached, input), output, reasoning: Math.min(thought, output) };
+}
+
+/** The quota ran out, and when it comes back (null when the text does not say). */
+export interface QuotaHit {
+  resetsAt: string | null;
+}
+
+/** agy's words for a used-up quota (its binary: QUOTA_EXHAUSTED, RESOURCE_EXHAUSTED, "model %s is out of quota until %s"). */
+const QUOTA_WORDS = /QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED|out of quota/i;
+
+/** Whether `text` (a refusal's or a failed prompt's) says the quota ran out; with the reset time when it gives one. */
+export function quotaHit(text: string, now: Date): QuotaHit | null {
+  if (!text || !QUOTA_WORDS.test(text)) return null;
+  return { resetsAt: resetTime(text, now) };
+}
+
+/**
+ * The reset time a quota error gives, as an ISO time: `quotaResetTimeStamp:"…"` (t3code's notes), "out of quota until
+ * <time>" (agy's binary), or a delay — `quotaResetDelay:"1h2m3s"`, `retryDelay:"42s"`, "Resets in 4m42s." — from now.
+ */
+export function resetTime(text: string, now: Date): string | null {
+  const stamp = /quotaResetTime(?:Stamp)?\\?"?\s*[:=]\s*\\?"?([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:Z|[+-][0-9]{2}:?[0-9]{2})?)/i.exec(text);
+  const at = stamp ? Date.parse(stamp[1]!) : NaN;
+  if (Number.isFinite(at)) return new Date(at).toISOString();
+  const until = /out of quota until\s+([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9:.]+(?:\s*(?:Z|UTC|[+-][0-9]{2}:?[0-9]{2}))?)/i.exec(text);
+  const untilAt = until ? Date.parse(until[1]!.replace(" UTC", "Z").replace(/^(\S+) /, "$1T")) : NaN;
+  if (Number.isFinite(untilAt)) return new Date(untilAt).toISOString();
+  const delay = /(?:quotaResetDelay|retryDelay)\\?"?\s*[:=]\s*\\?"?((?:[0-9.]+(?:ms|h|m|s))+)/i.exec(text) ?? /resets? in\s+((?:[0-9.]+\s*(?:ms|h|m|s)\s*)+)/i.exec(text);
+  const ms = delay ? durationMs(delay[1]!) : null;
+  return ms !== null ? new Date(now.getTime() + ms).toISOString() : null;
+}
+
+/** "1h2m3.5s", "4m42s", "42s", "500ms" in milliseconds; null when none of it reads. */
+export function durationMs(text: string): number | null {
+  let ms = 0;
+  let any = false;
+  for (const m of text.matchAll(/([0-9.]+)\s*(ms|h|m|s)/g)) {
+    const v = Number(m[1]);
+    if (!Number.isFinite(v)) continue;
+    any = true;
+    ms += v * (m[2] === "h" ? 3_600_000 : m[2] === "m" ? 60_000 : m[2] === "s" ? 1000 : 1);
+  }
+  return any ? Math.round(ms) : null;
+}
+
+/** 「Gemini 额度用完了，约 14:30 重置」 (another day: 「约 11-26 14:30 重置」); without a time, no time. */
+export function quotaText(hit: QuotaHit, now: Date): string {
+  if (!hit.resetsAt) return "Gemini 额度用完了";
+  const at = new Date(hit.resetsAt);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const time = `${two(at.getHours())}:${two(at.getMinutes())}`;
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
+  return `Gemini 额度用完了，约 ${sameDay ? "" : `${two(at.getMonth() + 1)}-${two(at.getDate())} `}${time} 重置`;
+}
+
+/**
+ * The plan agy names in an answer's `_meta.antigravity` (its binary: TierMeta, TierInfo; its log: "Selecting license
+ * (Tier: %s…)"). `tier: true` in initialize is a capability, not a plan: only text counts. Null when there is none.
+ * 待真机确认（协作事项 5）: which answer carries it and its shape; the usual names are tried.
+ */
+export function tierName(meta: unknown): string | null {
+  const agy = meta && typeof meta === "object" ? (meta as Record<string, unknown>).antigravity : undefined;
+  if (!agy || typeof agy !== "object") return null;
+  const a = agy as Record<string, unknown>;
+  for (const key of ["tier", "tierName", "userTier", "plan", "license"]) {
+    const name = textOf(a[key]);
+    if (name) return name;
+  }
+  return null;
+}
+
+function textOf(v: unknown): string | null {
+  if (typeof v === "string") return v.trim().slice(0, 80) || null;
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  for (const key of ["name", "displayName", "label", "tierName", "id"]) {
+    if (typeof o[key] === "string" && (o[key] as string).trim()) return (o[key] as string).trim().slice(0, 80);
+  }
+  return null;
+}

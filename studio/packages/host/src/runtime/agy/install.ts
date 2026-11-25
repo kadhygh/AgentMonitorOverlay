@@ -14,6 +14,23 @@ export const AGY_CHECK_KEY = "agy:check";
 export const AGY_OPTIONS_KEY = "agy:config-options";
 /** Models besides Gemini the person turned on in 设置 (2026-11-24: off by default). */
 export const AGY_MODELS_KEY = "settings:agy-models";
+/** The plan agy last named in `_meta.antigravity` (2026-11-25, usage.ts tierName), for 设置. */
+export const AGY_TIER_KEY = "agy:tier";
+/** A turn ran into a used-up quota: when, and when it resets (null: agy did not say), for 左下角's 额度. */
+export const AGY_QUOTA_KEY = "agy:quota";
+
+export function readAgyTier(kv: { getKv(key: string): { value: string } | undefined }): string | null {
+  return kv.getKv(AGY_TIER_KEY)?.value || null;
+}
+
+export function readAgyQuota(kv: { getKv(key: string): { value: string } | undefined }): { at: string; resetsAt: string | null } | null {
+  try {
+    const v = JSON.parse(kv.getKv(AGY_QUOTA_KEY)?.value ?? "null") as { at?: unknown; resetsAt?: unknown } | null;
+    return v && typeof v.at === "string" ? { at: v.at, resetsAt: typeof v.resetsAt === "string" ? v.resetsAt : null } : null;
+  } catch {
+    return null;
+  }
+}
 
 /** ACP's ids of agy's session options (seen at session/new, spikes/gemini/a02). */
 export const AGY_MODEL_OPTION = "model";

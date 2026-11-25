@@ -220,4 +220,85 @@ describe("agy runtime", () => {
     expect(after.check?.message).toMatch(/^可用 · ACP 1 · /);
     expect(after.offered.length).toBe(3);
   });
+
+  // 2026-11-25, 协作「gemini优化」事项 6: each shown only when agy gives it (real agy still to be checked, 事项 5).
+  describe("usage, speed, quota and plan", () => {
+    const turns = (list: SessionItem[]) => list.flatMap((i) => (i.type === "turn" ? [i] : []));
+    const notices = (list: SessionItem[]) => list.flatMap((i) => (i.type === "notice" ? [i.message] : []));
+    const agyUsage = async (host: RunningHost) => (await call<Array<{ profileId: string; windows: Array<{ label: string; usedPercent: number | null; resetsAt: string | null }> }>>(host, "GET", "/api/usage")).find((u) => u.profileId === AGY_PROFILE_ID);
+    const settled = (host: RunningHost, id: string) => until(() => status(host, id), (x) => x === "idle" || x === "error");
+
+    it("writes the turn's tokens from the prompt's answer and estimates the speed from the streamed text", async () => {
+      const host = await boot();
+      const s = await start(host, "[[usage]] [[chunks]]");
+      await idle(host, s.id);
+      const [turn] = turns(await items(host, s.id));
+      expect(turn?.usage).toMatchObject({ input: 12000, cachedInput: 8000, output: 500, reasoning: 200, context: 1000, contextWindow: 1048576 });
+      // The thought and the 4 reply chunks are one run, 3 × 150 ms apart.
+      expect(turn?.decode).toMatchObject({ tokens: 500, basis: "chunks" });
+      expect(turn!.decode!.ms).toBeGreaterThanOrEqual(400);
+      expect(turn!.decode!.ms).toBeLessThan(5000);
+    });
+
+    it("leaves input and output at 0 and gives no speed when agy gives no tokens", async () => {
+      const host = await boot();
+      const s = await start(host, "[[chunks]]");
+      await idle(host, s.id);
+      const [turn] = turns(await items(host, s.id));
+      expect(turn?.usage).toMatchObject({ input: 0, output: 0, context: 1000 });
+      expect(turn?.decode).toBeUndefined();
+    });
+
+    it("says a used-up quota (a refusal) as such, marks 左下角's 额度 until a turn goes through", async () => {
+      const host = await boot();
+      expect(await agyUsage(host)).toBeUndefined();
+      const s = await start(host, "[[quota]]");
+      await settled(host, s.id);
+      const said = notices(await items(host, s.id));
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(/^Gemini 额度用完了，约 (\d\d-\d\d )?\d\d:\d\d 重置$/);
+      expect(said.join()).not.toContain("模型拒绝");
+      const u = await agyUsage(host);
+      expect(u?.windows).toEqual([{ label: "额度", usedPercent: 100, resetsAt: expect.any(String) }]);
+      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + 2 * 3_600_000))).toBeLessThan(60_000);
+      await send(host, s.id, "你好");
+      await until(() => items(host, s.id), (l) => turns(l).length === 2 && turns(l)[1]!.state === "completed");
+      expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    it("says a used-up quota (a failed prompt) with the reset time from its delay", async () => {
+      const host = await boot();
+      const s = await start(host, "[[quota-error]]");
+      await settled(host, s.id);
+      const list = await items(host, s.id);
+      const errors = list.flatMap((i) => (i.type === "error" ? [i.message] : []));
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatch(/^Gemini 额度用完了，约 (\d\d-\d\d )?\d\d:\d\d 重置$/);
+      expect(turns(list)[0]).toMatchObject({ state: "failed", error: errors[0] });
+      const u = await agyUsage(host);
+      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + 90 * 60_000))).toBeLessThan(60_000);
+    });
+
+    it("keeps 「模型拒绝了这个请求」 for a refusal that is not about the quota", async () => {
+      const host = await boot();
+      const s = await start(host, "[[refuse]]");
+      await settled(host, s.id);
+      expect(notices(await items(host, s.id))).toEqual(["模型拒绝了这个请求"]);
+      expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    it("shows the plan agy names at session/new, and none when it names none", async () => {
+      const host = await boot({ env: { FAKE_AGY_TIER: "Google AI Pro" } });
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).tier).toBeNull();
+      const s = await start(host, "你好");
+      await idle(host, s.id);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).tier).toBe("Google AI Pro");
+      await host.shutdown();
+      running.splice(running.indexOf(host), 1);
+      // agy stops naming one (initialize's `tier: true` is a capability, not a plan): 「检查」 drops it.
+      const plain = await boot();
+      expect((await call<AgyStatus>(plain, "GET", "/api/agy")).tier).toBe("Google AI Pro");
+      expect((await call<AgyStatus>(plain, "POST", "/api/agy/check")).tier).toBeNull();
+    });
+  });
 });

@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { durationMs, quotaHit, quotaText, resetTime, tierName, turnUsage } from "./usage.js";
+
+// What agy tells of a turn's tokens, its quota and the plan (2026-11-25, 事项 6). The shapes are ACP's draft and
+// t3code's notes; a real agy is still to be checked (协作事项 5).
+
+describe("turnUsage", () => {
+  it("counts the thinking into the output and keeps the cache reads in the input when the total says so", () => {
+    // Gemini's way: total = input (cache reads in it) + output + thought.
+    expect(turnUsage({ totalTokens: 12500, inputTokens: 12000, outputTokens: 300, thoughtTokens: 200, cachedReadTokens: 8000 })).toEqual({ input: 12000, cachedInput: 8000, output: 500, reasoning: 200 });
+  });
+
+  it("leaves the thinking alone when the output holds it already", () => {
+    expect(turnUsage({ totalTokens: 12300, inputTokens: 12000, outputTokens: 300, thoughtTokens: 200 })).toEqual({ input: 12000, cachedInput: 0, output: 300, reasoning: 200 });
+  });
+
+  it("adds the cache reads to the input when the total has room for them besides it", () => {
+    expect(turnUsage({ totalTokens: 1600, inputTokens: 1000, outputTokens: 100, cachedReadTokens: 500 })).toEqual({ input: 1500, cachedInput: 500, output: 100, reasoning: 0 });
+  });
+
+  it("goes by Gemini's way without a total", () => {
+    expect(turnUsage({ inputTokens: 100, outputTokens: 10, thoughtTokens: 5, cachedReadTokens: 40 })).toEqual({ input: 100, cachedInput: 40, output: 15, reasoning: 5 });
+  });
+
+  it("gives nothing when agy gave no input and no output", () => {
+    expect(turnUsage(undefined)).toBeNull();
+    expect(turnUsage({ totalTokens: 0, inputTokens: 0, outputTokens: 0 })).toBeNull();
+    expect(turnUsage({ thoughtTokens: 30 })).toBeNull();
+    expect(turnUsage({ inputTokens: -5, outputTokens: Number.NaN })).toBeNull();
+  });
+});
+
+describe("a used-up quota", () => {
+  const now = new Date("2026-11-25T10:00:00Z");
+
+  it("is told by agy's words, not by any refusal", () => {
+    expect(quotaHit("reason:QUOTA_EXHAUSTED", now)).toEqual({ resetsAt: null });
+    expect(quotaHit("RESOURCE_EXHAUSTED (code 429)", now)).toEqual({ resetsAt: null });
+    expect(quotaHit("model gemini-3.8-flash is out of quota", now)).toEqual({ resetsAt: null });
+    expect(quotaHit("I cannot help with that.", now)).toBeNull();
+    expect(quotaHit("", now)).toBeNull();
+  });
+
+  it("reads the reset time agy gives", () => {
+    expect(resetTime('reason:QUOTA_EXHAUSTED quotaResetTimeStamp:"2026-11-25T14:30:00Z"', now)).toBe("2026-11-25T14:30:00.000Z");
+    // In a JSON-encoded error (the prompt's error data).
+    expect(resetTime('{"details":"reason:QUOTA_EXHAUSTED, \\"quotaResetTimeStamp\\":\\"2026-11-25T12:00:00Z\\""}', now)).toBe("2026-11-25T12:00:00.000Z");
+    expect(resetTime("model gemini is out of quota until 2026-11-25T18:00:00Z", now)).toBe("2026-11-25T18:00:00.000Z");
+    expect(resetTime("quotaResetDelay:1h30m0s", now)).toBe("2026-11-25T11:30:00.000Z");
+    expect(resetTime('retryDelay:"42s"', now)).toBe("2026-11-25T10:00:42.000Z");
+    expect(resetTime("You are out of quota. Resets in 4m42s.", now)).toBe("2026-11-25T10:04:42.000Z");
+    expect(resetTime("reason:QUOTA_EXHAUSTED", now)).toBeNull();
+    expect(durationMs("500ms")).toBe(500);
+    expect(durationMs("soon")).toBeNull();
+  });
+
+  it("is said with the reset time when there is one", () => {
+    const local = new Date(2026, 10, 25, 9, 0);
+    expect(quotaText({ resetsAt: new Date(2026, 10, 25, 14, 30).toISOString() }, local)).toBe("Gemini 额度用完了，约 14:30 重置");
+    expect(quotaText({ resetsAt: new Date(2026, 10, 26, 8, 5).toISOString() }, local)).toBe("Gemini 额度用完了，约 11-26 08:05 重置");
+    expect(quotaText({ resetsAt: null }, local)).toBe("Gemini 额度用完了");
+  });
+});
+
+describe("tierName", () => {
+  it("takes a plan's name, not a capability", () => {
+    expect(tierName({ antigravity: { tier: true, systemPrompt: { append: true } } })).toBeNull();
+    expect(tierName({ antigravity: { tier: { id: "g1-pro-tier", name: "Google AI Pro" } } })).toBe("Google AI Pro");
+    expect(tierName({ antigravity: { tier: { id: "free-tier" } } })).toBe("free-tier");
+    expect(tierName({ antigravity: { tier: "Google AI Ultra" } })).toBe("Google AI Ultra");
+    expect(tierName({ antigravity: { tier: true, userTier: { displayName: "Free" } } })).toBe("Free");
+    expect(tierName(undefined)).toBeNull();
+    expect(tierName({ other: { tier: "x" } })).toBeNull();
+  });
+});

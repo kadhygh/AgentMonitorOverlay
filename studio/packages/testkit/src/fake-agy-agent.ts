@@ -12,6 +12,14 @@
 //   [[mcp: TOOL]]       asks to run AMO's TOOL as agy would (title "amo/TOOL"); the reply says whether it was allowed
 //   [[context: N]]      the usage update says N tokens in use
 //   [[fail]]            the prompt fails
+//   [[usage]]           the prompt's answer carries the turn's tokens (ACP draft end-turn-token-usage; USAGE below)
+//   [[chunks]]          the reply comes in 4 chunks, 150 ms apart
+//   [[quota]]           the quota ran out: agy says so in the reply (reason:QUOTA_EXHAUSTED, quotaResetTimeStamp 2 h
+//                       from now) and ends the turn as a refusal (t3code's notes)
+//   [[quota-error]]     the quota ran out: the prompt fails with RESOURCE_EXHAUSTED and quotaResetDelay 1h30m0s
+//   [[refuse]]          a refusal that is not about the quota
+// initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
+// session/new and resume name the plan in _meta.antigravity.tier.
 // $FAKE_AGY_HOME (default the working folder) keeps the sessions (another process can resume them) and the sign-in;
 // FAKE_AGY_NEEDS_LOGIN=1 makes session/new refuse ("Authentication required") until `authenticate` was called.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -52,6 +60,13 @@ const AVAILABLE = [
   { modelId: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)" },
   { modelId: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
 ];
+/** [[usage]]'s tokens: total = input (with the cache reads) + output + thought, as Gemini's API counts them. */
+const USAGE = { totalTokens: 12500, inputTokens: 12000, outputTokens: 300, thoughtTokens: 200, cachedReadTokens: 8000 };
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+function tierMeta() {
+  return process.env.FAKE_AGY_TIER ? { _meta: { antigravity: { tier: { id: "g1-pro-tier", name: process.env.FAKE_AGY_TIER } } } } : {};
+}
+
 const MODES = [
   { value: "default", name: "Default" },
   { value: "accept-edits", name: "Accept edits" },
@@ -130,6 +145,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   const usage = (used: number) => update(a.id, { sessionUpdate: "usage_update", used, size: 1048576 });
 
   if (text.includes("[[fail]]")) throw new RpcError(-32603, "Internal error: fake agy failed");
+  if (text.includes("[[quota-error]]")) throw new RpcError(-32603, "RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. quotaResetDelay:1h30m0s");
   update(a.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "想一想" } });
 
   if (text.includes("[[env]]")) {
@@ -162,6 +178,19 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
     reply(`MOCK-AGY: ${tool} ${ok ? "allowed" : "rejected"}`);
+  } else if (text.includes("[[quota]]")) {
+    const at = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    reply(`Error: model gemini-3.8-flash is out of quota. reason:QUOTA_EXHAUSTED quotaResetTimeStamp:"${at}"`);
+    return { stopReason: "refusal" };
+  } else if (text.includes("[[refuse]]")) {
+    reply("MOCK-AGY: no");
+    return { stopReason: "refusal" };
+  } else if (text.includes("[[chunks]]")) {
+    const parts = ["MOCK-AGY: ", "分", "几段", "推送"];
+    for (const [i, part] of parts.entries()) {
+      if (i) await sleep(150);
+      reply(part);
+    }
   } else if (text.includes("[[slow]]")) {
     const call = { toolCallId: randomUUID(), title: "sleep", kind: "execute", status: "in_progress", rawInput: { command: "sleep 600" } };
     update(a.id, { sessionUpdate: "tool_call", ...call });
@@ -176,7 +205,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   }
   const ctx = /\[\[context: (\d+)\]\]/.exec(text);
   usage(ctx ? Number(ctx[1]) : 1000 * s.turns);
-  return { stopReason: "end_turn" };
+  return { stopReason: "end_turn", ...(text.includes("[[usage]]") ? { usage: USAGE } : {}) };
 }
 
 async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -190,6 +219,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
           { id: "gemini-api-key", name: "Gemini API Key" },
         ],
         agentInfo: { name: "fake-agy", version: "1.5.16" },
+        _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
       };
     case "authenticate":
       mkdirSync(home, { recursive: true });
@@ -202,14 +232,14 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       all[id] = { cwd: String(params.cwd), model: "gemini-3.8-flash", thought: "high", mode: "default", turns: 0 };
       save(all);
       active.set(id, { id, mcp: (params.mcpServers as McpServer[]) ?? [], cancel: null });
-      return { sessionId: id, ...setup(all[id]!) };
+      return { sessionId: id, ...setup(all[id]!), ...tierMeta() };
     }
     case "session/resume": {
       const id = String(params.sessionId);
       const all = load();
       if (!all[id]) throw new RpcError(-32602, `Invalid params: session not found: ${id}`);
       active.set(id, { id, mcp: (params.mcpServers as McpServer[]) ?? [], cancel: null });
-      return setup(all[id]!);
+      return { ...setup(all[id]!), ...tierMeta() };
     }
     case "session/close":
       active.delete(String(params.sessionId));

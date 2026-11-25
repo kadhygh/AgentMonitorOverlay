@@ -83,6 +83,15 @@ export function AgySection({ link }: { link: HostLink }) {
           </button>
         </div>
       )}
+      {/* 2026-11-25 (事项 6): only when agy named the plan in an answer it gives anyway; Studio never asks Google for it. */}
+      {status?.tier && !status.unavailable && (
+        <div className="settings-row" data-testid="agy-tier">
+          <span className="settings-label">套餐</span>
+          <span className="settings-hint" title="agy 开会话时自己报的套餐名；额度剩多少 agy 不告诉 Studio，用完时会话里会说、左下角会标出来">
+            {status.tier}
+          </span>
+        </div>
+      )}
       {status?.login && (
         <span className={status.login.state === "failed" ? "form-error" : "settings-hint"} data-testid="agy-login-state">
           {status.login.state === "done" ? "✓ " : status.login.state === "failed" ? "✗ " : "◐ "}

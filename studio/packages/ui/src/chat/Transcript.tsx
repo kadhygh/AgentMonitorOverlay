@@ -1,12 +1,12 @@
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Annotation, ApprovalDecision, Session, SessionItem, TurnUsage } from "@amo-studio/protocol";
+import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
 import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
 import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconFork, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
-import { buildTranscript, clock, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
+import { buildTranscript, clock, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, shownUsage, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
@@ -298,9 +298,9 @@ function TurnView({
           answer={seg.answer}
           turnId={seg.turn?.turnId}
           forkable={latest || !!seg.turn?.forkPoint}
-          usage={seg.turn?.usage}
+          usage={shownUsage(seg.turn)}
           speed={outputSpeed(seg.turn ?? undefined)}
-          approx={seg.turn?.decode?.basis === "request"}
+          basis={seg.turn?.decode?.basis}
           subs={subagentsUsage(segmentMembers(seg))}
           endedAt={seg.turn?.endedAt}
           model={model}
@@ -551,8 +551,11 @@ type SubsUsage = { count: number; input: number; cachedInput: number; output: nu
 /** The speed's explanation: generation only, or (a Claude subagent's, 2026-10-27) from each request on. */
 const SPEED_TITLE = "输出 token ÷ 生成用时：每次模型调用从第一个输出 token 到结束（不含等首个 token、命令、工具和等你确认的时间，和 DSH 一样）";
 const APPROX_SPEED_TITLE = "子 agent 的速度是估算：输出 token ÷ 每次调用从发出请求到写完的时间（含等第一个 token 的时间，Studio 拿不到子 agent 的逐字输出），所以比主会话的生成速度偏低，不能直接比";
+/** Gemini on agy (2026-11-25): tokens only for the whole turn, so the time is Studio's own of the text streaming in. */
+const CHUNKS_SPEED_TITLE = "Gemini 的速度是按整轮估的：这一轮的输出 token ÷ Studio 收到流式文字的时长（每段连续文字从第一块到最后一块，不含命令、工具和等你确认的时间）。agy 只在一轮结束给整轮的 token 数，文字推送得越整块，估出来越偏高，不能和别的模型直接比";
+const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX_SPEED_TITLE : basis === "chunks" ? CHUNKS_SPEED_TITLE : SPEED_TITLE);
 
-function TurnFooter({ answer, turnId, forkable, usage, speed, approx, subs, endedAt, model, always }: { answer: AgentItem; turnId?: string; forkable: boolean; usage?: TurnUsage; speed: number | null; approx: boolean; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
+function TurnFooter({ answer, turnId, forkable, usage, speed, basis, subs, endedAt, model, always }: { answer: AgentItem; turnId?: string; forkable: boolean; usage?: TurnUsage; speed: number | null; basis: TurnDecode["basis"]; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
   const [copied, setCopied] = useState(false);
   const fork = useContext(ForkContext);
   const onFork = fork.onFork && (forkable || !fork.claude) ? fork.onFork : undefined;
@@ -578,10 +581,10 @@ function TurnFooter({ answer, turnId, forkable, usage, speed, approx, subs, ende
         </button>
       )}
       <span className="turn-foot-time">{clock(endedAt ?? answer.createdAt)}</span>
-      {usage && <UsageButton usage={usage} speed={speed} approx={approx} subs={subs} model={model} />}
+      {usage && <UsageButton usage={usage} speed={speed} basis={basis} subs={subs} model={model} />}
       {speed !== null && (
-        <span className="turn-foot-speed" title={approx ? APPROX_SPEED_TITLE : SPEED_TITLE} data-testid="turn-speed">
-          {approx ? "约 " : ""}
+        <span className="turn-foot-speed" title={speedTitle(basis)} data-testid="turn-speed">
+          {basis ? "约 " : ""}
           {speed} tok/s
         </span>
       )}
@@ -596,7 +599,7 @@ function TurnFooter({ answer, turnId, forkable, usage, speed, approx, subs, ende
 
 const n = (v: number) => v.toLocaleString("en-US");
 
-function UsageButton({ usage, speed, approx = false, subs = null, model }: { usage: TurnUsage; speed: number | null; approx?: boolean; subs?: SubsUsage | null; model: string }) {
+function UsageButton({ usage, speed, basis, subs = null, model }: { usage: TurnUsage; speed: number | null; basis?: TurnDecode["basis"]; subs?: SubsUsage | null; model: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -640,7 +643,7 @@ function UsageButton({ usage, speed, approx = false, subs = null, model }: { usa
             {speed !== null && (
               <>
                 <dt>输出速度</dt>
-                <dd title={approx ? APPROX_SPEED_TITLE : SPEED_TITLE}>{approx ? `约 ${speed} tok/s（含等待，估算）` : `${speed} tok/s`}</dd>
+                <dd title={speedTitle(basis)}>{basis === "request" ? `约 ${speed} tok/s（含等待，估算）` : basis === "chunks" ? `约 ${speed} tok/s（按整轮估算）` : `${speed} tok/s`}</dd>
               </>
             )}
             {subs && (

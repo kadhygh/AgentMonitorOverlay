@@ -14,7 +14,8 @@ test.afterEach(async () => {
 });
 
 test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session with an approval, no fork or terminal", async () => {
-  studio = await launchStudio({ agy: true });
+  // The stand-in names a plan at session/new, as agy is taken to once it has one (2026-11-25, 事项 6).
+  studio = await launchStudio({ agy: true, env: { FAKE_AGY_TIER: "Google AI Pro" } });
   const { page } = studio;
   const profiles = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).profiles.map((p) => p.id);
   expect(await profiles()).not.toContain("agy-gemini");
@@ -32,6 +33,7 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
   await expect(section.getByTestId("agy-exe")).toContainText("test");
   await section.getByTestId("agy-check").click();
   await expect(section.getByTestId("agy-check-result")).toContainText("可用 · ACP 1", { timeout: 30_000 });
+  await expect(section.getByTestId("agy-tier")).toContainText("Google AI Pro");
   // Gemini only, until another model is ticked here.
   const claude = section.getByTestId("agy-model-claude-sonnet-4-6").getByRole("checkbox");
   await expect(claude).not.toBeChecked();
@@ -58,4 +60,21 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
   await expect(page.getByTestId("session-terminal")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await screenshot(studio.app, "studio", "agy-session", page);
+
+  // A turn agy gives no tokens for shows no 「用量 0」; one it gives them for shows them, with the estimated speed.
+  const foot = page.getByTestId("turn-foot").last();
+  await expect(foot).toBeVisible();
+  await expect(foot.getByRole("button", { name: /^用量/ })).toHaveCount(0);
+  await expect(foot.getByTestId("turn-speed")).toHaveCount(0);
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[usage]] [[chunks]]" });
+  await expect(page.getByTestId("msg-agent").filter({ hasText: "MOCK-AGY: 分几段推送" })).toBeVisible({ timeout: 30_000 });
+  const usageFoot = page.getByTestId("turn-foot").last();
+  await expect(usageFoot.getByRole("button", { name: /^用量 [0-9]/ })).toBeVisible({ timeout: 30_000 });
+  await expect(usageFoot.getByTestId("turn-speed")).toHaveText(/^约 \d+ tok\/s$/);
+  await expect(usageFoot.getByTestId("turn-speed")).toHaveAttribute("title", /按整轮估/);
+  await usageFoot.getByRole("button", { name: /^用量 [0-9]/ }).click();
+  const panel = page.getByRole("dialog", { name: "本轮用量" });
+  await expect(panel).toContainText("其中推理 200");
+  await expect(panel).toContainText("按整轮估算");
+  await screenshot(studio.app, "studio", "agy-turn-usage", page);
 });

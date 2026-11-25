@@ -367,6 +367,15 @@ export function outputSpeed(turn: TurnItem | undefined): number | null {
   return Math.round((d.tokens / d.ms) * 1000);
 }
 
+/**
+ * The usage a turn's foot shows: none when it counted no tokens at all (2026-11-25, Gemini on agy: its usage_update
+ * tells only the context in use, which left 「用量 0」 at the foot of every turn agy gave no tokens for).
+ */
+export function shownUsage(turn: TurnItem | undefined | null): TurnUsage | undefined {
+  const u = turn?.usage;
+  return u && u.input + u.output > 0 ? u : undefined;
+}
+
 // ---- the window drawn ---------------------------------------------------------------------------------------------
 // A long session is drawn from its last turns (2026-10-24, after dsh-TUI): its earlier turns wait behind 「显示更早的」.
 // Measured on a 4,842-item session in 完全展开: 43,000 elements and 1.3 s of a blocked window on each opening.

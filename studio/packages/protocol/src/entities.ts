@@ -314,9 +314,11 @@ export interface TurnDecode {
   /**
    * How `ms` was measured. Absent: from each call's first output token to its end (generation only). "request"
    * (2026-10-27, Claude subagents, whose stream Studio does not get): from the call's request to its last block, so it
-   * includes the wait for the first token and reads lower.
+   * includes the wait for the first token and reads lower. "chunks" (2026-11-25, Gemini on agy, which gives token counts
+   * only for the whole turn): the turn's output tokens over the time Studio received its streamed text, run by run of
+   * text chunks (from a run's first chunk to its last); an estimate, shown as 「约 N tok/s」.
    */
-  basis?: "request";
+  basis?: "request" | "chunks";
 }
 
 export interface ToolFields {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionItem } from "@amo-studio/protocol";
-import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, segmentWeight, sessionStats, turnLabel, windowStart, type ProcessMember } from "./turns.js";
+import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, segmentWeight, sessionStats, shownUsage, turnLabel, windowStart, type ProcessMember } from "./turns.js";
 
 let seq = 0;
 const base = (turnId?: string) => ({ id: `i${++seq}`, sessionId: "s", seq, createdAt: "2026-10-13T00:00:00.000Z", ...(turnId ? { raw: { runtime: "codex" as const, method: "x", turnId } } : {}) });
@@ -210,6 +210,23 @@ describe("titles", () => {
     // Turns recorded before the measure: no number rather than a wrong one.
     expect(outputSpeed(turn("t") as never)).toBeNull();
     expect(outputSpeed(undefined)).toBeNull();
+  });
+
+  it("estimates Gemini's speed from the streamed text (2026-11-25): the same sum, marked chunks", () => {
+    const t = { ...(turn("t") as Extract<SessionItem, { type: "turn" }>), decode: { ms: 2_500, tokens: 500, basis: "chunks" as const } };
+    expect(outputSpeed(t)).toBe(200);
+    // A reply that came in one chunk took no time to stream: no number.
+    expect(outputSpeed({ ...t, decode: { ms: 0, tokens: 500, basis: "chunks" } })).toBeNull();
+  });
+
+  it("shows no 「用量」 for a turn that counted no tokens (agy's context-only usage, 2026-11-25)", () => {
+    const t = turn("t") as Extract<SessionItem, { type: "turn" }>;
+    expect(shownUsage({ ...t, usage: { input: 0, cachedInput: 0, output: 0, reasoning: 0, context: 3000, contextWindow: 1_048_576 } })).toBeUndefined();
+    expect(shownUsage({ ...t, usage: undefined })).toBeUndefined();
+    expect(shownUsage(null)).toBeUndefined();
+    const used = { input: 12_000, cachedInput: 8000, output: 500, reasoning: 200, context: 3000 };
+    expect(shownUsage({ ...t, usage: used })).toBe(used);
+    expect(shownUsage({ ...t, usage: { ...used, input: 0 } })).toEqual({ ...used, input: 0 });
   });
 });
 

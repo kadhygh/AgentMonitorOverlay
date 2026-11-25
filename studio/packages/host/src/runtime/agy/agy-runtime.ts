@@ -13,8 +13,9 @@ import { AcpConnection, AcpError } from "../acp.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 import { rotateLog } from "../dsh/dsh-runtime.js";
-import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, agyEnv, readAgyModels, resolveAgy } from "./install.js";
+import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, agyEnv, readAgyModels, readAgyQuota, resolveAgy } from "./install.js";
 import { AgyTranscript, type AcpUpdate } from "./transcript.js";
+import { quotaHit, quotaText, tierName, type AcpTurnUsage } from "./usage.js";
 
 // Gemini sessions on Google's Antigravity CLI over ACP (plans/agy.md, 2026-11-24). Each session runs its own
 // `agy acp` in its workspace, as DSH's do; the sign-in is the person's own in agy (Studio never sees it). What was
@@ -133,6 +134,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       skipped = fit.skipped;
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
       this.remember(created);
+      this.noteTier([created._meta, init.meta]);
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
@@ -235,8 +237,21 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return updated;
   }
 
-  async usage(): Promise<AccountUsage | null> {
-    return null;
+  /**
+   * 左下角's 额度 (事项 6): agy says nothing of its quota over ACP and Studio asks Google nothing (plans/agy.md「条款」),
+   * so this is only what a turn ran into — used up, with the reset time when agy gave one — until that time passes or a
+   * turn goes through again. Otherwise nothing (null), as before.
+   */
+  async usage(profileId: Id): Promise<AccountUsage | null> {
+    const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
+    if (!profile) return null;
+    const hit = readAgyQuota(this.store);
+    if (!hit) return null;
+    if (hit.resetsAt && Date.parse(hit.resetsAt) <= this.now().getTime()) {
+      this.store.deleteKv(AGY_QUOTA_KEY);
+      return null;
+    }
+    return { profileId, label: profile.label, windows: [{ label: "额度", usedPercent: 100, resetsAt: hit.resetsAt }], note: hit.resetsAt ? null : "额度用完了，agy 没说几点重置", updatedAt: hit.at };
   }
 
   async rename(sessionId: Id, title: string): Promise<Session> {
@@ -340,6 +355,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       const init = await this.initialize(conn);
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: probe, mcpServers: [] }, 60_000);
       this.remember(created);
+      this.noteTier([created._meta, init.meta], true);
       await conn.request("session/close", { sessionId: created.sessionId }, 30_000).catch(() => undefined);
       const offered = this.offered();
       return { protocolVersion: init.protocolVersion, models: offered ? agyModels(offered, []).length : 0 };
@@ -389,15 +405,26 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
    * editing when a client says it can write. agy 1.5.16 says nothing of MCP transports, yet took an HTTP server at
    * session/new (spikes/gemini/a02): HTTP is offered unless it says no.
    */
-  private async initialize(conn: AcpConnection): Promise<{ protocolVersion: number; image: boolean; mcp: McpTransports }> {
-    const init = await conn.request<{ protocolVersion: number; agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean; sse?: boolean } } }>(
+  private async initialize(conn: AcpConnection): Promise<{ protocolVersion: number; image: boolean; mcp: McpTransports; meta: unknown }> {
+    const init = await conn.request<{ protocolVersion: number; agentCapabilities?: { promptCapabilities?: { image?: boolean }; mcpCapabilities?: { http?: boolean; sse?: boolean } }; _meta?: unknown }>(
       "initialize",
       { protocolVersion: ACP_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "amo-studio", title: "AMO Studio", version: "1" } },
       120_000,
     );
     if (init.protocolVersion !== ACP_VERSION) throw new Error(`agy 说的是 ACP ${init.protocolVersion}，Studio 只会 ACP ${ACP_VERSION}`);
     const mcp = init.agentCapabilities?.mcpCapabilities;
-    return { protocolVersion: init.protocolVersion, image: init.agentCapabilities?.promptCapabilities?.image === true, mcp: { http: mcp?.http !== false, sse: mcp?.sse === true } };
+    return { protocolVersion: init.protocolVersion, image: init.agentCapabilities?.promptCapabilities?.image === true, mcp: { http: mcp?.http !== false, sse: mcp?.sse === true }, meta: init._meta };
+  }
+
+  /**
+   * 设置's 套餐 (事项 6): the plan agy names in the answers it gives anyway (initialize, session/new, resume) — never
+   * asked for. Kept when one names it; `clear` (a 「检查」, which sees both answers) drops one no answer named any more.
+   */
+  private noteTier(metas: unknown[], clear = false): void {
+    const name = metas.map(tierName).find((x): x is string => !!x);
+    if (name) {
+      if (this.store.getKv(AGY_TIER_KEY)?.value !== name) this.store.setKv(AGY_TIER_KEY, name);
+    } else if (clear && this.store.getKv(AGY_TIER_KEY)) this.store.deleteKv(AGY_TIER_KEY);
   }
 
   private ensureLive(session: Session): Promise<Live> {
@@ -422,6 +449,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
         const token = this.options.identities?.tokenFor(session.id);
         const resumed = await conn.request<SessionSetup>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
         this.remember(resumed);
+        this.noteTier([resumed?._meta, init.meta]);
       } catch (err) {
         conn.kill();
         throw this.explain(err);
@@ -496,22 +524,34 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.transcript.openTurn();
     this.setStatus(sessionId, "running");
     live.conn
-      .request<{ stopReason?: string }>("session/prompt", { sessionId: live.acpId, prompt: [...(text ? [{ type: "text", text }] : []), ...images] }, 0)
+      .request<PromptAnswer>("session/prompt", { sessionId: live.acpId, prompt: [...(text ? [{ type: "text", text }] : []), ...images] }, 0)
       .then(
-        (r) => this.endTurn(sessionId, live, r.stopReason ?? "end_turn"),
-        (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err).message),
+        (r) => this.endTurn(sessionId, live, r?.stopReason ?? "end_turn", undefined, r),
+        (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err).message, undefined, rawText(err)),
       )
       .catch((err: unknown) => this.emit("log", `agy turn end failed for ${sessionId}: ${String(err)}`));
   }
 
-  private async endTurn(sessionId: Id, live: Live, stopReason: string, error?: string): Promise<void> {
+  private async endTurn(sessionId: Id, live: Live, stopReason: string, error?: string, answer?: PromptAnswer, failure?: string): Promise<void> {
     if (this.closing) return;
     if (error && live.killedOnStop) {
       stopReason = "cancelled";
       error = undefined;
     }
     for (const w of live.waiting.values()) this.settleWaiting(sessionId, live, w, "cancelled");
-    live.transcript.closeTurn(stopReason, error);
+    // A used-up quota (事项 6): agy ends the turn as a refusal or the prompt fails, saying why in words (t3code's notes:
+    // reason:QUOTA_EXHAUSTED and a reset time). Said as such instead of 「模型拒绝了这个请求」 or agy's raw error, and
+    // kept for 左下角's 额度 until the reset time. A turn that went through clears it.
+    const now = this.now();
+    const quota = error ? quotaHit(failure ?? error, now) : stopReason === "refusal" ? quotaHit(`${JSON.stringify(answer ?? {})}\n${live.transcript.turnText()}`, now) : null;
+    let note: string | undefined;
+    if (quota) {
+      this.emit("log", `agy quota used up in ${sessionId}: ${(failure ?? error ?? live.transcript.turnText()).slice(0, 500)}`);
+      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt: quota.resetsAt }));
+      if (error) error = quotaText(quota, now);
+      else note = quotaText(quota, now);
+    } else if (!error && stopReason === "end_turn" && this.store.getKv(AGY_QUOTA_KEY)) this.store.deleteKv(AGY_QUOTA_KEY);
+    live.transcript.closeTurn(stopReason, error, { ...(answer?.usage ? { usage: answer.usage } : {}), ...(note ? { note } : {}) });
     live.inflight = false;
     if (error) {
       this.unsent(live);
@@ -693,6 +733,22 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 interface SessionSetup {
   configOptions?: ConfigOption[];
   models?: { availableModels?: Array<{ modelId: string; name?: string }>; currentModelId?: string };
+  /** `antigravity` may name the person's plan (usage.ts tierName; not seen yet). */
+  _meta?: unknown;
+}
+
+/** session/prompt's answer: ACP's stop reason, and (ACP's draft, end-turn-token-usage) the turn's tokens. */
+interface PromptAnswer {
+  stopReason?: string;
+  usage?: AcpTurnUsage;
+  _meta?: unknown;
+}
+
+/** A failed prompt's whole text (message and data), for telling a used-up quota and its reset time. */
+function rawText(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  const data = err instanceof AcpError && err.data !== undefined ? JSON.stringify(err.data) : "";
+  return data ? `${message}\n${data}` : message;
 }
 
 /** agy refused for want of a sign-in ("Authentication required", 1.5.16). */
