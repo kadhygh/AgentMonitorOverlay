@@ -325,6 +325,10 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     const other = await tool(lead.id, "cowork_ask", { to: "程序老李", gate: "master", title: "等程序老李确认：合进 master", body: "要合吗？" });
     expect(other.error).toBe(false);
     expect((await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 2)).toMatchObject({ status: "confirm", waitingOn: ["person:程序老李"] });
+    // With matter, that 事项 hangs on the one it is about (2026-11-26, c: a line on its card).
+    const m1 = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 1)!;
+    expect((await tool(lead.id, "cowork_ask", { to: "程序老李", gate: "others", matter: "事项 1", title: "等程序老李确认：动背包的存档格式", body: "可以动吗？" })).error).toBe(false);
+    expect((await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 3)).toMatchObject({ status: "confirm", about: m1.id });
   }, 30_000);
 
   it("the patrol wakes a 主控 with only what changed, after its turn when it is in one; 让主控现在看一遍 wakes with all; 待我处理 has the person's and the 主控's groups", async () => {

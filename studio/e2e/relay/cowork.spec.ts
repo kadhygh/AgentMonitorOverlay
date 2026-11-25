@@ -760,7 +760,10 @@ test("协作: an AI's inferred answer pings nobody; a 主控 records its person'
   await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
   // 已定的事 has the 口径 gate's first line.
   await expect(P.locator(".cw-decisions")).toContainText("策划小钱 在 Studio 会话里确认了：冰冻的敌人挡穿透子弹");
-  // In the 事项: the answer marked 「! 我的判断」; the record with its gate and who confirmed it when.
+  // In the 事项: the answer marked 「! 我的判断」; the record with its gate and who confirmed it when. Its card (waiting on
+  // 小钱's AI, not on 小钱) is one of the 群聊's 记录 with the AIs brought in, folded since 11-26 (c): open them first.
+  const records = P.locator(".cw-messages .cw-fold");
+  if (await records.count()) await records.first().click();
   await P.locator(".cw-mattercard", { hasText: "冰冻挡不挡子弹" }).click();
   const win = mwin(P, "冰冻挡不挡子弹");
   await expect(win).toBeVisible();
