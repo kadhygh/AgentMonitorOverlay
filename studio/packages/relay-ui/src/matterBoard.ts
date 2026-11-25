@@ -34,7 +34,8 @@ export interface MatterLayout {
   /** Each 事项's card; `placed`: where a person dragged it (outside the frames' order). */
   cards: Record<string, Rect & { placed: boolean }>;
   /** 依赖: `from` must finish before `to`. */
-  links: Array<{ from: string; to: string }>;
+  /** Dependency lines; `met`: the 事项 depended on is closed, so it no longer holds this one up (drawn faint). */
+  links: Array<{ from: string; to: string; met?: true }>;
 }
 
 /** Order inside a side's frame: what waits on people first, then on others, then work going on. */
@@ -71,7 +72,9 @@ export function layoutMatters(matters: readonly Matter[], sides: readonly string
     const p = placed[m.id];
     if (p) cards[m.id] = { x: Math.round(p.x), y: Math.round(p.y), w: MATTER_CARD.w, h: MATTER_CARD.h, placed: true };
   }
-  const links = matters.flatMap((m) => m.dependsOn.filter((d) => cards[d] && cards[m.id]).map((d) => ({ from: d, to: m.id })));
+  // A closed one depended on is met (2026-11-26, plans/cowork.md 「gemini优化」第 6 条): its line stays, faint, not as a hold-up.
+  const closed = new Set(matters.filter((m) => m.status === "closed").map((m) => m.id));
+  const links = matters.flatMap((m) => m.dependsOn.filter((d) => cards[d] && cards[m.id]).map((d) => ({ from: d, to: m.id, ...(closed.has(d) ? { met: true as const } : {}) })));
   return { frames, cards, links };
 }
 

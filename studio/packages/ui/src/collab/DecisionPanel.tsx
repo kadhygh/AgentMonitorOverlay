@@ -55,8 +55,8 @@ export function DecisionCard({
     <div className={className} data-testid="decision-card">
       <div className="decision-head">
         <span className="decision-from">{sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}</span>
-        <span className="decision-kind">AMO MCP · 非阻断</span>
-        <span className="decision-hint">回答会作为留言发回</span>
+        <span className="decision-kind">{decision.cowork ? `协作「${decision.cowork.coworkTitle}」· ${decision.cowork.gateLabel}` : "AMO MCP · 非阻断"}</span>
+        <span className="decision-hint">{decision.cowork ? `回答会发回，也记回协作的${decision.cowork.matterNo ? `事项 ${decision.cowork.matterNo}` : "群聊"}` : "回答会作为留言发回"}</span>
       </div>
       <div className="decision-question">{decision.question}</div>
       {decision.options.length > 0 && (
@@ -115,7 +115,12 @@ export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; de
       return err instanceof Error ? err.message : String(err);
     }
   };
-  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow="等你决定" origin="跨工具请求 · AMO MCP" interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} />;
+  // A 协作 主控 asking at a 闸门 (2026-11-26, plans/cowork.md「11-26 定」a): the card says which 协作 and gate, and that the
+  // answer is also recorded there (nothing waits for the person in 中转 meanwhile).
+  const c = decision.cowork;
+  const eyebrow = c ? `协作「${c.coworkTitle}」· ${c.gateLabel}` : "等你决定";
+  const origin = c ? `答了会记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}` : "跨工具请求 · AMO MCP";
+  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={eyebrow} origin={origin} interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} />;
 }
 
 /** Compact rows reopen a decision's popup; options no longer take space from the conversation. */

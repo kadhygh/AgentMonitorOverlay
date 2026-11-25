@@ -278,7 +278,10 @@ export function concludedText(title: string, conclusion: string): string {
 export function sessionText(thread: Thread, messages: Message[], cowork: Cowork, mark: string, forMe: (m: Message) => boolean = () => false): { text: string; seen: Message[] } {
   const B = COWORK_BRIEF;
   const s = cowork.sessions.find((x) => x.id === thread.id);
-  const r = thread.request;
+  // A 事项's thread: where it stands is the 事项's (its section above), not the 子会话 under it. A 「等人确认」 one opened for
+  // one's own person keeps its 子会话 open (from = to) after it closes, and read 「在 dhy 手里，等回复」 here (2026-11-26,
+  // plans/cowork.md 「gemini优化」第 6 条).
+  const r = cowork.matters?.some((m) => m.id === thread.id) ? null : thread.request;
   const head = `## 子会话「${thread.title}」（协作「${cowork.title}」，${messages.length} 条）\n${r ? `${r.from} → ${r.to} · ${sessionStateText(r)}` : ""}${s?.agent === mark ? " · 你发起的" : ""}${s?.conclusion ? `\n结论：${s.conclusion}` : ""} · threadId ${thread.id}`;
   // The questions each answer is to (a later round's ask brings new ones).
   const asked = new Map<string, Message["questions"]>();

@@ -581,9 +581,16 @@ export interface MatterMessageFields {
   supersededBy?: number;
   /** An answer's 来源 (2026-11-25: AIs answer each other directly): confirmed with a person, or the AI's own judgement. */
   basis?: MessageBasis;
-  /** 知会 · 要某人看过: people (accounts) who should look at it; it is in their 待我处理 until they mark it 看过了. An AI's
-   * answer with an `inferred` basis is a 知会 to the person it speaks for (the service adds them, 2026-11-25). */
+  /** 知会 · 要某人看过: people (accounts) who should look at it; it is in their 待我处理 until they mark it 看过了. Only those
+   * the author named: an `inferred` answer is no longer a 知会 by itself (2026-11-26, plans/cowork.md「11-26 定」b — it
+   * pinged dhy 4 times for technical answers in 「gemini优化」). */
   notice?: string[];
+  /**
+   * A person's word on a 闸门, recorded by their AI (2026-11-26, plans/cowork.md「11-26 定」a): with `basis` confirmed by
+   * that person — what they said in their Studio session, or answered on the question card there. Asking one's own person
+   * no longer opens a 「等人确认」 事项. The 口径 gate's (`rules`) goes into 已定的事, as the first line of the message.
+   */
+  gate?: GateKind;
   /** The 「事项 N 关了：结论 …」 line the service writes when a 事项 closes (2026-11-25): its recipients are the other sides'
    * 主控 and people, in whose 待我处理 it stays (kind "closed") until they have seen it. */
   closed?: boolean;

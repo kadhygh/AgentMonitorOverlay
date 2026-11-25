@@ -38,7 +38,8 @@ const GRAPH: Record<string, string[]> = {
   tasks: ["canvas", "config", "mcp", "remote", "sessions"],
   // 协作 (2026-11-23): 转到我的会话 may start a new task's session.
   // 待我处理 (2026-11-24): its 协作 part is a source of features/pending.
-  teamrelay: ["attachments", "config", "pending", "sessions", "tasks"],
+  // 2026-11-26: a 主控 asks its own person at a 闸门 with the session's question card (collab's decisions).
+  teamrelay: ["attachments", "collab", "config", "pending", "sessions", "tasks"],
   topics: ["tasks"],
   reviewprogress: ["config"],
   tracks: ["remote", "teamrelay"],

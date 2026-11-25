@@ -1,4 +1,4 @@
-import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type ChecklistItem, type Session } from "@amo-studio/protocol";
+import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type DecisionCowork, type ChecklistItem, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { LocalMatters } from "./matters.js";
 import { LocalPendingSource } from "./pending-source.js";
@@ -163,22 +163,43 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     return this.store.listDecisions(filter);
   }
 
-  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown): DecisionRequest {
+  /** `cowork`: a 协作 主控's gate question to its own person (teamrelay/cowork.ts ask, 2026-11-26). */
+  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork): DecisionRequest {
     const s = this.requireSession(sessionId);
     const question = boundedText(questionIn, "question", MAX_QUESTION_CHARS);
     const options = Array.isArray(optionsIn) ? optionsIn.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, 6) : [];
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null };
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;
   }
 
+  /** Takes an open question off the person's screen (no answer goes back): the asking AI settled it another way. */
+  withdrawDecision(id: Id): DecisionRequest | null {
+    const d = this.store.getDecision(id);
+    if (!d || d.state !== "open") return null;
+    const next: DecisionRequest = { ...d, state: "withdrawn" };
+    this.store.putDecision(next);
+    this.publish({ type: "decision.upserted", decision: next });
+    return next;
+  }
+
+  /** Keeps what became of a 协作 question's answer there (DecisionCowork.recordedSeq); nothing else changes. */
+  noteDecisionRecorded(id: Id, seq: number): void {
+    const d = this.store.getDecision(id);
+    if (d?.cowork) this.store.putDecision({ ...d, cowork: { ...d.cowork, recordedSeq: seq } });
+  }
+
   answerDecision(id: Id, answerIn: unknown): DecisionRequest {
     const d = this.store.getDecision(id);
     if (!d) throw new HostError("not_found", `decision ${id} not found`);
-    if (d.state !== "open") throw new HostError("conflict", "this decision was already answered");
+    if (d.state !== "open") throw new HostError("conflict", d.state === "withdrawn" ? "这个问题已经收起了（AI 已经按你在对话里说的记下）" : "this decision was already answered");
     const answer = boundedText(answerIn, "answer", MAX_QUESTION_CHARS);
-    const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, `针对你的问题「${d.question}」，我的决定：${answer}`, { via: "answer", hold: true });
+    // A 协作 gate's card repeats the whole question (the 推断回答 listed too): the answer names it by its title, and says Studio
+    // records it in the 协作 itself (cowork.ts recordDecision) so the AI does not post it again.
+    const c = d.cowork;
+    const said = c ? `针对协作「${c.coworkTitle}」的确认「${c.title}」（${c.gateLabel}），我的回答：${answer}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发一遍；是确认就照做，不是就按我说的改。）` : `针对你的问题「${d.question}」，我的决定：${answer}`;
+    const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, said, { via: "answer", hold: true });
     const next: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id };
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });

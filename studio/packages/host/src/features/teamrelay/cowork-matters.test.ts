@@ -283,24 +283,44 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(agent!.name).toContain("事项 1「读配置表」");
   }, 30_000);
 
-  it("cowork_ask to the AI's own person (a 闸门, spec §5) opens a 等人确认 事项 waiting on them; their answer puts it back to 在做 (2026-11-25 real-model run)", async () => {
+  // 2026-11-26 (plans/cowork.md「11-26 定」a): it opened a 「等人确认」 事项 waiting on them (2026-11-25), which kept pinging dhy
+  // in 中转 while he had answered his 主控 in Studio. Now: the question card in the session, its answer recorded in the 协作.
+  it("cowork_ask to the AI's own person (a 闸门) is the question card in the session, not a 事项; the answer is recorded in the 协作 (口径 → 已定的事)", async () => {
     const { service, session, coderClient, tool } = await setup();
     const c = await coderClient.createCowork({ title: "射速", members: ["策划小王"] });
     const lead = session("射速口径");
     await service.teamRelay.cowork.join(lead.id, c.id);
-    const asked = await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "rules", title: "等策划小王确认：上限从 60 改成 120", body: "程序那边提议把 maxRate 上限从 60 改成 120。", questions: [{ text: "改不改？", options: ["改", "不改"] }] });
+    await tool(lead.id, "cowork_matter", { action: "open", title: "射速上限", body: "程序提议把上限改成 120" });
+    const asked = await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "rules", matter: "事项 1", title: "等策划小王确认：上限从 60 改成 120", body: "程序那边提议把 maxRate 上限从 60 改成 120。", questions: [{ text: "改不改？", options: ["改", "不改"] }] });
     expect(asked.error).toBe(false);
-    expect(asked.text).toContain("开了事项 1「等策划小王确认：上限从 60 改成 120」（等人确认，改已定的玩法口径，在等 策划小王");
-    const m = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 1)!;
-    expect(m).toMatchObject({ status: "confirm", side: "策划小王", waitingOn: ["person:策划小王"], kind: "confirm" });
+    expect(asked.text).toContain("在这个 Studio 会话里给 策划小王 弹出了确认卡片");
+    expect(asked.text).toContain("记回协作的事项 1");
+    // Nothing in the 协作 waits on the person: no new 事项, nothing in their 要你看.
+    expect((await coderClient.cowork(c.id)).cowork.matters!.map((x) => [x.no, x.kind, x.status])).toEqual([[1, "work", "todo"]]);
     const me = service.teamRelay.cowork.relayLogin().client;
-    const first = (await me.messages(m.id, 0)).messages.find((x) => x.kind !== "event")!;
-    expect(first.body).toContain("1. 改不改？（改 / 不改）");
-    // In the person's 要你看 (their own list), and back to 在做 once they answer in it.
-    const mine = await me.coworkPending({ coworkId: c.id });
-    expect(mine.lists.flatMap((l) => l.items).some((i) => i.matter === m.id)).toBe(true);
-    await me.postCowork(c.id, { kind: "text", threadId: m.id, body: "改。", replyTo: first.seq });
-    await until(async () => (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 1)!.status, (s) => s === "doing", "在做 after the answer");
+    expect((await me.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
+    const open = service.collab.decisions({ state: "open" });
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ sessionId: lead.id, options: ["确认", "不确认"], cowork: { coworkId: c.id, coworkTitle: "射速", gate: "rules", gateLabel: "改已定的玩法口径", title: "等策划小王确认：上限从 60 改成 120", matterNo: 1 } });
+    expect(open[0]!.question).toContain("1. 改不改？（改 / 不改）");
+    // Asked again while it waits: not a second card.
+    expect((await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "rules", matter: "事项 1", title: "等策划小王确认：上限从 60 改成 120", body: "再问一次" })).text).toContain("已经在等");
+    expect(service.collab.decisions({ state: "open" })).toHaveLength(1);
+    // Answered on the card: into the 事项 as the AI, confirmed by the person, with the gate; the 口径 into 已定的事.
+    service.collab.answerDecision(open[0]!.id, "确认");
+    const record = await until(async () => (await coderClient.messages(open[0]!.cowork!.matterId!)).messages.find((x) => x.gate), (x) => !!x, "the answer in the 协作");
+    expect(record).toMatchObject({ gate: "rules", basis: { kind: "confirmed", person: "策划小王" }, via: { kind: "ai" } });
+    expect(record!.body).toMatch(/^策划小王 在 Studio 会话里确认了：等策划小王确认：上限从 60 改成 120（改已定的玩法口径，\d\d-\d\d \d\d:\d\d）\n原话：确认$/);
+    expect((await coderClient.coworkEvents(c.id)).filter((e) => e.kind === "decision").map((e) => e.text)).toEqual([record!.body.split("\n")[0]]);
+    await until(() => service.collab.decisions({ state: "answered" })[0]?.cowork?.recordedSeq, (s) => s === record!.seq, "recordedSeq kept");
+    // 不确认 is recorded without the gate.
+    await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "release", title: "等策划小王确认：发测试包", body: "发吗" });
+    const rel = service.collab.decisions({ state: "open" })[0]!;
+    expect(rel.cowork).toMatchObject({ gate: "release", matterId: null });
+    service.collab.answerDecision(rel.id, "不确认");
+    const no = await until(async () => (await coderClient.coworkFeed(c.id)).messages.find((x) => x.body.includes("没确认：等策划小王确认：发测试包")), (x) => !!x, "the refusal in the 群聊");
+    expect(no!.gate).toBeUndefined();
+    expect(no!.threadId).toBe(c.id);
     // Someone else is still asked the old way (a 子会话 is a 等人确认 事项 there too).
     const other = await tool(lead.id, "cowork_ask", { to: "程序老李", gate: "master", title: "等程序老李确认：合进 master", body: "要合吗？" });
     expect(other.error).toBe(false);
@@ -388,21 +408,64 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     const decided = (await tool(lead.id, "cowork_read")).text.split("## 已定的事")[1]!.split("\n## ")[0]!;
     expect(decided).toContain("maxRate 1–60");
     expect(decided).not.toContain("文档写好了");
-    // An answer of my own judgement in the other side's 事项: a 知会 to my person; the gate to them lists it.
+    // An answer of my own judgement in the other side's 事项: no 知会 to my person any more (2026-11-26, b); the merge gate's
+    // card lists it — this side's inferred answers since its last word on the merge gate.
     const q = (await coderClient.openMatter(c.id, { title: "冰冻挡不挡", body: "冰冻的敌人挡不挡？" })).matter;
     expect((await tool(lead.id, "cowork_post", { threadId: `事项 ${q.no}`, body: "我看挡", basis: "inferred" })).error).toBe(false);
     const answer = (await coderClient.coworkFeed(c.id)).messages.find((x) => x.body === "我看挡")!;
-    expect(answer.notice).toEqual(["策划小王"]);
+    expect(answer.notice).toBeUndefined();
+    const me = service.teamRelay.cowork.relayLogin().client;
+    expect((await me.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
     const ask = await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "合 master", title: "等策划小王确认：合 master", body: "feature/fire-rate 合进 master" });
     expect(ask.error).toBe(false);
-    const gate = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.title === "等策划小王确认：合 master")!;
-    const body = (await coderClient.messages(gate.id)).messages[0]!.body;
-    expect(body).toContain("还没看过的 AI 推断回答");
-    expect(body).toContain(`#${answer.seq}（事项 ${q.no}） 我看挡`);
-    // Its gate is kept (「合 master」 read as master): closed, its conclusion stays in the 事项.
-    expect(gate.gate).toBe("master");
-    const merged = await tool(lead.id, "cowork_matter", { action: "close", matter: `事项 ${gate.no}`, conclusion: "合了 abc1234" });
-    expect(merged.text).toContain("留在事项里");
+    expect(ask.text).toContain("卡片里列了这条分支上 1 条推断回答");
+    const card = service.collab.decisions({ state: "open" })[0]!;
+    // 「合 master」 read as the master gate.
+    expect(card.cowork).toMatchObject({ gate: "master", matterId: null });
+    expect(card.question).toContain("协作开始以来）我们这边的 AI 替你推断着回答对方的 1 条");
+    expect(card.question).toContain(`#${answer.seq}（事项 ${q.no}） 我看挡`);
+    // The person says it in the conversation instead of on the card: the AI records it with the gate, the card goes away.
+    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并 master" } as never);
+    const said = await tool(lead.id, "cowork_post", { body: "策划小王 在 Studio 会话里确认了：合进 master\n原话：合并 master", gate: "master", basis: "confirmed" });
+    expect(said.error).toBe(false);
+    expect(said.text).toContain("会话里的确认卡片收起了");
+    expect(service.collab.decisions({ state: "open" })).toEqual([]);
+    expect(service.store.getDecision(card.id)!.state).toBe("withdrawn");
+    expect((await coderClient.coworkFeed(c.id)).messages.find((x) => x.gate === "master")).toMatchObject({ basis: { kind: "confirmed", person: "策划小王" } });
+    // A gate needs the person's word.
+    expect((await tool(lead.id, "cowork_post", { body: "合吧", gate: "master", basis: "inferred" })).text).toContain("要带 basis confirmed");
+    // The next merge gate lists only what came after that word.
+    await tool(lead.id, "cowork_post", { threadId: `事项 ${q.no}`, body: "我看冰冻也算", basis: "inferred" });
+    await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "master", title: "等策划小王确认：再合一次", body: "第二批" });
+    const next = service.collab.decisions({ state: "open" })[0]!;
+    expect(next.question).toContain("上次合 master 之后）我们这边的 AI 替你推断着回答对方的 1 条");
+    expect(next.question).toContain("我看冰冻也算");
+    expect(next.question).not.toContain("我看挡");
+  }, 30_000);
+
+  // 2026-11-26 (plans/cowork.md 「gemini优化」第 6 条): a 「等人确认」 for one's own person (opened before, or on an older service)
+  // closed after the person said it in Studio read 「在 X 手里，等回复」, and 事项 depending on it still listed it.
+  it("closing a 「等人确认」 for my own person records their word in the session; its 子会话 state is not shown; a closed dependency is met", async () => {
+    const { service, session, coderClient, tool } = await setup();
+    const c = await coderClient.createCowork({ title: "射速", members: ["策划小王"] });
+    const lead = session("射速文档");
+    const j = await service.teamRelay.cowork.join(lead.id, c.id);
+    const me = service.teamRelay.cowork.relayLogin().client;
+    const gate = (await me.openMatter(c.id, { title: "等策划小王确认：合进 master", body: "合吗", kind: "confirm", gate: "master", waitingOn: ["person:策划小王"], via: { kind: "ai", client: "AMO Studio", conv: j.mark } })).matter;
+    await tool(lead.id, "cowork_matter", { action: "open", title: "发测试包", body: "合完再发", dependsOn: [`事项 ${gate.no}`] });
+    expect((await tool(lead.id, "cowork_read")).text).toContain(`依赖 事项 ${gate.no}`);
+    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并master，照常发测试包" } as never);
+    const closed = await tool(lead.id, "cowork_matter", { action: "close", matter: `事项 ${gate.no}`, conclusion: "合了 abc1234" });
+    expect(closed.error).toBe(false);
+    const said = (await coderClient.messages(gate.id)).messages.find((x) => x.gate === "master")!;
+    expect(said.body).toContain("策划小王 在 Studio 会话里确认了：等策划小王确认：合进 master");
+    expect(said.body).toContain("原话：合并master，照常发测试包");
+    expect(said.basis).toMatchObject({ kind: "confirmed", person: "策划小王" });
+    const read = await tool(lead.id, "cowork_read", { threadId: `事项 ${gate.no}` });
+    expect(read.text).not.toContain("等回复");
+    const all = (await tool(lead.id, "cowork_read")).text;
+    expect(all).toMatch(/事项 2「发测试包」[^\n]*负责方 策划小王 · threadId/);
+    expect(all).not.toContain(`依赖 事项 ${gate.no}`);
   }, 30_000);
 
   it("事项归做的那一方 (2026-11-25 evening): cowork_matter open on the other side hands it over; session_start may not staff another side's 事项", async () => {

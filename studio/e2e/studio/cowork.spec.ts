@@ -196,3 +196,67 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   await line.getByTestId("cowork-leave").click();
   await expect(page.getByTestId("cowork-bar")).toHaveCount(0);
 });
+
+// 2026-11-26 (plans/cowork.md「11-26 定」a b): a 主控 asking its own person at a 闸门 no longer opens a 「等人确认」 事项 in 中转
+// (in 「gemini优化」 those kept pinging dhy while he had answered in Studio): it is the question card in the session; the
+// person answers there and Studio records the answer in the 协作 (the 事项 it is about, the gate, confirmed by them). The
+// merge gate's card lists this side's AI answers of its own judgement, which no longer ping the person one by one.
+test("协作: a 闸门 to my own person is the question card in the session; its answer is recorded in the 协作; inferred answers ping nobody", async () => {
+  test.setTimeout(240_000);
+  root = mkdtempSync(join(tmpdir(), "amo-cowork-e2e-"));
+  store = new relay.RelayStore(join(root, "relay", "relay.db"));
+  server = await relay.startRelayServer({ store, filesDir: join(root, "relay", "files"), host: "127.0.0.1", port: 0, name: "测试组" });
+  const plannerKey = store.register("策划小王", "pw-aaaa").key;
+  const coderKey = store.register("程序老李", "pw-bbbb").key;
+  const coder = new relay.RelayClient(server.url, coderKey);
+  const planner = new relay.RelayClient(server.url, plannerKey);
+  const home = join(root, "home");
+  await account.saveAccount({ server: server.url, name: "策划小王", key: plannerKey }, { env: { AMO_HOME: home } });
+  const c = await coder.createCowork({ title: "射速调整", goal: "把射速上限做成可配。", repo: "game", branch: "feat/rate", members: ["策划小王"] });
+  studio = await launchStudio({ env: { AMO_HOME: home } });
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "射速文档", workspaceId: ws.id, firstSession: { profileId: "claude-mock", title: "射速文档", text: "先读一下设计文档。" } });
+  await page.getByTestId("task-card").filter({ hasText: "射速文档" }).click();
+  const transcript = page.getByTestId("thread");
+  await expect(transcript).toContainText("先读一下设计文档。", { timeout: 60_000 });
+  const joined = await studio.api<CoworkJoin>("POST", "/api/cowork/join", { sessionId: session.id, coworkId: c.id, role: "lead" });
+  await expect(page.getByTestId("cowork-line").getByTestId("cowork-role")).toHaveText("主控", { timeout: 30_000 });
+  const m = (await coder.openMatter(c.id, { title: "冰冻挡不挡", body: "冰冻的敌人挡不挡子弹？", waitingOn: [`agent:${joined.mark}`] })).matter;
+  const mcp = async (tool: string, args: Record<string, unknown>, done: string) => {
+    await expect(page.getByTestId("cowork-line").getByTestId("cowork-state")).toHaveText("✓ 待命", { timeout: 60_000 });
+    await studio!.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: ${tool} ${JSON.stringify(args)}]]` });
+    await expect(transcript).toContainText(done, { timeout: 60_000 });
+  };
+
+  // Its own judgement, answering the coder's 事项: marked so, nobody asked to look.
+  await mcp("cowork_post", { threadId: "事项 1", body: "我看挡：冰冻算实体", basis: "inferred" }, "MOCK-MCP: 已发出");
+  await expect.poll(async () => (await coder.messages(m.id)).messages.some((x) => x.body === "我看挡：冰冻算实体"), { timeout: 30_000 }).toBe(true);
+  const judged = (await coder.messages(m.id)).messages.find((x) => x.body === "我看挡：冰冻算实体")!;
+  expect(judged.basis).toEqual({ kind: "inferred", person: "策划小王" });
+  expect(judged.notice).toBeUndefined();
+  expect((await planner.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
+
+  // The merge gate, asked of the planner: the question card here, with that answer listed; nothing opened in the 协作.
+  await mcp("cowork_ask", { to: "策划小王", gate: "master", matter: "事项 1", title: "等策划小王确认：合进 master", body: "feat/rate 合进 master，射速上限读 config/rate.json。" }, "弹出了确认卡片");
+  const card = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(card).toContainText("等策划小王确认：合进 master", { timeout: 30_000 });
+  await expect(card.locator(".qc-eyebrow")).toHaveText("协作「射速调整」· 推送或合并到 master");
+  await expect(card.getByTestId("question-origin")).toHaveText("答了会记回协作的事项 1");
+  await expect(card).toContainText(`#${judged.seq}（事项 1） 我看挡：冰冻算实体`);
+  expect((await coder.cowork(c.id)).cowork.matters!.map((x) => x.kind)).toEqual(["work"]);
+  expect((await planner.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
+  await screenshot(app, "cowork", "C14-gate-card", page);
+
+  // Answered: back into the conversation, and recorded in 事项 1 as the planner's word on the gate.
+  await card.getByRole("radio", { name: "确认", exact: true }).click();
+  await card.getByRole("button", { name: "提交", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(transcript).toContainText("针对协作「射速调整」的确认「等策划小王确认：合进 master」（推送或合并到 master），我的回答：确认", { timeout: 30_000 });
+  await expect.poll(async () => (await coder.messages(m.id)).messages.find((x) => x.gate === "master")?.body ?? "", { timeout: 30_000 }).toContain("策划小王 在 Studio 会话里确认了：等策划小王确认：合进 master");
+  const record = (await coder.messages(m.id)).messages.find((x) => x.gate === "master")!;
+  expect(record.body).toContain("原话：确认");
+  expect(record.basis).toMatchObject({ kind: "confirmed", person: "策划小王" });
+  expect(record.via).toMatchObject({ kind: "ai", conv: joined.mark });
+  await screenshot(app, "cowork", "C15-gate-answered", page);
+});

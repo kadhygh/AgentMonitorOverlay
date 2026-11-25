@@ -1,8 +1,8 @@
-import { inTurn, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type Id, type MessageOrigin, type Session } from "@amo-studio/protocol";
-import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_MATTERS_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
+import { inTurn, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionRequest, type Id, type MessageOrigin, type Session } from "@amo-studio/protocol";
+import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { noteCoworkKnown } from "../../core/role.js";
-import { HostError, isRemoteCopy } from "../../core/shared.js";
+import { HostError, isRemoteCopy, MAX_QUESTION_CHARS } from "../../core/shared.js";
 import { compactionKnown, coworkHint, coworkTold, resetCoworkTold, setCoworkTell, writeCoworkCards, type CoworkCard } from "../../core/cowork.js";
 import { authorOf, beforeText, boardOpsText, boardText, concludedText, COWORK_BRIEF, coworkOverview, type CoworkFiles, type CoworkOverviewV2, deliveryFrom, deliveryText, deliveryWhere, joinedLine, messagesSection, oneMessageText, postResultText, sessionText } from "./cowork-text.js";
 import type { TeamRelayFeature } from "./service.js";
@@ -53,9 +53,9 @@ const THREAD_PAGE = 200;
 const BACK_MAX = 80;
 const BACK_CALLS = 12;
 
-export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending"> {
+export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab"> {
   constructor(
-    host: FeatureHost<"config" | "sessions" | "attachments" | "tasks" | "pending">,
+    host: FeatureHost<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab">,
     /** The feature this is part of: its 中转 client as the person, and its sends waiting for the person. */
     private readonly team: TeamRelayFeature,
   ) {
@@ -420,6 +420,10 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       if (state !== was) this.scheduleReport();
       if (state === "idle") this.wake?.();
     });
+    // A gate card answered in a session (askOwn): its answer goes into the 协作 (2026-11-26).
+    this.host.on("event", (e) => {
+      if (this.running && e.type === "decision.upserted" && e.decision.cowork && e.decision.state === "answered") void this.recordDecision(e.decision);
+    });
     this.timer = setInterval(() => void this.tick().catch(() => undefined), this.pauseMs.report);
     this.timer.unref?.();
     void this.loop();
@@ -437,6 +441,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
   /** Every AGENT_REPORT_MS: who is in which 协作 (drafts too), then their states. */
   private async tick(): Promise<void> {
     if (!this.teamLink.login()) return;
+    this.recordPending();
     await this.refresh();
     await this.report();
   }
@@ -941,7 +946,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
    * with 事项: `handled` marks what it answers 处理了 (replyTo always is), `supersedes` replaces an earlier message of its own
    * (the AIs that had seen that one are @-ed so they hear of it), `basis` says whether a fact it gives was checked.
    */
-  async post(sessionId: Id, input: { coworkId?: unknown; threadId?: unknown; body?: unknown; mentions?: unknown; agentMentions?: unknown; replyTo?: unknown; handled?: unknown; supersedes?: unknown; basis?: unknown; decision?: unknown; notice?: unknown; commits?: unknown; verify?: unknown }): Promise<string> {
+  async post(sessionId: Id, input: { coworkId?: unknown; threadId?: unknown; body?: unknown; mentions?: unknown; agentMentions?: unknown; replyTo?: unknown; handled?: unknown; supersedes?: unknown; basis?: unknown; decision?: unknown; notice?: unknown; commits?: unknown; verify?: unknown; gate?: unknown }): Promise<string> {
     const { coworkId, mark, join } = this.mine(sessionId, input.coworkId);
     const { client, me } = this.relay();
     const { cowork: c } = await this.call(() => client.cowork(coworkId));
@@ -953,8 +958,15 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const saidAt = input.basis === "confirmed" && !decision ? this.personSaidAt(sessionId) : null;
     if (input.basis === "confirmed" && !decision && !saidAt) throw new HostError("bad_request", `basis confirmed 要说明是哪次确认的：写 decision（已定的事第几条），或者是 ${me} 在这个会话里说的——这个会话里还没有 ${me} 的话。没确认过就写 basis inferred。`);
     const basis: MessageBasis | undefined = input.basis === "confirmed" ? { kind: "confirmed", person: me, ...(decision ? { decision } : { at: saidAt! }) } : input.basis === "inferred" ? { kind: "inferred", person: me } : undefined;
+    // A person's word on a 闸门, said in this conversation (2026-11-26, plans/cowork.md「11-26 定」a): recorded with the gate
+    // and confirmed by them, instead of asking them again. An older service takes no `gate`: it goes at the top of the text.
+    const gate = input.gate === undefined || input.gate === null || input.gate === "" ? null : gateRef(input.gate);
+    if (input.gate !== undefined && input.gate !== null && input.gate !== "" && !gate) throw new HostError("bad_request", "gate 写 rules（口径）、red（判红）、master（合 master）、others（别人的东西）、release（对外发布）之一。");
+    if (gate && basis?.kind !== "confirmed") throw new HostError("bad_request", `gate 记的是 ${me} 对这道闸门说的话：要带 basis confirmed（他在这个会话里说的；第一行写他确认了什么，再引用他的原话）。他还没说过，就用 cowork_ask 问他。`);
+    const gates = gate ? (await this.version()) >= COWORK_GATES_VERSION : false;
     const said0 = text(input.body, "body");
-    const body = basis && !matters ? `〔${basisText(basis)}〕 ${said0}` : said0;
+    const said1 = gate && !gates ? `〔${GATE_LABEL[gate]}〕 ${said0}` : said0;
+    const body = basis && !matters ? `〔${basisText(basis)}〕 ${said1}` : said1;
     // 知会 (people asked to look, no answer wanted), commits pushed (→ 已推送), a verification (→ 待核对, or back to 在做).
     const notice = names(input.notice).map((n) => personRef(c, n) ?? (() => { throw new HostError("bad_request", `知会 notice 写协作里的人（${c.members.join("、")}），「${n}」不在里面。`); })());
     const commits = names(input.commits);
@@ -985,10 +997,13 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
         ...(matters && notice.length ? { notice } : {}),
         ...(matters && commits.length ? { commits } : {}),
         ...(matters && verify ? { verify } : {}),
+        ...(gates && gate ? { gate } : {}),
         via: this.via(mark),
       }),
     );
     if (out.draft) this.draftMade(join);
+    // The person said it here rather than on the card: the card for this gate goes away.
+    const withdrawn = gate ? this.f.collab.decisions({ state: "open" }).filter((d) => d.sessionId === sessionId && d.cowork?.coworkId === coworkId && d.cowork.gate === gate).map((d) => this.f.collab.withdrawDecision(d.id)).filter(Boolean).length : 0;
     const said = postResultText(out, me, "post");
     if (!matters || out.draft) return said;
     const where = matter ? `事项 ${matter.no}` : threadId === coworkId ? "群聊" : "子会话";
@@ -998,6 +1013,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       notice.length ? `知会了 ${notice.join("、")}。` : "",
       commits.length && matter ? `事项 ${matter.no} 记下了提交 ${commits.join("、")}。` : "",
       verify && matter ? `事项 ${matter.no} 记下了验证${verify.passed ? "通过（待核对）" : "没通过（回到在做）"}。` : "",
+      gate ? `记下了 ${me} 对「${GATE_LABEL[gate]}」的确认${gate === "rules" && gates ? "（第一行进了已定的事）" : ""}${withdrawn ? "，会话里的确认卡片收起了" : ""}。` : "",
       out.superseded ? `#${out.superseded.seq} 标成了「被 #${out.superseded.supersededBy} 取代」${out.superseded.seenByAgents.length ? `，看过它的 AI 收到了新的这条` : ""}。` : "",
       !matter && threadId === coworkId && !mentioned.agentMentions.length && !mentioned.mentions.length ? "群聊只发进度和 @：具体问题进事项（cowork_matter open，或带 threadId 写在已有的事项里）。" : "",
     ].filter(Boolean);
@@ -1006,8 +1022,33 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
 
   /** When the person last wrote in the session themselves (not a message from an agent or Studio), or null. */
   private personSaidAt(sessionId: Id): number | null {
+    return this.personSaid(sessionId)?.at ?? null;
+  }
+
+  /** The person's last words in the session themselves, and when. */
+  private personSaid(sessionId: Id): { at: number; text: string } | null {
     const mine = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 50 }).find((i) => i.type === "user" && !i.origin);
-    return mine ? Date.parse(mine.createdAt) : null;
+    return mine && mine.type === "user" ? { at: Date.parse(mine.createdAt), text: mine.text } : null;
+  }
+
+  /** Into a 「等人确认」 being closed: the person's latest words in this conversation, as their confirmation (cowork_matter close). */
+  private async recordSaid(sessionId: Id, client: RelayClient, coworkId: string, mark: string, m: Matter, me: string): Promise<boolean> {
+    const said = this.personSaid(sessionId);
+    if (!said) return false;
+    const words = said.text.replace(/\s+/g, " ").trim();
+    const gates = (await this.version()) >= COWORK_GATES_VERSION;
+    await this.call(() =>
+      client.postCowork(coworkId, {
+        kind: "text",
+        body: `${me} 在 Studio 会话里确认了：${m.title}（${m.gate ? GATE_LABEL[m.gate] : "等人确认"}，${stamp(said.at)}；关这件时记下）\n原话：${words.length > 300 ? `${words.slice(0, 300)}…` : words}`,
+        threadId: m.id,
+        basis: { kind: "confirmed", person: me, at: said.at },
+        // Not the 口径 gate's: closing the 「等人确认」 itself puts its conclusion into 已定的事, once is enough.
+        ...(gates && m.gate && m.gate !== "rules" ? { gate: m.gate } : {}),
+        via: this.via(mark),
+      }),
+    );
+    return true;
   }
 
   /**
@@ -1080,6 +1121,15 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const judging = action === "close" || ["status", "waitingOn", "blocker", "conclusion"].some((k) => (input as Record<string, unknown>)[k] !== undefined);
     if (othersSide && judging) throw new HostError("bad_request", `${otherSideText(m.no, m.side)}（cowork_post 带 threadId「事项 ${m.no}」和 agentMentions）。`);
     if (action === "close") {
+      // A 「等人确认」 this side opened for its own person (before 2026-11-26, or on an older service) that the person settled
+      // in this conversation instead (「gemini优化」 事项 4: dhy told his 主控 「合并master」 in Studio; closed, it still read
+      // 「在 dhy 手里，等回复」): closing it records that — who, when, their words — so it does not look still asked.
+      const me = this.relay().me;
+      if (m.kind === "confirm" && m.side === me && m.waitingOn.includes(personParty(me)) && (await this.recordSaid(sessionId, client, coworkId, mark, m, me))) {
+        // Its version moved with that message: close it as it is now.
+        const now = (await this.call(() => client.cowork(coworkId))).cowork.matters?.find((x) => x.id === m.id);
+        if (now && typeof input.base !== "number") patch.base = now.version;
+      }
       patch.status = "closed";
       const conclusion = typeof input.conclusion === "string" && input.conclusion.trim() ? input.conclusion.trim() : null;
       if (conclusion) patch.conclusion = conclusion;
@@ -1164,22 +1214,28 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     return body ? `#${seq} 改好了（显示「改过」）。` : `#${seq} 撤回了（留一行「已撤回」，没有原文）。`;
   }
 
-  /** cowork_ask: a new 子会话, asking a person in the 协作. */
-  async ask(sessionId: Id, input: { coworkId?: unknown; to?: unknown; gate?: unknown; title?: unknown; body?: unknown; questions?: unknown }): Promise<string> {
+  /**
+   * cowork_ask: asking a person in the 协作. The other side's person: a 子会话 (a 「等人确认」 事项 waiting on them). One's own
+   * person (2026-11-26, plans/cowork.md「11-26 定」a): the question card in this Studio session, as decision_request — in
+   * 「gemini优化」 dhy was shown 3 「等 dhy 确认：合 master」 cards in 中转 while he had told his 主控 so in Studio each time.
+   * The answer comes into the conversation and is recorded in the 协作 (recordDecision). An older service (before
+   * COWORK_GATES_VERSION) cannot take that record: there it is the 「等人确认」 事项 as before.
+   */
+  async ask(sessionId: Id, input: { coworkId?: unknown; to?: unknown; gate?: unknown; title?: unknown; body?: unknown; questions?: unknown; matter?: unknown }): Promise<string> {
     const { coworkId, mark, join } = this.mine(sessionId, input.coworkId);
     const { client, me } = this.relay();
     const to = text(input.to, "to");
     // Which gate (2026-11-25): only the 口径 gate's conclusion goes into 已定的事.
     const gate = gateRef(input.gate);
     const questions = Array.isArray(input.questions) ? (input.questions as Array<{ text?: unknown; options?: unknown }>).filter((q) => typeof q?.text === "string" && q.text.trim()).map((q) => ({ text: String(q.text).trim(), ...(Array.isArray(q.options) ? { options: q.options.filter((o): o is string => typeof o === "string" && !!o.trim()) } : {}) })) : [];
-    if (to === me) {
-      // A 闸门 asks the AI's own person (plans/collab-agent-spec.md §5: 「cowork_ask 给你的人」). The service's 子会话 are
-      // only for asking someone else (store.createRequest refuses one to yourself), so on a service with 事项 this opens
-      // the 等人确认 事项 itself: kind confirm on this side, waiting on the person — what an ask makes, minus the request.
-      // Both gates failed on the old refusal in the 11-25 real-model run (the 主控 said it in its own session and stopped).
+    const own = to === me || (await this.call(() => client.cowork(coworkId)).then(({ cowork }) => personRef(cowork, to) === me, () => false));
+    if (own) {
+      // A 闸门 asks the AI's own person (plans/collab-agent-spec.md §5). The service's 子会话 are only for asking someone
+      // else (store.createRequest refuses one to yourself).
       if (!(await this.hasMatters())) throw new HostError("bad_request", `你用的就是 ${me} 的身份：要问 ${me} 本人，直接在这个对话里问。`);
       const { cowork: c } = await this.call(() => client.cowork(coworkId));
       if (c.agents.find((x) => x.mark === mark)?.role === "worker") throw new HostError("bad_request", "你是执行会话：不向人提问（这是主控的事）。要人拍板的，写进这一轮最后的回复，交回给主控。");
+      if ((await this.version()) >= COWORK_GATES_VERSION) return this.askOwn(sessionId, c, mark, { gate, title: text(input.title, "title"), body: text(input.body, "body"), questions, matter: input.matter });
       // The AIs' answers that were their own judgement and that the person has not looked at yet go along (2026-11-25, 「推断
       // 的回答要让人看到」: the merge gate lists them) — what they would confirm with it.
       const judged = await client
@@ -1194,6 +1250,96 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const out = await this.call(() => client.askCowork(coworkId, { to, title: text(input.title, "title").slice(0, 200), body: text(input.body, "body"), ...(questions.length ? { questions } : {}), ...(gate ? { gate } : {}), via: this.via(mark) }));
     if (out.draft) this.draftMade(join);
     return postResultText(out, me, "ask");
+  }
+
+  /**
+   * cowork_ask to one's own person (2026-11-26, plans/cowork.md「11-26 定」a): the question card in this session (collab's
+   * decisions, the popup decision_request makes), with 确认 / 不确认 and room to write. Nothing waits in the 协作 meanwhile —
+   * the person is not pinged in 中转 — and the answer is recorded there once given (recordDecision). The merge gate's card
+   * lists this side's AI answers of its own judgement on this branch (b: they are no 知会 any more; the person sees them
+   * all at once here, at the one moment that needs it).
+   */
+  private async askOwn(sessionId: Id, c: Cowork, mark: string, q: { gate: GateKind | null; title: string; body: string; questions: Array<{ text: string; options?: string[] }>; matter: unknown }): Promise<string> {
+    const { client, me } = this.relay();
+    if (!q.gate) throw new HostError("bad_request", `问 ${me} 要写是哪道闸门（gate）：rules 口径 / red 判红 / master 合 master / others 别人的东西 / release 对外发布。`);
+    const gate = q.gate;
+    const matter = q.matter === undefined || q.matter === null || q.matter === "" ? null : matterRef(c, q.matter);
+    if (q.matter !== undefined && q.matter !== null && q.matter !== "" && !matter) throw new HostError("bad_request", `协作「${c.title}」里没有「${String(q.matter)}」这件事项（matter 写它关于的那件：「事项 3」）。`);
+    const title = q.title.slice(0, 200);
+    const asked = this.f.collab.decisions({ state: "open" }).find((d) => d.sessionId === sessionId && d.cowork?.coworkId === c.id && d.cowork.gate === gate && d.cowork.title === title);
+    if (asked) return `这件已经在等 ${me} 在会话里的卡片上回答（${GATE_LABEL[gate]}「${title}」），不用再问。现在结束这一轮。`;
+    const judged = gate === "master" ? await this.inferredOnBranch(client, c, me) : [];
+    const listed = judged.length
+      ? [`这条分支上（${judged.since ? "上次合 master 之后" : "协作开始以来"}）我们这边的 AI 替你推断着回答对方的 ${judged.length} 条，你没确认过；确认合并也就认了它们，不认的说哪条：`, ...judged.slice(0, 20).map((m) => `- #${m.seq}${m.matterNo ? `（事项 ${m.matterNo}）` : ""} ${m.body.replace(/\s+/g, " ").slice(0, 140)}`), ...(judged.length > 20 ? [`- 还有 ${judged.length - 20} 条，在协作里看`] : [])].join("\n")
+      : "";
+    const asks = q.questions.map((x, i) => `${i + 1}. ${x.text}${x.options?.length ? `（${x.options.join(" / ")}）` : ""}`).join("\n");
+    const tail = [asks, listed].filter(Boolean).join("\n\n");
+    const room = MAX_QUESTION_CHARS - title.length - tail.length - 8;
+    const body = q.body.length > room ? `${q.body.slice(0, Math.max(0, room - 1))}…` : q.body;
+    const question = [title, body, tail].filter(Boolean).join("\n\n").slice(0, MAX_QUESTION_CHARS);
+    const d = this.f.collab.requestDecisionFromSession(sessionId, question, ["确认", "不确认"], { coworkId: c.id, coworkTitle: c.title, mark, gate, gateLabel: GATE_LABEL[gate], title, matterId: matter?.id ?? null, matterNo: matter?.no ?? null });
+    const where = matter ? `事项 ${matter.no}` : "群聊";
+    return `在这个 Studio 会话里给 ${me} 弹出了确认卡片（${GATE_LABEL[gate]}「${title}」，${d.id}）；协作里不开事项，也不叫 ${me}。他在卡片上答了，答案会作为消息进这个对话，Studio 会把它记回协作的${where}（带 gate 和 basis confirmed${gate === "rules" ? "，确认的进已定的事" : ""}），对方也看得到，你不用再发。${judged.length ? `卡片里列了这条分支上 ${judged.length} 条推断回答。` : ""}现在结束这一轮，不要在等的方向上接着做。他要是不点卡片、直接在对话里回你：照他说的做，并用 cowork_post 带 gate 和 basis confirmed 记一条（卡片会收起）。`;
+  }
+
+  /**
+   * This side's AI answers of its own judgement (basis inferred) since this side's last word on the merge gate in this
+   * 协作 — the branch's, as far as the 协作 knows (it names one branch); since it began when nothing was merged yet.
+   */
+  private async inferredOnBranch(client: RelayClient, c: Cowork, me: string): Promise<Array<{ seq: number; body: string; matterNo: number | null }> & { since?: number }> {
+    const { messages } = await this.feedAll(client, c.id, 0).catch(() => ({ messages: [] as Message[] }));
+    let from = 0;
+    for (const m of messages) if (m.author === me && m.gate === "master") from = m.seq;
+    const out: Array<{ seq: number; body: string; matterNo: number | null }> & { since?: number } = messages
+      .filter((m) => m.seq > from && m.author === me && m.via.kind === "ai" && m.basis?.kind === "inferred" && m.withdrawnAt === undefined && m.supersededBy === undefined)
+      .map((m) => ({ seq: m.seq, body: m.body, matterNo: c.matters?.find((x) => x.id === m.threadId)?.no ?? null }));
+    if (from) out.since = from;
+    return out;
+  }
+
+  /** Answers to 协作 gate cards being recorded now (the event and the tick may both try). */
+  private readonly recording = new Set<Id>();
+
+  /**
+   * A gate card answered (askOwn): its answer into the 协作 — in the 事项 it is about (else the 群聊), as the asking AI, with
+   * basis confirmed by the person at the time they answered: who, when, what, their words. 「确认」 (or a yes in their own
+   * words) carries the gate (the 口径 gate's goes into 已定的事, the service does that); 「不确认」 and other words are
+   * recorded without it — the AI reads the answer in its conversation and goes on from there. Not recorded yet (signed
+   * out, the service away): the next tick tries again; refused (the AI left the 协作…): given up, said in the log.
+   */
+  async recordDecision(d: DecisionRequest): Promise<void> {
+    const c = d.cowork;
+    if (!c || d.state !== "answered" || c.recordedSeq !== undefined || !d.answer || this.recording.has(d.id) || !this.teamLink.login()) return;
+    this.recording.add(d.id);
+    try {
+      const { client, me } = this.relay();
+      const answer = d.answer.trim();
+      const no = /^(不|否|别|先不|暂不|no\b)/i.test(answer);
+      const yes = !no && /^(确认|同意|可以|好|行|合|没问题|ok|yes)/i.test(answer);
+      const at = Date.parse(d.answeredAt ?? d.createdAt);
+      const head = `${me} 在 Studio 会话里${yes ? "确认了" : no ? "没确认" : "回答了"}：${c.title}（${c.gateLabel}，${stamp(at)}）`;
+      const out = await client.postCowork(c.coworkId, {
+        kind: "text",
+        body: `${head}\n原话：${answer}`,
+        ...(c.matterId ? { threadId: c.matterId } : {}),
+        basis: { kind: "confirmed", person: me, at },
+        ...(yes ? { gate: c.gate as GateKind } : {}),
+        via: this.via(c.mark),
+      });
+      this.f.collab.noteDecisionRecorded(d.id, out.message?.seq ?? 0);
+    } catch (err) {
+      const refused = err instanceof RelayClientError && err.status >= 400 && err.status < 500;
+      this.log(`协作「${c.coworkTitle}」的确认「${c.title}」${refused ? "记不回协作" : "这次没记回协作，稍后再试"}：${err instanceof Error ? err.message : String(err)}`);
+      if (refused) this.f.collab.noteDecisionRecorded(d.id, 0);
+    } finally {
+      this.recording.delete(d.id);
+    }
+  }
+
+  /** Gate cards answered in the last week whose answer is not in the 协作 yet (the service was away): tried again. */
+  private recordPending(): void {
+    const week = Date.now() - 7 * 86_400_000;
+    for (const d of this.f.collab.decisions({ state: "answered" })) if (d.cowork && d.cowork.recordedSeq === undefined && Date.parse(d.answeredAt ?? d.createdAt) > week) void this.recordDecision(d);
   }
 
   /** A draft waits for the owner: 等主人 now, not at the next tick. */
@@ -1412,6 +1558,13 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     else startRelayClient(launch);
     return { exe: found.exe, from: found.from, args: launch.args, dryRun };
   }
+}
+
+/** 「11-26 09:05」: when a person said or answered something, as a record in the 协作 shows it. */
+function stamp(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 function text(value: unknown, name: string): string {

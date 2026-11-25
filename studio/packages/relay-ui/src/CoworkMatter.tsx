@@ -435,7 +435,7 @@ function MatterInfo({ matter: m, onPatch, onOpen, all, lock }: { matter: Matter;
               const x = all.find((y) => y.id === d);
               return (
                 <button key={d} type="button" className="link tiny" onClick={() => onOpen(d)}>
-                  {x ? `${matterLabel(x)} ${matterChip(x.status)}` : "（不见了）"}
+                  {x ? `${matterLabel(x)} ${matterChip(x.status)}${x.status === "closed" ? " · 已满足" : ""}` : "（不见了）"}
                 </button>
               );
             })}

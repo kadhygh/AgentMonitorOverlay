@@ -389,21 +389,51 @@ describe("AI 之间、知会、久没动静", () => {
 
 // What was settled after the v6 acceptance (2026-11-25, plans/collab-agent-spec.md 「v6 之后定的」).
 describe("v6 之后定的", () => {
-  it("an AI's inferred answer is a 知会 to the person it speaks for, with 「! 我的判断」, until they have seen it", async () => {
+  // 2026-11-26 (plans/cowork.md「11-26 定」b): it was a 知会 by itself from 11-25; in 「gemini优化」 that pinged dhy 4 times for
+  // technical answers. Now only a 知会 the AI names itself (when the answer touches a 口径) is one, still with 「! 我的判断」.
+  it("an AI's inferred answer keeps its basis but is no 知会 by itself; a 知会 it names is, with 「! 我的判断」", async () => {
     const { wang, li, id } = await team();
+    expect((await new RelayClient(server!.url).health()).cowork).toBe(COWORK_VERSION);
     const m = (await li.openMatter(id, { title: "冰冻挡不挡", body: "冰冻的敌人挡不挡苦无？", waitingOn: [agentParty(WANG_AI)], via: ai(LI_AI) })).matter;
     const q = (await li.messages(m.id)).messages[0]!;
     const a = await wang.postCowork(id, { threadId: m.id, body: "我看挡：冰冻算实体", replyTo: q.seq, basis: { kind: "inferred", person: "策划小王" }, via: ai(WANG_AI) });
-    expect(a.message).toMatchObject({ basis: { kind: "inferred", person: "策划小王" }, notice: ["策划小王"] });
-    expect(a.message!.receipts!.map((r) => r.party)).toContain(personParty("策划小王"));
-    const list = (await wang.coworkPending({ coworkId: id })).lists[0]!.items;
-    expect(list.map((i) => [i.kind, i.seq])).toEqual([["notice", a.message!.seq]]);
-    expect(list[0]!.why.text).toMatch(/^! 我的判断/);
-    // A confirmed answer is not; 看过了 takes it away.
-    const c = await wang.postCowork(id, { threadId: m.id, body: "带盾的挡", basis: { kind: "confirmed", person: "策划小王", at: Date.now() }, via: ai(WANG_AI) });
-    expect(c.message!.notice).toBeUndefined();
-    await wang.markCowork(id, { mark: "seen", seqs: [a.message!.seq] });
+    expect(a.message!.basis).toEqual({ kind: "inferred", person: "策划小王" });
+    expect(a.message!.notice).toBeUndefined();
+    expect(a.message!.receipts!.map((r) => r.party)).not.toContain(personParty("策划小王"));
     expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
+    // A 口径: the 主控 names its person itself.
+    const b = await wang.postCowork(id, { threadId: m.id, body: "冰冻的也挡（改了口径边界）", basis: { kind: "inferred", person: "策划小王" }, notice: ["策划小王"], via: ai(WANG_AI) });
+    const list = (await wang.coworkPending({ coworkId: id })).lists[0]!.items;
+    expect(list.map((i) => [i.kind, i.seq])).toEqual([["notice", b.message!.seq]]);
+    expect(list[0]!.why.text).toMatch(/^! 我的判断/);
+    await wang.markCowork(id, { mark: "seen", seqs: [b.message!.seq] });
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
+  });
+
+  // 2026-11-26 (plans/cowork.md「11-26 定」a): a 主控 records its own person's word on a 闸门 (said in their Studio session, or
+  // answered on the card there) as a message — no 「等人确认」 事项 waits on them.
+  it("records a person's word on a gate as a message: confirmed by them only; the 口径 gate's first line goes into 已定的事", async () => {
+    const { wang, li, id } = await team();
+    const decisions = async () => (await wang.coworkEvents(id)).filter((e) => e.kind === "decision");
+    const m = (await li.openMatter(id, { title: "穿透判定", body: "先改碰撞层", via: ai(LI_AI) })).matter;
+    const at = Date.now() - 60_000;
+    const merge = await li.postCowork(id, { threadId: m.id, body: "程序老李 在 Studio 会话里确认了：合进 master\n原话：合并 master", gate: "master", basis: { kind: "confirmed", person: "程序老李", at }, via: ai(LI_AI) });
+    expect(merge.message).toMatchObject({ gate: "master", basis: { kind: "confirmed", person: "程序老李", at } });
+    expect(await decisions()).toEqual([]);
+    // Nobody is asked: no person's 要你看 gets it, the 事项 does not turn 等人确认.
+    expect((await li.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
+    expect((await li.cowork(id)).cowork.matters!.find((x) => x.id === m.id)!.status).not.toBe("confirm");
+    const rule = await li.postCowork(id, { threadId: m.id, body: "穿透上限 2 个（程序老李 在 Studio 会话里确认）\n原话：最多穿 2 个", gate: "rules", basis: { kind: "confirmed", person: "程序老李", at }, via: ai(LI_AI) });
+    const d = await decisions();
+    expect(d.map((e) => [e.text, e.data])).toEqual([["穿透上限 2 个（程序老李 在 Studio 会话里确认）", { seq: rule.message!.seq }]]);
+    // The 事项 it was said in closing as work does not take the rule out (no threadId on it).
+    await li.patchMatter(id, m.id, { conclusion: "做完了", via: ai(LI_AI) });
+    expect(await decisions()).toHaveLength(1);
+    // Only one's own person's confirmed word.
+    await expect(li.postCowork(id, { body: "合吧", gate: "master", via: ai(LI_AI) })).rejects.toMatchObject({ status: 400 });
+    await expect(li.postCowork(id, { body: "合吧", gate: "master", basis: { kind: "inferred", person: "程序老李" }, via: ai(LI_AI) })).rejects.toMatchObject({ status: 400 });
+    await expect(li.postCowork(id, { body: "小王说合", gate: "master", basis: { kind: "confirmed", person: "策划小王", at }, via: ai(LI_AI) })).rejects.toMatchObject({ status: 400 });
   });
 
   it("only a 「等人确认」's conclusion or one closed with decided goes into 已定的事; work's stays in its 事项", async () => {

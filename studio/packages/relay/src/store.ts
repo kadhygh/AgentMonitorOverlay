@@ -694,6 +694,7 @@ export class RelayStore {
     if (extra.closed) m.closed = true;
     if (extra.commits) m.commits = extra.commits;
     if (extra.verify) m.verify = extra.verify;
+    if (extra.gate) m.gate = extra.gate;
     this.messageHook?.(m);
     return m;
   }

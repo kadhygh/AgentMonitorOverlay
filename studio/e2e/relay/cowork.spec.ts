@@ -721,3 +721,59 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await expect(B.locator(".cowork-view .page-crumb")).toHaveText("协作");
   expect(pageErrors).toEqual([]);
 });
+
+// 2026-11-26 (plans/cowork.md「11-26 定」a b): in 「gemini优化」 dhy was pinged 7 times, none needed — 4 for his AI's own-judgement
+// answers (each a 知会 by itself, 「! 我的判断」 in his 要你看) and 3 for 「等 dhy 确认：合 master」 cards he had already answered
+// his 主控 in Studio. Now an inferred answer keeps its mark but asks nobody to look; a 主控 records its person's word on a 闸门
+// as a message (the gate beside who and when), the 口径 gate's into 已定的事.
+test("协作: an AI's inferred answer pings nobody; a 主控 records its person's word on a gate, the 口径's into 已定的事 (2026-11-26)", async () => {
+  test.setTimeout(180_000);
+  store.register("程序小赵", "pw-1234", "程序");
+  store.register("策划小钱", "pw-1234", "策划");
+  const qian = await launch("策划小钱", "QIAN-PC");
+  const P = qian.page;
+  await size(qian.app, 1280, 800);
+  await theme(P, "light");
+  const zhao = new relay.RelayClient(server.url, store.login("程序小赵", "pw-1234").key);
+  const qianStudio = new relay.RelayClient(server.url, store.login("策划小钱", "pw-1234").key);
+  const zhaoAi = "studio:d_zhao:s-1";
+  const qianAi = "studio:d_qian:s-2";
+  const viaZhao = { kind: "ai", client: "AMO Studio", conv: zhaoAi } as const;
+  const viaQian = { kind: "ai", client: "AMO Studio", conv: qianAi } as const;
+  const cw = await zhao.createCowork({ title: "冰冻弹", goal: "冰冻弹做成可配。", members: ["策划小钱"] });
+  await zhao.joinCoworkAgent(cw.id, zhaoAi, "冰冻代码", { role: "lead" });
+  await qianStudio.joinCoworkAgent(cw.id, qianAi, "冰冻文档", { role: "lead" });
+  const m = (await zhao.openMatter(cw.id, { title: "冰冻挡不挡子弹", body: "冰冻的敌人挡不挡穿透子弹？", waitingOn: [`agent:${qianAi}`], via: viaZhao })).matter;
+  const q = (await zhao.messages(m.id)).messages[0]!;
+  // 小钱's AI answers of its own judgement: marked, nobody asked to look.
+  const judged = await qianStudio.postCowork(cw.id, { kind: "text", threadId: m.id, body: "我看挡：冰冻算实体", replyTo: q.seq, basis: { kind: "inferred", person: "策划小钱" }, via: viaQian });
+  expect(judged.message!.notice).toBeUndefined();
+  // 小钱 then tells it in Studio; it records that, with the gate.
+  await qianStudio.postCowork(cw.id, { kind: "text", threadId: m.id, body: "策划小钱 在 Studio 会话里确认了：冰冻的敌人挡穿透子弹（改已定的玩法口径）\n原话：挡，冰冻算实体", gate: "rules", basis: { kind: "confirmed", person: "策划小钱", at: Date.now() }, via: viaQian });
+  expect((await qianStudio.coworkPending({ coworkId: cw.id })).lists.flatMap((l) => l.items)).toEqual([]);
+
+  await P.locator(".rail-item", { hasText: "协作" }).click();
+  await P.locator(".cowork-row", { hasText: "冰冻弹" }).click();
+  await expect(P.locator(".cowork-view .head-title")).toHaveText("冰冻弹");
+  // Nothing in 要你看 (it would have had 「! 我的判断」 until 11-26).
+  await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
+  // 已定的事 has the 口径 gate's first line.
+  await expect(P.locator(".cw-decisions")).toContainText("策划小钱 在 Studio 会话里确认了：冰冻的敌人挡穿透子弹");
+  // In the 事项: the answer marked 「! 我的判断」; the record with its gate and who confirmed it when.
+  await P.locator(".cw-mattercard", { hasText: "冰冻挡不挡子弹" }).click();
+  const win = mwin(P, "冰冻挡不挡子弹");
+  await expect(win).toBeVisible();
+  const fold = win.getByRole("button", { name: /^事项里的消息/ });
+  if (await fold.count()) await fold.click();
+  await expect(win.locator(".msg", { hasText: "我看挡：冰冻算实体" }).locator(".cw-basis.inferred")).toHaveText("! 我的判断");
+  const record = win.locator(".msg", { hasText: "原话：挡，冰冻算实体" });
+  await expect(record.getByTestId("cw-gate")).toHaveText("闸门 · 改已定的玩法口径");
+  await expect(record.getByTestId("cw-gate")).toBeVisible();
+  await expect(record.locator(".cw-basis.confirmed")).toContainText("已和策划小钱确认");
+  await expect(record.locator(".cw-basis.confirmed")).toBeVisible();
+  await shot(qian.app, "C19-gate-record");
+  await theme(P, "dark");
+  await shot(qian.app, "C19-gate-record-dark");
+  await theme(P, "light");
+  expect(pageErrors).toEqual([]);
+});

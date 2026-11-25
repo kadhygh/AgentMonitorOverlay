@@ -29,7 +29,7 @@ const FILE_ID = /^[\w-]{1,64}$/;
 
 type Questions = TeamSend["questions"];
 
-export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending"> {
+export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab"> {
   /** 协作 (2026-11-23, cowork.ts): this computer's sessions in coworks, their state, what comes for them, cowork_*. */
   readonly cowork: TeamCowork = new TeamCowork(this.host, this);
   private running = false;

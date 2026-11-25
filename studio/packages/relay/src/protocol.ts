@@ -2,7 +2,7 @@
 // later the UI share. A small team on one LAN; people talk to each other directly, and an AI session can send a
 // person a 「请求」 (body + questions) that they answer one by one. Everything is kept on the service.
 
-import type { MessageBasis, Receipt } from "@amo-studio/protocol/matters";
+import type { GateKind, MessageBasis, Receipt } from "@amo-studio/protocol/matters";
 import type { CoworkRelayEvent } from "./cowork-protocol.js";
 import type { Transfer } from "./transfer-protocol.js";
 
@@ -151,6 +151,8 @@ export interface Message {
   verify?: { passed: boolean; how?: string };
   /** The 「事项 N 关了」 line (MatterMessageFields `closed`). */
   closed?: boolean;
+  /** 2026-11-26: a person's word on a 闸门, recorded by their AI (MatterMessageFields `gate`). */
+  gate?: GateKind;
   createdAt: number;
 }
 

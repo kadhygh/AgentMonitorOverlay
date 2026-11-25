@@ -7,7 +7,7 @@ import { basisOf, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, noticeOf, part
 import { copyRef, openMenu, openStudio, RefsContext, studioWhere, type MenuItem } from "./RefChips.js";
 import { matterRef, messageRef } from "./refs.js";
 import type { CoworkData, Session } from "./session.js";
-import { canRewrite, RECEIPT_STATE_LABEL, receiptSummary, type CoworkAgent, type CoworkEvent, type CoworkListItem, type Matter, type Message, type Question } from "./shared.js";
+import { canRewrite, GATE_LABEL, RECEIPT_STATE_LABEL, receiptSummary, type CoworkAgent, type CoworkEvent, type CoworkListItem, type Matter, type Message, type Question } from "./shared.js";
 
 // A 协作's conversation (2026-11-23, plans/cowork.md「人输入时看到的 agent 状态」, prototype A; 2026-11-25 the communication
 // plan, plans/collab-framework.md「11-24」): its 群聊 or a 事项's messages — people and the AIs they brought in, a 事项 folded
@@ -282,7 +282,9 @@ function CoworkMessage({ m, prev, replied, me, questions, bySeq }: { m: Message;
     replaceable ? { label: "发新的取代它", hint: "已经有人看过：发一条新的，这条标「被 #新 取代」，看过它的 AI 会被提醒", onClick: () => setReplacing({ seq: m.seq, threadId: m.threadId }) } : null,
   ];
   const mineAi = m.via.kind === "ai" && !!studioWhere(m.via.conv, m.author, me, refs?.device ?? null);
-  const continues = !!prev && prev.author === m.author && prev.kind === "text" && m.kind === "text" && prev.via.kind === m.via.kind && (prev.via.kind !== "ai" || m.via.kind !== "ai" || prev.via.conv === m.via.conv) && !m.replyTo && m.createdAt - prev.createdAt < CONTINUES_MS && !prev.withdrawnAt;
+  // A record of a 闸门, or a message whose 来源 differs from the one above, keeps its head (2026-11-26): the head is
+  // where 「闸门 · …」 and 「! 我的判断」 / 「✓ 已和 X 确认」 show, and an AI's inferred answer is often followed by its person's word.
+  const continues = !!prev && prev.author === m.author && prev.kind === "text" && m.kind === "text" && prev.via.kind === m.via.kind && (prev.via.kind !== "ai" || m.via.kind !== "ai" || prev.via.conv === m.via.conv) && !m.replyTo && !m.gate && prev.basis?.kind === m.basis?.kind && m.createdAt - prev.createdAt < CONTINUES_MS && !prev.withdrawnAt;
   const byId = new Map(questions.map((q) => [q.id, q]));
   const atNames = [...(m.mentions ?? []), ...(m.agentMentions ?? []).map((k) => agentOf(cowork, k)?.name ?? "")].filter(Boolean);
   const repliedWho = replied ? `${show(replied.author)}${replied.via.kind === "ai" ? " 的 AI" : ""}` : null;
@@ -324,6 +326,12 @@ function CoworkMessage({ m, prev, replied, me, questions, bySeq }: { m: Message;
           {basis?.kind === "confirmed" && (
             <span className="tag cw-basis confirmed" title={basis.text}>
               ✓ {basis.text}
+            </span>
+          )}
+          {/* A person's word on a 闸门, recorded by their AI (2026-11-26): what it confirms, beside who and when. */}
+          {m.gate && GATE_LABEL[m.gate] && (
+            <span className="tag cw-gate" data-testid="cw-gate" title="闸门：人在自己的 Studio 会话里说的">
+              闸门 · {GATE_LABEL[m.gate]}
             </span>
           )}
           {m.editedAt !== undefined && <span className="muted tiny">改过</span>}

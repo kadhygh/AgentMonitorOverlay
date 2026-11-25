@@ -658,7 +658,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
                 const aSide = nearestSide(a, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
                 const bSide = nearestSide(b, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
                 return (
-                  <g key={`d-${l.from}-${l.to}`} className="bd-link dep">
+                  <g key={`d-${l.from}-${l.to}`} className={`bd-link dep${l.met ? " met" : ""}`}>
                     <path d={linkCurve(sidePoint(a, aSide), aSide, sidePoint(b, bSide), bSide).d} markerEnd={`url(#bd-arrow-${id})`} />
                   </g>
                 );

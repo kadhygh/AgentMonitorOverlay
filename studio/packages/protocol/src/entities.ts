@@ -997,6 +997,30 @@ export interface DecisionRequest {
   answeredAt: Timestamp | null;
   /** The mail the answer went back as (2026-11-05): still unread once the turn is over, it goes in as a message. */
   mailId?: Id;
+  /**
+   * A 协作 主控 asking its own person at a 闸门 (cowork_ask to them, 2026-11-26, plans/cowork.md「11-26 定」a): the card is
+   * this question in the session, not a 「等人确认」 事项 in 中转; the answer is also recorded in the 协作 (a message with
+   * `gate` in the 事项 it is about, or the 群聊). Withdrawn when the AI records the same gate itself (the person said it
+   * in the conversation instead).
+   */
+  cowork?: DecisionCowork;
+}
+
+export interface DecisionCowork {
+  coworkId: string;
+  coworkTitle: string;
+  /** The asking agent's mark in the 协作 (it records the answer as that agent). */
+  mark: string;
+  /** GateKind (relay's cowork-protocol), with its label as shown. */
+  gate: string;
+  gateLabel: string;
+  /** What is to be confirmed, one line (the AI's title). */
+  title: string;
+  /** The 事项 it is about (where the answer is recorded); null: the 群聊. */
+  matterId: string | null;
+  matterNo: number | null;
+  /** The message the answer became in the 协作, once recorded; 0: could not be recorded (said in the log). */
+  recordedSeq?: number;
 }
 
 /** One quota window of a subscription (e.g. GPT's 5-hour and weekly limits). */

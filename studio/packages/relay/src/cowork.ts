@@ -80,6 +80,11 @@ type Row = Record<string, unknown>;
 /** A stored role: NULL (from before roles, or an older Studio's join) is 未分角色. */
 const roleOfRow = (v: unknown): AgentRole => (v === "lead" ? "lead" : v === "worker" ? "worker" : "unassigned");
 const newId = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
+/** A message's first line that says something, at most 300 characters (a 口径 gate's word as one of 已定的事). */
+const firstLine = (body: string) => {
+  const line = (body.split("\n").find((l) => l.trim()) ?? body).trim();
+  return line.length > 300 ? `${line.slice(0, 300)}…` : line;
+};
 const AGENT_STATES = new Set(["idle", "busy", "owner", "offline"]);
 const BOARD_KIND_WORD: Record<string, string> = { note: "便签", session: "子会话卡", ref: "引用卡", group: "分组", link: "连线" };
 
@@ -843,14 +848,18 @@ export class CoworkStore {
     const outside = mentions.filter((n) => !thread.members.includes(n));
     if (outside.length) throw new RelayError("bad_request", `${outside.join("、")} 不在这个协作里，先把他们拉进来`);
     if (mentions.length) this.allow(coworkId, agent, "mention-person");
-    // 知会 · 要某人看过 (2026-11-25): in their 待我处理 until they mark it 看过了.
+    // 知会 · 要某人看过 (2026-11-25): in their 待我处理 until they mark it 看过了. An AI may name its own person (2026-11-26: the
+    // 主控 does so itself for an inferred answer on a 口径, now that the service no longer adds them); a person, not themselves.
     if (p.notice !== undefined && p.notice !== null && !Array.isArray(p.notice)) throw new RelayError("bad_request", "notice 要是人的列表");
-    const notice = [...new Set((p.notice ?? []).map((n) => this.personRef(coworkId, n)))].filter((n) => n !== me);
+    const notice = [...new Set((p.notice ?? []).map((n) => this.personRef(coworkId, n)))].filter((n) => n !== me || !!agent);
     if (notice.length) this.allow(coworkId, agent, "mention-person");
     const basis = this.cleanBasis(coworkId, p.basis);
-    // 推断的回答要让人看到 (2026-11-25, plans/collab-agent-spec.md 「v6 之后定的」): an AI's answer that is its own judgement is
-    // a 知会 to the person it speaks for — in their 要你看 with 「! 我的判断」 until they have seen it.
-    if (agent && basis?.kind === "inferred" && !notice.includes(basis.person)) notice.push(basis.person);
+    // An inferred answer is no 知会 by itself any more (2026-11-26, plans/cowork.md「11-26 定」b; it was one since 11-25): in
+    // 「gemini优化」 it pinged dhy 4 times (#399 #424 #429 #438), all technical answers. It keeps its 「推断」 mark; the 主控
+    // names its person in `notice` itself when the answer touches a 口径, and the merge gate's card lists the branch's.
+    // A person's word on a 闸门 (2026-11-26, a): their own AI records it, confirmed by them — not a 「等人确认」 事项.
+    const gate = p.gate === undefined || p.gate === null ? null : cleanGate(p.gate);
+    if (gate && (basis?.kind !== "confirmed" || basis.person !== me)) throw new RelayError("bad_request", "gate 记的是你的人对这道闸门说的话：要带 basis confirmed，person 是你的人");
     const commits = p.commits === undefined || p.commits === null ? [] : cleanCommits(p.commits);
     const verify = this.cleanVerify(p.verify);
     // 被 #x 取代 (2026-11-24): my earlier message this one replaces.
@@ -875,6 +884,7 @@ export class CoworkStore {
     if (basis) more.basis = basis;
     if (commits.length) more.commits = commits;
     if (verify) more.verify = verify;
+    if (gate) more.gate = gate;
     if (approved) {
       more.approvedBy = me;
       if (approved.edited) more.edited = true;
@@ -885,6 +895,9 @@ export class CoworkStore {
     const after = this.store.tx(() => {
       const res = this.afterMessage(out.thread, out.message);
       this.matters.receive(coworkId, out.message, this.people(coworkId));
+      // The 口径 gate's word goes into 已定的事 (its first line). Not tied to the 事项 it was said in (no threadId): that one
+      // closing as a piece of work (decided false) must not take the rule out with it (decisionStands).
+      if (gate === "rules") res.events.push(this.event(coworkId, me, via, "decision", firstLine(out.message.body), { seq: out.message.seq }));
       if (res.limit) this.limitReached(coworkId, out.thread, out.message, res.limit);
       // 处理了 with the reply (the user 11-24: AI 随回复标): what it answers, what it names, or (true) all to it here.
       if (replyTo) this.matters.advance(replyTo, party, "handled");

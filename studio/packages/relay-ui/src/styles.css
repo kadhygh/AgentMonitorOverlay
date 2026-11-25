@@ -150,7 +150,8 @@ code { font-family: var(--font-code); font-size: 0.9em; background: var(--code-b
 .msg.mine { align-items: flex-end; }
 .msg.continues { padding-top: 3px; }
 .msg.continues .msg-head { display: none; }
-.msg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: var(--fs-sm); }
+/* wraps (2026-11-26): in a narrow 事项 window an AI's head with 来源 and 「闸门 · …」 is wider than the message */
+.msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-bottom: 4px; font-size: var(--fs-sm); }
 .msg-head b { font-weight: 600; }
 .msg-head .tm { color: var(--text-faint); font-size: 11px; font-family: var(--font-code); }
 .msg-body { margin-left: 36px; max-width: min(78%, 700px); padding: 7px 12px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -692,7 +693,7 @@ input.list-search { flex: none; width: auto; margin: 0 12px 8px; min-height: 30p
 .msg-av .avatar { width: 32px; height: 32px; font-size: 13px; }
 .avatar.ai { border-radius: 8px; background: var(--ai-bg); color: var(--ai); border: 1px solid var(--ai-border); font-family: var(--font-code); font-size: 11px; font-weight: 600; }
 .msg-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
-.msg-head { gap: 8px; margin-bottom: 3px; }
+.msg-head { gap: 2px 8px; margin-bottom: 3px; }
 .me-tag { font-size: 11px; color: var(--text-faint); }
 .msg-body, .msg.mine .msg-body { margin-left: 0; max-width: min(100%, 680px); }
 .msg.kind-request .msg-body, .msg.kind-reply .msg-body { max-width: min(100%, 780px); }
@@ -1146,6 +1147,7 @@ dl.cw-minfo { margin: 0; display: flex; flex-direction: column; }
 .bd-binds code { font-family: var(--font-code); font-size: 10px; color: var(--text-dim); }
 .bd-tag.who { position: absolute; bottom: -9px; right: 6px; }
 .bd-link.dep path { stroke-dasharray: 6 4; }
+.bd-link.dep.met path { opacity: 0.35; }
 .bd-offscreen { position: absolute; z-index: 12; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 6px; height: auto; padding: 3px 10px; border: 1px solid var(--attention); border-radius: 999px; background: var(--attention); color: var(--on-attention); font-size: 12px; font-weight: 700; white-space: nowrap; box-shadow: 0 4px 12px var(--shadow); cursor: pointer; }
 .bd-offscreen.look { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .bd-offscreen-arrow { display: inline-block; font-size: 11px; }

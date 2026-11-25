@@ -31,9 +31,15 @@ import type { Message, NewMessage, Question, Thread, Via } from "./protocol.js";
 export * from "@amo-studio/protocol/matters";
 
 /** /api/health's `cowork`: this set of calls' version (missing on a service from before it). */
-export const COWORK_VERSION = 2;
+export const COWORK_VERSION = 3;
 /** A service whose `cowork` is at least this has 事项, receipts, roles and 待我处理 (the section 「事项」 below). */
 export const COWORK_MATTERS_VERSION = 2;
+/**
+ * At least this (2026-11-26, plans/cowork.md「11-26 定」a b): a message takes `gate` (a person's word on a 闸门, recorded by
+ * their AI; the 口径 gate's goes into 已定的事) and an `inferred` answer is no 知会 by itself. A Studio that meets an older
+ * service still asks its own person with a 「等人确认」 事项.
+ */
+export const COWORK_GATES_VERSION = 3;
 
 /** The owner's Studio reports its agents' state at least this often (and whenever it changes). */
 export const AGENT_REPORT_MS = 30_000;
@@ -197,7 +203,7 @@ export interface CoworkEvent {
   agent: string | null;
   kind: CoworkEventKind;
   text: string;
-  data?: { threadId?: string; commit?: string; files?: string[]; cards?: string[]; mark?: string; names?: string[] };
+  data?: { threadId?: string; commit?: string; files?: string[]; cards?: string[]; mark?: string; names?: string[]; seq?: number };
 }
 
 /** What an agent records (cowork_note): a commit it pushed (with the files it touched: board cards citing an older commit
@@ -247,6 +253,9 @@ export interface CoworkPost extends NewMessage {
   commits?: string[];
   /** A verification (in a 事项: its "verify" event → 待核对 when passed). */
   verify?: { passed: boolean; how?: string };
+  /** My person's word on this 闸门 (COWORK_GATES_VERSION): needs `basis` confirmed by me; `rules` puts the message's first
+   * line into 已定的事. */
+  gate?: GateKind;
   /** 处理了 with this message (the user 11-24: AI 随回复标), besides what `replyTo` names (that one always is): these seqs,
    * or true for everything to me in this thread so far. */
   handled?: true | number[];
@@ -537,7 +546,9 @@ export interface BoardPresence {
 //   MATTER_QUIET_MS goes into its 主控's 待我处理 (「久没动静」).
 // - AIs answer each other (2026-11-25): an 执行 may @ agents in its 事项 (not people); an answer says where it comes from
 //   (`basis`: confirmed with whom / when or which of 已定的事, or inferred). A 知会 (`notice`: people) is in their 待我处理
-//   until they mark it 看过了.
+//   until they mark it 看过了. Since 2026-11-26 (COWORK_GATES_VERSION) only the people named are: an inferred answer no
+//   longer 知会s the person it speaks for (the 主控 names them itself when it touches a 口径), and a 主控 records its own
+//   person's word on a 闸门 as a message with `gate` and a confirmed `basis` instead of opening a 「等人确认」 事项 for them.
 // - References: `threadId`, `matter`, `agentMentions`, `mentions`, `replyTo`, `supersedes`, `waitingOn` and the 事项 in a
 //   path take 「事项 3」, 「#7」, a display name (「老李的主控」) or a copied line (protocol/matters.ts parseCollabRef).
 // - The board (2026-11-25): 事项卡 are not stored as cards. The client draws them — group by side, 「已定 / 已验」 once
