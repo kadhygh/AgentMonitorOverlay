@@ -144,13 +144,18 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
     }
   };
 
+  // A question of several paragraphs (a 协作 gate card lists the branch's inferred answers, one per line; 2026-11-26) keeps
+  // its first paragraph as the bold title and shows the rest as plain text with its line breaks, scrolling with the options.
+  const [qTitle = "", ...qRest] = q.question.split(/\n\s*\n/);
+  const qDetail = qRest.join("\n\n").trim();
+
   return (
     <section className="qc" ref={card} data-testid="question-card" data-minimized={minimized || undefined} aria-label="回答问题" onKeyDown={onKey}>
       <CardHead
         interaction={interaction}
         origin={origin}
         eyebrow={[eyebrow, q.header].filter(Boolean).join(" · ")}
-        title={q.question}
+        title={qTitle}
         minimized={minimized}
         onMinimize={() => setMinimized((v) => !v)}
         onClose={onClose}
@@ -159,6 +164,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
       {!minimized && (
         <>
           <div className="qc-body">
+            {qDetail && <div className="qc-detail" data-testid="question-detail">{qDetail}</div>}
             <div className="qc-options" role={q.multiSelect ? "group" : "radiogroup"} aria-label={q.question}>
               {q.options.map((o, i) => {
                 const on = draft.selected.includes(o.label);

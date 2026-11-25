@@ -244,6 +244,9 @@ test("协作: a 闸门 to my own person is the question card in the session; its
   await expect(card.locator(".qc-eyebrow")).toHaveText("协作「射速调整」· 推送或合并到 master");
   await expect(card.getByTestId("question-origin")).toHaveText("答了会记回协作的事项 1");
   await expect(card).toContainText(`#${judged.seq}（事项 1） 我看挡：冰冻算实体`);
+  // The list is under the title as plain lines, not run into the bold title (2026-11-26).
+  await expect(card.getByTestId("question-detail")).toContainText(`\n- #${judged.seq}（事项 1）`, { useInnerText: true });
+  await expect(card.locator(".qc-title")).not.toContainText("我看挡");
   expect((await coder.cowork(c.id)).cowork.matters!.map((x) => x.kind)).toEqual(["work"]);
   expect((await planner.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
   await screenshot(app, "cowork", "C14-gate-card", page);
