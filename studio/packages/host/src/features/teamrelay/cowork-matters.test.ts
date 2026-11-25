@@ -260,9 +260,9 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(nobody.error).toBe(true);
     expect(nobody.text).toContain("找不到「不存在的人」");
 
-    // cowork_mark by 事项; close (and cowork_conclude, its old name) writes the conclusion into 已定的事.
+    // cowork_mark by 事项; close writes the conclusion into 已定的事.
     expect((await tool(lead.id, "cowork_mark", { matter: "事项 1" })).error).toBe(false);
-    const closed = await tool(lead.id, "cowork_conclude", { threadId: "事项 1", conclusion: "上限放 config/rate.json" });
+    const closed = await tool(lead.id, "cowork_matter", { action: "close", matter: "事项 1", conclusion: "上限放 config/rate.json" });
     expect(closed.text).toContain("关掉了");
     const read = await tool(lead.id, "cowork_read");
     expect(read.text).toContain("上限放 config/rate.json");

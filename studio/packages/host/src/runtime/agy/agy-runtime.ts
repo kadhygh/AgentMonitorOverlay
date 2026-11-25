@@ -37,6 +37,8 @@ export interface AgyRuntimeOptions {
   /** MCP 设置: the session's other MCP servers (Studio's and the person's that are on). */
   mcpServers?: McpSource;
   identities?: McpIdentities;
+  /** AMO MCP 瘦身 (plans/mcp-size.md): the session's AMO tools are out of date in its process (asked while it is idle; true counts as tried). */
+  amoToolsStale?: (sessionId: Id) => boolean;
   stopGraceMs?: number;
   /** Tests: the agent command instead of agy (a fake ACP agent). */
   agent?: { command: string; args: readonly string[] };
@@ -120,7 +122,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
-    const token = this.options.identities?.issue();
+    // As DSH: the token stands for the session until it exists (McpIdentities.issue). Whether agy too lists AMO's tools
+    // inside session/new is not verified (no Google account on the machine this was written on, 2026-11-26).
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "agy", tools: options.tools });
     const { skip } = agyPermissionMode(options.permission);
     const conn = this.spawn(input.workspace.path, skip, `new-${Date.now()}`);
     const extra = this.extraMcp({ workspaceId: input.workspace.id, ...(options.mcp ? { mcp: options.mcp } : {}) });
@@ -173,6 +177,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** One message into the session's process: a turn starts, or it waits for the running one (`waiting`). */
   private async deliver(session: Session, blocks: ImageBlock[], text: string, options: SendOptions, item: (mode: SendMode, live: Live, delivery: UserDelivery | undefined) => Id): Promise<{ mode: SendMode }> {
     const sessionId = session.id;
+    // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): an ACP agent lists AMO's tools when its process connects, and not
+    // again (tried 11-25 with DSH): an idle process whose list is out of date is closed, and this message resumes the
+    // session in a new one (session/resume), which lists them anew. A running turn keeps its own until the next. That
+    // agy lists them anew on session/resume is not verified (no Google account on the machine, 2026-11-26).
+    const was = this.live.get(sessionId);
+    if (was && !was.inflight && this.options.amoToolsStale?.(sessionId)) await this.release(sessionId);
     const live = await this.ensureLive(session);
     if (blocks.length && !live.images) throw Object.assign(new Error("agy 说这个会话不收图片，图片没有发出去"), { code: "bad_request" });
     if (live.inflight) {

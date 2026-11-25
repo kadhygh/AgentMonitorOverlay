@@ -112,16 +112,6 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
       run: (args) => run((sid) => c.ask(sid, args)),
     },
     {
-      name: "cowork_conclude",
-      title: "定结论",
-      description:
-        "The old name of cowork_matter close: the 事项 (threadId 「事项 3」) closes; its conclusion goes into the 协作's 已定的事 when it is a 「等人确认」 on the 口径 gate (otherwise use cowork_matter close with decided). Your own side's 事项 only. Conclude once the other side has agreed — what was settled, in one or two sentences — not to close something still being talked over. (On an older 中转 service: the 子会话's two sides only.)",
-      inputSchema: { coworkId, threadId: z.string().describe("「事项 3」 or its threadId."), conclusion: z.string().describe("What was settled.") },
-      readOnly: false,
-      autoApprove: true,
-      run: (args) => run((sid) => c.conclude(sid, args)),
-    },
-    {
       name: "cowork_mark",
       title: "标看过 / 处理了",
       description:

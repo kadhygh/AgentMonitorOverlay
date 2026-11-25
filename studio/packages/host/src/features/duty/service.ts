@@ -30,6 +30,8 @@ const CHECK_TIMEOUT_SEC = 120;
 const FOUND_KEPT = 8000;
 const RUNS_PER_ITEM = 5;
 const TICK_MS = 1000;
+/** The groups of AMO tools a 值守 session gets on top of its state's (mcp/groups.ts): its items and the 问题页 it watches. */
+const DUTY_SESSION_GROUPS = ["duty", "issues"];
 /** A subscription window used this much counts as used up. */
 const USED_UP_PERCENT = 95;
 const DEFAULT_TIMEOUT_SEC = 30 * 60;
@@ -541,7 +543,9 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
       note = `（${full}，改用 ${this.requireProfile(fallback).label}）`;
     }
     // The chosen model, effort and permissions are the first profile's; the fallback runs with its own defaults.
-    const first = { profileId, text: prompt, ...(profileId === a.profileId && a.options && Object.keys(a.options).length ? { options: a.options } : {}) };
+    // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): a 值守 session gets the 值守 and 问题页 tools on top of its own.
+    const chosen = profileId === a.profileId && a.options && Object.keys(a.options).length ? a.options : {};
+    const first = { profileId, text: prompt, options: { ...chosen, tools: { add: DUTY_SESSION_GROUPS } } };
     if (a.taskId) {
       const task = this.store.getTask(a.taskId);
       if (!task || task.archivedAt) return { ok: false, summary: "要开会话的任务已经归档或删掉了" };

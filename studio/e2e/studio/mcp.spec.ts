@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { CanvasDoc, Session, Task, Workspace, Topic } from "@amo-studio/protocol";
+import type { CanvasDoc, Session, SessionItem, Task, Workspace, Topic } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // Managed sessions get the AMO MCP automatically: a Codex session (over HTTP with an MCP-only token) and a Claude
@@ -75,11 +75,16 @@ test("canvas changes from Codex and Claude sessions wait for the person's approv
     ["codex-mock", "Codex 建的组"],
     ["claude-mock", "Claude 建的组"],
   ] as const) {
-    await studio.api("POST", "/api/tasks", {
+    // canvas_group_create needs the person's approval, so amo_tools does not call it for a session that lacks it: the
+    // session loads 画布整理 first (AMO MCP 瘦身, 2026-11-26; Claude: at once, Codex: from its next turn).
+    const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", {
       title,
       workspaceId: ws.id, topicId: topic.id,
-      firstSession: { profileId, text: `[[mcp: canvas_group_create {"title":"${title}"}]]` },
+      firstSession: { profileId, text: `[[mcp: amo_tools {"load":["canvas"]}]]` },
     });
+    const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).length;
+    await expect.poll(replies, { timeout: 60_000 }).toBe(1);
+    await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_group_create {"title":"${title}"}]]` });
     await page.getByRole("button", { name: "返回看板" }).click().catch(() => undefined);
     await page.getByTestId("task-card").filter({ hasText: title }).click();
     // Codex asks through an MCP elicitation, Claude through canUseTool: both become the same approval card.
@@ -88,6 +93,7 @@ test("canvas changes from Codex and Claude sessions wait for the person's approv
     await expect(card).toContainText("canvas_group_create");
     expect(await groups()).not.toContain(title);
     await card.getByRole("button", { name: "批准" }).click();
+    await expect.poll(replies, { timeout: 60_000 }).toBe(2);
     await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
     expect(await groups()).toContain(title);
   }
@@ -103,7 +109,12 @@ test("an agent removing a project waits for the person, and the card says what g
   const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const beta = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("beta") });
   await studio.api("POST", "/api/tasks", { title: "掉落表", workspaceId: beta.id });
-  await studio.api("POST", "/api/tasks", { title: "整理项目", workspaceId: alpha.id, firstSession: { profileId: "claude-mock", text: `[[mcp: project_remove {"workspace":"beta"}]]` } });
+  // project_remove is in 项目管理, which no session has by default and amo_tools does not call (it needs approval): the
+  // session loads it first (AMO MCP 瘦身, 2026-11-26; Claude: callable at once).
+  const { session } = await studio.api<{ session: Session }>("POST", "/api/tasks", { title: "整理项目", workspaceId: alpha.id, firstSession: { profileId: "claude-mock", text: `[[mcp: amo_tools {"load":["projects"]}]]` } });
+  const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).length;
+  await expect.poll(replies, { timeout: 60_000 }).toBe(1);
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: project_remove {"workspace":"beta"}]]` });
   await page.getByTestId("task-card").filter({ hasText: "整理项目" }).click();
   // The note under the card comes from the tool (approvalNote), read before anything changes.
   const card = page.getByTestId("approval").last();
@@ -112,7 +123,7 @@ test("an agent removing a project waits for the person, and the card says what g
   await expect(card).toContainText("它的 1 个任务（「掉落表」）和这些任务的会话一起归档");
   await screenshot(studio.app, "studio", "ai-project-remove-approval", page);
   await card.getByRole("button", { name: "拒绝" }).click();
-  await expect(page.getByTestId("msg-agent").last()).toBeVisible({ timeout: 60_000 });
+  await expect.poll(replies, { timeout: 60_000 }).toBe(2);
   const state = await studio.api<{ workspaces: Workspace[] }>("GET", "/api/state");
   const kept = state.workspaces.find((w) => w.id === beta.id);
   expect(kept).toBeTruthy();

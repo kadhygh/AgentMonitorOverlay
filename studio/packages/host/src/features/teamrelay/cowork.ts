@@ -31,7 +31,7 @@ const HANDOFFS_KEY = "teamrelay.cowork.handoffs";
  * done, and what to do instead (2026-11-25, 中转迭代讨论: 明白话，不报错).
  */
 export const OLD_SERVICE = {
-  matter: "没有做任何改动：对方（团队服务器上）的 AMO 中转服务还是旧版，没有事项。照旧的做法：要问人用 cowork_ask 开子会话，商量定了用 cowork_conclude 定结论，进度在群聊里用 cowork_post 说。中转更新后再用 cowork_matter。",
+  matter: "没有做任何改动：对方（团队服务器上）的 AMO 中转服务还是旧版，没有事项。照旧的做法：要问人用 cowork_ask 开子会话，商量定了用 cowork_matter close 带 matter（子会话的 threadId）和 conclusion 定结论，进度在群聊里用 cowork_post 说。中转更新后 cowork_matter 的开、改才能用。",
   mark: "没有标：对方（团队服务器上）的 AMO 中转服务还是旧版，没有「处理了」的标记，也不需要标。回复照常用 cowork_post（带 replyTo）。",
   retract: "没有撤回：对方（团队服务器上）的 AMO 中转服务还是旧版，发出去的消息不能撤回或改写。要更正就用 cowork_post 再发一条说明。",
 } as const;
@@ -890,7 +890,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
   }
 
   /**
-   * cowork_conclude (2026-11-23, 中转迭代讨论): 定下结论 of a 子会话 — as the service lets only its asker or the person asked
+   * cowork_matter close on an older service (cowork_conclude until 2026-11-26, 中转迭代讨论 2026-11-23): 定下结论 of a 子会话 — as the service lets only its asker or the person asked
    * (an agent as its owner), said here before the call so the AI is told who may instead of a bare 403. On a service with
    * 事项 (2026-11-24) it is the old name of cowork_matter close: the 事项 closes with the conclusion.
    */
@@ -1019,11 +1019,14 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const { coworkId, mark } = this.mine(sessionId, input.coworkId);
     const { client } = this.relay();
     const { cowork: c } = await this.call(() => client.cowork(coworkId));
-    // An old service (health cowork < 2): said plainly, not as an error — the AI goes on the old way (2026-11-25).
-    if (!c.matters) return OLD_SERVICE.matter;
+    // An old service (health cowork < 2): said plainly, not as an error — the AI goes on the old way (2026-11-25). close
+    // there concludes a 子会话 (cowork_conclude, its tool, went 2026-11-26: plans/mcp-size.md).
+    if (!c.matters) return input.action === "close" && input.matter !== undefined ? this.conclude(sessionId, { coworkId, threadId: input.matter, conclusion: input.conclusion }) : OLD_SERVICE.matter;
     const a = c.agents.find((x) => x.mark === mark);
     if (a?.role === "worker") throw new HostError("bad_request", "你是执行会话：不开事项、不改事项的状态和字段、不定结论（这些是主控的事）。要改什么，写进这一轮最后的回复，交回给主控。");
     const action = input.action === "open" || input.action === "close" ? input.action : "update";
+    // As cowork_conclude said (its tool went 2026-11-26): the 群聊 is no 事项.
+    if (action === "close" && typeof input.matter === "string" && refId(refId(input.matter, "thread"), "cowork") === coworkId) throw new HostError("bad_request", "群聊没有结论：定下的事在事项里定（cowork_matter close 带 matter「事项 N」）。");
     const parties = (v: unknown, what: string): Party[] | undefined => {
       if (v === undefined) return undefined;
       const list = Array.isArray(v) ? v : [v];

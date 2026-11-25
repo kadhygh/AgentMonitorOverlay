@@ -141,6 +141,23 @@ describe("session_start (开会话)", () => {
     await expect(service.sessions.startPeer(caller.id, { text: "x", forPerson: true, report: true })).rejects.toThrow(/去掉 report/);
   });
 
+  it("tools: the groups of AMO tools it gets — only those every session has when none are named, those named, all of a session's for the person; not passed on (2026-11-26)", async () => {
+    const worker = await service.sessions.startPeer(caller.id, { text: "改数值", report: false });
+    expect(store.getSession(worker.id)!.options.tools).toEqual({ only: [] });
+    const named = await service.sessions.startPeer(caller.id, { text: "看看看板", tools: ["tasks", "team"], report: false });
+    expect(store.getSession(named.id)!.options.tools).toEqual({ only: ["tasks", "team"] });
+    expect(store.getSession((await service.sessions.startPeer(caller.id, { text: "只干活", tools: [], report: false })).id)!.options.tools).toEqual({ only: [] });
+    const forPerson = await service.sessions.startPeer(caller.id, { text: "人来处理", forPerson: true });
+    expect(store.getSession(forPerson.id)!.options.tools).toBeUndefined();
+    expect(store.getSession((await service.sessions.startPeer(caller.id, { text: "人来处理", forPerson: true, tools: ["team"] })).id)!.options.tools).toEqual({ add: ["team"] });
+    await expect(service.sessions.startPeer(caller.id, { text: "x", tools: ["nope"] })).rejects.toThrow(/没有这样的工具组：nope。组：base（基础）/);
+    await expect(service.sessions.startPeer(caller.id, { text: "x", tools: "tasks" })).rejects.toThrow(/组名的数组/);
+    // Kept through a change of model or effort; the task's next session does not take it (only its MCP choices).
+    await service.sessions.updateSessionOptions(named.id, { effort: "high" });
+    expect(store.getSession(named.id)!.options.tools).toEqual({ only: ["tasks", "team"] });
+    expect((await service.tasks.addSession(task.id, { profileId: "p-ds" })).options.tools).toBeUndefined();
+  });
+
   it("runs in another project when asked (by name or path), still a session of the task, and says where it works", async () => {
     mkdirSync(join(root, "beta"));
     const beta = store.addWorkspace({ path: join(root, "beta"), name: "beta" });

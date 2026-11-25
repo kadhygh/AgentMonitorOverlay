@@ -123,6 +123,46 @@ describe("Claude sessions and MCP 设置", () => {
     await runtime.closeAll();
   }, 180_000);
 
+  it("brings a running process's AMO tools to the session's list before a message, on the same server; one loaded mid-turn is there at once (AMO MCP 瘦身, 2026-11-26)", async () => {
+    const amoTool = (name: string, text: string) => ({ name, title: name, description: name, inputSchema: {}, readOnly: true, autoApprove: true, run: () => ({ content: [{ type: "text" as const, text }] }) });
+    const hello = amoTool("hello", "amo-still-here");
+    const later = amoTool("later", "later-ok");
+    let listed = [hello];
+    const own = new ClaudeRuntime({
+      store,
+      profiles: PROFILES,
+      providers: { mock: mockClaudeProvider(mock.baseUrl) },
+      credentials: new StaticCredentialReader({ mock: "mock-key" }),
+      claudeHome,
+      mcp: { launch: () => ({ explicit: {}, deny: [], enableJson: [], strict: true }) },
+      mcpTools: () => listed,
+      // allowedTools: every tool it may call, so one listed later runs unasked too.
+      amoCallable: () => [hello, later],
+    });
+    try {
+      const s = await own.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[mcp: later]]" });
+      // Not listed: the model does not have it (the mock answers plainly).
+      await until(() => agentTexts(s.id).includes("MOCK: [[mcp: later]]") && status(s.id) === "idle", "not there yet");
+      listed = [hello, later];
+      await own.sendMessage(s.id, "[[mcp: later]]");
+      await until(() => agentTexts(s.id).some((t) => t.includes("MOCK-MCP: later-ok")) && status(s.id) === "idle", "there now");
+      expect(store.listItems(s.id).some((i) => i.type === "approval")).toBe(false);
+      // syncAmoTools (amo_tools load): in place, at once.
+      listed = [hello];
+      expect(await own.syncAmoTools(s.id)).toBe(true);
+      await own.sendMessage(s.id, "[[mcp: later]]");
+      await until(() => agentTexts(s.id).length >= 3 && status(s.id) === "idle", "third reply");
+      // Taken off in place: no longer callable. The CLI (agent SDK as of 2026-11-26) keeps the removed name in the
+      // model's tool list until the process restarts, but refuses the call ("No such tool available"), so the model
+      // either does not see it or is told it is gone; it never runs.
+      const third = agentTexts(s.id)[2]!;
+      expect(third === "MOCK: [[mcp: later]]" || third.includes("No such tool available: mcp__amo__later")).toBe(true);
+      expect(third).not.toContain("later-ok");
+    } finally {
+      await own.closeAll();
+    }
+  }, 180_000);
+
   it("loads the config dir's own servers when not strict, minus the denied ones; a change of those waits for a new process", async () => {
     plan = { explicit: {}, deny: ["own-b"], enableJson: [], strict: false };
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "two" });

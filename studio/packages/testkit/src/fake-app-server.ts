@@ -522,6 +522,15 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       for (const p of pending.values()) if (p.threadId === t.id) send(client, { id: p.requestId, method: p.method, params: p.params });
       return threadResponse(t);
     },
+    // codex-cli 0.172 (AMO MCP 瘦身, 2026-11-26): the last subscriber gone, the thread is unloaded (thread/closed to it).
+    "thread/unsubscribe": (client, params) => {
+      const t = threads.get(String(params.threadId));
+      if (!t) return { status: "notLoaded" };
+      if (!client.subscriptions.has(t.id)) return { status: "notSubscribed" };
+      client.subscriptions.delete(t.id);
+      if (!subscribers(t.id).length) setTimeout(() => send(client, { method: "thread/closed", params: { threadId: t.id } }), 5);
+      return { status: "unsubscribed" };
+    },
     "thread/fork": (client, params) => {
       const parent = requireThread(params);
       const t = newThread({ ...params, cwd: parent.cwd }, { forkedFromId: parent.id });

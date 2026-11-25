@@ -64,6 +64,14 @@ export function sessionOptions(v: unknown): SessionOptions {
     const mcp = Object.fromEntries(Object.entries(o.mcp).filter(([, v]) => typeof v === "boolean")) as Record<string, boolean>;
     if (Object.keys(mcp).length) out.mcp = mcp;
   }
+  // AMO MCP 瘦身 (2026-11-26): group ids as given; mcp/groups.ts ignores ones it does not know (session_start checks them).
+  if (o.tools && typeof o.tools === "object" && !Array.isArray(o.tools)) {
+    const t = o.tools as Record<string, unknown>;
+    const ids = (v: unknown): string[] | undefined => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && /^[a-z]{1,30}$/.test(x)))].slice(0, 30) : undefined);
+    const only = ids(t.only);
+    const add = ids(t.add);
+    if (only || add?.length) out.tools = { ...(only ? { only } : {}), ...(add?.length ? { add } : {}) };
+  }
   return out;
 }
 

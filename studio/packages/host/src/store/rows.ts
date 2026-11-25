@@ -132,6 +132,14 @@ function parseOptions(v: unknown): SessionOptions {
       const mcp = Object.fromEntries(Object.entries(o.mcp as Record<string, unknown>).filter(([, x]) => typeof x === "boolean")) as Record<string, boolean>;
       if (Object.keys(mcp).length) out.mcp = mcp;
     }
+    // AMO MCP 瘦身 (2026-11-26): the groups of AMO tools it was started with (mcp/groups.ts).
+    if (o.tools && typeof o.tools === "object" && !Array.isArray(o.tools)) {
+      const t = o.tools as Record<string, unknown>;
+      const ids = (x: unknown) => (Array.isArray(x) ? x.filter((g): g is string => typeof g === "string") : undefined);
+      const only = ids(t.only);
+      const add = ids(t.add);
+      if (only || add) out.tools = { ...(only ? { only } : {}), ...(add ? { add } : {}) };
+    }
     return out;
   } catch {
     return {};

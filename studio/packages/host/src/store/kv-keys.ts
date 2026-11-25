@@ -108,6 +108,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "whiteboard-view:", scope: "session", owner: "core/whiteboard.ts", what: "白板：AI 自己给的画它的页面（whiteboard_view）" },
   { key: "claude-handoff-seen:", scope: "session", owner: "runtime/claude/transcripts.ts", what: "已读过的子会话交回" },
   { key: "claude-adopted:", scope: "outside", owner: "runtime/claude/outside.ts", what: "接续已有会话：已经接过的原会话 → 接着做的 Studio 会话" },
+  { key: "amo-tools:", scope: "session", owner: "mcp/groups.ts", what: "AMO 工具：会话自己用 amo_tools 加载的组" },
   { key: "mcp-identity:session:", scope: "session", owner: "mcp/identity.ts", what: "会话的 MCP token" },
   { key: "mcp-identity:token:", scope: "token", owner: "mcp/identity.ts", what: "MCP token → 会话（跟着会话删）" },
   { key: "remote.review-comments:", scope: "task", owner: "features/remote/comments.ts", what: "远程任务的 Review 批注" },

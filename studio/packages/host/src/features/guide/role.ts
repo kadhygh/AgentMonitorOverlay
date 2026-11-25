@@ -1,7 +1,8 @@
 import { isCommon, type Id, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
-import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, taskLeadCard, taskLeadOf, type RoleFacts, type RoleSubject } from "../../core/role.js";
+import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, taskLeadCard, taskLeadOf, type RoleFacts } from "../../core/role.js";
 import { coworkCards } from "../../core/cowork.js";
+import { sessionGroups, TOOL_GROUPS, type ToolsSubject } from "../../mcp/groups.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
 // server's instructions (each Claude session has its own in-process server); Codex threads get it as developer
@@ -11,7 +12,7 @@ import { coworkCards } from "../../core/cowork.js";
 
 // Who the session is and what it was last told live in core/role.ts (2026-11-06); they are passed on from here for
 // the MCP server and the tests.
-export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts, type RoleSubject } from "../../core/role.js";
+export { leadsTopic, noteOwnDescription, recordRole, refTopics, roleFacts, roleUpdate, type AmoRole, type RoleFacts } from "../../core/role.js";
 
 /** What the card reads besides the store: the person's notes on models as sub-sessions (设置 → 子会话). */
 type CardHost = FeatureHost<"config">;
@@ -27,15 +28,15 @@ function leadsOf(service: CardHost, topicId: Id): string {
 
 /** The role card as text (Markdown), for the instructions and amo_whoami. */
 export function roleCard(service: CardHost, sessionId: Id): string {
-  return cardOf(service, roleFacts(service, sessionId));
+  return cardOf(service, roleFacts(service, sessionId), service.store.getSession(sessionId)?.options?.tools);
 }
 
 /** The card for a session about to start (Codex's developer instructions). */
-export function roleCardFor(service: CardHost, subject: RoleSubject): string {
-  return cardOf(service, subjectFacts(service, subject));
+export function roleCardFor(service: CardHost, subject: ToolsSubject): string {
+  return cardOf(service, subjectFacts(service, subject), subject.tools);
 }
 
-function cardOf(service: CardHost, f: RoleFacts): string {
+function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): string {
   const ws = service.store.getWorkspace(f.session.workspaceId);
   const lines: string[] = [`## 你在 AMO Studio 里的角色：${ROLE_NAME[f.role]}`, "", ROLE_DUTY[f.role], ""];
   lines.push(`- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`);
@@ -89,6 +90,11 @@ function cardOf(service: CardHost, f: RoleFacts): string {
   }
   const marks = ws && !isCommon(ws) ? service.store.listFileMarks(ws.id).length : 0;
   if (marks) lines.push(`- 这个项目有 ${marks} 个书签里的文件（人标出的重要文件，list_file_marks 读）`);
+  // AMO MCP 瘦身 (2026-11-26, plans/mcp-size.md): the session is listed only its groups' tools; the rest are a call of
+  // amo_tools away, so the card says which it has and which it does not.
+  const groups = sessionGroups(service, { ...f.session, tools });
+  const lacking = TOOL_GROUPS.filter((g) => !groups.has(g.id)).map((g) => g.id);
+  lines.push(`- AMO 工具组：带着 ${TOOL_GROUPS.filter((g) => groups.has(g.id)).map((g) => g.id).join("、")}${lacking.length ? `；没带 ${lacking.join("、")}` : ""}（amo_tools 看各组的工具、load 加载、call 代调一次）`);
   lines.push("", "完整用法：amo_guide。身份随看板变化，需要时再调 amo_whoami。");
   return lines.join("\n");
 }

@@ -18,7 +18,8 @@ import { RuntimeRouter } from "./runtime/runtime.js";
 import { personClaudeConfig } from "./features/mcp/local.js";
 import type { McpLaunch } from "./runtime/mcp-launch.js";
 import type { McpServerSpec } from "@amo-studio/protocol";
-import { amoApprovalNote, amoInstructions, amoToolsFor } from "./mcp/tools.js";
+import { amoApprovalNote, amoInstructions, amoToolsFor, listedTools, type AmoTool } from "./mcp/tools.js";
+import { amoToolsStale } from "./mcp/amo-mcp.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
 import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
@@ -253,6 +254,14 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const servers = options.servers ?? manager!;
     // Only app-servers Studio launches have the AMO MCP configured; threads then name their session to it.
     const identities = new McpIdentities(store);
+    // A DSH or agy session's card went out with its MCP instructions before the session existed: told from then on.
+    identities.onCarded = (sessionId): void => {
+      try {
+        recordRole(service, sessionId);
+      } catch {
+        // Its card is still what amo_whoami says.
+      }
+    };
     const codex = new CodexRuntime({
       store,
       servers,
@@ -275,6 +284,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
           // Its card is still what amo_whoami says.
         }
       },
+      amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),
     });
     // Managed Claude sessions keep their transcripts in Studio's own config dir, unless the person chose the local login
     // (设置 → 模型): then sessions started with it use their Claude Code login and ~/.claude.
@@ -297,7 +307,9 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
       accounts: claudeAccounts,
       mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
-      mcpTools: (sessionId) => amoToolsFor(service, { sessionId }),
+      // AMO MCP 瘦身 (plans/mcp-size.md): listed, the session's groups; allowed and noted, every tool it may call.
+      mcpTools: (sessionId): AmoTool[] => listedTools(service, { sessionId }),
+      amoCallable: (sessionId): AmoTool[] => amoToolsFor(service, { sessionId }),
       mcpInstructions: (sessionId): string => {
         try {
           const card = roleCard(service, sessionId);
@@ -317,6 +329,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcp: () => mcp,
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       identities,
+      amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),
       ...(options.dshAgent ? { agent: options.dshAgent } : {}),
       ...(options.dshEnv ? { env: options.dshEnv } : {}),
       ...(options.dshFolderAccess !== undefined ? { folderAccess: options.dshFolderAccess } : {}),
@@ -332,6 +345,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       mcp: () => mcp,
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       identities,
+      amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),
       ...(options.agyAgent ? { agent: options.agyAgent } : {}),
       ...(options.agyEnv ? { env: options.agyEnv } : {}),
       ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),

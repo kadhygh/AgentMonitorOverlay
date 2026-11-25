@@ -55,9 +55,13 @@ test("topics go into groups from their menu or by dragging; a folded group shows
     title: "审阅",
     workspaceId: ws.id,
     topicId: made[0]!.id,
-    firstSession: { profileId: "codex-mock", text: `[[mcp: canvas_items_post ${JSON.stringify({ items: [{ title: "一条" }] })}]]` },
+    // A topic's 执行 loads 画布审阅 first (AMO MCP 瘦身, 2026-11-26; Codex: listed from its next turn).
+    firstSession: { profileId: "codex-mock", text: `[[mcp: amo_tools {"load":["canvasreview"]}]]` },
   });
-  await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length, { timeout: 60_000 }).toBe(1);
+  const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length;
+  await expect.poll(replies, { timeout: 60_000 }).toBe(1);
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_items_post ${JSON.stringify({ items: [{ title: "一条" }] })}]]` });
+  await expect.poll(replies, { timeout: 60_000 }).toBe(2);
   await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_callout ${JSON.stringify(ask)}]]` });
   await expect(nav.getByTestId("topic-group-Studio").getByTestId("group-alert")).toBeVisible({ timeout: 60_000 });
   await nav.getByTestId("topic-group-Studio").click();

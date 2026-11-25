@@ -24,6 +24,9 @@ export { describePlan, describeReview, describeTool, inputQuestions } from "./de
 // Stage 16 split the runtime: this file keeps the operations and the servers; what their notifications become is
 // CodexEvents' (events.ts), approvals and questions CodexAsks' (asks.ts).
 
+/** How long an unsubscribed thread is waited for to unload (thread/closed) before it is resumed anyway. */
+const AMO_RELOAD_WAIT_MS = 5_000;
+
 /** What the runtime needs from the server manager; CodexServerManager satisfies it, tests can fake it. */
 export interface CodexServers {
   ensure(profileId: string): Promise<CodexServerHandle>;
@@ -54,8 +57,13 @@ export interface CodexRuntimeOptions {
    * its place from the first turn, as a Claude one does from its MCP server's instructions. `roleGiven` notes that the
    * session was told (later changes then come with its next message).
    */
-  roleInstructions?: (draft: { taskId: Id | null; topicId: Id | null; workspaceId: Id }) => string | undefined;
+  roleInstructions?: (draft: { taskId: Id | null; topicId: Id | null; workspaceId: Id; tools?: SessionOptions["tools"] }) => string | undefined;
   roleGiven?: (sessionId: Id) => void;
+  /**
+   * AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): whether the thread's AMO tools should be listed anew before this turn
+   * (its state changed since the app-server listed them). Asked only when the thread can be reloaded; true counts as tried.
+   */
+  amoToolsStale?: (sessionId: Id) => boolean;
   /** What an AMO tool call the person is asked to approve would change (AmoTool.approvalNote), for the card. */
   approvalNote?: (sessionId: Id, toolName: string, args: Record<string, unknown>) => string | undefined;
 }
@@ -117,9 +125,10 @@ export class CodexRuntime extends RuntimeBase {
   async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id);
-    const token = this.options.identities?.issue();
     const options = input.options ?? {};
-    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id }) : undefined;
+    // thread/start lists the AMO tools before the thread is bound: the token stands for the session until then.
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
+    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, tools: options.tools }) : undefined;
     const started = await handle.client.request("thread/start", {
       cwd: input.workspace.path,
       ...this.permissions(options),
@@ -196,6 +205,8 @@ export class CodexRuntime extends RuntimeBase {
         }
       }
     }
+    // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the turn (plans/mcp-size.md).
+    await this.reloadForAmoTools(session, handle);
     // A row shown already goes with an id, so its echo settles it rather than adding another.
     const clientId = row ? randomUUID() : undefined;
     if (row && clientId) {
@@ -395,7 +406,7 @@ export class CodexRuntime extends RuntimeBase {
     if (!parent.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const profile = this.profile(spec.profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId);
-    const token = this.options.identities?.issue();
+    const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools });
     const r = await handle.client.request("thread/fork", { threadId: parent.runtimeRef, ...(spec.through ? { lastTurnId: spec.through.turnId } : {}), ...this.threadParams(profile, token) });
     // thread/started for the fork may already have created the session (as a fork under the parent).
     let fork = this.findByThread(r.thread.id) ?? this.events.adoptThread(r.thread, parent, "fork", parent.profileId, spec.title);
@@ -669,6 +680,42 @@ export class CodexRuntime extends RuntimeBase {
   private identityConfig(sessionId: Id): { config: CodexConfig } {
     const ids = this.options.identities;
     return { config: { ...codexAutoCompactConfig(this.store, this.store.getSession(sessionId)?.profileId), ...(ids ? McpIdentities.threadConfig(ids.tokenFor(sessionId)) : {}) } };
+  }
+
+  /**
+   * AMO MCP 瘦身 (plans/mcp-size.md「清单怎么跟上」, 2026-11-26): an app-server lists a thread's MCP tools when it loads the
+   * thread, and not again (config/mcpServer/reload did nothing, 11-25). Unloaded — its last subscriber gone, thread/closed
+   * — and resumed, it lists them anew (tried 11-25 with gpt6.2sol, codex-cli 0.172: tools added and taken away). Only
+   * between turns, for a thread Studio writes (a terminal attached is another subscriber) that has a turn (one without
+   * cannot be resumed: no rollout yet).
+   */
+  private async reloadForAmoTools(session: Session, handle: CodexServerHandle): Promise<void> {
+    const threadId = session.runtimeRef;
+    if (!threadId || session.writer !== "workbench" || !this.store.findItems(session.id, "turn", {}, { limit: 1 }).length) return;
+    if (!this.options.amoToolsStale?.(session.id)) return;
+    let stop = (): void => undefined;
+    const closed = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, AMO_RELOAD_WAIT_MS);
+      timer.unref?.();
+      const on = (n: { method: string; params?: unknown }) => {
+        if (n.method === "thread/closed" && (n.params as { threadId?: string } | undefined)?.threadId === threadId) resolve();
+      };
+      handle.client.on("notification", on);
+      stop = () => {
+        clearTimeout(timer);
+        handle.client.off("notification", on);
+      };
+    });
+    try {
+      const gone = (await handle.client.request("thread/unsubscribe", { threadId })) as { status?: string } | undefined;
+      // notSubscribed / notLoaded: resumed all the same (it subscribes this client again, or loads it).
+      if (gone?.status === "unsubscribed") await closed;
+      await handle.client.request("thread/resume", { threadId, ...this.identityConfig(session.id), ...this.permissions(session.options) });
+    } catch (err) {
+      this.emit("log", `AMO tools of ${session.id} not listed anew: ${String(err)}`);
+    } finally {
+      stop();
+    }
   }
 
   private async handleFor(profileId: Id): Promise<CodexServerHandle> {

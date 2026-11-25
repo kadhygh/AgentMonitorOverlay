@@ -157,6 +157,19 @@ export interface SessionOptions {
    * the global ones. A new session of a task copies them from the task's latest main session.
    */
   mcp?: Record<string, boolean>;
+  /**
+   * AMO MCP 瘦身 (2026-11-26, plans/mcp-size.md): which groups of AMO tools the session is listed (host mcp/groups.ts),
+   * set when it starts. `only`: besides the three it always has, only these (a session session_start sends off to do a
+   * piece of work); `add`: on top of what its task, topic and role give it (a session 值守 starts: duty, issues).
+   * Absent: worked out from its state. Not copied to the task's next session.
+   */
+  tools?: SessionTools;
+}
+
+/** {@link SessionOptions.tools}: group ids (host mcp/groups.ts). */
+export interface SessionTools {
+  only?: string[];
+  add?: string[];
 }
 
 /**

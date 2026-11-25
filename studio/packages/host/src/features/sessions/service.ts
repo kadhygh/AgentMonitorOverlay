@@ -17,6 +17,7 @@ import { readSetups, rememberSetups } from "./setups.js";
 import { forkTurns, itemsThrough } from "./fork.js";
 import { newId, type SessionItemInput } from "../../store/store.js";
 import { FOR_PERSON_KEY } from "../collab/matters.js";
+import { isGroup, TOOL_GROUPS } from "../../mcp/groups.js";
 
 /** Options with some changed (model, effort, permission: a value, or null / "" back to the default; fast: a boolean or null). */
 function patchOptions(base: SessionOptions, patch: unknown): SessionOptions {
@@ -34,6 +35,15 @@ function patchOptions(base: SessionOptions, patch: unknown): SessionOptions {
     else throw new HostError("bad_request", "fast must be true, false or null");
   }
   return next;
+}
+
+/** session_start's `tools`: group ids, each checked (undefined: none named). */
+function peerGroups(v: unknown): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.some((g) => typeof g !== "string")) throw new HostError("bad_request", 'tools 要写成组名的数组，例如 ["tasks"]');
+  const unknown = v.filter((g) => !isGroup(g));
+  if (unknown.length) throw new HostError("bad_request", `没有这样的工具组：${unknown.join("、")}。组：${TOOL_GROUPS.map((g) => `${g.id}（${g.name}）`).join("、")}`);
+  return [...new Set(v as string[])];
 }
 
 /** Most images one message can carry. */
@@ -444,7 +454,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * `workspace` runs it in another project (by name, id or path) while it stays the task's; `permission` (read-only /
    * write / full) picks its runtime's matching permission instead of the model's default.
    */
-  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown }): Promise<Session> {
+  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }): Promise<Session> {
     const from = this.requireSession(fromSessionId);
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
     if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
@@ -513,6 +523,11 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // Checked alone: startSession puts the task's latest choices under it.
     const mcp = this.f.mcp.chooseFor(workspace.id, task.id, this.requireProfile(profileId).runtime, input.mcp, {});
     if (mcp) options = { ...options, mcp };
+    // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): a session sent off to do a piece of work gets the groups named (only
+    // those every session has when none are); one for the person gets what any session gets, the groups named on top.
+    const groups = peerGroups(input.tools);
+    if (!forPerson) options = { ...options, tools: { only: groups ?? [] } };
+    else if (groups?.length) options = { ...options, tools: { add: groups } };
     const elsewhere = workspace.id !== task.workspaceId;
     // The 委派事项 (本机的事项, 2026-11-25): opened before the session starts, so its first message can name it.
     const matter = forPerson ? null : (existing ?? matters.open({ scopeId: task.id, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));

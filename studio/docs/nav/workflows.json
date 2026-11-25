@@ -37,7 +37,8 @@
         "在 feature 的 mcp.ts 里加一项（写法看 tool-kit.ts 的 AmoTool、json / answer / fail / write）。",
         "feature 还没有 tools 的，在 features/index.ts 的 FEATURES 那一行加 tools。",
         "工具说明是给模型读的：写清什么时候用、参数、谁要批准；必要时同步 amo_guide 的说明（features/guide/guide.ts）。",
-        "远程副本上不能用的工具要挡住（mcp/tools.ts 的 remoteCopyNamed 一带）。"
+        "远程副本上不能用的工具要挡住（mcp/tools.ts 的 remoteCopyNamed 一带）。",
+        "放进一个工具组（mcp/groups.ts 的 TOOL_GROUPS，2026-11-26）：会话只列出它带的组；不在任何组、也不在 GIVEN_AS_BEFORE 里的工具 groups.test.ts 会报。各种会话的总字节有上限（同一个测试），超了先看是不是该放进不常带的组。"
       ],
       "anchors": [
         { "label": "工具写法", "path": "studio/packages/host/src/mcp/tool-kit.ts", "anchor": "export interface AmoTool" },

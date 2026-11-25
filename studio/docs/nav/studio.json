@@ -45,12 +45,22 @@
     {
       "id": "host.agentMcp",
       "label": "给 agent 的 AMO MCP 工具和角色卡",
-      "aliases": ["amo MCP", "amo_guide", "amo_whoami", "角色卡", "roleCard", "tool-kit", "amoToolsFor", "MCP 工具"],
+      "aliases": ["amo MCP", "amo_guide", "amo_whoami", "角色卡", "roleCard", "tool-kit", "amoToolsFor", "MCP 工具", "amo_tools", "工具组", "TOOL_GROUPS", "MCP 瘦身", "mcp-size"],
       "category": "host",
-      "purpose": "Studio 给每个会话的 amo MCP 服务：各 feature 的 mcp.ts 提供工具（task_*、canvas_*、session_start、issue_* …），mcp/tools.ts 汇总并按会话身份筛选；amo_guide 的说明文字和 amo_whoami 的角色卡在 features/guide。",
+      "purpose": "Studio 给每个会话的 amo MCP 服务：各 feature 的 mcp.ts 提供工具（task_*、canvas_*、session_start、issue_* …），mcp/tools.ts 汇总并按会话身份筛选；amo_guide 的说明文字和 amo_whoami 的角色卡在 features/guide。2026-11-26 起按组给（mcp/groups.ts，方案 plans/mcp-size.md）：列工具时只列会话带的组，调用时全部都认；没带的用 amo_tools 看、加载或代调一次。",
+      "steps": [
+        "会话带哪些组：groups.ts 的 sessionGroups（每个会话都带的 ALWAYS_GROUPS，再按任务、专题、主控、session_start 的 tools、协作、自己加载的；自己加载的记在 KV amo-tools:）。",
+        "清单跟上：Host 记下每个会话上一次被列出的工具名（slim.ts，内存里），每条消息进去之前对一下，不一样就先换：Claude 在进程内服务器上加减（alignAmoTools），Codex 空闲时 unsubscribe → resume（reloadForAmoTools），DSH、agy 空闲时关进程（deliver 里的 amoToolsStale）。同一份清单只试一次。"
+      ],
       "anchors": [
         { "label": "MCP 服务", "path": "studio/packages/host/src/mcp/amo-mcp.ts", "anchor": "export function createAmoMcpServer" },
         { "label": "汇总和筛选", "path": "studio/packages/host/src/mcp/tools.ts", "anchor": "amoToolsFor" },
+        { "label": "工具组", "path": "studio/packages/host/src/mcp/groups.ts", "anchor": "export const TOOL_GROUPS" },
+        { "label": "会话带哪些组", "path": "studio/packages/host/src/mcp/groups.ts", "anchor": "export function sessionGroups" },
+        { "label": "amo_tools（列、load、call）", "path": "studio/packages/host/src/mcp/tools.ts", "anchor": "function toolLoader" },
+        { "label": "上一次列出的清单、要不要换", "path": "studio/packages/host/src/mcp/slim.ts", "anchor": "export function listStale" },
+        { "label": "Claude 在进程里加减", "path": "studio/packages/host/src/runtime/claude/claude-runtime.ts", "anchor": "private alignAmoTools" },
+        { "label": "Codex 重新载入线程", "path": "studio/packages/host/src/runtime/codex/codex-runtime.ts", "anchor": "private async reloadForAmoTools" },
         { "label": "工具写法", "path": "studio/packages/host/src/mcp/tool-kit.ts", "anchor": "export interface AmoTool" },
         { "label": "amo_guide 的文字", "path": "studio/packages/host/src/features/guide/guide.ts", "anchor": "GUIDE" },
         { "label": "角色卡", "path": "studio/packages/host/src/features/guide/role.ts", "anchor": "export function roleCard" },
@@ -59,7 +69,7 @@
         { "label": "批准卡片上写这次会改什么（approvalNote）", "path": "studio/packages/host/src/mcp/tools.ts", "anchor": "export function amoApprovalNote" }
       ],
       "related": ["workflow.newMcpTool", "studio.topics", "studio.mcpServers"],
-      "next": ["studio/plans/done/stage-15.md"]
+      "next": ["studio/plans/mcp-size.md", "studio/plans/done/stage-15.md"]
     },
     {
       "id": "studio.sessions",

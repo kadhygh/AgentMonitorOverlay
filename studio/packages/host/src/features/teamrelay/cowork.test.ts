@@ -258,7 +258,7 @@ describe("协作 in Studio", () => {
     expect(service.teamRelay.cowork.joined().find((j) => j.sessionId === made.sessionId)).toMatchObject({ label: "射速音效" });
     expect(told.find((t) => t.sessionId === made.sessionId)?.text).toContain("要不要随射速变？");
   }, 30_000);
-  it("cowork_read lists the files of the 群聊 and the 子会话 (team_file_get takes them); cowork_conclude only for the asker or the one asked (2026-11-23)", async () => {
+  it("cowork_read lists the files of the 群聊 and the 子会话 (team_file_get takes them); cowork_matter close only for the asker or the one asked (2026-11-23; cowork_conclude until 11-26)", async () => {
     const { service, session, coderClient, artistClient, tool } = await setup();
     const c = await coderClient.createCowork({ title: "射速调整", members: ["策划小王", "美术小周"] });
     const s = session("射速文档");
@@ -281,13 +281,13 @@ describe("协作 in Studio", () => {
     }
 
     // A 子会话 asking someone else: not the planner's to conclude; the 群聊 has none; one asking the planner, once.
-    const notMine = await tool(s.id, "cowork_conclude", { threadId: toArtist.thread!.id, conclusion: "不变" });
+    const notMine = await tool(s.id, "cowork_matter", { action: "close", matter: toArtist.thread!.id, conclusion: "不变" });
     expect(notMine.error).toBe(true);
     expect(notMine.text).toContain("那方，在事项里 @ 它");
-    expect((await tool(s.id, "cowork_conclude", { threadId: c.id, conclusion: "x" })).text).toContain("群聊没有结论");
+    expect((await tool(s.id, "cowork_matter", { action: "close", matter: c.id, conclusion: "x" })).text).toContain("群聊没有结论");
     // One asking the planner is still 程序老李's 事项 (2026-11-25, an AI changes only its own side's): the planner's AI
     // answers in it, and 程序老李 concludes it.
-    const asked = await tool(s.id, "cowork_conclude", { threadId: toPlanner.thread!.id, conclusion: "先用线性，上限 12。" });
+    const asked = await tool(s.id, "cowork_matter", { action: "close", matter: toPlanner.thread!.id, conclusion: "先用线性，上限 12。" });
     expect(asked.error).toBe(true);
     expect(asked.text).toContain("这件归 程序老李 那方，在事项里 @ 它");
     await coderClient.concludeCowork(c.id, toPlanner.thread!.id, "先用线性，上限 12。");
@@ -295,7 +295,7 @@ describe("协作 in Studio", () => {
     expect(after.cowork.matters!.find((x) => x.id === toPlanner.thread!.id)).toMatchObject({ status: "closed", conclusion: "先用线性，上限 12。" });
     const decision = after.events.find((e) => e.kind === "decision")!;
     expect(decision.text).toContain("先用线性，上限 12。");
-    expect((await tool(s.id, "cowork_conclude", { threadId: toPlanner.thread!.id, conclusion: "改成指数" })).text).toContain("已经关了，结论是：先用线性，上限 12。");
+    expect((await tool(s.id, "cowork_matter", { action: "close", matter: toPlanner.thread!.id, conclusion: "改成指数" })).text).toContain("已经关了，结论是：先用线性，上限 12。");
     expect((await tool(s.id, "cowork_read")).text).toContain("先用线性，上限 12。");
     // The one asked, by hand, may too (the service's rule): 美术小周 settles theirs.
     await artistClient.concludeCowork(c.id, toArtist.thread!.id, "不变");

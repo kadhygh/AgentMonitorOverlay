@@ -73,6 +73,20 @@ describe("role card (2026-10-17)", () => {
     expect(instructions).toContain("你在 AMO Studio 里的角色：执行");
     expect(instructions).toContain("任务：装甲车");
     expect(instructions).toContain("新会话");
+    // AMO MCP 瘦身 (2026-11-26): the last line says which tool groups it has and which it does not.
+    expect(instructions).toContain("- AMO 工具组：带着 base、ask、view、tasks、sessions、mail；没带 ");
+    expect(instructions).toContain("amo_tools");
+  });
+
+  it("names the tool groups a session has: those of its task, what it was started with, what it loaded (AMO MCP 瘦身, 2026-11-26)", async () => {
+    const session = await start(task.id);
+    const line = () => roleCard(service, session.id).split("\n").find((l) => l.startsWith("- AMO 工具组："))!;
+    expect(line()).not.toMatch(/带着[^；]*topics/);
+    service.tasks.updateTask(task.id, { topicId: topic.id, lead: true });
+    expect(line()).toMatch(/带着[^；]*mail[^；]*topics/);
+    expect(line()).toMatch(/带着[^；]*canvas/);
+    const peer = store.createSession({ taskId: task.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: alpha.id, title: "子", status: "idle", writer: "workbench", runtimeRef: null, options: { tools: { only: [] } } });
+    expect(roleCard(service, peer.id)).toContain("- AMO 工具组：带着 base、ask、view、mail；没带 tasks、");
   });
 
   it("tells the session what changed with its next message, once", async () => {

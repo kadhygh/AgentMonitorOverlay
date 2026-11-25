@@ -58,6 +58,32 @@ describe("CodexRuntime", () => {
     expect(fake.threads.get(s.runtimeRef!)!.modelProvider).toBe("amo-ds");
   });
 
+  it("loads a thread again before a turn when its AMO tools are out of date: unsubscribed, unloaded, resumed (AMO MCP 瘦身, 2026-11-26)", async () => {
+    let stale = false;
+    const asked: string[] = [];
+    const own = new CodexRuntime({ store, servers, profiles: PROFILES, amoToolsStale: (id) => (asked.push(id), stale) });
+    // A thread with no turn yet cannot be resumed (no rollout): not even asked.
+    const s = await own.startSession({ taskId, topicId: null, profileId: "p-ds", workspace });
+    const fake = servers.fakes.get("p-ds")!;
+    const methods = () => fake.calls.map((c) => c.method).filter((m) => m.startsWith("thread/") || m === "turn/start");
+    await own.sendMessage(s.id, "one");
+    await until(idle(s.id), "first turn");
+    expect(asked).toEqual([]);
+    // Up to date: asked, nothing done.
+    const before = methods().length;
+    await own.sendMessage(s.id, "two");
+    await until(() => lastAgent(s.id)?.markdown === "FAKE: two" && idle(s.id)(), "second turn");
+    expect(asked).toEqual([s.id]);
+    expect(methods().slice(before)).toEqual(["turn/start"]);
+    // Out of date: unsubscribed (the fake unloads it, thread/closed), resumed, then the turn — on the same thread.
+    stale = true;
+    const at = methods().length;
+    await own.sendMessage(s.id, "three");
+    await until(() => lastAgent(s.id)?.markdown === "FAKE: three" && idle(s.id)(), "third turn");
+    expect(methods().slice(at)).toEqual(["thread/unsubscribe", "thread/resume", "turn/start"]);
+    expect(session(s.id).runtimeRef).toBe(s.runtimeRef);
+  });
+
   it("says which MCP servers that are on Codex cannot take (SSE), instead of leaving them out unsaid (2026-11-09)", async () => {
     (servers as FakeServers & { unsupportedMcp(): Array<{ name: string; type: string }> }).unsupportedMcp = () => [{ name: "gorilla-canvas", type: "sse" }];
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace });

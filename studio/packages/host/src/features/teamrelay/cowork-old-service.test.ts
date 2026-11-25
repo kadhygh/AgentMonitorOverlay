@@ -17,7 +17,7 @@ import { OLD_SERVICE } from "./cowork.js";
 // A new Studio against an old 中转 service (2026-11-25, 中转迭代讨论; plans/collab-framework.md 「已有的协作、新旧版本混用」):
 // health says cowork 1 and the 协作 has no 事项 or roles. The service here is the current one behind a stand-in that answers
 // the way an old one does — /api/health with cowork: 1, and no `matters`, `role`, `matter` or `matterNo` in what it returns —
-// so the Host takes the old path: 拉进协作 without a role, the old card and deliveries, cowork_post / ask / conclude as before,
+// so the Host takes the old path: 拉进协作 without a role, the old card and deliveries, cowork_post / ask as before, cowork_matter close concludes a 子会话,
 // and the new tools (cowork_matter, cowork_mark, cowork_retract) saying plainly that the service is still the old one.
 
 const fake: Protector = {
@@ -133,7 +133,7 @@ async function setup() {
 }
 
 describe("协作 against an old 中转 service (health cowork 1)", () => {
-  it("joins without a role and is told the old card; cowork_post / ask / conclude as before; an @ comes the old way; the new tools say the service is old; no 待我处理", async () => {
+  it("joins without a role and is told the old card; cowork_post / ask as before, cowork_matter close concludes a 子会话; an @ comes the old way; the new tools say the service is old; no 待我处理", async () => {
     const { service, told, session, coderClient, tool } = await setup();
     expect(await service.teamRelay.cowork.version()).toBe(1);
     expect(await service.teamRelay.cowork.hasMatters()).toBe(false);
@@ -146,7 +146,7 @@ describe("协作 against an old 中转 service (health cowork 1)", () => {
     expect(j).toMatchObject({ coworkId: c.id, sessionId: s.id, matters: false, role: null, matter: null });
     const card = service.sessions.roleUpdate(s.id).lines.join("\n");
     expect(card).toContain("把这个会话拉进了协作「射速」");
-    expect(card).toContain("cowork_conclude（给子会话定结论）");
+    expect(card).toContain("cowork_matter close（给子会话定结论");
     expect(card).not.toContain("你的角色：主控");
     await expect(service.teamRelay.cowork.setRole({ sessionId: s.id, coworkId: c.id, role: "lead" })).rejects.toThrow(/还是旧版本/);
 
@@ -158,7 +158,7 @@ describe("协作 against an old 中转 service (health cowork 1)", () => {
     expect(mine.body).toBe("〔我的判断，策划小王没确认过〕 上限我放配置表。");
     expect(mine.via).toMatchObject({ kind: "ai", conv: j.mark });
 
-    // cowork_ask opens a 子会话; the coder answers; cowork_conclude closes it the old way.
+    // cowork_ask opens a 子会话; the coder answers; cowork_matter close concludes it the old way (cowork_conclude until 2026-11-26).
     const asked = await tool(s.id, "cowork_ask", { to: "程序老李", title: "射速曲线", body: "线性还是指数？" });
     expect(asked).toMatchObject({ error: false });
     expect(asked.text).toContain("子会话「射速曲线」已开");
@@ -169,7 +169,7 @@ describe("协作 against an old 中转 service (health cowork 1)", () => {
     expect(told[0]!.text).toContain("线性。");
     expect(told[0]!.text).toContain("AMO Studio 从协作「射速」转进来的");
     expect(told[0]!.text).not.toContain("【协作 · 待你处理】");
-    const done = await tool(s.id, "cowork_conclude", { threadId: sub.id, conclusion: "先用线性。" });
+    const done = await tool(s.id, "cowork_matter", { action: "close", matter: sub.id, conclusion: "先用线性。" });
     expect(done).toMatchObject({ error: false });
     expect(done.text).toContain("子会话「射速曲线」定下结论：先用线性。");
 

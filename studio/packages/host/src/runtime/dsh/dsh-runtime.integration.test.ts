@@ -10,6 +10,7 @@ import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
 import { AcpError } from "../acp.js";
 import { failingMcpOf } from "./dsh-runtime.js";
+import { noteLoaded } from "../../mcp/groups.js";
 
 // DSH sessions (stage 17) through a whole Host, with the scripted ACP agent standing in for `dsh --profile acp`.
 
@@ -258,6 +259,31 @@ describe("DSH runtime", () => {
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
     expect(replies(await items(host, s.id))[1]).toContain("NO TOOL canvas_place");
   });
+
+  it("lists AMO's tools by the session's groups; out of date, the idle process is closed and the next message resumes it in one that lists them anew (AMO MCP 瘦身, 2026-11-26)", async () => {
+    const host = await boot();
+    const s = await start(host, "[[mcp: team_members]]");
+    await idle(host, s.id);
+    // A task session without a topic is not given the 中转 tools: amo_tools is how it gets them.
+    expect(replies(await items(host, s.id))[0]).toMatch(/NO TOOL team_members \(tools: .*amo_tools/);
+    const pid = async (n: number) => {
+      await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[pid]]" });
+      const list = await until(() => items(host, s.id), (l) => replies(l).length === n);
+      return replies(list)[n - 1]!;
+    };
+    const first = await pid(2);
+    expect(first).toMatch(/^PID \d+$/);
+    // Up to date: the same process.
+    expect(await pid(3)).toBe(first);
+    noteLoaded(host.service, s.id, ["team"]);
+    const second = await pid(4);
+    expect(second).not.toBe(first);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[mcp: team_members]]" });
+    const after = await until(() => items(host, s.id), (l) => replies(l).length === 5);
+    expect(replies(after)[4]).toContain("MCP RESULT");
+    // Brought along once: the process stays.
+    expect(await pid(6)).toBe(second);
+  }, 60_000);
 
   it("gives the session's other MCP servers (Studio's and the person's), and a change from its next message", async () => {
     // The person's Claude Code config, in a dir of the test's own (the Host never reads the real ~/.claude.json here).

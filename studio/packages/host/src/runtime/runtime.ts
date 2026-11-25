@@ -107,6 +107,12 @@ export interface SessionRuntimeApi {
    * server's): a running process takes it as the runtime can (see McpApply). Claude and DSH.
    */
   refreshMcp?(sessionId: Id): Promise<McpApply>;
+  /**
+   * AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): the session loaded a group of AMO tools (amo_tools) — true when its
+   * running process lists them at once, in the turn going on. Claude only (its in-process server is changed in place);
+   * the others bring their list along before the next message (each runtime's send).
+   */
+  syncAmoTools?(sessionId: Id): Promise<boolean>;
   /** Claude: the MCP servers of the session's running process as it reports them now; null when none runs. */
   mcpStatus?(sessionId: Id): Promise<Array<{ name: string; status: string; error?: string; source?: string }> | null>;
   on(event: "event", listener: (e: HostEvent) => void): unknown;
@@ -114,7 +120,7 @@ export interface SessionRuntimeApi {
 }
 
 /** The optional operations: a router made `around` one runtime offers only those that runtime has. */
-const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume"] as const;
+const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume"] as const;
 
 /**
  * Routes calls to the runtime of the session, or of the profile for new sessions. The Host's own (host-process.ts) has
@@ -302,6 +308,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   async refreshMcp(sessionId: Id): Promise<McpApply> {
     const r = this.forSession(sessionId);
     return r.refreshMcp ? r.refreshMcp(sessionId) : "codex-restart";
+  }
+  async syncAmoTools(sessionId: Id): Promise<boolean> {
+    const r = this.forSession(sessionId);
+    return r.syncAmoTools ? r.syncAmoTools(sessionId) : false;
   }
   async mcpStatus(sessionId: Id): Promise<Array<{ name: string; status: string; error?: string; source?: string }> | null> {
     const r = this.forSession(sessionId);

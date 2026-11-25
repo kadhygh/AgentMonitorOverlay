@@ -97,6 +97,8 @@ describe("值守", { timeout: 30_000 }, () => {
     // The item's model and permissions (an unattended run should not stop to ask); empty ones are left out.
     expect(duty.items()[0]!.action).toMatchObject({ options: { model: "m2", permission: "full" } });
     expect(store.getSession(run!.sessionId!)!.options).toMatchObject({ model: "m2", permission: "full" });
+    // AMO MCP 瘦身 (2026-11-26): the 值守 and 问题页 tools on top of its own.
+    expect(store.getSession(run!.sessionId!)!.options.tools).toEqual({ add: ["duty", "issues"] });
   });
 
   it("a used-up subscription takes the fallback model, or skips the run", async () => {
@@ -107,7 +109,7 @@ describe("值守", { timeout: 30_000 }, () => {
     const started = await until(() => lastRun(duty.runs(), id), (r) => !!r?.sessionId, "the session");
     expect(started!.summary).toContain("P「5 小时」已用 99%，改用 Q");
     expect(store.getSession(started!.sessionId!)!.profileId).toBe("q");
-    expect(store.getSession(started!.sessionId!)!.options).toEqual({});
+    expect(store.getSession(started!.sessionId!)!.options).toEqual({ tools: { add: ["duty", "issues"] } });
     await until(
       () => {
         duty.tick();

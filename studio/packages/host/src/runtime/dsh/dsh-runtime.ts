@@ -81,6 +81,8 @@ export interface DshRuntimeOptions {
   /** MCP 设置 (2026-11-04): the session's other MCP servers (Studio's and the person's that are on). */
   mcpServers?: McpSource;
   identities?: McpIdentities;
+  /** AMO MCP 瘦身 (plans/mcp-size.md): the session's AMO tools are out of date in its process (asked while it is idle; true counts as tried). */
+  amoToolsStale?: (sessionId: Id) => boolean;
   /** 停止 not answered by DSH this long: Studio closes the session's process (default STOP_GRACE_MS). */
   stopGraceMs?: number;
   /** Tests: the agent command instead of node + the clone's CLI (a fake ACP agent). */
@@ -279,7 +281,8 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const profile = this.profile(input.profileId);
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
-    const token = this.options.identities?.issue();
+    // The token stands for the session until it exists: DSH lists AMO's tools inside session/new (McpIdentities.issue).
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "dsh", tools: options.tools });
     const permission = dshPermissionMode(options.permission);
     const conn = this.spawn(input.workspace.path, profile, permission, `new-${Date.now()}`, options.model);
     const extra = this.extraMcp({ workspaceId: input.workspace.id, ...(options.mcp ? { mcp: options.mcp } : {}) });
@@ -337,6 +340,11 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
    */
   private async deliver(session: Session, blocks: ImageBlock[], text: string, options: SendOptions, item: (mode: SendMode, live: Live, delivery: UserDelivery | undefined) => Id): Promise<{ mode: SendMode }> {
     const sessionId = session.id;
+    // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): an ACP agent lists AMO's tools when its process connects, and not
+    // again (tried 11-25 with DSH): an idle process whose list is out of date is closed, and this message resumes the
+    // session in a new one (session/resume), which lists them anew. A running turn keeps its own until the next.
+    const was = this.live.get(sessionId);
+    if (was && !was.inflight && !was.auto && this.options.amoToolsStale?.(sessionId)) await this.release(sessionId);
     let live = await this.ensureLive(session);
     if (blocks.length) live = await this.takesImages(session, live);
     if (live.inflight) {

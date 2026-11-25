@@ -188,7 +188,7 @@ export function deliveryText(input: { items: CoworkInboxItem[]; cowork: Cowork; 
 export function joinedLine(cowork: Pick<Cowork, "id" | "title" | "goal" | "repo" | "branch">, myName: string, me: string): string {
   const goal = cowork.goal.trim() ? `目标：${cowork.goal.trim().replace(/\s+/g, " ").slice(0, 200)}${cowork.goal.trim().length > 200 ? "…" : ""}` : "";
   const repo = cowork.repo ? `仓库 ${cowork.repo}${cowork.branch ? ` · 分支 ${cowork.branch}` : ""}。` : "";
-  return `【协作】${me} 把这个会话拉进了协作「${cowork.title}」（coworkId ${cowork.id}），你在里面的名字是「${myName}」，可以替 ${me} 在里面回复、提问、写白板、记事件，不用每次再问。${repo}${goal} 有人 @ 你、或回复你发起的子会话时，Studio 会把它送进这个对话；别人聊天不会叫你。工具：cowork_read（看全貌、文件和新消息；讨论长了先看目标、已定的事和白板，需要时才带 seq / before 翻原文）、cowork_post（发言）、cowork_ask（开子会话问人）、cowork_conclude（给子会话定结论）、cowork_board（白板）、cowork_note（记事件：推了提交就记一条带提交号的）。项目里的正式内容照常写进分支的文档。`;
+  return `【协作】${me} 把这个会话拉进了协作「${cowork.title}」（coworkId ${cowork.id}），你在里面的名字是「${myName}」，可以替 ${me} 在里面回复、提问、写白板、记事件，不用每次再问。${repo}${goal} 有人 @ 你、或回复你发起的子会话时，Studio 会把它送进这个对话；别人聊天不会叫你。工具：cowork_read（看全貌、文件和新消息；讨论长了先看目标、已定的事和白板，需要时才带 seq / before 翻原文）、cowork_post（发言）、cowork_ask（开子会话问人）、cowork_matter close（给子会话定结论：matter 写子会话的 threadId）、cowork_board（白板）、cowork_note（记事件：推了提交就记一条带提交号的）。项目里的正式内容照常写进分支的文档。`;
 }
 
 const STATE_TEXT: Record<"open" | "returned" | "done", string> = { open: "开着", returned: "回到发起人", done: "已定" };
@@ -265,7 +265,7 @@ export function coworkFilesText(groups: CoworkFiles, cowork: Pick<Cowork, "id" |
   return `## 文件（${all.length} 个${all.length > shown.length ? `，列了最近的 ${shown.length} 个` : ""}）\n用 team_file_get（threadId, fileId）存到本机，拿到完整路径后打开看。\n${shown.map(line).join("\n")}`;
 }
 
-/** What cowork_conclude did. */
+/** What concluding a 子会话 did (cowork_matter close on an older service). */
 export function concludedText(title: string, conclusion: string): string {
   return `子会话「${title}」定下结论：${conclusion}\n它关上了，结论记进了协作的「已定的事」，协作里的人和 AI 读协作时都看得到。照这个结论接着做；要改结论，在群聊里说，或者开一个新的子会话。`;
 }

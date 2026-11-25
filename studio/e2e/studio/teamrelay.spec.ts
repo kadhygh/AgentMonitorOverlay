@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import type { Session, Task, TeamSend, Workspace } from "@amo-studio/protocol";
+import type { Session, SessionItem, Task, TeamSend, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
@@ -49,8 +49,11 @@ test("会话里用中转: the session asks 程序老李, the person sends it, th
   const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "背包扩容",
     workspaceId: ws.id,
-    firstSession: { profileId: "claude-mock", text: `[[mcp: team_ask ${JSON.stringify(ask)}]]` },
+    // No session has 中转 by default (AMO MCP 瘦身, 2026-11-26): it loads it, as the instructions say, then asks.
+    firstSession: { profileId: "claude-mock", text: `[[mcp: amo_tools {"load":["team"]}]]` },
   });
+  await expect.poll(async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).length, { timeout: 60_000 }).toBe(1);
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: team_ask ${JSON.stringify(ask)}]]` });
   await expect.poll(async () => (await studio!.api<TeamSend[]>("GET", "/api/teamrelay/sends")).map((s) => s.state), { timeout: 60_000 }).toEqual(["pending"]);
   // Nothing went out before the person said so.
   expect(await coder.threads()).toEqual([]);
@@ -85,7 +88,8 @@ test("会话里用中转: the session asks 程序老李, the person sends it, th
   // A second ask the coder takes on without replying (已接手). Two lines about 中转 fold to one (2026-11-09: they piled up
   // above the conversation); 知道了 puts the taken one away, on the page and the card.
   const ask2 = { to: "程序老李", title: "背包图标尺寸", body: "图标按 64×64 出。", questions: [{ text: "尺寸行不行", options: ["行", "不行"] }] };
-  await studio.api("POST", `/api/tasks/${session.taskId}/sessions`, { profileId: "claude-mock", text: `[[mcp: team_ask ${JSON.stringify(ask2)}]]` });
+  // Another session of the task, without 中转 either: once, through amo_tools' call (team_ask needs no approval).
+  await studio.api("POST", `/api/tasks/${session.taskId}/sessions`, { profileId: "claude-mock", text: `[[mcp: amo_tools ${JSON.stringify({ call: "team_ask", args: ask2 })}]]` });
   await expect(banner.getByTestId("teamsend-card")).toContainText("背包图标尺寸", { timeout: 60_000 });
   await banner.getByTestId("teamsend-send").click();
   await expect.poll(async () => (await coder.threads()).length).toBe(2);

@@ -10,6 +10,7 @@
 //   [[auth]]                 the reply tells whether a key was given, the credentials file of the account patch and the model
 //   [[mcp: TOOL {ARGS}]]     connects to the session's first MCP server, calls TOOL (optional JSON args), replies its instructions and result
 //   [[mcp-list]]             the reply names the MCP servers the session was given (session/new or resume)
+//   [[pid]]                  the reply names this process (a new one means the session was resumed in another)
 //   [[fail]]                 the prompt fails
 //   [[fail-after: MS]]       a pwsh call, then the prompt fails MS later (a turn that errors while messages wait)
 //   [[stuck]]                a pwsh call that never ends, session/cancel or not (停止's fallback)
@@ -278,6 +279,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     if (/\[\[endpoint\]\]/.test(text)) reply = `ENDPOINT base=${process.env.DEEPSEEK_BASE_URL ?? ""} key=${process.env.DEEPSEEK_API_KEY ?? ""} model=${s.model}`;
     if (/\[\[auth\]\]/.test(text)) reply = `AUTH key=${process.env.DEEPSEEK_API_KEY ? "yes" : "no"} credentials=${CREDENTIALS ?? ""} model=${s.model}`;
     if (/\[\[mcp-list\]\]/.test(text)) reply = `MCP-LIST ${a.mcp.map((m) => `${m.name}:${m.url ? "http" : "stdio"}`).join(",")}`;
+    if (/\[\[pid\]\]/.test(text)) reply = `PID ${process.pid}`;
     if (/\[\[env\]\]/.test(text)) reply = `ENV permission=${process.env.DSH_PERMISSION_MODE ?? ""} key=${process.env.DEEPSEEK_API_KEY ? "yes" : "no"} home=${process.env.DSH_HOME ? "yes" : "no"} model=${s.model} effort=${s.effort}`;
     const mcp = /\[\[mcp: ([a-z_]+)(?: (.*?))?\]\]/s.exec(text);
     if (mcp) {

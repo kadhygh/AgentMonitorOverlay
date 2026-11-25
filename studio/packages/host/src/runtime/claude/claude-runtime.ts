@@ -17,6 +17,16 @@ import { keepsProcess } from "./wake.js";
 import { shellHelpEnv } from "../agent-env.js";
 import { agentsMdInstructions } from "./project-instructions.js";
 import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, amoApprovalNote, type AmoTool } from "../../mcp/tools.js";
+import { noteListed, slimToolList } from "../../mcp/slim.js";
+
+/** How long a message waits for the CLI to list the AMO tools again after they changed (alignAmoTools). */
+const AMO_RELIST_WAIT_MS = 3_000;
+
+/** The parts of the MCP SDK's McpServer a running process's AMO tools are changed through (private in its types). */
+interface AmoInstance {
+  _registeredTools: Record<string, { remove(): void }>;
+  registerTool(name: string, config: Record<string, unknown>, run: (args: Record<string, unknown>) => unknown): unknown;
+}
 import { sameProcessPart, sdkServer, type McpLaunch, type McpSource } from "../mcp-launch.js";
 import { ClaudeAsks } from "./asks.js";
 import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
@@ -73,8 +83,13 @@ export interface ClaudeRuntimeOptions {
   stopGraceMs?: number;
   /** Variables the child environment starts from (default: process.env). */
   baseEnv?: NodeJS.ProcessEnv;
-  /** The AMO MCP tools, given to every Claude session in-process (no token reaches the CLI). */
+  /**
+   * The AMO MCP tools the session is listed, given to every Claude session in-process (no token reaches the CLI): its
+   * groups' (mcp/groups.ts, plans/mcp-size.md 2026-11-26), worked out again before each message (alignAmoTools).
+   */
   mcpTools?: (sessionId: Id) => AmoTool[];
+  /** Every AMO tool the session may call (listed or not): what runs unasked (allowedTools) and the approval notes. */
+  amoCallable?: (sessionId: Id) => AmoTool[];
   /** The MCP server's instructions for this session (its role card after the general ones); the general ones when absent. */
   mcpInstructions?: (sessionId: Id) => string;
   /** MCP 设置 (2026-11-04): the session's other MCP servers. Without it, only amo (strict with the local login, as before). */
@@ -109,6 +124,8 @@ const STRIP_SUBAGENT_MODE: Partial<Record<HookEvent, HookCallbackMatcher[]>> = {
 
 export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly live = new Map<Id, Live>();
+  /** Sessions whose AMO tools just changed in place, told when the CLI lists them again (alignAmoTools). */
+  private readonly amoRelisted = new Map<Id, () => void>();
   private readonly modelCache = new Map<string, { at: number; models: ModelOption[] }>();
   private readonly askingModels = new Map<string, Promise<ModelOption[]>>();
   /** Queries being closed: a new one for the same session must wait, or the CLI says the session id is in use. */
@@ -153,7 +170,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       clearIdle: (live) => this.clearIdle(live),
       approvalNote: (id, toolName, input) => {
         const prefix = `mcp__${AMO_MCP_NAME}__`;
-        return toolName.startsWith(prefix) ? amoApprovalNote(this.options.mcpTools?.(id) ?? [], toolName.slice(prefix.length), input) : undefined;
+        return toolName.startsWith(prefix) ? amoApprovalNote(this.callable(id), toolName.slice(prefix.length), input) : undefined;
       },
     };
     this.accounts = options.accounts ?? new ClaudeAccounts(this.store, { defaultDir: this.local.dir, defaultExplicit: this.local.explicit, ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}) });
@@ -330,6 +347,14 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     await this.closing.get(sessionId);
     const live = this.ensureLive(session);
     const mode: SendMode = live.running ? "queue" : "start";
+    // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the message goes in; a running turn keeps
+    // what it has until the next one (plans/mcp-size.md).
+    // The CLI lists them again on tools/list_changed; the message waits for that (at most AMO_RELIST_WAIT_MS), and so do
+    // the ones after it, which go in order on live.ready.
+    if (!live.running) {
+      const relisted = this.alignAmoTools(sessionId, live);
+      if (relisted) live.ready = live.ready.then(() => relisted);
+    }
     if (!live.running) this.turns.started(sessionId, live, "person");
     const itemId = item(mode, mode === "queue" && live.capabilities.has("msg_lifecycle_v1") ? "waiting" : undefined);
     const uuid = randomUUID();
@@ -1051,6 +1076,17 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       live.mcp = { plan, amo: null, dynamic: {} };
       return Object.keys(others).length ? { mcpServers: others as never } : {};
     }
+    const server = this.amoServer(sessionId, tools);
+    live.mcp = { plan, amo: server, dynamic: {} };
+    // Every tool that runs unasked, not only those listed now: a group loaded later (amo_tools) would ask each time.
+    return { mcpServers: { ...(others as Record<string, never>), [AMO_MCP_NAME]: server }, allowedTools: this.callable(sessionId).filter((t) => t.autoApprove).map((t) => `mcp__${AMO_MCP_NAME}__${t.name}`) };
+  }
+
+  private callable(sessionId: Id): AmoTool[] {
+    return this.options.amoCallable?.(sessionId) ?? this.options.mcpTools?.(sessionId) ?? [];
+  }
+
+  private amoServer(sessionId: Id, tools: readonly AmoTool[]) {
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
@@ -1060,8 +1096,56 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       // AMO's few, always-used tools up before every first use. They stay in the prompt (2026-10-20).
       alwaysLoad: true,
     });
-    live.mcp = { plan, amo: server, dynamic: {} };
-    return { mcpServers: { ...(others as Record<string, never>), [AMO_MCP_NAME]: server }, allowedTools: tools.filter((t) => t.autoApprove).map((t) => `mcp__${AMO_MCP_NAME}__${t.name}`) };
+    // plans/mcp-size.md: no $schema, no safe-integer bounds in what the model is given.
+    const listed = (names: string[]) => {
+      noteListed(sessionId, names);
+      const waiting = this.amoRelisted.get(sessionId);
+      this.amoRelisted.delete(sessionId);
+      waiting?.();
+    };
+    if (!slimToolList(server.instance, listed)) this.emit("log", `amo tools for ${sessionId}: the list handler was not found, listed as the SDK writes them`);
+    return server;
+  }
+
+  /** amo_tools loaded a group: the running process lists it in the turn going on (true), or the next one starts with it. */
+  async syncAmoTools(sessionId: Id): Promise<boolean> {
+    const live = this.live.get(sessionId);
+    if (!live || !(live.mcp?.amo as { instance?: AmoInstance } | null | undefined)?.instance) return false;
+    await this.alignAmoTools(sessionId, live);
+    return true;
+  }
+
+  /**
+   * AMO MCP 瘦身 (plans/mcp-size.md「清单怎么跟上」, 2026-11-26): the process's AMO tools become the session's list now,
+   * on the same in-process server — McpServer tells the CLI (tools/list_changed) and the model has them from its next
+   * step, the process going on (tried 11-25 / 11-26 with sonnet: in the same turn). setMcpServers would not do: the
+   * SDK keeps the instance it already has for a name. Answers once the CLI listed them again (or after
+   * AMO_RELIST_WAIT_MS); null: nothing to change, or no AMO server in this process.
+   */
+  private alignAmoTools(sessionId: Id, live: Live): Promise<void> | null {
+    const amo = live.mcp?.amo as { instance?: AmoInstance } | null | undefined;
+    const instance = amo?.instance;
+    if (!instance?._registeredTools) return null;
+    const want = this.options.mcpTools?.(sessionId) ?? [];
+    const names = new Set(want.map((t) => t.name));
+    const have = Object.keys(instance._registeredTools);
+    if (have.length === names.size && have.every((n) => names.has(n))) return null;
+    const relisted = new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, AMO_RELIST_WAIT_MS);
+      timer.unref?.();
+      this.amoRelisted.set(sessionId, () => (clearTimeout(timer), resolve()));
+    });
+    try {
+      for (const [name, registered] of Object.entries(instance._registeredTools)) if (!names.has(name)) registered.remove();
+      for (const t of want) {
+        if (t.name in instance._registeredTools) continue;
+        instance.registerTool(t.name, { description: t.description, inputSchema: t.inputSchema, annotations: { readOnlyHint: t.readOnly }, _meta: { "anthropic/alwaysLoad": true } }, async (args: Record<string, unknown>) => t.run(args));
+      }
+    } catch (err) {
+      this.emit("log", `amo tools of ${sessionId} not brought along: ${String(err)}`);
+      this.amoRelisted.get(sessionId)?.();
+    }
+    return relisted;
   }
 
   /** The session's MCP servers now. `native`: it runs in the person's own config dir (the default account's). */
