@@ -588,8 +588,29 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await shot(li.app, "C12-board-chat-dark");
   await theme(A, "light");
   await boardA.locator(".bd-chat").getByRole("button", { name: "收起 ×" }).click();
-  // Off screen: a card of mine away from the view has an arrow on the edge; clicked, it is brought over with its drawer.
+  // A drag selects no text, so the next drag still pans (the user 11-25: a drag left a selection, and the next press on it
+  // started the browser's drag of the text, which cancelled the pointer — the board no longer panned). A selection made
+  // before (double-clicking a word elsewhere) is let go of when a drag starts.
   const plane = (await boardA.locator(".bd-plane").boundingBox())!;
+  const world = () => boardA.locator(".bd-world").evaluate((el) => (el as HTMLElement).style.transform);
+  const panBy = async (dx: number) => {
+    await A.mouse.move(plane.x + plane.width - 20, plane.y + plane.height - 20);
+    await A.mouse.down();
+    await A.mouse.move(plane.x + plane.width - 20 - dx / 2, plane.y + plane.height - 60, { steps: 4 });
+    await A.mouse.move(plane.x + plane.width - 20 - dx, plane.y + plane.height - 100, { steps: 4 });
+    await A.mouse.up();
+  };
+  await boardA.locator(".bd-bar").evaluate((el) => window.getSelection()!.selectAllChildren(el));
+  const before = await world();
+  await panBy(400);
+  expect(await A.evaluate(() => window.getSelection()!.toString())).toBe("");
+  const afterOne = await world();
+  expect(afterOne).not.toBe(before);
+  await boardA.locator(".bd-bar").evaluate((el) => window.getSelection()!.selectAllChildren(el));
+  await panBy(-400);
+  expect(await A.evaluate(() => window.getSelection()!.toString())).toBe("");
+  expect(await world()).not.toBe(afterOne);
+  // Off screen: a card of mine away from the view has an arrow on the edge; clicked, it is brought over with its drawer.
   await A.mouse.move(plane.x + plane.width - 20, plane.y + plane.height - 20);
   await A.mouse.down();
   await A.mouse.move(plane.x + plane.width - 1020, plane.y + plane.height - 20, { steps: 6 });

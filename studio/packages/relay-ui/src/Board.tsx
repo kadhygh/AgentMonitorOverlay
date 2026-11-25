@@ -333,8 +333,21 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
   useEffect(() => () => void (lockTimer.current && clearInterval(lockTimer.current)), []);
 
   // ---- pointer: cards move, size and link; empty space pans; the wheel zooms
+  // Every gesture starts with preventDefault (as the Studio canvas, CanvasPage.tsx startPan): otherwise a drag selects
+  // the text it passes over, and the next press on that selection starts the browser's own drag of the text, which
+  // cancels the pointer — the board then neither pans nor moves a card (the user 11-25: 「拖拽会触发选中，然后再拖拽
+  // 就无法拖拽白板了」). Without the default the focus does not move either, so a card being written in is left
+  // (its text kept, as a click elsewhere did) and the board takes the focus for Delete / Ctrl+Z.
+  const startGesture = (e: ReactPointerEvent) => {
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.closest("textarea, input")) active.blur();
+    (e.currentTarget as HTMLElement).closest<HTMLElement>(".bd-page")?.focus({ preventScroll: true });
+  };
   const onCardDown = (e: ReactPointerEvent, it: BoardItem, kind: Drag["kind"] = "move") => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button, textarea, input, a")) return;
+    startGesture(e);
     e.stopPropagation();
     setSelected(it.id);
     if (ended && kind !== "move") return;
@@ -435,6 +448,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
   };
   const onPlaneDown = (e: ReactPointerEvent) => {
     if (e.button !== 0 || e.target !== e.currentTarget) return;
+    startGesture(e);
     setSelected(null);
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     pan.current = { sx: e.clientX, sy: e.clientY, ox: view.x, oy: view.y, pointer: e.pointerId };
@@ -620,7 +634,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
         </div>
       )}
       <div className="bd-stage">
-        <div className="bd-plane" ref={plane} style={gridStyle(view)} onPointerDown={onPlaneDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+        <div className="bd-plane" ref={plane} style={gridStyle(view)} onPointerDown={onPlaneDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onDragStart={(e) => e.preventDefault()}>
           <div className="bd-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
             {layout.frames.map((f) => (
               <div key={f.side ?? "*settled"} className={`bd-frame ${f.side === null ? "settled" : ""} ${f.side === me ? "mine" : ""}`} data-frame={f.side ?? "settled"} style={{ left: f.x, top: f.y, width: f.w, height: f.h }}>

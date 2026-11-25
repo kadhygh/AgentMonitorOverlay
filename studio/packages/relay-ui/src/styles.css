@@ -909,6 +909,9 @@ code.branch { font-family: var(--font-code); font-size: 11px; padding: 0 5px; bo
 .bd-swatch.c-red { background: var(--mark-red); }
 .bd-plane { position: relative; flex: 1; min-height: 0; overflow: hidden; background-color: var(--canvas-bg); background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1.2px); cursor: grab; touch-action: none; }
 .bd-plane:active { cursor: grabbing; }
+/* No text selection on the board (a selection turned the next drag into the browser's drag of the text, 11-25); a card being written in still selects. */
+.bd-plane { user-select: none; }
+.bd-plane textarea, .bd-plane input { user-select: text; }
 .bd-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .bd-links { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .bd-links marker path { fill: var(--text-dim); }
