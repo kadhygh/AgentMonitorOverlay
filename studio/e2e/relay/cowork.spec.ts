@@ -296,14 +296,13 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   expect(await first.boundingBox()).toEqual(await A.locator(".float-layer").boundingBox());
   await first.getByRole("button", { name: "还原" }).click();
   expect(Math.round((await first.boundingBox())!.x)).toBe(Math.round(moved.x));
-  // Answer the questions one by one: back to 小王's side (在做); its messages are folded until opened; then closed with a conclusion.
+  // Answer the questions one by one: back to 小王's side (在做); the answer is in its conversation (open since 11-26, d);
+  // then closed with a conclusion.
   await first.locator(".cw-answer button.opt", { hasText: "1.2 秒" }).click();
   await first.getByLabel("回答：回落期间能开火吗").fill("不能，回落完才能开火");
   await first.getByRole("button", { name: "回答", exact: true }).click();
   await expect(first.locator(".cw-sub-meta .cw-state")).toHaveText("◐ 在做");
   await expect(first.locator(".cw-confirm")).toHaveCount(0);
-  await expect(first.locator(".msg")).toHaveCount(0);
-  await first.getByRole("button", { name: /^事项里的消息/ }).click();
   await expect(first.locator(".msg", { hasText: "不能，回落完才能开火" })).toBeVisible();
   await expect(B.locator(".cw-mattercard", { hasText: "过热后射速怎么回落？" }).locator(".cw-state")).toHaveText("◐ 在做");
   await first.getByRole("button", { name: "关闭…" }).click();
@@ -562,12 +561,12 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   // A 事项's card opens its drawer; the 群聊 opens on the left.
   await mcard(A, gate.thread!.id).click({ position: { x: 40, y: 50 } });
   await expect(boardA.locator(".bd-drawer .cw-matter-title")).toHaveText("满速段改成每秒 18 发");
-  await boardA.locator(".bd-drawer").getByRole("button", { name: /^事项信息/ }).click();
+  await boardA.locator(".bd-drawer").getByRole("button", { name: "详情 ▾" }).click();
   await expect(boardA.locator(".bd-drawer .cw-minfo")).toContainText("在等");
   // 老李 opens 卡在哪 to write it: 小王, with the same 事项 open, sees 「程序老李正在改」 and only reads; saved, it is his to change again.
   await mcard(B, gate.thread!.id).click({ position: { x: 40, y: 50 } });
   const drawerB = boardB.locator(".bd-drawer");
-  await drawerB.getByRole("button", { name: /^事项信息/ }).click();
+  await drawerB.getByRole("button", { name: "详情 ▾" }).click();
   await boardA.locator(".bd-drawer .cw-info-row", { hasText: "卡在哪" }).getByRole("button", { name: "改" }).click();
   await expect(drawerB.locator(".cw-edit-lock")).toHaveText("程序老李正在改这件事项：先只能看");
   await expect(drawerB.locator(".cw-info-row", { hasText: "卡在哪" }).getByRole("button", { name: "改" })).toHaveCount(0);
@@ -683,14 +682,16 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await A.locator(".rail-item", { hasText: "聊天" }).click();
   await A.locator(".rail-item", { hasText: "协作" }).click();
   await expect(A.locator(".cw-info")).toHaveCount(0);
-  // The 板's changes came as one folded line in the 群聊; opened, each is there.
-  await expect(A.locator(".cw-fold")).toContainText(/板上 \d+ 处改动/);
+  // The 板's changes came folded in the 群聊 with the other 记录 (「N 条记录」, 11-26 c); opened, each is there.
+  const boardFold = A.locator('.cw-fold[title*="板："]').first();
+  await expect(boardFold).toContainText(/\d+ 条记录/);
   await noSideOverflow(A);
   await shot(li.app, "C15-cowork-960");
-  await A.locator(".cw-fold").click();
-  await expect(A.locator(".cw-event.kind-board").first()).toContainText("收起");
-  await A.locator(".cw-event.kind-board").first().getByRole("button", { name: "收起" }).click();
-  await expect(A.locator(".cw-fold")).toHaveCount(1);
+  const folded = await A.locator(".cw-fold").count();
+  await boardFold.click();
+  await expect(A.locator(".cw-event.kind-board").first()).toBeVisible();
+  await A.locator(".cw-unfold").click();
+  await expect(A.locator(".cw-fold")).toHaveCount(folded);
   await A.locator(".cowork-view .page-head").getByRole("button", { name: "信息栏" }).click();
   await expect(A.locator(".cw-info")).toBeVisible();
   await shot(li.app, "C16-cowork-960-info");

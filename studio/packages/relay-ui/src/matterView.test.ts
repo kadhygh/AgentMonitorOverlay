@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { boundsOf, edgeArrow, layoutMatters, MATTER_CARD, splitBoard } from "./matterBoard.js";
+import { boundsOf, cardFor, edgeArrow, HUNG_LINE_H, layoutMatters, MATTER_CARD, splitBoard } from "./matterBoard.js";
 import { basisOf, confirmParts, isQuiet, lookItems, mattersOf, myLooks, noticeOf, openLine, partyText, sideText, sinceState, waitsOnOthers } from "./matterView.js";
-import type { BoardItem, CoworkAgent, CoworkSession, Matter, Message, PendingItem } from "./shared.js";
+import { matterHosts, type BoardItem, type CoworkAgent, type CoworkSession, type Matter, type Message, type PendingItem } from "./shared.js";
 
 const matter = (no: number, f: Partial<Matter> = {}): Matter => ({ id: `t_${no}`, scope: "cowork", scopeId: "c", no, kind: "work", title: `事 ${no}`, owner: "person:小王", side: "小王", lead: null, status: "doing", waitingOn: [], bindings: { sessions: [], tasks: [], commits: [] }, blocker: null, dependsOn: [], gate: null, conclusion: null, history: [{ at: 1, by: "person:小王", from: null, to: "doing" }], waitingWhy: null, lastEventAt: 1, limited: false, place: null, placeVersion: 0, createdAt: 1, updatedAt: 1, version: 1, ...f });
 const agent = (mark: string, f: Partial<CoworkAgent> = {}): CoworkAgent => ({ mark, owner: "小王", label: "射速曲线", name: "小王 的 AI · 射速曲线", state: "idle", queued: 0, lastSeen: 0, joinedAt: 0, ...f });
@@ -122,6 +122,21 @@ describe("the 事项 on the board, computed", () => {
     expect(l.cards.t_7!.y).toBeGreaterThan(l.cards.t_4!.y);
     expect(l.frames[1]!.x).toBeGreaterThan(l.frames[0]!.x + l.frames[0]!.w);
     expect(l.links).toEqual([{ from: "t_2", to: "t_6" }]);
+  });
+
+  // 2026-11-26 (plans/cowork.md「11-26 定」c): a small 事项 is a line on the card it is about, not a card.
+  it("hangs a small 事项 on the card it is about (open ones first), the card a line taller each; one about a missing 事项 or in a loop stays a card", () => {
+    const ms = [matter(1, { status: "doing" }), matter(2, { status: "confirm", about: "t_1" }), matter(3, { status: "closed", about: "t_1", conclusion: "好" }), matter(4, { about: "t_1" }), matter(5, { about: "t_2" }), matter(6, { about: "t_9x" }), matter(7, { about: "t_8" }), matter(8, { about: "t_7" }), matter(9)];
+    const l = layoutMatters(ms, ["小王"], {});
+    expect(l.hung).toEqual({ t_1: ["t_2", "t_4", "t_5", "t_3"] });
+    expect(l.hostOf).toMatchObject({ t_2: "t_1", t_5: "t_1" });
+    expect(Object.keys(l.cards).sort()).toEqual(["t_1", "t_6", "t_7", "t_8", "t_9"]);
+    // Four on it: three lines and 「还有 1 件」; the card beside it in its row is as it was, the next row starts below the taller.
+    expect(l.cards.t_1!.h).toBe(MATTER_CARD.h + 10 + 4 * HUNG_LINE_H);
+    expect(l.cards.t_6!.h).toBe(MATTER_CARD.h);
+    expect(l.cards.t_7!.y).toBeGreaterThanOrEqual(l.cards.t_1!.y + l.cards.t_1!.h);
+    expect(cardFor(l, "t_5")).toBe(l.cards.t_1);
+    expect(matterHosts([{ id: "a", about: "b" }, { id: "b", about: "c" }, { id: "c" }])).toEqual(new Map([["a", "c"], ["b", "c"]]));
   });
 
   it("leaves out an older service's 子会话 cards and side frames; a 事项's place is its own", () => {

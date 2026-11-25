@@ -4,8 +4,8 @@ import { applyRecords, deletedItems, emptyBoard, freeSpot, fromSnapshot, live, l
 import { LookPanel } from "./Cowork.js";
 import { agentOf, matterWhy, useCowork } from "./CoworkChat.js";
 import { MatterBody } from "./CoworkMatter.js";
-import { boundsOf, edgeArrow, layoutMatters, MATTER_CARD, splitBoard, type Rect } from "./matterBoard.js";
-import { isQuiet, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
+import { boundsOf, cardFor, edgeArrow, HUNG_MAX, layoutMatters, MATTER_CARD, splitBoard, type Rect } from "./matterBoard.js";
+import { isQuiet, LOOK_WORD, MATTER_CLS, MATTER_MARK, matterChip, matterLabel, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
 import { Avatar, avatarColor, timeText, useDisplayName } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { errorText } from "./Messages.js";
@@ -276,7 +276,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
   useEffect(() => {
     if (!focus || !loaded) return;
     setDrawer(focus.id);
-    const r = layoutRef.current?.cards[focus.id];
+    const r = layoutRef.current && cardFor(layoutRef.current, focus.id);
     if (r) centre(r);
   }, [focus?.n, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // A 知会 asked for: the 群聊 opens on the left at that message.
@@ -294,7 +294,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
     fitAll();
     if (focus) {
       setDrawer(focus.id);
-      const r = layoutRef.current?.cards[focus.id];
+      const r = layoutRef.current && cardFor(layoutRef.current, focus.id);
       if (r) centre(r);
     }
   }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -537,11 +537,17 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
     const kk = Math.round(k * 100) / 100;
     setView({ k: kk, x: (area.w - b.w * kk) / 2 - b.x * kk, y: (area.h - b.h * kk) / 2 - b.y * kk });
   };
-  const shown = (m: Matter) => filter === "all" || (filter === "mine" ? lookOf.has(m.id) : waitsOnOthers(m, me));
-  // My 事项 off screen: an arrow on the edge (a click goes there and opens it).
+  const shownOne = (m: Matter) => filter === "all" || (filter === "mine" ? lookOf.has(m.id) : waitsOnOthers(m, me));
+  // A card is shown when it or a small 事项 on it is (2026-11-26).
+  const shown = (m: Matter) => shownOne(m) || (layout.hung[m.id] ?? []).some((h) => byId.has(h) && shownOne(byId.get(h)!));
+  // My 事项 off screen: an arrow on the edge (a click goes there and opens it). A small one points at the card it hangs
+  // on, one arrow per card.
+  const arrowed = new Set<string>();
   const arrows = [...lookOf.entries()].flatMap(([mid, look]) => {
-    const r = layout.cards[mid];
-    if (!r) return [];
+    const r = cardFor(layout, mid);
+    const card = layout.hostOf[mid] ?? mid;
+    if (!r || arrowed.has(card)) return [];
+    arrowed.add(card);
     const p = toScreen(view, { x: r.x + r.w / 2, y: r.y + r.h / 2 });
     const half = { x: (r.w * view.k) / 2, y: (r.h * view.k) / 2 };
     if (p.x + half.x > 0 && p.x - half.x < size.w && p.y + half.y > 0 && p.y - half.y < size.h) return [];
@@ -551,7 +557,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
   });
   const goTo = (mid: string) => {
     setDrawer(mid);
-    const r = layout.cards[mid];
+    const r = cardFor(layout, mid);
     if (r) centre(r);
   };
   const drawerMatter = drawer ? byId.get(drawer) : undefined;
@@ -794,7 +800,13 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
 
   /** A 事项's card: read from the 事项 (nothing of its own); mine to look at with a thick outline and its word on top. */
   function renderMatter(m: Matter, r: Rect) {
-    const look = lookOf.get(m.id);
+    const hung = (layout.hung[m.id] ?? []).map((h) => byId.get(h)).filter((x): x is Matter => !!x);
+    const hungLook = hung.map((h) => lookOf.get(h.id)).filter(Boolean);
+    // Mine to look at: the card itself, or a small 事项 on it (「等你确认」 wins).
+    const own = lookOf.get(m.id);
+    const look = own ?? (hungLook.includes("confirm") ? "confirm" : hungLook[0]);
+    // The tag says which small one it is when the card is outlined for it, not for itself.
+    const lookFrom = own ? null : hung.find((h) => lookOf.get(h.id) === look);
     const settled = matterSettled(m);
     const cid = `${MATTER_ID}${m.id}`;
     const pseudo = { id: cid, x: r.x, y: r.y, w: r.w, h: r.h } as BoardItem;
@@ -814,7 +826,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
       >
         {look && (
           <span className={`bd-look-tag ${look}`}>
-            {LOOK_WORD[look]} · {show(me)}
+            {LOOK_WORD[look]} · {lookFrom ? matterLabel(lookFrom) : show(me)}
           </span>
         )}
         <span className="bd-head">
@@ -854,6 +866,33 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
         {!placeBy && !moving && editBy && (
           <span className="bd-tag who" style={{ background: avatarColor(editBy) }}>
             {matterLockText("edit", show(editBy))}
+          </span>
+        )}
+        {hung.length > 0 && (
+          <span className="bd-hung" aria-label="挂在这件上的小事项">
+            {hung.slice(0, hung.length > HUNG_MAX ? HUNG_MAX : hung.length).map((h) => {
+              const hl = lookOf.get(h.id);
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={`bd-hung-row st-${MATTER_CLS[h.status]} ${hl ? `look-${hl}` : ""} ${drawer === h.id ? "on" : ""}`}
+                  data-hung={h.id}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setDrawer(h.id)}
+                  title={`${matterLabel(h)}「${h.title}」· ${matterWhy(h, cowork.agents, show, me)}（点开看）`}
+                >
+                  <span className="bd-hung-no">{matterLabel(h)}</span>
+                  <span className="bd-hung-title">{hl ? `${LOOK_WORD[hl]} · ` : ""}{h.title}</span>
+                  <span className={`cw-state ${MATTER_CLS[h.status]}`}>{h.status !== "closed" && h.waitingOn.length ? `${MATTER_MARK[h.status]} 等${h.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, cowork.agents, show))).join("、")}` : matterChip(h.status)}</span>
+                </button>
+              );
+            })}
+            {hung.length > HUNG_MAX && (
+              <button type="button" className="bd-hung-row more" onPointerDown={(e) => e.stopPropagation()} onClick={() => setDrawer(m.id)}>
+                还有 {hung.length - HUNG_MAX} 件 · 点开看全部
+              </button>
+            )}
           </span>
         )}
       </div>

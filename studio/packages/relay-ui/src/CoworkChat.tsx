@@ -84,17 +84,32 @@ function eventLine(e: CoworkEvent, show: (n: string) => string, agent: CoworkAge
 
 const EVENT_MARK: Partial<Record<CoworkEvent["kind"], string>> = { commit: "↑", paused: "!", goal: "✎", note: "·", board: "▦" };
 
-/** Three or more 白板 events in a row fold into one line: the run row i is in (its start, its first event's id). */
-const BOARD_FOLD_MIN = 3;
-function boardRun(rows: Array<{ e?: CoworkEvent }>, i: number): { start: number; first: number; events: CoworkEvent[] } | null {
-  if (rows[i]?.e?.kind !== "board") return null;
+/**
+ * 记录 in the 群聊 (2026-11-26, plans/cowork.md「11-26 定」c: of the 30 lines in 「gemini优化」's 群聊 most were 「开了事项 N」
+ * 「把谁拉进来」): what happened rather than what someone said — a 事项 opened (its card), people brought in or let go, the
+ * 白板's changes, commits pushed. Two or more in a row fold into one line 「N 条记录」, opened on a click; what people and
+ * AIs say stays as it is. Not folded: a 事项 card that is mine to look at, and 「AI 之间来回了…」 (it stops the AIs).
+ */
+type ChatRow = { at: number; m?: Message; e?: CoworkEvent };
+const RECORD_FOLD_MIN = 2;
+const RECORD_EVENTS = new Set<CoworkEvent["kind"]>(["board", "commit"]);
+export function isRecord(r: ChatRow, mine: ReadonlySet<string>): boolean {
+  if (r.e) return RECORD_EVENTS.has(r.e.kind);
+  const m = r.m!;
+  if (m.kind !== "event" || m.withdrawnAt) return false;
+  if (m.session) return !mine.has(m.session);
+  return !m.body.includes("AI 之间来回了");
+}
+const rowKey = (r: ChatRow) => (r.e ? `e${r.e.id}` : `m${r.m!.seq}`);
+/** The run of 记录 row i is in, when it is long enough to fold: its start, its key (its first row's), its rows. */
+export function recordRun(rows: readonly ChatRow[], i: number, mine: ReadonlySet<string>): { start: number; key: string; rows: ChatRow[] } | null {
+  if (!rows[i] || !isRecord(rows[i]!, mine)) return null;
   let a = i;
-  while (a > 0 && rows[a - 1]!.e?.kind === "board") a--;
+  while (a > 0 && isRecord(rows[a - 1]!, mine)) a--;
   let b = i;
-  while (b + 1 < rows.length && rows[b + 1]!.e?.kind === "board") b++;
-  if (b - a + 1 < BOARD_FOLD_MIN) return null;
-  const events = rows.slice(a, b + 1).map((r) => r.e!);
-  return { start: a, first: events[0]!.id, events };
+  while (b + 1 < rows.length && isRecord(rows[b + 1]!, mine)) b++;
+  if (b - a + 1 < RECORD_FOLD_MIN) return null;
+  return { start: a, key: rowKey(rows[a]!), rows: rows.slice(a, b + 1) };
 }
 
 /** @-ed names stand out in the message (people by name, AIs by 「X 的 AI · 会话名」). */
@@ -105,7 +120,9 @@ const boldAts = (body: string, names: string[]) => [...names].sort((a, b) => b.l
  * bottom while I am there and not typing; otherwise still, with 「有 N 条新消息」.
  */
 export function CoworkMessages(props: { threadId: string; messages: Message[] | null; error: string | null; questions?: Question[]; typing: boolean; empty: string; after?: ReactNode; withEvents?: boolean }) {
-  const { cowork, data, me } = useCowork();
+  const { cowork, data, me, looks } = useCowork();
+  // 事项 that are mine to look at: their cards in the 群聊 are not folded away.
+  const mine = useMemo(() => new Set(looks.flatMap((l) => (l.kind === "matter" ? [l.matter.id] : []))), [looks]);
   const show = useDisplayName();
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -117,7 +134,7 @@ export function CoworkMessages(props: { threadId: string; messages: Message[] | 
 
   // What happened in order: the thread's messages, and (群聊) the cowork's events by time.
   const rows = useMemo(() => {
-    const out: Array<{ at: number; m?: Message; e?: CoworkEvent }> = list.map((m) => ({ at: m.createdAt, m }));
+    const out: ChatRow[] = list.map((m) => ({ at: m.createdAt, m }));
     if (props.withEvents) for (const e of data.events) if (EVENT_IN_CHAT.has(e.kind) && (!e.data?.threadId || e.data.threadId === props.threadId)) out.push({ at: e.at, e });
     // (an event made by a message — 「AI 之间已经连续往来 30 条」 — has its time: it comes after it)
     return out.sort((a, b) => a.at - b.at || (a.e ? 1 : 0) - (b.e ? 1 : 0) || (a.m?.seq ?? 0) - (b.m?.seq ?? 0));
@@ -161,7 +178,36 @@ export function CoworkMessages(props: { threadId: string; messages: Message[] | 
 
   const round = useRef<Question[]>([]);
   round.current = props.questions ?? [];
-  const [unfolded, setUnfolded] = useState<Set<number>>(() => new Set());
+  const [unfolded, setUnfolded] = useState<Set<string>>(() => new Set());
+  const rowOf = (r: ChatRow, i: number): ReactNode => {
+    if (r.e) {
+      const agent = agentOf(cowork, r.e.agent);
+      return (
+        <div key={`e${r.e.id}`} className={`event cw-event kind-${r.e.kind}`} title={new Date(r.e.at).toLocaleString()}>
+          <span className="cw-event-mark" aria-hidden="true">
+            {EVENT_MARK[r.e.kind] ?? "·"}
+          </span>
+          {eventLine(r.e, show, agent)} · {timeText(r.e.at)}
+        </div>
+      );
+    }
+    const m = r.m!;
+    if (m.questions?.length && m.kind !== "reply") round.current = m.questions;
+    if (m.kind === "event" && m.session) return <MatterCard key={m.seq} threadId={m.session} at={m.createdAt} by={m.author} />;
+    if (m.kind === "event")
+      return (
+        <div key={m.seq} className="event" title={new Date(m.createdAt).toLocaleString()}>
+          {agentOf(cowork, m.via.kind === "ai" ? m.via.conv : null)?.name ?? show(m.author)} {m.body} · {timeText(m.createdAt)}
+        </div>
+      );
+    const prev = rows[i - 1]?.m;
+    return <CoworkMessage key={m.seq} m={m} prev={prev} replied={m.replyTo ? bySeq.get(m.replyTo) : undefined} me={me} questions={round.current} bySeq={bySeq} />;
+  };
+  const recordText = (r: ChatRow): string => {
+    if (r.e) return r.e.kind === "commit" ? `推了提交 ${r.e.data?.commit?.slice(0, 7) ?? ""}` : `板：${r.e.text}`;
+    const m = r.m!;
+    return `${agentOf(cowork, m.via.kind === "ai" ? m.via.conv : null)?.name ?? show(m.author)} ${m.body}`;
+  };
   return (
     <div className="cw-messages-wrap">
       <div
@@ -183,48 +229,30 @@ export function CoworkMessages(props: { threadId: string; messages: Message[] | 
           {!props.messages && !props.error && <div className="muted center">加载中…</div>}
           {props.messages && !rows.length && <div className="muted center">{props.empty}</div>}
           {rows.map((r, i) => {
-            if (r.e) {
-              // A run of 白板 changes folds into one line (open it to see each), so the 群聊 stays a conversation.
-              const run = boardRun(rows, i);
-              if (run && !unfolded.has(run.first)) {
-                if (run.start !== i) return null;
-                const who = [...new Set(run.events.map((e) => agentOf(cowork, e.agent)?.name ?? show(e.actor)))];
-                return (
-                  <button key={`f${run.first}`} type="button" className="event cw-event kind-board cw-fold" onClick={() => setUnfolded((u) => new Set(u).add(run.first))} title="展开每一处">
-                    <span className="cw-event-mark" aria-hidden="true">
-                      ▦
-                    </span>
-                    板上 {run.events.length} 处改动（{who.slice(0, 3).join("、")}
-                    {who.length > 3 ? " 等" : ""}）· 最近：{run.events.at(-1)!.text} · {timeText(run.events.at(-1)!.at)} · 展开
-                  </button>
-                );
-              }
-              const agent = agentOf(cowork, r.e.agent);
+            // A run of 记录 folds into one line (open it to see each), so the 群聊 stays a conversation.
+            const run = props.withEvents ? recordRun(rows, i, mine) : null;
+            if (run && !unfolded.has(run.key)) {
+              if (run.start !== i) return null;
+              const last = run.rows.at(-1)!;
+              const words = run.rows.map(recordText);
               return (
-                <div key={`e${r.e.id}`} className={`event cw-event kind-${r.e.kind}`} title={new Date(r.e.at).toLocaleString()}>
+                <button key={`f${run.key}`} type="button" className="event cw-event cw-fold" data-records={run.rows.length} onClick={() => setUnfolded((u) => new Set(u).add(run.key))} title={words.join("\n")}>
                   <span className="cw-event-mark" aria-hidden="true">
-                    {EVENT_MARK[r.e.kind] ?? "·"}
+                    ▸
                   </span>
-                  {eventLine(r.e, show, agent)} · {timeText(r.e.at)}
-                  {run && run.start === i && (
-                    <button type="button" className="link tiny" onClick={() => setUnfolded((u) => (u.delete(run.first), new Set(u)))}>
-                      收起
-                    </button>
-                  )}
-                </div>
+                  {run.rows.length} 条记录 · {words.slice(0, 2).join("；")}
+                  {words.length > 2 ? " 等" : ""} · {timeText(last.at)} · 展开
+                </button>
               );
             }
-            const m = r.m!;
-            if (m.questions?.length && m.kind !== "reply") round.current = m.questions;
-            if (m.kind === "event" && m.session) return <MatterCard key={m.seq} threadId={m.session} at={m.createdAt} by={m.author} />;
-            if (m.kind === "event")
-              return (
-                <div key={m.seq} className="event" title={new Date(m.createdAt).toLocaleString()}>
-                  {agentOf(cowork, m.via.kind === "ai" ? m.via.conv : null)?.name ?? show(m.author)} {m.body} · {timeText(m.createdAt)}
-                </div>
-              );
-            const prev = rows[i - 1]?.m;
-            return <CoworkMessage key={m.seq} m={m} prev={prev} replied={m.replyTo ? bySeq.get(m.replyTo) : undefined} me={me} questions={round.current} bySeq={bySeq} />;
+            const fold =
+              run && run.start === i ? (
+                <button key={`u${run.key}`} type="button" className="event cw-event cw-unfold link tiny" onClick={() => setUnfolded((u) => (u.delete(run.key), new Set(u)))}>
+                  ▾ 收起这 {run.rows.length} 条记录
+                </button>
+              ) : null;
+            const row = rowOf(r, i);
+            return fold ? [fold, row] : row;
           })}
           {props.after}
         </div>

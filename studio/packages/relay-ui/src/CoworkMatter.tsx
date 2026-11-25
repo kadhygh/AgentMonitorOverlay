@@ -12,8 +12,14 @@ import { GATE_LABEL, gateDecides, MATTER_STATUS_LABEL, matterLockKey, matterLock
 // A 事项 opened (2026-11-25, plans/collab-framework.md「11-24」, prototype studio/out/cowork-flow/board.html's drawer): over the
 // 群聊 as a window, on the board as a drawer. What it is and where it stands — 事项 N, its state, 负责方, whom it waits on
 // and why; when it waits on me, 「等你确认」 (a 闸门: 变化 / 例子 / 不确认会怎样 / 来源, 「确认」 or 「有问题，回一句」) or
-// 「叫你来看」 (「看过了」); 事项信息 (卡在哪 and 结论 a person changes, 依赖, 闸门, 绑定); its messages folded shut until opened
-// (opening them is 看过); 状态变化. A person closes it with a conclusion or opens it again; 转到我的会话 takes it to my Studio.
+// 「叫你来看」 (「看过了」); 事项信息 (卡在哪 and 结论 a person changes, 依赖, 闸门, 绑定); its messages; 状态变化. A person
+// closes it with a conclusion or opens it again; 转到我的会话 takes it to my Studio.
+//
+// 2026-11-26 (plans/cowork.md「11-26 定」d, the user after 「gemini优化」: 点进去看不够直观, the real content was in 事项 3's
+// thread and it opened folded): it opens with its conversation, read top to bottom like a chat, filling the window, the
+// box to say something under it. Its fields are one line at the top (state, 负责, whom it waits on, bindings, 关于哪件);
+// 「详情」 opens 事项信息 and 状态变化 above the conversation. Opening it counts as 看过, as unfolding the messages did. The small
+// 事项 hung on it (`about`, c) are listed over the conversation, a line each.
 
 export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; onBoard?: () => void; onClose?: () => void }) {
   const ctx = useCowork();
@@ -21,9 +27,9 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
   const show = useDisplayName();
   const thread = session.snapshot.threads.find((t) => t.id === m.id);
   const look = looks.find((l): l is Extract<LookItem, { kind: "matter" }> => l.kind === "matter" && l.matter.id === m.id);
-  const [open, setOpen] = useState<{ messages: boolean; info: boolean; history: boolean }>({ messages: false, info: false, history: false });
-  // 看过 once it is opened: its messages unfolded, or it is mine to look at and I opened it (what is shown is its text).
-  const { messages, error } = useMessages(session, m.id, open.messages || !!look);
+  const [details, setDetails] = useState(false);
+  // 看过 once it is opened (its conversation is what it shows).
+  const { messages, error } = useMessages(session, m.id, true);
   const [typing, setTyping] = useState(false);
   const [dialog, setDialog] = useState<null | "close">(null);
   const ended = !!cowork.endedAt;
@@ -72,6 +78,9 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
     }
   };
   const gateText = m.gate ? GATE_LABEL[m.gate] : m.kind === "confirm" ? "闸门" : null;
+  const about = m.about ? matters.find((x) => x.id === m.about) : undefined;
+  const hung = matters.filter((x) => x.about === m.id).sort((a, b) => Number(a.status === "closed") - Number(b.status === "closed") || a.no - b.no);
+  const binds = [...m.bindings.sessions.map((s) => `执行 ${partyText(`agent:${s}`, cowork.agents, show)}`), ...(m.bindings.tasks.length ? [`${m.bindings.tasks.length} 个任务`] : [])];
 
   return (
     <div className="cw-sub cw-matter" data-matter={m.id}>
@@ -86,11 +95,30 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
           )}
         </div>
         {onClose && <h2 className="cw-matter-title">{m.title}</h2>}
-        <div className="cw-sub-meta">
+        <div className="cw-sub-meta cw-matter-line">
           <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
           <span>负责 {sideText(m, cowork.agents, show)}</span>
           <span className="muted">{matterWhy(m, cowork.agents, show, me)}</span>
+          {binds.map((b) => (
+            <span key={b} className="tag">
+              {b}
+            </span>
+          ))}
+          {m.bindings.commits.slice(-3).map((c) => (
+            <code key={c} className="branch">
+              {c.slice(0, 7)}
+            </code>
+          ))}
+          {m.bindings.commits.length > 3 && <span className="muted tiny">等 {m.bindings.commits.length} 个提交</span>}
+          {about && (
+            <button type="button" className="link tiny" onClick={() => openMatter(about.id)} title={`这件是关于${matterLabel(about)}「${about.title}」的，板上挂在它的卡上`}>
+              关于{matterLabel(about)}「{about.title}」
+            </button>
+          )}
           {inferred > 0 && <span className="tag cw-basis inferred">! 用了 {inferred} 条「我的判断」</span>}
+          <button type="button" className="link tiny cw-matter-more" aria-expanded={details} onClick={() => setDetails(!details)} title="事项信息（卡在哪、结论、依赖、闸门、绑定）和状态变化">
+            {details ? "收起详情 ▴" : "详情 ▾"}
+          </button>
         </div>
         <div className="cw-sub-acts">
           <button type="button" className="small" onClick={() => void hand()} title={studio ? "到这台电脑的 Studio 里选一个会话（或新开一个任务）接手：全文送进去，那个会话也拉进这个协作" : "这台电脑上没有开着的 Studio：复制全文，贴进你的会话"}>
@@ -122,40 +150,50 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
           </div>
         )}
       </div>
-      <div className="cw-matter-scroll">
-        {look && !ended && (askedMe && look.look === "confirm" ? <ConfirmBox matter={m} first={first ?? null} questions={round} /> : <LookBox look={look} />)}
-        <Fold title="事项信息" open={open.info} onToggle={() => setOpen((o) => ({ ...o, info: !o.info }))}>
-          <MatterInfo matter={m} onPatch={patch} onOpen={openMatter} all={matters} lock={editLock} />
-        </Fold>
-        <Fold title={`事项里的消息 · ${messages ? live : "…"}`} open={open.messages} onToggle={() => setOpen((o) => ({ ...o, messages: !o.messages }))} className="cw-fold-msgs">
-          <CoworkMessages threadId={m.id} messages={messages} error={error} typing={typing} empty="还没有消息。" />
-          {m.status !== "closed" && !ended && <CoworkComposer threadId={m.id} placeholder="在这件事项里说…（只送到相关的主控和执行；@ 谁就叫醒谁）" onTyping={setTyping} />}
-        </Fold>
-        <Fold title={`状态变化 · ${m.history.length}`} open={open.history} onToggle={() => setOpen((o) => ({ ...o, history: !o.history }))}>
-          <ol className="cw-history">
-            {[...m.history].reverse().map((h, i) => (
-              <li key={i}>
-                <span className="muted tiny">{timeText(h.at)}</span> {partyText(h.by, cowork.agents, show)}：{h.from ? `${MATTER_STATUS_LABEL[h.from]} → ` : "开了，"}
-                {MATTER_STATUS_LABEL[h.to]}
-                {h.note ? `（${h.note}）` : ""}
-              </li>
-            ))}
-          </ol>
-        </Fold>
+      {(details || (look && !ended) || hung.length > 0) && (
+        <div className="cw-matter-top">
+          {details && (
+            <div className="cw-matter-details" aria-label="事项详情">
+              <MatterInfo matter={m} onPatch={patch} onOpen={openMatter} all={matters} lock={editLock} />
+              <div className="cw-matter-details-k muted tiny">状态变化 · {m.history.length}</div>
+              <ol className="cw-history">
+                {[...m.history].reverse().map((h, i) => (
+                  <li key={i}>
+                    <span className="muted tiny">{timeText(h.at)}</span> {partyText(h.by, cowork.agents, show)}：{h.from ? `${MATTER_STATUS_LABEL[h.from]} → ` : "开了，"}
+                    {MATTER_STATUS_LABEL[h.to]}
+                    {h.note ? `（${h.note}）` : ""}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {look && !ended && (askedMe && look.look === "confirm" ? <ConfirmBox matter={m} first={first ?? null} questions={round} /> : <LookBox look={look} />)}
+          {hung.length > 0 && (
+            <div className="cw-hung" aria-label="挂在这件上的小事项">
+              <div className="muted tiny">挂在这件上的 · {hung.length}</div>
+              {hung.map((h) => {
+                const hl = looks.find((l): l is Extract<LookItem, { kind: "matter" }> => l.kind === "matter" && l.matter.id === h.id)?.look;
+                return (
+                  <button key={h.id} type="button" className={`cw-hung-row ${hl ? `look-${hl}` : ""}`} onClick={() => openMatter(h.id)} title={`${matterLabel(h)}「${h.title}」· ${matterWhy(h, cowork.agents, show, me)}（点开看）`}>
+                    <span className="muted tiny">{matterLabel(h)}</span>
+                    <span className="cw-hung-title">
+                      {hl ? `${LOOK_WORD[hl]} · ` : ""}
+                      {h.title}
+                    </span>
+                    <span className={`cw-state ${MATTER_CLS[h.status]}`}>{matterChip(h.status)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+      <div className="cw-matter-talk" aria-label={`事项里的消息 · ${messages ? live : "…"}`}>
+        <CoworkMessages threadId={m.id} messages={messages} error={error} typing={typing} empty="还没有消息。" />
+        {m.status !== "closed" && !ended && <CoworkComposer threadId={m.id} placeholder="在这件事项里说…（只送到相关的主控和执行；@ 谁就叫醒谁）" onTyping={setTyping} />}
       </div>
       {dialog === "close" && <CloseDialog matter={m} onClose={endClose} onDone={(conclusion, decided) => void patch({ status: "closed", ...(conclusion ? { conclusion } : {}), ...(conclusion && decided ? { decided: true } : {}), note: "关闭" }, conclusion && (decided || gateDecides(m)) ? "关了，结论记进了「已定的事」" : `${matterLabel(m)} 关了`).then((ok) => ok && endClose())} />}
     </div>
-  );
-}
-
-function Fold({ title, open, onToggle, children, className }: { title: string; open: boolean; onToggle: () => void; children: ReactNode; className?: string }) {
-  return (
-    <section className={`cw-fold-sec ${open ? "open" : ""} ${className ?? ""}`}>
-      <button type="button" className="cw-fold-head" aria-expanded={open} onClick={onToggle}>
-        <span aria-hidden="true">{open ? "▾" : "▸"}</span> {title}
-      </button>
-      {open && <div className="cw-fold-body">{children}</div>}
-    </section>
   );
 }
 
@@ -514,7 +552,7 @@ function CloseDialog({ matter: m, onClose, onDone }: { matter: Matter; onClose: 
  * was before: it waits on them, 等人确认, and they answer it).
  */
 export function NewMatterDialog({ onClose, onMade }: { onClose: () => void; onMade: (id: string) => void }) {
-  const { session, cowork, me, toast } = useCowork();
+  const { session, cowork, me, toast, matters } = useCowork();
   const listed = useListed(me);
   const show = useDisplayName();
   const people = cowork.members.filter((n) => n === me || listed(n));
@@ -526,20 +564,24 @@ export function NewMatterDialog({ onClose, onMade }: { onClose: () => void; onMa
   const [waiting, setWaiting] = useState("");
   const [to, setTo] = useState(others[0] ?? "");
   const [qs, setQs] = useState<Array<{ text: string; options: string }>>([]);
+  // 关于哪件 (2026-11-26): a small one (a confirmation, a look) hangs on that 事项's card on the board. Only open 事项 of their
+  // own (one hung on another is no card to hang on).
+  const [about, setAbout] = useState("");
+  const hosts = matters.filter((x) => !x.about && x.status !== "closed");
   const [busy, setBusy] = useState(false);
   const make = async () => {
     setBusy(true);
     try {
       if (mode === "ask") {
         const questions = qs.filter((q) => q.text.trim()).map((q) => ({ text: q.text.trim(), options: q.options.trim() ? q.options.split(/[,，、/]/).map((o) => o.trim()).filter(Boolean) : undefined }));
-        const r = await session.client.askCowork(cowork.id, { to, title: title.trim(), body: body.trim(), questions: questions.length ? questions : undefined });
+        const r = await session.client.askCowork(cowork.id, { to, title: title.trim(), body: body.trim(), questions: questions.length ? questions : undefined, ...(about ? { about } : {}) });
         if (r.thread) {
           toast(`开了事项，等 ${show(to)} 确认`);
           onMade(r.thread.id);
         } else onClose();
       } else {
         const kind: MatterKind = "work";
-        const r = await session.client.openMatter(cowork.id, { title: title.trim(), body: body.trim() || title.trim(), kind, side, ...(waiting ? { waitingOn: [waiting as Party] } : {}) });
+        const r = await session.client.openMatter(cowork.id, { title: title.trim(), body: body.trim() || title.trim(), kind, side, ...(waiting ? { waitingOn: [waiting as Party] } : {}), ...(about ? { about } : {}) });
         session.putMatter(cowork.id, r.matter);
         toast(`开了${matterLabel(r.matter)}`);
         onMade(r.matter.id);
@@ -580,6 +622,18 @@ export function NewMatterDialog({ onClose, onMade }: { onClose: () => void; onMa
       <Field label="说明">
         <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} placeholder={mode === "ask" ? "变化：从什么改成什么\n例子：一两个具体的\n不确认会怎样：" : "要做成什么样、做到哪算完（支持 Markdown）"} />
       </Field>
+      {hosts.length > 0 && (
+        <Field label="关于哪件事项（可以空着）" hint="小事（确认一下、请人看一眼）挂在那件事项的卡上作一行，不单独占一张卡">
+          <select value={about} onChange={(e) => setAbout(e.target.value)} aria-label="关于哪件事项">
+            <option value="">不挂，单独一张卡</option>
+            {hosts.map((x) => (
+              <option key={x.id} value={x.id}>
+                {matterLabel(x)}「{x.title}」
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       {mode === "work" ? (
         <div className="cw-two">
           <Field label="负责方" hint="哪一方的主控推进它">

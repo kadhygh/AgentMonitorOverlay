@@ -687,7 +687,11 @@ function InfoPanel(props: { files: ReturnType<typeof useThreadFiles>; onFiles: (
         {[...openMatters, ...closed].map((m) => (
           <button key={m.id} type="button" className={`cw-subrow ${m.status === "closed" ? "closed" : ""}`} data-matter={m.id} onClick={() => openMatter(m.id)}>
             <span className="cw-subrow-no">{matterLabel(m)}</span>
-            <span className="cw-subrow-title">{m.title}</span>
+            <span className="cw-subrow-title">
+              {/* a small one (2026-11-26, c): which 事项 it is about (板上挂在它的卡上) */}
+              {m.about ? `↳ 关于事项 ${matters.find((x) => x.id === m.about)?.no ?? "?"} · ` : ""}
+              {m.title}
+            </span>
             <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
           </button>
         ))}
