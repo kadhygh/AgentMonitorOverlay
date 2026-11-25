@@ -20,7 +20,8 @@ test("progress on the task page and collaboration hints on the board", async () 
   const a = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
     title: "导入重试",
     scope,
-    firstSession: { profileId: "codex-mock", text: '[[mcp: task_note_add {"text":"重试逻辑已加"}]]' },
+    // 先问 (2026-11-25): mail for it waits for the person, so it counts on the card.
+    firstSession: { profileId: "codex-mock", text: '[[mcp: task_note_add {"text":"重试逻辑已加"}]]', askFirst: true },
   });
   const notes = () => studio!.api<TaskNote[]>("GET", `/api/tasks/${a.task.id}/notes`);
   await expect.poll(async () => (await notes()).length, { timeout: 60_000 }).toBe(1);
@@ -61,7 +62,7 @@ test("progress on the task page and collaboration hints on the board", async () 
   const ask = page.getByTestId("question-popup").getByTestId("question-card");
   await ask.getByRole("radio", { name: /^3/ }).first().click();
   await ask.getByRole("button", { name: "提交", exact: true }).click();
-  await page.getByTestId("mail-card").filter({ hasText: "导入完成后告诉我" }).getByRole("button", { name: "不送" }).click();
+  await page.getByTestId("mail-card").filter({ hasText: "导入完成后告诉我" }).getByRole("button", { name: "丢掉" }).click();
   await page.getByRole("button", { name: "返回看板" }).click();
   await expect(card.getByTestId("card-asks")).toHaveCount(0);
 });

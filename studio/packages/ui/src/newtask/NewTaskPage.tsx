@@ -10,6 +10,7 @@ import { useSettings } from "../settings/useSettings.js";
 import { EffortBars, FastToggle, nextEffort, PermissionSegments } from "../chat/pickers.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
 import { draftText, submitDraft, useTaskDraft } from "./draft.js";
+import { ASK_FIRST_HINT, ASK_FIRST_LABEL } from "../collab/release.js";
 import { ModelRow, tilePicks } from "./ModelRow.js";
 import { ChoiceRow } from "./ChoiceRow.js";
 import { PresetChips } from "./PresetChips.js";
@@ -293,6 +294,11 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               <input type="checkbox" checked={!!draft.lead} onChange={(e) => update({ lead: e.target.checked })} data-testid="draft-lead" />
               设为主控
               <span className="drawer-note">协调{topic ? "这个专题" : "这个项目"}的任务</span>
+            </label>
+            <label className="pick-row draft-oncanvas" title={ASK_FIRST_HINT}>
+              <span className="pick-lab" />
+              <input type="checkbox" checked={!!draft.askFirst} onChange={(e) => update({ askFirst: e.target.checked })} data-testid="draft-ask-first" />
+              {ASK_FIRST_LABEL}
             </label>
           </div>
 

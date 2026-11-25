@@ -62,6 +62,15 @@ export function deliveryMode(i: DistanceInput): Exclude<DeliveryMode, "backgroun
   return i.toSession.askFirst ? "ask" : "auto";
 }
 
+/**
+ * The main session a message for a task (or for a topic's own sessions) goes into: the one last worked in, not archived,
+ * not handed to a terminal. The Host (collab/matters.ts targetSession) and the pages that show a waiting message read
+ * the same rule (2026-11-25).
+ */
+export function latestMain<S extends Pick<Session, "kind" | "archivedAt" | "writer" | "updatedAt">>(sessions: readonly S[]): S | undefined {
+  return sessions.filter((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" && s.writer !== "terminal-handoff").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+}
+
 /** A session's party in the Host's 事项 (its id is its mark). */
 export const sessionParty = (sessionId: Id): Party => `agent:${sessionId}`;
 /** The person at this computer, in the Host's 事项 (matters.ts: `person:me` when there is no account to name). */

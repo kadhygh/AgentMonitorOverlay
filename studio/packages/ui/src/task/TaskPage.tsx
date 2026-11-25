@@ -294,7 +294,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const decisions = useOpenDecisions(link);
   const notes = useTaskNotes(link, task.id);
   const unread = new Map<string, number>();
-  for (const m of mail) if (m.state === "unread" && m.to.kind === "session" && m.withdrawnAt === undefined && m.via !== "background") unread.set(m.to.sessionId, (unread.get(m.to.sessionId) ?? 0) + 1);
+  // An archived session's mail is not counted (2026-11-25): nothing can be done with it until it is restored.
+  const put = new Set(sessions.filter((s) => s.archivedAt).map((s) => s.id));
+  for (const m of mail) if (m.state === "unread" && m.to.kind === "session" && !put.has(m.to.sessionId) && m.withdrawnAt === undefined && m.via !== "background") unread.set(m.to.sessionId, (unread.get(m.to.sessionId) ?? 0) + 1);
   // 待我处理 (2026-11-25, in place of 留言): what waits for the person about this task.
   const pending = useLocalPending(link, task.id);
   const pendingAsks = pending.asks.filter((m) => !m.relayId).length;
@@ -729,6 +731,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               onError={showError}
               {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: head.id, sessionTitle: head.title }) } : {})}
               {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onCowork: () => setCoworking(head.id) } : {})}
+              {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onAskFirst: (askFirst: boolean) => void run(() => call(link, "PATCH /api/sessions/:id", { id: head.id }, { askFirst })) } : {})}
               {...(!copy ? { onCopyRef: () => void copySessionRef(link, head.id) } : {})}
               {...(!copy && head.kind === "main" && !head.archivedAt ? { taskLead: { is: taskLeadIn(task, sessions) === head.id, ...(!task.archivedAt ? { set: () => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { leadSessionId: head.id })) } : {}) } } : {})}
             />
@@ -807,10 +810,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             {session && experimentalOn(settings?.experimentalFeatures, "tracks") && (
               <MattersPanel session={session} sessions={sessions} threads={teamThreads} items={items} decisions={decisions} onReveal={(itemId) => revealRow(itemId, 8)} onOpen={setSelected} />
             )}
-            <DecisionPanel decisions={decisions} task={task} current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
+            <DecisionPanel decisions={liveDecisions(decisions, sessions)} task={task}current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
             <PendingPanel
               link={link}
-              names={{ sessions, tasks, topics }}
+              names={{ sessions, tasks, topics, profiles }}
               view={pending}
               current={session ?? null}
               onOpenAll={() => onOpenPending?.()}

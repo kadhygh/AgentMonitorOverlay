@@ -28,8 +28,8 @@ test("a Codex session hands work to a Claude session through AMO mail", async ()
   });
   await expect.poll(async () => (await studio!.api<TaskNote[]>("GET", `/api/tasks/${a.task.id}/notes`)).map((n) => n.kind), { timeout: 60_000 }).toEqual(["handoff"]);
 
-  // B exists; A leaves it a message pointing at the handoff.
-  const b = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "补测试", ...scope, firstSession: { profileId: "claude-mock", text: "待命" } });
+  // B exists and asks first (先问); A leaves it a message pointing at the handoff.
+  const b = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "补测试", ...scope, firstSession: { profileId: "claude-mock", text: "待命", askFirst: true } });
   await studio.api("POST", `/api/sessions/${a.session.id}/messages`, {
     text: `[[mcp: mailbox_send {"toSessionId":"${b.session.id}","text":"请接手补测试，交接摘要在任务 ${a.task.id}"}]]`,
   });
@@ -39,7 +39,7 @@ test("a Codex session hands work to a Claude session through AMO mail", async ()
   await page.getByTestId("task-card").filter({ hasText: "补测试" }).click();
   await expect(page.getByTestId("msg-agent")).toHaveCount(1);
   await expect(page.getByTestId("mail-card")).toContainText("请接手补测试");
-  await page.getByTestId("mail-card").getByRole("button", { name: "送进会话" }).click();
+  await page.getByTestId("mail-card").getByRole("button", { name: "送进去" }).click();
   await expect(page.getByTestId("msg-agent").last()).toContainText(/MOCK: 【留言 #\d+ · 事项 \d+「[^」]*」】来自任务「导入重试」/, { timeout: 60_000 });
 
   // B reads A's handoff through the MCP, then records on its own task that it took over.

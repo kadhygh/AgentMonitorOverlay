@@ -33,14 +33,15 @@ test("mail between sessions, forwarded or dismissed by the person", async () => 
   await page.getByTestId("task-card").filter({ hasText: "收件任务" }).click();
   await expect(page.getByTestId("mail-count")).toHaveText("2");
   await expect(page.getByTestId("session-row").first().getByTestId("session-mail")).toHaveAttribute("aria-label", "1 条留言");
+  await expect(page.getByTestId("session-row").first().getByTestId("session-ask-chip")).toHaveText("先问");
   const cards = page.getByTestId("mail-card");
   await expect(cards.first()).toContainText("来自 发件任务");
   await screenshot(studio.app, "stage-5", "S5-03-mail", page);
 
   // Dismiss the task message; forward the session message into the conversation.
-  await cards.filter({ hasText: "记得同步配置键" }).getByRole("button", { name: "不送" }).click();
+  await cards.filter({ hasText: "记得同步配置键" }).getByRole("button", { name: "丢掉" }).click();
   await expect(cards).toHaveCount(1);
-  await cards.getByRole("button", { name: "送进会话" }).click();
+  await cards.getByRole("button", { name: "送进去" }).click();
   await expect(page.getByTestId("mail-card")).toHaveCount(0);
   await expect(page.getByTestId("msg-agent").last()).toContainText(/MOCK: 【留言 #\d+ · 事项 \d+「[^」]*」】来自任务「发件任务」/, { timeout: 60_000 });
   expect((await mailFor()).map((m) => m.state).sort()).toEqual(["dismissed", "forwarded"]);

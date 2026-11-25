@@ -11,7 +11,7 @@ export const pendingView: ViewDef<"pending"> = {
   render: (_view, { link, state, data, setView }) => (
     <PendingPage
       link={link}
-      names={{ sessions: state.sessions, tasks: state.tasks, topics: state.topics }}
+      names={{ sessions: state.sessions, tasks: state.tasks, topics: state.topics, profiles: state.profiles }}
       snap={data.pending}
       view={data.localPending}
       onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "pending" } })}

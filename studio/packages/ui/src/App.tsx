@@ -199,7 +199,7 @@ export function App() {
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
-      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, settings: settingsPage }) => {
+      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, settings: settingsPage, view: page }) => {
         // 远程 (2026-10-29): Focus's 「去处理」 on a pairing or task request → the 远程 dialog (设置 → 远程 before it was its
         // own; the shell still asks with `settings: "remote"`).
         if (settingsPage === "remote") {
@@ -216,6 +216,13 @@ export function App() {
           modal: modal ? (modal.getAttribute("aria-label") ?? modal.querySelector("[aria-label]")?.getAttribute("aria-label") ?? modal.className) : null,
           visible: document.visibilityState,
         });
+        // 待我处理 (2026-11-25): from Focus; 设置 or 远程 left open would cover it.
+        if (page === "pending") {
+          setSettingsOpen(false);
+          setRemoteOpen(false);
+          setView({ kind: "pending" });
+          return;
+        }
         // 画布审阅 (2026-10-27): a topic's canvas, a question on it opened.
         if (!taskId && topicId) {
           setScope({ kind: "topic", id: topicId });

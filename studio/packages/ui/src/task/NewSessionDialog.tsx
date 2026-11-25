@@ -10,6 +10,7 @@ import { ModelRow } from "../newtask/ModelRow.js";
 import { PresetChips } from "../newtask/PresetChips.js";
 import { useSettings } from "../settings/useSettings.js";
 import { McpPick, mcpToSend, useMcpOffer } from "../mcp/McpPick.js";
+import { ASK_FIRST_HINT, ASK_FIRST_LABEL } from "../collab/release.js";
 
 // 新会话 (2026-11-17, the user: 统一迭代一下 task 下 session 的新会话，也用弹窗的形式吧，不在左侧了，然后创建时允许编辑名称，像常规新任务
 // 一样选择模型、各种内容以及 mcp 选项。控制端 task 内开 session 也做成这样): a dialog instead of the form in the session list.
@@ -39,6 +40,8 @@ export function NewSessionDialog({ link, task, profiles, remote, busy, onClose, 
   const [drawer, setDrawer] = useState(false);
   const [morePerms, setMorePerms] = useState(false);
   const [mcpWant, setMcpWant] = useState<Record<string, boolean>>({});
+  // 先问 (2026-11-25, plans/mail-release.md): not for a copy's session, which lives on the other computer.
+  const [askFirst, setAskFirst] = useState(false);
   const settings = useSettings(link);
   // A model hidden in 设置 → 模型 meanwhile gives way to the default (问题 #14); a remote one no longer allowed there, to its first.
   useEffect(() => {
@@ -77,7 +80,7 @@ export function NewSessionDialog({ link, task, profiles, remote, busy, onClose, 
       rememberProfile(pick.profileId);
       rememberPick(pick);
     }
-    onStart({ profileId: pick.profileId, ...(title.trim() && !titleOff ? { title: title.trim() } : {}), ...(text.trim() ? { text: text.trim() } : {}), ...(Object.keys(opts).length ? { options: opts } : {}) });
+    onStart({ profileId: pick.profileId, ...(title.trim() && !titleOff ? { title: title.trim() } : {}), ...(text.trim() ? { text: text.trim() } : {}), ...(Object.keys(opts).length ? { options: opts } : {}), ...(askFirst && !remote ? { askFirst: true } : {}) });
   }
 
   return (
@@ -176,6 +179,15 @@ export function NewSessionDialog({ link, task, profiles, remote, busy, onClose, 
         <span className="fork-label">MCP</span>
         <McpPick {...(remote ? { where: remote.name } : {})} state={mcp} want={mcpWant} onWant={setMcpWant} old={!mcpOk} disabled={busy || !!remote?.blocked} />
       </div>
+      {!remote && (
+        <div className="fork-field">
+          <span className="fork-label">留言</span>
+          <label className="new-session-ask" title={ASK_FIRST_HINT}>
+            <input type="checkbox" checked={askFirst} onChange={(e) => setAskFirst(e.target.checked)} data-testid="new-session-ask-first" />
+            {ASK_FIRST_LABEL}
+          </label>
+        </div>
+      )}
       {!remote && settings?.presets?.length ? (
         <PresetChips presets={settings.presets} profiles={profiles} pick={pick} options={options} onPick={(next, keep) => choose(next, keep)} />
       ) : null}

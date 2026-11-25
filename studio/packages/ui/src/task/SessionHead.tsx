@@ -8,6 +8,7 @@ import { useVsCode } from "../files/FileLinks.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { EditableName } from "./EditableName.js";
 import { PopMenu, below, folderIcon, type Anchor } from "./TaskHead.js";
+import { ASK_FIRST_HINT, ASK_FIRST_LABEL, ASK_FIRST_ON } from "../collab/release.js";
 
 // The bar over a session's conversation and the banners under it (stage 16 split out of TaskPage.tsx).
 
@@ -43,6 +44,7 @@ export function SessionHead({
   onCowork,
   onCopyRef,
   taskLead,
+  onAskFirst,
 }: {
   link: HostLink;
   session: Session;
@@ -78,6 +80,8 @@ export function SessionHead({
   onCopyRef?(): void;
   /** 任务主控 (2026-11-25): whether this session is the task's 主控; `set` absent where it cannot be made one. */
   taskLead?: { is: boolean; set?(): void };
+  /** 先问 (2026-11-25, Session.askFirst): absent where it cannot be switched (archived, a subagent, a remote copy). */
+  onAskFirst?(on: boolean): void;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const writer = WRITER[session.writer];
@@ -115,6 +119,11 @@ export function SessionHead({
 ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testid="session-project">
           {folderIcon}
           <span className="thread-project-name">{project ?? "未指定项目"}</span>
+        </span>
+      )}
+      {session.askFirst && !session.archivedAt && (
+        <span className="thread-ask" title={ASK_FIRST_ON} data-testid="head-ask-first">
+          先问
         </span>
       )}
       <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
@@ -157,7 +166,7 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
         type="button"
         className="bar-btn"
         aria-label="会话的更多操作"
-        title={["更多", [canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作"].filter(Boolean).join("、")].join("：")}
+        title={["更多", [canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作", onAskFirst && "先问"].filter(Boolean).join("、")].join("：")}
         onClick={(e) => setSessionMenu(below(e.currentTarget))}
         data-testid="session-more"
       >
@@ -250,6 +259,12 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
           {onCopyRef && (
             <button type="button" role="menuitem" title="复制一行「Studio 会话「名」 studio:设备号:会话id（任务 …）」，贴给 AI 或别人，让对方知道说的是哪个会话" onClick={pick(onCopyRef)} data-testid="session-copy-ref">
               复制会话引用
+            </button>
+          )}
+          {onAskFirst && (
+            <button type="button" role="menuitemcheckbox" aria-checked={!!session.askFirst} title={ASK_FIRST_HINT} onClick={pick(() => onAskFirst(!session.askFirst))} data-testid="session-ask-first">
+              {session.askFirst ? "✓ " : ""}
+              {ASK_FIRST_LABEL}
             </button>
           )}
         </PopMenu>

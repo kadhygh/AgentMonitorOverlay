@@ -3,6 +3,7 @@ import {
   deliveryMode,
   inTurn,
   isQueued,
+  latestMain,
   LOCAL_PERSON,
   LOCAL_VIA_LABEL,
   matterRef,
@@ -853,9 +854,3 @@ function asPending(m: MailMessage): PendingMessage {
   return { seq: m.seq ?? 0, author: m.fromSessionId ? sessionParty(m.fromSessionId) : LOCAL_PERSON, body: m.text, createdAt: Date.parse(m.createdAt), matter: m.matter ?? null, ...(m.replyTo ? { replyTo: m.replyTo } : {}), ...(m.receipts ? { receipts: m.receipts } : {}), ...(m.withdrawnAt !== undefined ? { withdrawnAt: m.withdrawnAt } : {}) };
 }
 
-/** The task's main session it was last working in (not archived, not handed to a terminal). */
-export function latestMain(sessions: readonly Session[]): Session | undefined {
-  return sessions
-    .filter((s) => s.kind === "main" && !s.archivedAt && s.writer !== "archived" && s.writer !== "terminal-handoff")
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-}

@@ -167,13 +167,13 @@ electron.contextBridge.exposeInMainWorld("amo", {
     state: (): Promise<{ pinned: boolean }> => electron.ipcRenderer.invoke("amo:round-state"),
     toChat: (itemId?: string): Promise<void> => electron.ipcRenderer.invoke("amo:round-chat", itemId),
   },
-  openInWorkbench: (target: { taskId?: string; sessionId?: string; show?: boolean; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote" }): Promise<void> =>
+  openInWorkbench: (target: { taskId?: string; sessionId?: string; show?: boolean; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote"; view?: "pending" }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-in-workbench", target),
   /** 在中转里打开 (2026-11-05): whether this computer has an AMO 中转 client Studio can find; and showing a thread in it. */
   relayAvailable: (): Promise<boolean> => electron.ipcRenderer.invoke("amo:relay-available"),
   openInRelay: (threadId: string): Promise<boolean> => electron.ipcRenderer.invoke("amo:relay-open", threadId),
-  onNavigate: (cb: (target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote" }) => void): (() => void) => {
-    const listener = (_event: unknown, target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote" }) => cb(target);
+  onNavigate: (cb: (target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote"; view?: "pending" }) => void): (() => void) => {
+    const listener = (_event: unknown, target: { taskId: string; sessionId?: string; passage?: Passage; topicId?: string; calloutId?: string; settings?: "remote"; view?: "pending" }) => cb(target);
     electron.ipcRenderer.on("amo:navigate", listener);
     return () => electron.ipcRenderer.removeListener("amo:navigate", listener);
   },

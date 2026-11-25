@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { exampleSessions, exampleTasks, type HostEvent } from "@amo-studio/protocol";
-import { touchesPending } from "./useInbox.js";
+import { exampleSessions, exampleTasks, type HostEvent, type MailMessage } from "@amo-studio/protocol";
+import { mailByTask, touchesPending } from "./useInbox.js";
+
+// 2026-11-25: a card counted mail for a session that was archived, which the task page shows nowhere.
+describe("mailByTask", () => {
+  const live = { ...exampleSessions[0]!, id: "s-live", taskId: "t1", archivedAt: null };
+  const put = { ...exampleSessions[0]!, id: "s-put", taskId: "t1", archivedAt: "2026-11-25T00:00:00Z" };
+  const mail = (to: MailMessage["to"], over: Partial<MailMessage> = {}): MailMessage => ({ id: "m", fromSessionId: "s-other", fromTaskId: null, fromTopicId: null, to, text: "x", state: "unread", createdAt: "2026-11-25T00:00:00Z", handledAt: null, ...over });
+
+  it("counts a task's mail and its live sessions'; not an archived or missing session's, nor the person's own", () => {
+    const counts = mailByTask(
+      [
+        mail({ kind: "task", taskId: "t1" }),
+        mail({ kind: "session", sessionId: "s-live" }),
+        mail({ kind: "session", sessionId: "s-put" }),
+        mail({ kind: "session", sessionId: "s-gone" }),
+        mail({ kind: "session", sessionId: "s-live" }, { fromSessionId: null }),
+      ],
+      [live, put],
+    );
+    expect([...counts]).toEqual([["t1", 2]]);
+  });
+});
 
 // 待我处理 leaves out messages whose recipient is archived (host features/collab/matters.ts pendingView): the page reads
 // the list again after what can archive or restore one.

@@ -1,9 +1,8 @@
-import { LOCAL_PERSON, RELAY_TEXT_MAX, sessionParty, titleFrom, type Id, type Relay } from "@amo-studio/protocol";
+import { latestMain, LOCAL_PERSON, RELAY_TEXT_MAX, sessionParty, titleFrom, type Id, type Relay } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { refTopics, roleFacts } from "../../core/role.js";
-import { latestMain } from "../collab/matters.js";
 
 /** How long a decided relay stays listed. */
 const DECIDED_SHOWN_MS = 24 * 3600_000;

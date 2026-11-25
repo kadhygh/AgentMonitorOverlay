@@ -13,6 +13,7 @@ import {
   type MailRecipient,
   type Matter,
   type MatterKind,
+  type ModelProfile,
   type Party,
   type PendingEntry,
   type PendingGroup,
@@ -23,21 +24,24 @@ import {
 import { call, type HostLink } from "../host/client.js";
 import { showError, showToast } from "../lib/toast.js";
 import { PENDING_KIND_LABEL } from "../pending/pending.js";
+import { DROP_HINT, dropIt, letIn, releaseOf } from "./release.js";
 
 // 待我处理 (2026-11-25, plans/collab-framework.md「留言和主控的来往」, the user 11-24: 留言页换成「待我处理」): what used to
 // be the task page's 留言 panel. The Host's part is local (GET /api/local-pending): messages waiting for the person to send
-// them in (先问 by distance, or an agent's that did not go in by itself), and the 事项 the sessions have going, grouped by
+// them in (the session says 先问, or there is none — release.ts, plans/mail-release.md; or an agent's that did not go in by
+// itself), and the 事项 the sessions have going, grouped by
 // 事项 and by the task (or topic) they belong to. By default only what is not seen or not handled yet is open; 事项 where
 // every message is handled fold away below. The 协作's groups (from the 中转) and each 主控's come from GET /api/pending
 // (features/pending, protocol/src/pending.ts, 「协作·Studio 接入」's), the local one is source "local" there.
 
 const KIND_LABEL: Record<MatterKind, string> = { delegate: "委派", notice: "通知", work: "工作", confirm: "确认" };
 
-/** What the names on this page are read from. */
+/** What the names on this page are read from, and where a waiting message could go (release.ts). */
 export interface Names {
   sessions: readonly Session[];
   tasks: readonly StateSnapshot["tasks"][number][];
   topics: readonly StateSnapshot["topics"][number][];
+  profiles: readonly ModelProfile[];
 }
 
 const firstLine = (title: string | null | undefined, fallback: string) => {
@@ -67,9 +71,9 @@ export function partyName(n: Names, p: Party): string {
   return sessionName(n, id);
 }
 
-const fromName = (n: Names, m: MailMessage) => (m.fromSessionId ? sessionName(n, m.fromSessionId) : "我");
+export const fromName = (n: Names, m: MailMessage) => (m.fromSessionId ? sessionName(n, m.fromSessionId) : "我");
 
-function toName(n: Names, to: MailRecipient): string {
+export function toName(n: Names, to: MailRecipient): string {
   if (to.kind === "session") return sessionName(n, to.sessionId);
   if (to.kind === "task") return `任务「${taskName(n, to.taskId)}」`;
   return `专题「${firstLine(n.topics.find((t) => t.id === to.topicId)?.title, "未命名专题")}」`;
@@ -95,17 +99,10 @@ async function act(what: () => Promise<unknown>, done?: string) {
   }
 }
 
-/** Send a waiting message in, or drop it (a 传话 through its Relay, everything else through its mail). */
-export function sendIn(link: HostLink, m: MailMessage, sessionId?: Id) {
-  return act(() => (m.relayId ? call(link, "POST /api/relays/:id/deliver", { id: m.relayId }) : call(link, "POST /api/mail/:id/forward", { id: m.id }, sessionId ? { sessionId } : {})), "已送进会话。");
-}
-export function dropIt(link: HostLink, m: MailMessage) {
-  return act(() => (m.relayId ? call(link, "POST /api/relays/:id/dismiss", { id: m.relayId }) : call(link, "PATCH /api/mail/:id", { id: m.id }, { state: "dismissed" })));
-}
-
-/** A message waiting for the person: where it comes from and goes, what it says, 送进会话 / 不送. */
+/** A message waiting for the person: where it comes from and goes, what it says, why it waits, 送进去 / 丢掉. */
 export function AskCard({ link, names, mail, sessionId, compact }: { link: HostLink; names: Names; mail: MailMessage; sessionId?: Id; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
+  const release = releaseOf(names, mail, sessionId);
   const run = (f: () => Promise<void>) => {
     setBusy(true);
     void f().finally(() => setBusy(false));
@@ -118,25 +115,33 @@ export function AskCard({ link, names, mail, sessionId, compact }: { link: HostL
       </span>
       <span className="mail-text">{mail.text}</span>
       <div className="mail-actions">
-        <span className="pending-why">{mail.ask ? "按距离要你先看一眼" : "没有自己送进对话"}</span>
+        <span className="pending-why" data-testid="mail-why">
+          {release.why}
+          {release.button ? "" : `（${release.hint}）`}
+        </span>
         <span className="spacer" />
-        <button type="button" className="btn-ghost small" disabled={busy} title="作为一条消息送进对方的会话（它这一轮做完后读到）" onClick={() => run(() => sendIn(link, mail, sessionId))}>
-          送进会话
-        </button>
-        <button type="button" className="link-btn" disabled={busy} title="不送进去：这条就此作罢，发的一方会知道（传话）或不再等它" onClick={() => run(() => dropIt(link, mail))}>
-          不送
+        {release.button && (
+          <button type="button" className="btn-ghost small" disabled={busy} title={release.hint} onClick={() => run(() => act(() => letIn(link, names, mail, sessionId), "已送进会话。"))}>
+            {release.button}
+          </button>
+        )}
+        <button type="button" className="link-btn" disabled={busy} title={DROP_HINT} onClick={() => run(() => act(() => dropIt(link, mail)))}>
+          丢掉
         </button>
       </div>
     </div>
   );
 }
 
-function MessageRow({ link, names, m }: { link: HostLink; names: Names; m: MailMessage }) {
+/** `waiting`: it has a card above to send it in or drop it. */
+function MessageRow({ link, names, m, waiting }: { link: HostLink; names: Names; m: MailMessage; waiting: boolean }) {
   const [open, setOpen] = useState(false);
   const receipts = m.receipts ?? [];
   const state = receipts.length === 1 ? RECEIPT_STATE_LABEL[receipts[0]!.state] : receipts.length ? receiptSummary(receipts).text : null;
-  const queued = isQueued(m) && !m.ask;
+  const queued = isQueued(m) && !m.ask && !waiting;
   const withdrawn = m.withdrawnAt !== undefined;
+  // Never went in (2026-11-25): from before messages went in by themselves, or the person dropped it.
+  const unsent = m.lapsed ? "旧留言，没送到" : m.state === "dismissed" ? "丢掉了" : null;
   const long = m.text.length > 280 || m.text.split("\n").length > 5;
   return (
     <li className={`pending-msg${openMessage(m) ? " open" : ""}${withdrawn ? " withdrawn" : ""}`} data-testid="pending-msg">
@@ -150,8 +155,14 @@ function MessageRow({ link, names, m }: { link: HostLink; names: Names; m: MailM
         <span className="pending-time">{time(m.createdAt)}</span>
         {withdrawn ? (
           <span className="pending-state">× 已撤回</span>
-        ) : m.ask ? (
+        ) : unsent ? (
+          <span className="pending-state">× {unsent}</span>
+        ) : waiting ? (
           <span className="pending-state ask">! 等你放行</span>
+        ) : m.ask ? (
+          <span className="pending-state" title="收的一方归档了或不在了，现在没处送">
+            ○ 没送到
+          </span>
         ) : state ? (
           <span className={`pending-state${receipts.every((r) => r.state === "handled") ? " done" : ""}`} title="对收的一方：排队 → 送到 → 看过 → 处理了">
             {receipts.every((r) => r.state === "handled") ? "✓ " : "◐ "}
@@ -177,13 +188,19 @@ function MessageRow({ link, names, m }: { link: HostLink; names: Names; m: MailM
   );
 }
 
-/** One 事项: its number, title, kind and status, whom it waits on, and its messages in order. */
-export function ThreadCard({ link, names, thread, startOpen }: { link: HostLink; names: Names; thread: LocalThread; startOpen: boolean }) {
+/**
+ * One 事项: its number, title, kind and status, whom it waits on, and its messages in order. `asks`: the messages that
+ * have a card to let them in (LocalPendingView.asks) — only those are 「等你放行」 (2026-11-25: one for an archived session
+ * said so too, with no card anywhere).
+ */
+export function ThreadCard({ link, names, thread, asks, startOpen }: { link: HostLink; names: Names; thread: LocalThread; asks: ReadonlySet<Id>; startOpen: boolean }) {
   const [open, setOpen] = useState(startOpen);
   const m = thread.matter;
   const messages = [...thread.messages].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  const waiting = messages.filter((x) => asks.has(x.id)).length;
+  const stuck = messages.filter((x) => x.ask && openMessage(x) && !asks.has(x.id)).length;
   // A message still waiting for the person to let it in is theirs to send or drop above, not to mark handled.
-  const unhandled = messages.filter((x) => openMessage(x) && !x.ask);
+  const unhandled = messages.filter((x) => openMessage(x) && !x.ask && !asks.has(x.id));
   const last = messages.at(-1);
   return (
     <div className={`pending-thread${threadOpen(thread) ? " open" : ""}`} data-testid="pending-thread">
@@ -198,7 +215,7 @@ export function ThreadCard({ link, names, thread, startOpen }: { link: HostLink;
         {m && m.waitingOn.length > 0 && <span>在等：{m.waitingOn.map((p) => partyName(names, p)).join("、")}</span>}
         <span>
           {messages.length} 条消息
-          {messages.some((x) => x.ask) ? "，有一条等你放行" : unhandled.length ? `，${unhandled.length} 条还没处理` : "，都处理了"}
+          {waiting ? `，${waiting} 条等你放行` : stuck ? `，${stuck} 条没送到` : unhandled.length ? `，${unhandled.length} 条还没处理` : "，都处理了"}
         </span>
         {last && <span>最近 {time(last.createdAt)}</span>}
       </div>
@@ -206,7 +223,7 @@ export function ThreadCard({ link, names, thread, startOpen }: { link: HostLink;
         <>
           <ol className="pending-msgs">
             {messages.map((x) => (
-              <MessageRow key={x.id} link={link} names={names} m={x} />
+              <MessageRow key={x.id} link={link} names={names} m={x} waiting={asks.has(x.id)} />
             ))}
           </ol>
           {m && <ThreadActions link={link} matter={m} unhandled={unhandled} />}
@@ -319,6 +336,7 @@ export function PendingPage({ link, names, snap, view, onOpenTask }: { link: Hos
   // What waits on the person in a 事项 here (not a message to let in: those are the cards above).
   const waiting = (mineLocal?.items ?? []).filter((i) => !i.key.startsWith("ask:"));
   const leads = snap.groups.filter((g) => g.for.kind === "session");
+  const askIds = new Set(view.asks.map((m) => m.id));
   const nothing = !view.asks.length && !live.length && !others.length && !waiting.length;
   return (
     <div className="pending-page" data-testid="pending-page">
@@ -342,7 +360,7 @@ export function PendingPage({ link, names, snap, view, onOpenTask }: { link: Hos
           <h3>
             本机 · 等你放行<span className="pending-count">{view.asks.length}</span>
           </h3>
-          <p className="pending-hint">离得远的任务发来的（别的专题、没有专题，或对方任务设了「先问我」），还有没自己送进对话的：点「送进会话」它才进去。</p>
+          <p className="pending-hint">留言一般直接进对方的对话；这里的是没进去的：对方会话设了「先问」，或者还没有会话可送。送进去或丢掉，由你定。</p>
           {view.asks.map((m) => (
             <AskCard key={m.id} link={link} names={names} mail={m} />
           ))}
@@ -356,7 +374,7 @@ export function PendingPage({ link, names, snap, view, onOpenTask }: { link: Hos
             <div key={g.key} className="pending-group">
               <div className="pending-group-title">{g.title}</div>
               {g.threads.map((t) => (
-                <ThreadCard key={t.matter?.id ?? t.messages[0]?.id} link={link} names={names} thread={t} startOpen={g.threads.length <= 3} />
+                <ThreadCard key={t.matter?.id ?? t.messages[0]?.id} link={link} names={names} thread={t} asks={askIds} startOpen={g.threads.length <= 3} />
               ))}
             </div>
           ))}
@@ -372,7 +390,7 @@ export function PendingPage({ link, names, snap, view, onOpenTask }: { link: Hos
               <div key={g.key} className="pending-group">
                 <div className="pending-group-title">{g.title}</div>
                 {g.threads.map((t) => (
-                  <ThreadCard key={t.matter?.id ?? t.messages[0]?.id} link={link} names={names} thread={t} startOpen={false} />
+                  <ThreadCard key={t.matter?.id ?? t.messages[0]?.id} link={link} names={names} thread={t} asks={askIds} startOpen={false} />
                 ))}
               </div>
             ))}
@@ -409,7 +427,7 @@ export function PendingPage({ link, names, snap, view, onOpenTask }: { link: Hos
 
 /**
  * The task page's side column (in place of 留言): what waits for the person about this task — messages to send in
- * (送进会话 puts a message for the task into the session in front) — and a line per open 事项, with the way to the page.
+ * (送进去 puts a message for the task into the session in front) — and a line per open 事项, with the way to the page.
  * 传话 waiting for the person have their own banner over the conversation, so they are not repeated here.
  */
 export function PendingPanel({ link, names, view, current, onOpenAll }: { link: HostLink; names: Names; view: LocalPendingView; current: Session | null; onOpenAll(): void }) {

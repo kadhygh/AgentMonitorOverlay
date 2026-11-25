@@ -24,13 +24,4 @@ export function mineItems(snap: PendingSnapshot): Array<PendingEntry & { group: 
     .sort((a, b) => b.since - a.since);
 }
 
-/** Goes where an item is: the 中转 client for a 协作's, a session or task here, or the workbench. */
-export async function openPendingEntry(link: HostLink, entry: PendingEntry): Promise<void> {
-  const o = entry.open;
-  if (o.kind === "relay") await call(link, "POST /api/cowork/open-in-relay", {}, { target: o.target });
-  else if (o.kind === "session") await window.amo?.openInWorkbench?.({ ...(o.taskId ? { taskId: o.taskId } : {}), sessionId: o.sessionId });
-  else if (o.kind === "task") await window.amo?.openInWorkbench?.({ taskId: o.taskId });
-  else await window.amo?.openInWorkbench?.({ show: true });
-}
-
 export const PENDING_KIND_LABEL: Record<PendingEntry["kind"], string> = { mention: "@ 你", reply: "回你", waiting: "在等你", message: "发给你", notice: "知会你", quiet: "久没动静", review: "等你核对", closed: "关了" };

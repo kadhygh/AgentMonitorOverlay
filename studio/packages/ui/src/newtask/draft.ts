@@ -21,6 +21,8 @@ export interface TaskDraft {
   options: Omit<SessionOptions, "model">;
   /** 主控 (stage 16): the task coordinates its topic (or project). */
   lead?: boolean;
+  /** 先问 for the first session (2026-11-25): messages from other sessions wait for the person. */
+  askFirst?: boolean;
   /**
    * What the「@名字」in the text point at (2026-10-29: projects, tasks, sessions, as in a session's composer); the first
    * message says so (withMentionRefs). Never the task's own project or topic.
@@ -48,6 +50,7 @@ function load(profiles: readonly ModelProfile[]): TaskDraft {
       pick,
       options: d.options && typeof d.options === "object" ? d.options : {},
       ...(d.lead === true ? { lead: true } : {}),
+      ...(d.askFirst === true ? { askFirst: true } : {}),
       ...(d.refs && typeof d.refs === "object" ? { refs: cleanRefs(d.refs) } : {}),
     };
   } catch {
@@ -146,7 +149,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
     // 放进待办 (2026-11-05): the sentence is kept on the task for its first session; it used to be cut to the title.
     ...(file
       ? { firstMessage: text }
-      : { firstSession: { profileId: draft.pick.profileId, ...(text ? { text } : {}), ...(Object.keys(options).length ? { options } : {}), ...(attachments.length ? { attachments: [...attachments] } : {}), ...(resumeFrom ? { resumeFrom } : {}), ...(setups.length ? { subsessions: [...setups] } : {}) } }),
+      : { firstSession: { profileId: draft.pick.profileId, ...(text ? { text } : {}), ...(Object.keys(options).length ? { options } : {}), ...(attachments.length ? { attachments: [...attachments] } : {}), ...(resumeFrom ? { resumeFrom } : {}), ...(setups.length ? { subsessions: [...setups] } : {}), ...(draft.askFirst ? { askFirst: true } : {}) } }),
   });
   if (!file) {
     rememberProfile(draft.pick.profileId);

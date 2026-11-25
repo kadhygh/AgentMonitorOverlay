@@ -338,6 +338,15 @@
 /* 新会话 (2026-11-17): a dialog like 分支's, wide enough for the model tiles; the first message a few lines high. */
 .new-session-dialog { width: 680px; max-width: calc(100vw - 40px); gap: 12px; }
 .new-session-dialog .new-session-text { height: auto; min-height: 64px; padding: 6px 10px; resize: vertical; line-height: 1.5; }
+/* 先问 (2026-11-25): the switch in the dialog, and the mark on a session that has it (its head and its row). */
+.new-session-dialog .new-session-ask { display: inline-flex; align-items: center; gap: 6px; line-height: var(--ctl); font-size: var(--fs-sm); color: var(--text-dim); cursor: pointer; }
+.new-session-ask input { margin: 0; }
+.thread-ask, .tree-ask { flex: none; border: 1px solid var(--border-strong); border-radius: var(--r-s); color: var(--text-dim); font-size: 11px; line-height: 16px; white-space: nowrap; }
+.thread-ask { padding: 0 6px; }
+.tree-ask { padding: 0 4px; }
+/* With the mark on a narrow bar the model's chip gives way first: a short name stays on one line. */
+.thread-head:has(.thread-ask) .thread-title { flex-shrink: 0; max-width: 40%; }
+.thread-head:has(.thread-ask) .thread-model { flex: 0 1 auto; min-width: 48px; }
 .new-session-dialog .new-session-model { gap: 6px; }
 .new-session-dialog .new-session-model .cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .new-session-dialog .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

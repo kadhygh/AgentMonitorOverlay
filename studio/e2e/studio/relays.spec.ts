@@ -53,8 +53,9 @@ test("传话: confirmed from the task page and Focus while the session says 先�
   await expect(thread.getByTestId("msg-origin").first()).toContainText("主控「迁移主控」传话", { timeout: 30_000 });
   await expect.poll(async () => (await studio!.api<Relay[]>("GET", "/api/relays"))[0]).toMatchObject({ state: "delivered", sessionId: targetSession.id });
 
-  // 先问 off (the session's switch in the UI comes with stage B): the next one goes straight in.
-  await studio.api("PATCH", `/api/sessions/${targetSession.id}`, { askFirst: false });
+  // 先问 off, in the session's ⋯ menu: the next one goes straight in.
+  await page.getByTestId("session-more").click();
+  await page.getByTestId("session-ask-first").click();
   await expect.poll(async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === targetSession.id)?.askFirst ?? null).toBe(null);
   await studio.api("POST", `/api/sessions/${leadSession.id}/messages`, { text: relayText("计划改了：先做界面") });
   await expect(thread).toContainText("计划改了：先做界面", { timeout: 60_000 });

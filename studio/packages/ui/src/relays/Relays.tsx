@@ -4,7 +4,7 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { upsertById, useLiveResource } from "../host/live.js";
 
 // 传话 (stage 16, from the stage 15 design): a 主控's message for another task's session waits here for the person —
-// on both tasks' pages and in Focus — unless that task takes relays without asking.
+// on both tasks' pages and in Focus — only when the session it goes into says 先问 (2026-11-25).
 
 /** The relays the Host lists (pending ones, and those decided in the last day), kept current. */
 export function useRelays(link: HostLink): Relay[] {
@@ -15,7 +15,7 @@ export function useRelays(link: HostLink): Relay[] {
   return relays;
 }
 
-/** One pending relay: from which 主控 to which task, what it says, and 发送 / 不发. */
+/** One pending relay: from which 主控 to which task, what it says, and 送进去 / 丢掉 (a waiting 留言's words, 2026-11-25). */
 export function RelayCard({ link, relay, tasks, className = "relay-card" }: { link: HostLink; relay: Relay; tasks: readonly Task[]; className?: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,10 +44,10 @@ export function RelayCard({ link, relay, tasks, className = "relay-card" }: { li
       )}
       <span className="relay-actions">
         <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void act("dismiss")} data-testid="relay-dismiss">
-          不发
+          丢掉
         </button>
         <button type="button" className="btn-primary small" disabled={busy} title="送进那个任务的会话（正在回复时排在这一轮之后）" onClick={() => void act("deliver")} data-testid="relay-deliver">
-          发送
+          送进去
         </button>
       </span>
     </div>

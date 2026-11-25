@@ -17,10 +17,11 @@ export function useUnreadMail(link: HostLink) {
 
 /**
  * Unread mail per task: mail left for the task itself or for any of its sessions. Mail the person wrote (decision
- * answers) is left out: it is for the agent, and the person already knows what it says.
+ * answers) is left out: it is for the agent, and the person already knows what it says. So is mail for an archived
+ * session (2026-11-25): it is nowhere on the task to be seen.
  */
 export function mailByTask(unread: readonly MailMessage[], sessions: readonly Session[]): Map<Id, number> {
-  const taskOf = new Map(sessions.map((s) => [s.id, s.taskId]));
+  const taskOf = new Map(sessions.filter((s) => !s.archivedAt).map((s) => [s.id, s.taskId]));
   const counts = new Map<Id, number>();
   for (const m of unread) {
     if (!m.fromSessionId || m.withdrawnAt !== undefined || m.via === "background") continue;

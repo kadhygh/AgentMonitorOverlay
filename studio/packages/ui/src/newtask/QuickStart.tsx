@@ -10,6 +10,7 @@ import { ModelRow, tilePicks } from "./ModelRow.js";
 import { ChoicePicker } from "./ChoiceRow.js";
 import { GROUP_HEADINGS } from "./choices.js";
 import { useDraftChoices } from "./useDraftChoices.js";
+import { ASK_FIRST_HINT, ASK_FIRST_LABEL } from "../collab/release.js";
 
 /**
  * 快速启动条 (Ctrl N, design/ui-directions/new-task.html): one line from anywhere — the sentence, the topic and the
@@ -140,6 +141,11 @@ export function QuickStart({
             {project && rows.preferred.includes(project.id) && <span className="chip-tag">{GROUP_HEADINGS.topic}</span>}
             <span aria-hidden="true">▾</span>
           </button>
+          {/* Here too: the bar writes the same draft, so a box ticked on the page would apply unseen (2026-11-25). */}
+          <label className="quick-ask" title={ASK_FIRST_HINT}>
+            <input type="checkbox" checked={!!draft.askFirst} onChange={(e) => update({ askFirst: e.target.checked })} data-testid="quick-ask-first" />
+            {ASK_FIRST_LABEL}
+          </label>
         </div>
         <MentionList mentions={mentions} inline />
         {error && (

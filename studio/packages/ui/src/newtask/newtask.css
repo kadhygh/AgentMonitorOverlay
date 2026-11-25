@@ -112,6 +112,9 @@
 .quick-pick-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--primary); font-weight: 600; }
 .quick-pick-value.none { color: var(--text-dim); font-weight: 400; }
 .quick-pick .chip-tag { margin-left: 0; }
+/* 先问 (2026-11-25): a switch beside the two pickers. */
+.quick-ask { display: inline-flex; align-items: center; gap: 6px; height: 26px; color: var(--text-dim); font-size: var(--fs-cap); cursor: pointer; }
+.quick-ask input { margin: 0; }
 .quick-error { display: block; padding: 8px 16px 0; }
 .quick-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel-raised); }
 .quick-hints { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--text-faint); }

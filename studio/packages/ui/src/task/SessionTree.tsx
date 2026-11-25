@@ -10,6 +10,7 @@ import { Mark } from "../chat/pickers.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { dutyOfSession, useDuty } from "../duty/duty.js";
+import { ASK_FIRST_ON } from "../collab/release.js";
 
 const KIND = { main: "会话", fork: "分支", sub: "子 agent" } as const;
 
@@ -403,6 +404,11 @@ function TreeLevel({
                 {project && (
                   <span className="tree-ws" data-testid="session-project">
                     {project}
+                  </span>
+                )}
+                {s.askFirst && (
+                  <span className="tree-ask" title={ASK_FIRST_ON} data-testid="session-ask-chip">
+                    先问
                   </span>
                 )}
                 {letters > 0 && (
