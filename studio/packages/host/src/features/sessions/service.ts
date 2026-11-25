@@ -768,8 +768,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (this.store.getKv(key)?.value === turn.id) return;
     this.store.setKv(key, turn.id);
     const to = s.reportTo;
-    // 2026-11-25: the turn's result is a message of the 委派事项 (本机的事项) — 「内容同上」 when the session already sent it
-    // there during the turn — into the caller's inbox (2026-11-04): it goes in once the caller is free.
+    // 2026-11-25: the turn's result is a message of the 委派事项 (本机的事项) — 「内容同上」 only when what the session sent
+    // there during the turn already holds its last reply (turnResult) — into the caller's inbox (2026-11-04): it goes in
+    // once the caller is free.
     const matters = this.f.collab.matters;
     const matter = matters.delegateOf(s.id, to) ?? null;
     const text = matters.turnResult(s, turn, to, matter?.id);

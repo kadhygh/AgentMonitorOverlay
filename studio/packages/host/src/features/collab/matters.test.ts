@@ -196,6 +196,49 @@ describe("本机的事项", () => {
     expect(store.listMailInMatter(matter.id).map((m) => m.via)).toEqual(["start", "mail", "report", "report"]);
   });
 
+  // 2026-11-25 (协作「gemini优化」事项 2): a Gemini worker sent one line mid-turn (#589 「第 5 步：mailbox_send 可用」), then
+  // wrote the 5 steps in its last reply; the report said only 「内容同上：#589」 and the 5 steps were lost.
+  it("a short message sent mid-turn does not stand in for the turn: the report carries the last reply and names the message", { timeout: 20_000 }, async () => {
+    const worker = await service.sessions.startPeer(a.id, { text: "[[slow]]", title: "五步" });
+    await until(() => store.getSession(worker.id)?.status === "running");
+    const sent = await service.collab.sendFromSession(worker.id, { toSessionId: a.id, text: "第 5 步：mailbox_send 可用" });
+    await until(() => userTexts(a.id).some((t) => t.includes("这一轮做完了")));
+    const report = userTexts(a.id).find((t) => t.includes("这一轮做完了"))!;
+    expect(report).not.toContain("内容同上");
+    expect(report).toContain(`这一轮里它还发给你 #${sent.seq}`);
+    expect(report).toContain("slow ".repeat(30).trim());
+  });
+
+  describe("turnResult: 「内容同上」 only when what it sent already holds the reply", () => {
+    const turnOf = (startedAt: string) => ({ id: "i-turn", sessionId: b.id, seq: 0, createdAt: startedAt, type: "turn" as const, turnId: "t-1", state: "completed" as const, startedAt });
+    const replyOf = (markdown: string) => store.appendItem({ id: `i-agent-${markdown.length}`, sessionId: b.id, createdAt: new Date().toISOString(), type: "agent", markdown, streaming: false });
+    const sendToA = (text: string) => service.collab.sendMail(b.id, { kind: "session", sessionId: a.id }, text);
+
+    it("the reply adds to a short message: the reply comes along, cut at 4000, with the message's number", () => {
+      const turn = turnOf(new Date(Date.now() - 1000).toISOString());
+      const m = sendToA("第 5 步：mailbox_send 可用");
+      const full = ["1. 读了 AGENTS.md", "2. 跑了 nav", "3. 改了一处", "4. 测试过了", "5. 第 5 步：mailbox_send 可用"].join("\n");
+      replyOf(full);
+      const text = service.collab.matters.turnResult(store.getSession(b.id)!, turn, a.id);
+      expect(text).toBe([`这一轮做完了（这一轮里它还发给你 #${m.seq}）。它最后的回复：`, "", full].join("\n"));
+      replyOf("长".repeat(4500));
+      expect(service.collab.matters.turnResult(store.getSession(b.id)!, turn, a.id)).toContain(`${"长".repeat(4000)}…（后面省略`);
+    });
+
+    it("the message is the whole result (the reply repeats it, or there is none): 内容同上", () => {
+      const turn = turnOf(new Date(Date.now() - 1000).toISOString());
+      const m = sendToA("结论：\n一共 3 张表，掉落表、道具表、怪物表。");
+      const same = `这一轮做完了。内容同上：它这一轮已经发给你 #${m.seq}。`;
+      // No reply in this turn.
+      expect(service.collab.matters.turnResult(store.getSession(b.id)!, turn, a.id)).toBe(same);
+      replyOf("一共 3 张表，  掉落表、道具表、\n怪物表。");
+      expect(service.collab.matters.turnResult(store.getSession(b.id)!, turn, a.id)).toBe(same);
+      // A reply with no text at all after the message: the message stands for the turn.
+      replyOf("   ");
+      expect(service.collab.matters.turnResult(store.getSession(b.id)!, turn, a.id)).toBe(same);
+    });
+  });
+
   it("session_send to a session opened forPerson is a 背景更新: it goes in with the person's next message, marked as whose", { timeout: 20_000 }, async () => {
     const forPerson = await service.sessions.startPeer(a.id, { text: "人来处理", title: "人", forPerson: true });
     await idle(forPerson.id);

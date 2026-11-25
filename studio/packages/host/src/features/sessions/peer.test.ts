@@ -187,10 +187,11 @@ describe("session_start (开会话)", () => {
     expect(reports(s)[1]).toContain("这一轮做完了");
     expect(reports(s)[1]).toContain("FAKE: 接着做完");
 
-    // A turn in which it left the caller mail: the report is one line, not the reply again.
+    // A turn in which the mail it left the caller already holds its reply: the report is one line, not the reply again.
+    // (A short mail beside a longer reply does not: matters.test.ts, 2026-11-25.)
     await service.sessions.sendMessage(s.id, "[[slow]]");
     await until(() => store.getSession(s.id)?.status === "running");
-    service.collab.sendMail(s.id, { kind: "session", sessionId: caller.id }, "结论：3 张表");
+    service.collab.sendMail(s.id, { kind: "session", sessionId: caller.id }, `结论：3 张表\n${"slow ".repeat(30).trim()}`);
     await until(() => reports(s).length === 3);
     expect(reports(s)[2]).toContain("内容同上");
     expect(reports(s)[2]).not.toContain("slow slow");

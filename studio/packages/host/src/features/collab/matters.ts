@@ -572,17 +572,25 @@ export class LocalMatters extends Feature<"sessions"> {
 
   /**
    * What a turn of `s` came to, for the session it reports to: its last reply (cut at REPORT_MAX), that the person
-   * stopped it, its error — or 「内容同上」 when it already sent `to` a message in that 事项 during the turn.
+   * stopped it, its error — or 「内容同上」 when the messages it sent `to` in that 事项 during the turn already hold it.
    */
   turnResult(s: Session, turn: Extract<import("@amo-studio/protocol").SessionItem, { type: "turn" }>, to: Id, matterId?: Id): string {
     if (turn.state === "interrupted") return "被人停下了，还没有结论。它接着做完后，结果会再转给你。";
     if (turn.state === "failed") return `出错停下了：${turn.error ?? "（没有错误信息）"}`;
     const sent = this.store.listMailFrom(s.id, turn.startedAt).filter((m) => m.to.kind === "session" && m.to.sessionId === to && m.via !== "report" && (!matterId || !m.matter || m.matter === matterId));
-    if (sent.length) return `这一轮做完了。内容同上：它这一轮已经发给你 ${sent.map((m) => `#${m.seq}`).join("、")}。`;
+    const seqs = sent.map((m) => `#${m.seq}`).join("、");
     const [last] = this.store.findItems(s.id, "agent", {}, { newest: true, limit: 1 });
     const reply = last && last.type === "agent" && last.createdAt >= turn.startedAt ? last.markdown.trim() : "";
+    // 2026-11-25 (协作「gemini优化」事项 2): a short message sent mid-turn (「第 5 步：mailbox_send 可用」) used to stand in
+    // for the whole turn, and the full report in the last reply was lost. Now 「内容同上」 only when the reply adds nothing
+    // to what was sent: empty, or found word for word in those messages. Anything else — even a reply that only says
+    // 「已经发给你了」 — comes along: a few repeated lines cost less than a lost report. Not by time: a streamed reply's
+    // row is dated when it began, before a message sent while it was still being written.
+    const bare = (t: string) => t.replace(/\s+/g, "");
+    if (sent.length && (!reply || sent.some((m) => bare(m.text).includes(bare(reply))))) return `这一轮做完了。内容同上：它这一轮已经发给你 ${seqs}。`;
     const excerpt = reply.length > REPORT_MAX ? `${reply.slice(0, REPORT_MAX)}…（后面省略；完整的用 session_tree 或打开会话看）` : reply;
-    return excerpt ? ["这一轮做完了：", "", excerpt].join("\n") : "这一轮做完了（它没有回复文字）。";
+    if (!excerpt) return "这一轮做完了（它没有回复文字）。";
+    return [sent.length ? `这一轮做完了（这一轮里它还发给你 ${seqs}）。它最后的回复：` : "这一轮做完了：", "", excerpt].join("\n");
   }
 
   // ---- what the sender can do with its queue
