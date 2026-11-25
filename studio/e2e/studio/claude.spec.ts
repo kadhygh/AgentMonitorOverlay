@@ -158,8 +158,8 @@ test("a mail forwarded after 停止 goes in behind the person's next message, wi
   await studio.api("POST", `/api/sessions/${session.id}/interrupt`, {});
   await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
 
-  const mail = await studio.api<{ id: string }>("POST", "/api/mail", { to: { kind: "session", sessionId: session.id }, text: "kill 那边合完了" });
-  await studio.api("POST", `/api/mail/${mail.id}/forward`, {});
+  // Since 2026-11-25 (plans/mail-release.md) mail goes into the session by itself: no forward (it would be a 409).
+  await studio.api("POST", "/api/mail", { to: { kind: "session", sessionId: session.id }, text: "kill 那边合完了" });
   const line = page.getByTestId("msg-delivery");
   await expect(line).toHaveAttribute("data-delivery", "held");
   await expect(page.getByText("排在它后面一起送进去")).toBeVisible();

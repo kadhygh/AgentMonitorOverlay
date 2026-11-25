@@ -65,8 +65,8 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
       await page.waitForTimeout(500);
       await page.getByLabel("输入消息").pressSequentially("我先写一句");
       await page.waitForTimeout(500);
-      const mail = await studio.api<{ id: string }>("POST", "/api/mail", { to: { kind: "session", sessionId: caller.id }, text: "打字时转来的留言" });
-      await studio.api("POST", `/api/mail/${mail.id}/forward`, {});
+      // Since 2026-11-25 (plans/mail-release.md) mail goes into the session by itself: no forward (it would be a 409).
+      await studio.api("POST", "/api/mail", { to: { kind: "session", sessionId: caller.id }, text: "打字时转来的留言" });
       const heldLine = page.getByTestId("msg-delivery").filter({ hasText: "等你发出下一条消息时一起送进去" });
       await expect(heldLine).toHaveAttribute("data-delivery", "held");
       await expect(thread.getByTestId("msg-origin").filter({ hasText: "留言 · 来自" })).toBeVisible();

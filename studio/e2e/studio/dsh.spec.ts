@@ -32,8 +32,8 @@ test("a DSH session: approval card, a message waits for the turn, no fork or ter
   await screenshot(studio.app, "stage-17", "S17-dsh-approval", page);
   // 2026-11-04 (plans/done/message-delivery.md): a mail forwarded while the turn waits on the person goes into the session's
   // inbox — shown at once, 「等这一轮结束后送进去」 — and is sent as the next turn once this one is over.
-  const mail = await studio.api<{ id: string }>("POST", "/api/mail", { to: { kind: "session", sessionId: session.id }, text: "记得跑一下测试" });
-  await studio.api("POST", `/api/mail/${mail.id}/forward`, {});
+  // Since 2026-11-25 (plans/mail-release.md) mail goes into the session by itself: no forward (it would be a 409).
+  await studio.api("POST", "/api/mail", { to: { kind: "session", sessionId: session.id }, text: "记得跑一下测试" });
   const heldLine = page.getByTestId("msg-delivery").filter({ hasText: "等这一轮结束后送进去" });
   await expect(heldLine).toHaveAttribute("data-delivery", "held");
   await expect(heldLine.getByRole("button", { name: "立即发送" })).toBeVisible();
