@@ -4,7 +4,7 @@ import { defaultProfile, pickable } from "../lib/profiles.js";
 import { writeSessionDraft } from "../task/sessionDraft.js";
 
 // 等放行的留言 (2026-11-25, plans/mail-release.md「放行只剩两种」): why one waits, where 「送进去」 puts it, and the two
-// things the person does with it — the same on the 「待我处理」 page, the task page's side column and in Focus.
+// things the person does with it — the same on the task page's side column and in Focus (the 「待我处理」 page that had them too was taken away 11-25).
 
 /** What it is read from: the window's own state. */
 export interface ReleaseState {
@@ -97,6 +97,6 @@ export const DROP_HINT = "不送进去：这条就此作罢（传话会告诉发
 
 /** The switch that makes messages wait, wherever a session is made (and, shorter, in its ⋯ menu). */
 export const ASK_FIRST_LABEL = "先问：别的会话发来的留言先给我看";
-export const ASK_FIRST_HINT = "勾上后，别的会话发给它的留言和传话先在「待我处理」和 Focus 里等你送进去；不勾就直接进它的对话。之后在会话的 ⋯ 菜单里随时可以改。";
+export const ASK_FIRST_HINT = "勾上后，别的会话发给它的留言和传话先在任务页侧栏和 Focus 里等你送进去；不勾就直接进它的对话。之后在会话的 ⋯ 菜单里随时可以改。";
 /** The mark on a session that says 先问. */
-export const ASK_FIRST_ON = "先问：别的会话发给它的留言等你在「待我处理」或 Focus 里送进去（⋯ 菜单里可以关掉）";
+export const ASK_FIRST_ON = "先问：别的会话发给它的留言等你在任务页侧栏或 Focus 里送进去（⋯ 菜单里可以关掉）";

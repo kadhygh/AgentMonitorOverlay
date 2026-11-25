@@ -55,7 +55,7 @@ export const touchesPending = (e: HostEvent) =>
   e.type === "mail.upserted" || e.type === "matter.upserted" || e.type === "relay.upserted" || e.type === "task.upserted" || e.type === "topic.upserted" || (e.type === "session.upserted" && (!inTurn(e.session.status) || !!e.session.archivedAt));
 
 /**
- * 待我处理, the Host's part (2026-11-25, 本机的事项): read again whenever a message, a 事项, a 传话 or what a message is
+ * GET /api/local-pending (2026-11-25, 本机的事项; its `asks` are the 等你放行 cards on the task page and in Focus): read again whenever a message, a 事项, a 传话 or what a message is
  * for changes (a turn moves several at once, so the reloads are coalesced). `taskId`: only what concerns that task (its
  * side panel).
  */

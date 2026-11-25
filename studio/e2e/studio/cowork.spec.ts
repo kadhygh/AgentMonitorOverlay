@@ -147,16 +147,14 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   await handed.scrollIntoViewIfNeeded();
   await screenshot(app, "cowork", "C6-handed", page);
 
-  // 待我处理 (2026-11-24): the 事项「射速曲线」 waits on the planner — a row in Focus, counted in 需要你.
+  // The 事项「射速曲线」 waits on the planner. Since 2026-11-25 nothing of it shows to the person in Focus (the user: 有要看的
+  // 就还在 relay 里看): the 「待我处理」 row is gone; the 主控 line below still counts it for the AI.
   const toggle = page.getByRole("button", { name: /^Focus/ });
   const focusOpened = app.waitForEvent("window");
   await toggle.click();
   const focus = await focusOpened;
-  const pendingRow = focus.getByTestId("focus-pending");
-  await expect(pendingRow).toContainText("待我处理", { timeout: 60_000 });
-  await expect(pendingRow).toContainText("射速调整");
-  await expect(focus.getByTestId("focus-needs")).toContainText("需要你");
-  await screenshot(app, "cowork", "C10-focus-pending", focus, "focus");
+  await expect(focus.getByTestId("focus-needs")).toBeVisible({ timeout: 30_000 });
+  await expect(focus.getByTestId("focus-pending")).toHaveCount(0);
   await toggle.click();
 
   // 现在看一遍: the 主控's patrol, now.

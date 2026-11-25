@@ -10,7 +10,6 @@ import { usePendingProposals } from "../planning/ProposalsPanel.js";
 import { useTaskPlans } from "../taskplans/TaskPlans.js";
 import { RelayCard, useRelays } from "../relays/Relays.js";
 import { TeamSendCard, useTeamSends } from "../teamrelay/TeamRelay.js";
-import { mineItems, PENDING_KIND_LABEL, usePending } from "../pending/pending.js";
 import { useLocalPending } from "../collab/useInbox.js";
 import { FocusMailAsk } from "./FocusMailAsk.js";
 import { useWaitingQuestionList } from "../canvas/useCallouts.js";
@@ -102,10 +101,8 @@ export function FocusApp() {
   const pendingRelays = useRelays(host.kind === "ready" ? host.link : NO_LINK).filter((r) => r.state === "pending");
   // 会话里用中转 (2026-10-30): a session wants to ask someone on the team; it waits for the person.
   const teamSends = useTeamSends(host.kind === "ready" ? host.link : null).filter((s) => s.state === "pending");
-  // 待我处理 (2026-11-24, plans/collab-framework.md「Studio 里「待我处理」的接口」): the person's own items (协作 @ 你, 在等你,
-  // 发给你) as one row; each item counts, and a new one opens Focus like any other thing that needs the person.
-  const mineList = mineItems(usePending(host.kind === "ready" ? host.link : null));
-  // 等放行的留言 (2026-11-25, plans/mail-release.md): one entry each, so not in that row as well.
+  // 等放行的留言 (2026-11-25, plans/mail-release.md): one entry each. The 「待我处理 N 条」 row (协作 @ 你, 在等你, 知会…)
+  // is gone and not counted (the user 11-25: 有要看的就还在 relay 里看; GET /api/pending stays for the AI side).
   const mailAsks = useLocalPending(host.kind === "ready" ? host.link : NO_LINK).asks;
   // 画布审阅 (2026-10-27): topics whose canvas has questions waiting for the person, oldest question first.
   const questionsByTopic = useWaitingQuestionList(host.kind === "ready" ? host.link : null);
@@ -202,11 +199,9 @@ export function FocusApp() {
   const asks = live ? liveDecisions(decisions, live.sessions) : [];
   // A 传话 for a task since archived cannot go in: not counted, not listed (2026-11-25).
   const relays = live ? pendingRelays.filter((r) => live.tasks.some((t) => t.id === r.toTaskId && !t.archivedAt)) : [];
-  // The waiting messages with an entry of their own here (a 传话's is its card), and the rest of the 待我处理 row.
+  // The waiting messages with an entry of their own here (a 传话's is its card).
   const mails = mailAsks.filter((m) => !m.relayId);
-  const listed = new Set([...mails, ...mailAsks.filter((m) => relays.some((r) => r.id === m.relayId))].map((m) => `ask:${m.id}`));
-  const mineRest = mineList.filter((i) => !listed.has(i.key));
-  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...mineList.map((i) => `pending:${i.group}:${i.key}`)]);
+  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...mails.map((m) => `mail:${m.id}`)]);
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the keys by content
@@ -237,7 +232,7 @@ export function FocusApp() {
   const reviewKeys = new Set(attentionKeys(toReview, [], []));
   // Green when everything new is finished work to look at.
   const calm = alerting && keys.every((k) => seen.has(k) || reviewKeys.has(k));
-  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + mineRest.length - toReview.length;
+  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length - toReview.length;
   // Folded, Focus opens by itself for something new that needs the person — not for finished work to look at (the tile
   // shows that) — and folds again once nothing does; with the pointer on it, when the pointer leaves.
   const needKeys = keys.filter((k) => !reviewKeys.has(k));
@@ -340,7 +335,7 @@ export function FocusApp() {
   }
 
   const { state, link } = host;
-  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + mineRest.length;
+  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length;
   const running = state.sessions.filter((s) => !s.archivedAt && s.status === "running" && mine(s)).length;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
@@ -379,7 +374,6 @@ export function FocusApp() {
     if (s) goToDeal(s.id, s.taskId);
     else if (d) goToDeal(d.sessionId, d.taskId);
     else if (pairAsks.length || taskAsks.length) void window.amo?.openInWorkbench?.({ settings: "remote" });
-    else if (mails.length || mineRest.length) void window.amo?.openInWorkbench?.({ view: "pending" });
     else void window.amo?.openInWorkbench?.({ taskId: "" });
   };
   caught.current = () => (demo ? setDemo(null) : openFirst());
@@ -583,22 +577,6 @@ export function FocusApp() {
                   <span className="focus-row-text">
                     <span className="focus-title">{proposals.length} 条调度提案</span>
                     <span className="focus-sub">在工作台处理</span>
-                  </span>
-                </button>
-              </div>
-            )}
-            {mineRest.length > 0 && (
-              // 待我处理: the newest item shown; a click opens the 待我处理 page with all of them (2026-11-25).
-              <div className="focus-entry" data-tone="att" data-testid="focus-pending">
-                <button type="button" className="focus-row" onClick={() => void window.amo?.openInWorkbench?.({ view: "pending" })} title="在工作台打开「待我处理」页">
-                  <StatusWord tone="att" word="待处理" />
-                  <span className="focus-row-text">
-                    <span className="focus-title">
-                      待我处理 {mineRest.length} 条 · {mineRest[0]!.groupTitle}
-                    </span>
-                    <span className="focus-sub">
-                      {[mineRest[0]!.from, PENDING_KIND_LABEL[mineRest[0]!.kind]].filter(Boolean).join(" · ")}：{mineRest[0]!.text}
-                    </span>
                   </span>
                 </button>
               </div>

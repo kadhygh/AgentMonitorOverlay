@@ -148,19 +148,19 @@
     },
     {
       "id": "studio.localMatters",
-      "label": "本机的事项和消息、直接送达和先问、待我处理",
-      "aliases": ["事项", "待我处理", "留言", "mailbox_send", "mailbox_mark", "replyTo", "回执", "委派事项", "背景更新", "内容同上", "LocalMatters", "local-pending", "先问", "askFirst", "放行", "送进去", "旧留言"],
+      "label": "本机的事项和消息、直接送达和先问、等你放行",
+      "aliases": ["事项", "待我处理", "等你放行", "留言", "mailbox_send", "mailbox_mark", "replyTo", "回执", "委派事项", "背景更新", "内容同上", "LocalMatters", "local-pending", "先问", "askFirst", "放行", "送进去", "旧留言"],
       "category": "host",
-      "purpose": "2026-11-25 起留言（mailbox_send）、传话（task_message）、session_start 的第一句和每一轮的结果、session_send 都是 Host 自己的事项表里的消息（带 #编号，事项按任务编号，字段和中转协作的事项一样：protocol/src/matters.ts）。每条消息对收的一方有回执 排队 → 送到 → 看过 → 处理了。直接送达（deliveryMode）：进收件箱，对方这一轮做完就送进它的对话，不分远近；只有对方会话设了「先问」（Session.askFirst），或发给的任务、专题里还没有会话，才等人在任务页侧栏、「待我处理」页或 Focus 里送进去或丢掉。AI 没有读收件箱的工具，不用回的用 mailbox_mark 标处理了。排队的可以撤回、改写，送到时附「发出于…之后你又做了 N 轮」。界面的「待我处理」页取代了任务侧栏的留言；协作那一组以后由「协作·Studio 接入」接进来（PendingPage 的 cowork）。",
+      "purpose": "2026-11-25 起留言（mailbox_send）、传话（task_message）、session_start 的第一句和每一轮的结果、session_send 都是 Host 自己的事项表里的消息（带 #编号，事项按任务编号，字段和中转协作的事项一样：protocol/src/matters.ts）。每条消息对收的一方有回执 排队 → 送到 → 看过 → 处理了。直接送达（deliveryMode）：进收件箱，对方这一轮做完就送进它的对话，不分远近；只有对方会话设了「先问」（Session.askFirst），或发给的任务、专题里还没有会话，才等人在任务页侧栏的「等你放行」或 Focus 里送进去或丢掉。AI 没有读收件箱的工具，不用回的用 mailbox_mark 标处理了。排队的可以撤回、改写，送到时附「发出于…之后你又做了 N 轮」。人看的「待我处理」页、任务侧栏的事项行和 Focus 的「待我处理 N 条」11-25 当天去掉了（用户：有要看的就还在 relay 里看；等中转稳定再定放不放进 Focus），GET /api/local-pending 的 threads、GET /api/pending 和巡检留着。",
       "anchors": [
         { "label": "规则和共用类型（直接送还是先问、编号、发出于）", "path": "studio/packages/protocol/src/localmail.ts", "anchor": "export function deliveryMode" },
-        { "label": "放行：哪种情况、按钮做什么（任务侧栏、待我处理页、Focus 共用）", "path": "studio/packages/ui/src/collab/release.ts", "anchor": "export function releaseOf" },
+        { "label": "放行：哪种情况、按钮做什么（任务侧栏、Focus 共用）", "path": "studio/packages/ui/src/collab/release.ts", "anchor": "export function releaseOf" },
         { "label": "Focus 里等放行的一行", "path": "studio/packages/ui/src/focus/FocusMailAsk.tsx", "anchor": "FocusMailAsk" },
         { "label": "LocalMatters：事项、消息、回执、回报", "path": "studio/packages/host/src/features/collab/matters.ts", "anchor": "export class LocalMatters" },
-        { "label": "人看的数据：待我处理", "path": "studio/packages/host/src/features/collab/matters.ts", "anchor": "pendingView(taskId?: Id): LocalPendingView" },
+        { "label": "人看的数据：等放行的留言和事项（GET /api/local-pending）", "path": "studio/packages/host/src/features/collab/matters.ts", "anchor": "pendingView(taskId?: Id): LocalPendingView" },
         { "label": "AI 发消息（mailbox_send）", "path": "studio/packages/host/src/features/collab/service.ts", "anchor": "async sendFromSession" },
         { "label": "收件箱：撤回、改写、发出于", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "withdraw(sessionId: Id, itemId: Id)" },
-        { "label": "待我处理页和任务侧栏", "path": "studio/packages/ui/src/collab/PendingPage.tsx", "anchor": "export function PendingPage" },
+        { "label": "任务侧栏的「等你放行」和放行卡片", "path": "studio/packages/ui/src/collab/MailAsk.tsx", "anchor": "export function AskPanel" },
         { "label": "待我处理的本机来源（source local：人的组、各主控的组、巡检叫醒）", "path": "studio/packages/host/src/features/collab/pending-source.ts", "anchor": "export class LocalPendingSource" },
         { "label": "任务主控是谁（Task.leadSessionId，否则人开的第一个主会话）", "path": "studio/packages/protocol/src/localmail.ts", "anchor": "export function taskLeadIn" },
         { "label": "任务主控的角色卡和变化说明", "path": "studio/packages/host/src/core/role.ts", "anchor": "export function taskLeadCard" }
@@ -169,7 +169,7 @@
         "改什么时候要放行：localmail.ts 的 deliveryMode 和 localmail.test.ts。人那边的情况和按钮（对方设了先问、没有会话可送、开一个会话送进去）在 ui/src/collab/release.ts。「先问」勾选项在 ui/src/newtask（NewTaskPage、QuickStart、draft.ts）和 task/NewSessionDialog.tsx；会话菜单的开关和标记在 task/SessionHead.tsx、SessionTree.tsx。",
         "消息送进模型时的样子（【留言 #n · 事项 N「…」】和末尾怎么回）：matters.ts 的 modelText；e2e 里 mailbox.spec、handoff-mail.spec 认这一行。",
         "新的一类消息：LocalMessageVia 加一个、LOCAL_VIA_LABEL 写它的名字，matters.ts 的 record 里定它进哪件事项。",
-        "待我处理里本机的条目：pending-source.ts 的 groups()（组 id local:me / local:session:<id>，放行的 key 是 ask:<mailId>），标记在 mark()，叫醒主控的话在 wake()；页面读 GET /api/pending（features/pending）。",
+        "待我处理里本机的条目：pending-source.ts 的 groups()（组 id local:me / local:session:<id>，放行的 key 是 ask:<mailId>），标记在 mark()，叫醒主控的话在 wake()；汇总在 GET /api/pending（features/pending）。人那边现在没有界面读它（11-25 去掉了待我处理页）。",
         "任务主控：规则在 localmail.ts 的 taskLeadIn（Host 用 role.ts 的 taskLeadOf），改它走 PATCH /api/tasks/:id 的 leadSessionId（tasks/service.ts 校验），会话菜单的 session-task-lead 在 ui/src/task/SessionHead.tsx。"
       ],
       "related": ["studio.collab", "studio.relays", "studio.sessions", "studio.collabFramework"],
@@ -303,20 +303,20 @@
     {
       "id": "studio.pending",
       "label": "待我处理：Host 的汇总和巡检",
-      "aliases": ["pending", "待我处理", "待处理", "巡检", "patrol", "PATROL_MS", "PendingFeature", "PendingSource", "pending.changed", "让主控现在看一遍", "Focus 待我处理"],
+      "aliases": ["pending", "待我处理", "待处理", "巡检", "patrol", "PATROL_MS", "PendingFeature", "PendingSource", "pending.changed", "让主控现在看一遍"],
       "category": "host",
-      "purpose": "待我处理（2026-11-24，plans/collab-framework.md「Studio 里「待我处理」的接口」）：Host 的 features/pending 把各来源（协作 cowork、本机 local）的组合成一份快照 PendingSnapshot（protocol/src/pending.ts）：人自己的组（Focus 那一行、待我处理页）和每个会话的组（主控的待处理）。每 PATROL_MS（2 分钟）巡检：各来源 refresh，再只把会话没被告诉过的几条交给来源的 wake 送进去；会话在一轮里就等它这一轮完。GET /api/pending、POST /api/pending/mark、POST /api/pending/patrol（「现在看一遍」），事件 pending.changed。",
+      "purpose": "待我处理（2026-11-24，plans/collab-framework.md「Studio 里「待我处理」的接口」）：Host 的 features/pending 把各来源（协作 cowork、本机 local）的组合成一份快照 PendingSnapshot（protocol/src/pending.ts）：人自己的组和每个会话的组（主控的待处理）。人自己的组 11-25 起没有界面读（用户：去掉「待我处理」，有要看的就还在 relay 里看；等中转稳定后再定放不放进 Focus），接口留着。每 PATROL_MS（2 分钟）巡检：各来源 refresh，再只把会话没被告诉过的几条交给来源的 wake 送进去；会话在一轮里就等它这一轮完。GET /api/pending、POST /api/pending/mark、POST /api/pending/patrol（「现在看一遍」），事件 pending.changed。",
       "steps": [
         "汇总和巡检：host/src/features/pending/service.ts（register / changed / told / patrolOnce）；路由在同目录 routes.ts。",
-        "协作这一来源：host/src/features/teamrelay/cowork-pending.ts（人的列表长轮询，主控的随巡检读）；本机那一组和待我处理页是「交流·本机留言和主控」的。",
-        "界面：ui/src/pending/pending.ts（usePending、mineItems、openPendingEntry），Focus 那一行在 ui/src/focus/FocusApp.tsx（focus-pending），协作条上的「待处理 N」「现在看一遍」在 ui/src/teamrelay/Cowork.tsx。"
+        "协作这一来源：host/src/features/teamrelay/cowork-pending.ts（人的列表长轮询，主控的随巡检读）；本机那一组是「交流·本机留言和主控」的。",
+        "界面：只有协作条上主控的「待处理 N」「现在看一遍」（ui/src/teamrelay/Cowork.tsx，读会话自己的 j.pending，POST /api/pending/patrol）。人看的待我处理页、Focus 那一行 11-25 去掉了（上一版在 ce09967a、598f3b17 里：ui/src/pending/pending.ts、collab/PendingPage.tsx），要放回 Focus 时从那里找。"
       ],
       "anchors": [
         { "label": "PendingFeature", "path": "studio/packages/host/src/features/pending/service.ts", "anchor": "export class PendingFeature" },
         { "label": "来源的接口", "path": "studio/packages/host/src/features/pending/service.ts", "anchor": "export interface PendingSource" },
         { "label": "协作这一来源", "path": "studio/packages/host/src/features/teamrelay/cowork-pending.ts", "anchor": "export class CoworkPendingSource" },
         { "label": "快照的字段", "path": "studio/packages/protocol/src/pending.ts", "anchor": "export interface PendingSnapshot" },
-        { "label": "界面", "path": "studio/packages/ui/src/pending/pending.ts", "anchor": "export function usePending" }
+        { "label": "界面：协作条上主控的待处理和「现在看一遍」", "path": "studio/packages/ui/src/teamrelay/Cowork.tsx", "anchor": "POST /api/pending/patrol" }
       ],
       "related": ["studio.cowork", "studio.collabFramework", "ui.focus"],
       "next": ["studio/plans/collab-framework.md", "studio/plans/collab-agent-spec.md"]

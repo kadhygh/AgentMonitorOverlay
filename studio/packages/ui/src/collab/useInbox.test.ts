@@ -23,7 +23,7 @@ describe("mailByTask", () => {
   });
 });
 
-// 待我处理 leaves out messages whose recipient is archived (host features/collab/matters.ts pendingView): the page reads
+// The messages waiting to be let in leave out those whose recipient is archived (host features/collab/matters.ts pendingView): the task page and Focus read
 // the list again after what can archive or restore one.
 describe("touchesPending", () => {
   const session = (over: Partial<(typeof exampleSessions)[number]>): HostEvent => ({ seq: 1, type: "session.upserted", session: { ...exampleSessions[0]!, ...over } });

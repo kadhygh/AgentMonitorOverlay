@@ -6,12 +6,11 @@ import { useHostState } from "./host/useHostState.js";
 import { QuickStart } from "./newtask/QuickStart.js";
 import { CoworkHandoffs } from "./teamrelay/Cowork.js";
 import { needsPerson, taskSessions, taskStatus } from "./lib/status.js";
-import { useLocalPending, useUnreadMail } from "./collab/useInbox.js";
+import { useUnreadMail } from "./collab/useInbox.js";
 import { useOpenDecisions } from "./collab/DecisionPanel.js";
 import { liveDecisions } from "./lib/decisions.js";
 import { useChecklist } from "./collab/ChecklistPanel.js";
 import { usePendingProposals } from "./planning/ProposalsPanel.js";
-import { usePending } from "./pending/pending.js";
 import { useTodos } from "./planning/TodoTab.js";
 import { SettingsDialog, type SettingsPage } from "./settings/SettingsDialog.js";
 import { useSettings } from "./settings/useSettings.js";
@@ -97,8 +96,6 @@ export function App() {
   const setView = (next: View) => setShownView((current) => withOrigin(next, current));
   const focus = useFocusToggle();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
-  const localPending = useLocalPending(host.kind === "ready" ? host.link : NO_LINK);
-  const pending = usePending(host.kind === "ready" ? host.link : null);
   const openDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
   const checklist = useChecklist(host.kind === "ready" ? host.link : NO_LINK);
   const proposals = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
@@ -199,7 +196,7 @@ export function App() {
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
       // From the bookmarks window too: a passage to scroll to and flash.
-      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, settings: settingsPage, view: page }) => {
+      window.amo?.onNavigate?.(({ taskId, sessionId, passage, topicId, calloutId, settings: settingsPage }) => {
         // 远程 (2026-10-29): Focus's 「去处理」 on a pairing or task request → the 远程 dialog (设置 → 远程 before it was its
         // own; the shell still asks with `settings: "remote"`).
         if (settingsPage === "remote") {
@@ -216,13 +213,6 @@ export function App() {
           modal: modal ? (modal.getAttribute("aria-label") ?? modal.querySelector("[aria-label]")?.getAttribute("aria-label") ?? modal.className) : null,
           visible: document.visibilityState,
         });
-        // 待我处理 (2026-11-25): from Focus; 设置 or 远程 left open would cover it.
-        if (page === "pending") {
-          setSettingsOpen(false);
-          setRemoteOpen(false);
-          setView({ kind: "pending" });
-          return;
-        }
         // 画布审阅 (2026-10-27): a topic's canvas, a question on it opened.
         if (!taskId && topicId) {
           setScope({ kind: "topic", id: topicId });
@@ -283,7 +273,7 @@ export function App() {
     link,
     state,
     scope,
-    data: { unreadMail, localPending, pending, openDecisions, decisionsByTask, checklist, proposals, todos },
+    data: { unreadMail, openDecisions, decisionsByTask, checklist, proposals, todos },
     disabled,
     experimental,
     setView,

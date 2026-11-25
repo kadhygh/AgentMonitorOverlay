@@ -4,7 +4,7 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // Mail between sessions: a Codex session leaves messages for a Claude session and its task through the AMO MCP; the
 // person sees them on the task page and decides (forward / dismiss). 2026-11-25 (plans/mail-release.md): messages go
-// in by themselves however far; the recipient's session is made with 先问, so they wait in 待我处理; turned off, they go in.
+// in by themselves however far; the recipient's session is made with 先问, so they wait on the task page's 等你放行; turned off, they go in.
 
 let studio: Studio | undefined;
 

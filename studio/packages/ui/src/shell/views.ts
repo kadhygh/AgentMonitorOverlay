@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChecklistItem, DecisionRequest, ExperimentalFeature, LocalPendingView, MailMessage, PendingSnapshot, OptionalFeature, ScheduleProposal, StateSnapshot, TodoItem } from "@amo-studio/protocol";
+import type { ChecklistItem, DecisionRequest, ExperimentalFeature, MailMessage, OptionalFeature, ScheduleProposal, StateSnapshot, TodoItem } from "@amo-studio/protocol";
 import type { HostLink, Passage } from "../host/client.js";
 import type { Scope } from "../board/Board.js";
 import type { ReadPlace } from "../task/readPlace.js";
@@ -15,8 +15,6 @@ export type View =
   | { kind: "canvas"; callout?: string; nav?: number }
   /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */
   | { kind: "panorama" }
-  /** 待我处理 (2026-11-25, in place of the task page's 留言): what waits for the person, across the workbench. */
-  | { kind: "pending" }
   /** `remote` (远程创建, 2026-10-29): opened in 「在别的设备上」 with that device picked. */
   | { kind: "new"; topicId?: string; back?: View; remote?: { account: string; device: string } }
   /**
@@ -25,7 +23,7 @@ export type View =
    */
   | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; scroll?: ReadPlace };
 
-const BACK_LABEL: Partial<Record<View["kind"], string>> = { board: "看板", canvas: "画布", panorama: "全景", pending: "待我处理" };
+const BACK_LABEL: Partial<Record<View["kind"], string>> = { board: "看板", canvas: "画布", panorama: "全景" };
 
 /** Where a page's "←" goes and what it says: the page it came from when that is the board, a canvas or 全景, else the board. */
 export function backTo(back: View | undefined): { view: View; label: string } {
@@ -38,17 +36,13 @@ export function backTo(back: View | undefined): { view: View; label: string } {
  */
 export function withOrigin(next: View, current: View): View {
   if ((next.kind !== "task" && next.kind !== "new") || next.back) return next;
-  const origin = current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" || current.kind === "pending" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
+  const origin = current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
   return origin ? { ...next, back: origin } : next;
 }
 
 /** Live data several pages share, loaded once by the shell. */
 export interface AppData {
   unreadMail: readonly MailMessage[];
-  /** 待我处理, the Host's part (its tab's count, the page). */
-  localPending: LocalPendingView;
-  /** 待我处理, every source (GET /api/pending: 协作 and this computer); `mine` is the tab's count. */
-  pending: PendingSnapshot;
   openDecisions: readonly DecisionRequest[];
   /** Open decisions per task. */
   decisionsByTask: ReadonlyMap<string, number>;

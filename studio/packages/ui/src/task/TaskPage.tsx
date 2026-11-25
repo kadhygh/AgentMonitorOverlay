@@ -18,7 +18,7 @@ import { useSettings } from "../settings/useSettings.js";
 import { showToast } from "../lib/toast.js";
 import { AnnotationPanel } from "../review/AnnotationPanel.js";
 import { useLocalPending, useTaskMail } from "../collab/useInbox.js";
-import { PendingPanel } from "../collab/PendingPage.js";
+import { AskPanel } from "../collab/MailAsk.js";
 import { DecisionPanel, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { liveDecisions } from "../lib/decisions.js";
 import { NotesPanel, useTaskNotes } from "../collab/NotesPanel.js";
@@ -84,14 +84,12 @@ interface TaskPageProps {
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
-  /** 待我处理's 「全部 →」: the page across the workbench. */
-  onOpenPending?(): void;
 }
 
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack, onOpenPending }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack }: TaskPageProps) {
   const own = sessions.filter((s) => s.taskId === task.id);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
   const firstSession = () => own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -297,7 +295,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // An archived session's mail is not counted (2026-11-25): nothing can be done with it until it is restored.
   const put = new Set(sessions.filter((s) => s.archivedAt).map((s) => s.id));
   for (const m of mail) if (m.state === "unread" && m.to.kind === "session" && !put.has(m.to.sessionId) && m.withdrawnAt === undefined && m.via !== "background") unread.set(m.to.sessionId, (unread.get(m.to.sessionId) ?? 0) + 1);
-  // 待我处理 (2026-11-25, in place of 留言): what waits for the person about this task.
+  // 等你放行 (2026-11-25, in place of 留言): the messages for this task waiting to be let in (collab/MailAsk.tsx).
   const pending = useLocalPending(link, task.id);
   const pendingAsks = pending.asks.filter((m) => !m.relayId).length;
 
@@ -811,13 +809,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               <MattersPanel session={session} sessions={sessions} threads={teamThreads} items={items} decisions={decisions} onReveal={(itemId) => revealRow(itemId, 8)} onOpen={setSelected} />
             )}
             <DecisionPanel decisions={liveDecisions(decisions, sessions)} task={task}current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
-            <PendingPanel
-              link={link}
-              names={{ sessions, tasks, topics, profiles }}
-              view={pending}
-              current={session ?? null}
-              onOpenAll={() => onOpenPending?.()}
-            />
+            <AskPanel link={link} names={{ sessions, tasks, topics, profiles }} view={pending} current={session ?? null} />
             <ChecklistPanel link={link} items={checklist} sessions={sessions} />
             <NotesPanel link={link} taskId={task.id} notes={notes} sessions={sessions} />
             </>

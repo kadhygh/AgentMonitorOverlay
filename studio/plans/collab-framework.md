@@ -104,6 +104,8 @@
 
 ### Studio 里「待我处理」的接口（11-25 定，两个会话分工用）
 
+**11-25 用户又定：人这边的页面去掉**（「去掉这个待我处理。有要看的就还在 relay 里看。等 relay 稳定后再考虑将有些内容放到 focus。」原因：协作那一组 @、回复、知会、关了……都要手动标才消失，还算进「需要你」，一直在提示有的没的）。去掉的是顶栏的「待我处理」页、任务侧栏的事项行和「全部 →」、Focus 的「待我处理 N 条」那一行，「需要你」不再算这些；先问的留言照旧在任务侧栏（「等你放行」）和 Focus 里放行或丢掉。下面的接口（`GET /api/pending`、`features/pending`）、来源和巡检都留着：替 AI 主控 / 执行算待处理、叫醒它们照旧，会话上方协作那一行的「待处理 N」「现在看一遍」也照旧。等中转稳定后再定放不放进 Focus。
+
 用户 11-24：「「待我处理」在 Host 里做成一个汇总……接口你先定（比如 features/pending，providers 各自提供一组）」。分工：「协作·Studio 接入」做汇总模块、巡检、Focus 那一行和协作那一组的数据；「交流·本机留言和主控」做本机那一组的数据和整个页面（替换留言页）。
 
 - 字段在 `protocol/src/pending.ts`：一份快照 `PendingSnapshot` = 若干组 `PendingGroup`（`source` 来源：`cowork` / `local`；`for`：人自己的，或某个会话的（主控的待处理，巡检按它叫醒）；`items`：`PendingEntry`，带 `key`、`kind`（mention / waiting / message，同 `matters.ts`）、一行字、事项、`#seq`、点了去哪 `open`）；`mine` 是人自己那几组的条数（Focus 用）。
