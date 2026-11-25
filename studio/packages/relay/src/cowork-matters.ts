@@ -160,6 +160,8 @@ export interface MatterFields {
   gate?: GateKind | null;
   bindings?: MatterBindings;
   kind?: MatterKind;
+  /** 关于哪件 (Matter.about); null takes it off. */
+  about?: string | null;
 }
 
 export class CoworkMatters {
@@ -203,6 +205,8 @@ export class CoworkMatters {
     if (!cols.includes("place_version")) db.exec("ALTER TABLE cowork_matters ADD COLUMN place_version INTEGER NOT NULL DEFAULT 0;");
     // 2026-11-25 「事项归做的那一方」: the side that handed it to the other (a 「交给对方」 事项).
     if (!cols.includes("from_side")) db.exec("ALTER TABLE cowork_matters ADD COLUMN from_side TEXT;");
+    // 2026-11-26 (plans/cowork.md「11-26 定」c): the 事项 a small one is about — drawn as a line on that one's card.
+    if (!cols.includes("about")) db.exec("ALTER TABLE cowork_matters ADD COLUMN about TEXT;");
     this.migrate();
   }
 
@@ -276,11 +280,11 @@ export class CoworkMatters {
   }
 
   /** A new 事项's row (the thread is made by the caller), from its "open" event. */
-  insert(m: { id: string; coworkId: string; kind: MatterKind; owner: Party; side: string; from?: string | null; gate: GateKind | null; blocker: string | null; dependsOn: string[]; at: number; bindings?: MatterBindings }, open: MatterEvent): void {
+  insert(m: { id: string; coworkId: string; kind: MatterKind; owner: Party; side: string; from?: string | null; gate: GateKind | null; blocker: string | null; dependsOn: string[]; at: number; bindings?: MatterBindings; about?: string | null }, open: MatterEvent): void {
     const s = applyMatterEvent(null, open);
     this.db
-      .prepare("INSERT INTO cowork_matters (id, cowork_id, no, kind, owner, side, from_side, status, waiting, bindings, blocker, depends, gate, conclusion, history, created_at, updated_at, version, derived) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)")
-      .run(m.id, m.coworkId, this.nextNo(m.coworkId), m.kind, m.owner, m.side, m.from && m.from !== m.side ? m.from : null, s.status, JSON.stringify(s.waitingOn), JSON.stringify(m.bindings ?? EMPTY_BINDINGS), m.blocker, JSON.stringify(m.dependsOn), m.gate, s.conclusion, JSON.stringify(s.history), m.at, m.at, JSON.stringify(s));
+      .prepare("INSERT INTO cowork_matters (id, cowork_id, no, kind, owner, side, from_side, status, waiting, bindings, blocker, depends, gate, conclusion, history, created_at, updated_at, version, derived, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)")
+      .run(m.id, m.coworkId, this.nextNo(m.coworkId), m.kind, m.owner, m.side, m.from && m.from !== m.side ? m.from : null, s.status, JSON.stringify(s.waitingOn), JSON.stringify(m.bindings ?? EMPTY_BINDINGS), m.blocker, JSON.stringify(m.dependsOn), m.gate, s.conclusion, JSON.stringify(s.history), m.at, m.at, JSON.stringify(s), m.about ?? null);
     this.db.prepare("INSERT INTO cowork_matter_events (matter_id, at, event) VALUES (?, ?, ?)").run(m.id, open.at, JSON.stringify(open));
     this.touchedNow.matters.add(m.id);
     this.touchedNow.coworks.add(m.coworkId);
@@ -319,6 +323,7 @@ export class CoworkMatters {
       side,
       lead: l[side] ?? null,
       ...(r.from_side != null ? { from: String(r.from_side) } : {}),
+      ...(r.about != null ? { about: String(r.about) } : {}),
       status: s.status,
       waitingOn: s.waitingOn,
       bindings: { ...EMPTY_BINDINGS, ...json<Partial<MatterBindings>>(r.bindings, {}) },
@@ -456,6 +461,7 @@ export class CoworkMatters {
     if (f.gate !== undefined && f.gate !== before.gate) set.gate = f.gate;
     if (f.bindings !== undefined && JSON.stringify(f.bindings) !== JSON.stringify(before.bindings)) set.bindings = JSON.stringify(f.bindings);
     if (f.kind !== undefined && f.kind !== before.kind) set.kind = f.kind;
+    if (f.about !== undefined && f.about !== (before.about ?? null)) set.about = f.about;
     if (!Object.keys(set).length) return before;
     set.updated_at = this.now();
     const keys = Object.keys(set);

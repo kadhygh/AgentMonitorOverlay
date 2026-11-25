@@ -966,12 +966,13 @@ export class CoworkStore {
     const to = checkName(n.to);
     const people = this.people(coworkId);
     if (!people.includes(to)) throw new RelayError("bad_request", `${to} 不在这个协作里，先把他拉进来`);
+    const about = this.checkAbout(coworkId, n.about, null) ?? null;
     // A 子会话 is a 事项 (2026-11-24): asked of a person, it waits on them — 等人确认 (an agent's is a 闸门's). No drafts.
     const out = this.store.createRequest(me, { to, title: n.title, body: n.body, questions: n.questions, files: n.files, via, needsReply: true }, { id: coworkId, members: people, agent });
     const owner = partyOf(me, via);
     const card = this.store.tx(() => {
       const at = this.now();
-      this.matters.insert({ id: out.thread.id, coworkId, kind: agent ? "confirm" : "work", owner, side: me, gate: cleanGate(n.gate), blocker: null, dependsOn: [], at }, { kind: "open", at, by: owner, status: "confirm", to: [personParty(to)], seq: out.message.seq });
+      this.matters.insert({ id: out.thread.id, coworkId, kind: agent ? "confirm" : "work", owner, side: me, gate: cleanGate(n.gate), blocker: null, dependsOn: [], about, at }, { kind: "open", at, by: owner, status: "confirm", to: [personParty(to)], seq: out.message.seq });
       this.matters.receive(coworkId, out.message, people);
       const extra: Partial<Message> = { session: out.thread.id };
       if (approved) {
@@ -1010,6 +1011,7 @@ export class CoworkStore {
     const otherLead = handing ? this.matters.leads(coworkId)[side] : undefined;
     const waitingOn = n.waitingOn === undefined && handing ? [otherLead ? agentParty(otherLead) : personParty(side)] : this.checkWaiting(coworkId, n.waitingOn);
     const dependsOn = this.checkDepends(coworkId, n.dependsOn, null);
+    const about = this.checkAbout(coworkId, n.about, null) ?? null;
     const blocker = cleanBlocker(n.blocker);
     const owner = partyOf(me, via);
     return this.store.tx(() => {
@@ -1021,10 +1023,10 @@ export class CoworkStore {
       for (const p of people) this.db.prepare("INSERT INTO thread_members (thread_id, name) VALUES (?, ?)").run(id, p);
       const message = this.store.insertMessage(id, me, via, "request", body, null);
       this.db.prepare("UPDATE threads SET req_seq = ?, s_qseq = NULL WHERE id = ?").run(message.seq, id);
-      this.matters.insert({ id, coworkId, kind, owner, side, from: handing ? me : null, gate, blocker, dependsOn, at }, { kind: "open", at, by: owner, status, to: waitingOn, seq: message.seq });
+      this.matters.insert({ id, coworkId, kind, owner, side, from: handing ? me : null, gate, blocker, dependsOn, about, at }, { kind: "open", at, by: owner, status, to: waitingOn, seq: message.seq });
       this.matters.receive(coworkId, message, people);
       const matter = this.matters.get(id)!;
-      const cardMessage = this.store.insertMessage(coworkId, me, via, "event", `开了事项 ${matter.no}「${title}」（${handing ? `交给 ${this.nicks().get(side) ?? side} 那方，` : ""}${MATTER_STATUS_LABEL[matter.status]}）`, { session: id });
+      const cardMessage = this.store.insertMessage(coworkId, me, via, "event", `开了事项 ${matter.no}「${title}」（${about ? `关于事项 ${this.matters.get(about)?.no ?? "?"}，` : ""}${handing ? `交给 ${this.nicks().get(side) ?? side} 那方，` : ""}${MATTER_STATUS_LABEL[matter.status]}）`, { session: id });
       this.db.prepare("UPDATE coworks SET updated_at = ? WHERE id = ?").run(at, coworkId);
       return { matter, thread: this.store.threadById(id), message: this.store.messageBySeq(message.seq)!, card: { thread: this.store.threadById(coworkId), message: cardMessage } };
     });
@@ -1045,6 +1047,21 @@ export class CoworkStore {
     const out = [...new Set(v.map((d) => this.matterRef(coworkId, d).id))];
     if (self && out.includes(self)) throw new RelayError("bad_request", "事项不能依赖自己");
     return out;
+  }
+
+  /**
+   * 关于哪件 (2026-11-26, plans/cowork.md「11-26 定」c): the 事项 a small one is about, one level only — the one it hangs
+   * on is a card of its own, and one with others hanging on it does not hang on another. null / "": none.
+   */
+  private checkAbout(coworkId: string, v: unknown, self: string | null): string | null | undefined {
+    if (v === undefined) return undefined;
+    if (v === null || v === "") return null;
+    const host = this.matterRef(coworkId, v);
+    if (host.id === self) throw new RelayError("bad_request", "事项不能挂在自己上");
+    if (host.about) throw new RelayError("bad_request", `事项 ${host.no} 自己挂在事项 ${this.matters.get(host.about)?.no ?? "?"} 上：挂到那件上`);
+    const hung = self ? this.matters.list(coworkId).filter((m) => m.about === self) : [];
+    if (hung.length) throw new RelayError("bad_request", `事项 ${hung.map((m) => m.no).join("、")} 挂在这件上：它不能再挂到别的事项上`);
+    return host.id;
   }
 
   /**
@@ -1084,6 +1101,7 @@ export class CoworkStore {
     const waitingOn = b.waitingOn === undefined ? undefined : this.checkWaiting(coworkId, b.waitingOn);
     const blocker = b.blocker === undefined ? undefined : cleanBlocker(b.blocker);
     const dependsOn = b.dependsOn === undefined ? undefined : this.checkDepends(coworkId, b.dependsOn, matterId);
+    const about = this.checkAbout(coworkId, b.about, matterId);
     const gate = b.gate === undefined ? undefined : cleanGate(b.gate);
     const conclusion = b.conclusion === undefined ? undefined : cleanConclusion(b.conclusion);
     const add = cleanBindings(b.bind);
@@ -1102,7 +1120,7 @@ export class CoworkStore {
         this.db.prepare("UPDATE threads SET title = ? WHERE id = ?").run(title, matterId);
         this.matters.bump(matterId);
       }
-      this.matters.fields(matterId, { side, blocker, dependsOn, gate, bindings });
+      this.matters.fields(matterId, { side, blocker, dependsOn, gate, bindings, about });
       for (const s of add.sessions ?? []) if (!m.bindings.sessions.includes(s)) this.matters.apply(matterId, { kind: "bind", at, by, note: s });
       if (add.commits?.length) this.matters.apply(matterId, { kind: "push", at, by, commits: add.commits });
       const events: CoworkEvent[] = [];

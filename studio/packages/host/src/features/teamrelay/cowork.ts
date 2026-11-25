@@ -1087,6 +1087,8 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     if (input.status !== undefined && !status) throw new HostError("bad_request", `status 写 ${Object.entries(MATTER_STATUS_LABEL).map(([k, v]) => `${k}（${v}）`).join("、")} 之一`);
     const gate = typeof input.gate === "string" && input.gate in GATE_LABEL ? (input.gate as GateKind) : undefined;
     const dependsOn = (v: unknown) => (v === undefined ? undefined : (Array.isArray(v) ? v : [v]).map((d) => matterRef(c, d)?.id ?? (() => { throw new HostError("bad_request", `依赖里的「${String(d)}」不是这个协作的事项`); })()));
+    // 关于哪件 (2026-11-26, plans/cowork.md「11-26 定」c): "" / "none" takes it off.
+    const about = input.about === undefined ? undefined : input.about === "" || input.about === "none" || input.about === null ? null : (matterRef(c, input.about)?.id ?? (() => { throw new HostError("bad_request", `about 里的「${String(input.about)}」不是这个协作的事项`); })());
     if (action === "open") {
       const kind: MatterKind = input.kind === "confirm" || input.kind === "delegate" || input.kind === "notice" ? input.kind : "work";
       const side = typeof input.side === "string" && input.side.trim() ? (personRef(c, input.side) ?? (() => { throw new HostError("bad_request", `负责方 side 写协作里的人（${c.members.join("、")}）：哪一方的主控负责它`); })()) : undefined;
@@ -1103,13 +1105,15 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
           ...(waitingOn?.length ? { waitingOn } : {}),
           ...(gate ? { gate } : {}),
           ...(deps?.length ? { dependsOn: deps } : {}),
+          ...(about ? { about } : {}),
           ...(typeof input.blocker === "string" && input.blocker.trim() ? { blocker: input.blocker.trim() } : {}),
           via: this.via(mark),
         }),
       );
       const m = out.matter;
-      if (m.from) return `开了事项 ${m.no}「${m.title}」，交给 ${m.side} 那方（threadId ${m.id}，${MATTER_STATUS_LABEL[m.status]}${m.waitingOn.length ? `，在等 ${m.waitingOn.map((p) => partyName(p, c)).join("、")}` : ""}）：它归那方，由那方的主控派执行、核对、标已验和关闭；你在里面说话用 cowork_post 带 threadId「事项 ${m.no}」，关了你会收到「事项 ${m.no} 关了」。`;
-      return `开了事项 ${m.no}「${m.title}」（threadId ${m.id}，负责方 ${m.side}，${MATTER_STATUS_LABEL[m.status]}${m.waitingOn.length ? `，在等 ${m.waitingOn.map((p) => partyName(p, c)).join("、")}` : ""}）。在里面说话用 cowork_post 带 threadId「事项 ${m.no}」；派执行会话做它用 session_start 带 matter「事项 ${m.no}」。`;
+      const hung = m.about ? `它挂在事项 ${c.matters.find((x) => x.id === m.about)?.no ?? "?"} 的卡上作一行。` : "";
+      if (m.from) return hung + `开了事项 ${m.no}「${m.title}」，交给 ${m.side} 那方（threadId ${m.id}，${MATTER_STATUS_LABEL[m.status]}${m.waitingOn.length ? `，在等 ${m.waitingOn.map((p) => partyName(p, c)).join("、")}` : ""}）：它归那方，由那方的主控派执行、核对、标已验和关闭；你在里面说话用 cowork_post 带 threadId「事项 ${m.no}」，关了你会收到「事项 ${m.no} 关了」。`;
+      return hung + `开了事项 ${m.no}「${m.title}」（threadId ${m.id}，负责方 ${m.side}，${MATTER_STATUS_LABEL[m.status]}${m.waitingOn.length ? `，在等 ${m.waitingOn.map((p) => partyName(p, c)).join("、")}` : ""}）。在里面说话用 cowork_post 带 threadId「事项 ${m.no}」；派执行会话做它用 session_start 带 matter「事项 ${m.no}」。`;
     }
     const m = matterRef(c, input.matter ?? input.threadId);
     if (!m) throw new HostError("bad_request", `要写是哪件事项（matter：「事项 3」或它的 threadId）。开着的：${(c.matters ?? []).filter((x) => x.status !== "closed").map((x) => `事项 ${x.no}「${x.title}」`).join("、") || "（没有）"}`);
@@ -1147,6 +1151,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       if (input.blocker !== undefined) patch.blocker = typeof input.blocker === "string" && input.blocker.trim() ? input.blocker.trim() : null;
       const deps = dependsOn(input.dependsOn);
       if (deps) patch.dependsOn = deps;
+      if (about !== undefined) patch.about = about;
       if (input.gate !== undefined) patch.gate = gate ?? null;
       if (typeof input.conclusion === "string") patch.conclusion = input.conclusion.trim() || null;
       const binding = (v: unknown) => {
@@ -1219,14 +1224,18 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
    * person (2026-11-26, plans/cowork.md「11-26 定」a): the question card in this Studio session, as decision_request — in
    * 「gemini优化」 dhy was shown 3 「等 dhy 确认：合 master」 cards in 中转 while he had told his 主控 so in Studio each time.
    * The answer comes into the conversation and is recorded in the 协作 (recordDecision). An older service (before
-   * COWORK_GATES_VERSION) cannot take that record: there it is the 「等人确认」 事项 as before.
+   * COWORK_GATES_VERSION) cannot take that record: there it is the 「等人确认」 事项 as before. matter (2026-11-26, c): the
+   * 事项 it is about — for the own person where the answer is recorded, for a 「等人确认」 事项 the one it hangs on as a line.
    */
-  async ask(sessionId: Id, input: { coworkId?: unknown; to?: unknown; gate?: unknown; title?: unknown; body?: unknown; questions?: unknown; matter?: unknown }): Promise<string> {
+  async ask(sessionId: Id, input: { coworkId?: unknown; to?: unknown; gate?: unknown; title?: unknown; body?: unknown; questions?: unknown; matter?: unknown; about?: unknown }): Promise<string> {
     const { coworkId, mark, join } = this.mine(sessionId, input.coworkId);
     const { client, me } = this.relay();
     const to = text(input.to, "to");
     // Which gate (2026-11-25): only the 口径 gate's conclusion goes into 已定的事.
     const gate = gateRef(input.gate);
+    // 关于哪件 (2026-11-26, c): a 「等人确认」 事项 hangs on the one matter names (about is the same, kept for callers that
+    // say it so); the service reads 「事项 3」 itself.
+    const about = [input.matter, input.about].map((v) => (typeof v === "string" ? v.trim() : "")).find(Boolean) || undefined;
     const questions = Array.isArray(input.questions) ? (input.questions as Array<{ text?: unknown; options?: unknown }>).filter((q) => typeof q?.text === "string" && q.text.trim()).map((q) => ({ text: String(q.text).trim(), ...(Array.isArray(q.options) ? { options: q.options.filter((o): o is string => typeof o === "string" && !!o.trim()) } : {}) })) : [];
     const own = to === me || (await this.call(() => client.cowork(coworkId)).then(({ cowork }) => personRef(cowork, to) === me, () => false));
     if (own) {
@@ -1243,11 +1252,11 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
         .then((r) => (r.lists[0]?.items ?? []).filter((i) => i.kind === "notice" && i.why.text.startsWith("!")), () => []);
       const unseen = judged.length ? [`还没看过的 AI 推断回答（替 ${me} 答的，${me} 没确认过；确认这件也就认了它们，不认的说哪条）：`, ...judged.slice(0, 20).map((i) => `- #${i.seq}${i.matterNo ? `（事项 ${i.matterNo}）` : ""} ${(i.body ?? i.text).replace(/\s+/g, " ").slice(0, 160)}`)] : [];
       const body = [text(input.body, "body"), ...questions.map((q, i) => `${i + 1}. ${q.text}${q.options?.length ? `（${q.options.join(" / ")}）` : ""}`), ...(unseen.length ? ["", ...unseen] : [])].join("\n");
-      const out = await this.call(() => client.openMatter(coworkId, { title: text(input.title, "title").slice(0, 200), body, kind: "confirm", ...(gate ? { gate } : {}), waitingOn: [personParty(me)], via: this.via(mark) }));
+      const out = await this.call(() => client.openMatter(coworkId, { title: text(input.title, "title").slice(0, 200), body, kind: "confirm", ...(gate ? { gate } : {}), ...(about ? { about } : {}), waitingOn: [personParty(me)], via: this.via(mark) }));
       const m = out.matter;
       return `开了事项 ${m.no}「${m.title}」（等人确认${gate ? `，${GATE_LABEL[gate]}` : ""}，在等 ${me}；threadId ${m.id}）。${gate && gate !== "rules" ? "这道闸门的结论关的时候留在事项里，不进已定的事。" : ""}${me} 在要你看里会看到它；回复后你会被叫醒。现在结束这一轮，不要在等的方向上接着做。`;
     }
-    const out = await this.call(() => client.askCowork(coworkId, { to, title: text(input.title, "title").slice(0, 200), body: text(input.body, "body"), ...(questions.length ? { questions } : {}), ...(gate ? { gate } : {}), via: this.via(mark) }));
+    const out = await this.call(() => client.askCowork(coworkId, { to, title: text(input.title, "title").slice(0, 200), body: text(input.body, "body"), ...(questions.length ? { questions } : {}), ...(gate ? { gate } : {}), ...(about ? { about } : {}), via: this.via(mark) }));
     if (out.draft) this.draftMade(join);
     return postResultText(out, me, "ask");
   }

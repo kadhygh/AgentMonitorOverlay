@@ -140,6 +140,29 @@ describe("事项", () => {
     expect((await li.patchMatter(id, b.id, { dependsOn: ["事项 1"] })).dependsOn).toEqual([a.id]);
   });
 
+  // 2026-11-26 (plans/cowork.md「11-26 定」c): a small 事项 — a confirmation, a look — names the one it is about; the board
+  // draws it as a line on that one's card. One level only.
+  it("关于哪件: a small 事项 hangs on another (open, ask, patch); one level, not on itself, taken off with null", async () => {
+    const { wang, li, id } = await team();
+    const work = (await li.openMatter(id, { title: "穿透判定", body: "改碰撞层", via: ai(LI_AI) })).matter;
+    const look = await li.openMatter(id, { title: "请策划看一下手感", body: "x", side: "策划小王", about: "事项 1", via: ai(LI_AI) });
+    expect(look.matter).toMatchObject({ no: 2, about: work.id });
+    expect((await li.messages(id)).messages.at(-1)?.body).toBe("开了事项 2「请策划看一下手感」（关于事项 1，交给 策划小王 那方，等对方）");
+    const ask = await wang.askCowork(id, { to: "程序老李", title: "等老李确认：合 master", body: "合吗", about: work.id, via: ai(WANG_AI) });
+    const m3 = (await wang.cowork(id)).cowork.matters!.find((m) => m.id === ask.thread!.id)!;
+    expect(m3.about).toBe(work.id);
+    expect(work.about).toBeUndefined();
+    // Not on itself, not on one that hangs on another, and one with others on it does not hang anywhere.
+    await expect(li.patchMatter(id, work.id, { about: work.id })).rejects.toMatchObject({ status: 400 });
+    await expect(li.openMatter(id, { title: "x", body: "x", about: "事项 2", via: ai(LI_AI) })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("事项 2 自己挂在事项 1 上") });
+    const four = (await li.openMatter(id, { title: "命中特效", body: "x", via: ai(LI_AI) })).matter;
+    await expect(li.patchMatter(id, work.id, { about: four.id })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("挂在这件上") });
+    await expect(li.openMatter(id, { title: "x", body: "x", about: "事项 9", via: ai(LI_AI) })).rejects.toMatchObject({ status: 404 });
+    // Moved to another, then a card of its own again.
+    expect((await wang.patchMatter(id, m3.id, { about: "事项 4" })).about).toBe(four.id);
+    expect((await wang.patchMatter(id, m3.id, { about: null })).about).toBeUndefined();
+  });
+
   it("follows the 子会话 asked of a person: 等人确认 while with them, 在做 once answered, 关闭 when done or concluded", async () => {
     const { wang, li, id } = await team();
     const sub = await wang.askCowork(id, { to: "程序老李", title: "穿透几个", body: "2 个够吗？" });

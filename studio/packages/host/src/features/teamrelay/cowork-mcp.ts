@@ -89,6 +89,7 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
         // in gate's enum: Gemini may not take an empty enum value (ybf, 2026-11-25).
         blocker: clearable("", z.string()).optional().describe('"" clears it.'),
         dependsOn: z.array(z.string()).optional(),
+        about: z.string().optional().describe("「事项 3」: this small one (a confirmation, a look) is about it and shows as a line on its card; \"\" takes it off."),
         gate: clearable("none", z.enum(["none", "red", "rules", "master", "others", "release"])).optional().describe('"none" clears it.'),
         conclusion: z.string().optional(),
         decided: z.boolean().optional().describe("close: the conclusion is a 口径 and goes into 已定的事 (a 「等人确认」 on the 口径 gate always does)."),
@@ -106,7 +107,7 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
       name: "cowork_ask",
       title: "在协作里要人拍板",
       description:
-        "Ask a person to decide at a gate (gate: rules 改已定的口径, red 判红, master 合并或推 master, others 动别人的东西, release 对外发布). Your own person: a question card in this conversation, nothing waits in the 协作; the answer comes back here and Studio records it there (in matter, the 事项 it is about; rules → 已定的事). Already said here: no card, cowork_post with gate. The other side's person: a 「等人确认」 事项 for them. Title 「等{人}确认：{一句}」; body: the change, an example or two, what if not confirmed. Then end your turn.",
+        "Ask a person to decide at a gate (gate: rules 改已定的口径, red 判红, master 合并或推 master, others 动别人的东西, release 对外发布). Your own person: a question card in this conversation, nothing waits in the 协作; the answer comes back here and Studio records it there (in matter, the 事项 it is about; rules → 已定的事). Already said here: no card, cowork_post with gate. The other side's person: a 「等人确认」 事项 for them (with matter, a line on that 事项's card). Title 「等{人}确认：{一句}」; body: the change, an example or two, what if not confirmed. Then end your turn.",
       inputSchema: { coworkId, to: z.string().describe("Their account name (cowork_read lists the people)."), gate: z.enum(["rules", "red", "master", "others", "release"]).describe("Which gate: rules 口径 / red 判红 / master 合 master / others 别人的东西 / release 对外发布."), title: z.string().describe("One line."), body: z.string(), questions: z.array(z.object({ text: z.string(), options: z.array(z.string()).optional() })).optional(), matter: z.string().optional().describe("The 事项 it is about (「事项 3」).") },
       readOnly: false,
       autoApprove: true,

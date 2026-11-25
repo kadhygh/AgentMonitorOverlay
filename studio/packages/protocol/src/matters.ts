@@ -177,6 +177,12 @@ export interface Matter {
    * closes). Missing: opened on its own side.
    */
   from?: string;
+  /**
+   * 关于哪件 (2026-11-26, plans/cowork.md「11-26 定」c): a small 事项 — a confirmation, 「请对方看一下」 — about another one (its
+   * id, same scope). The board draws it as a line on that 事项's card, not as a card of its own (matterHosts). Missing: a
+   * 事项 of its own.
+   */
+  about?: string;
   status: MatterStatus;
   /** 在等谁: people or agents (empty when nobody is waited for). */
   waitingOn: Party[];
@@ -241,6 +247,32 @@ export const SETTLED_GROUP_TITLE = "已定 / 已验";
 export const SETTLED_GROUP = "*settled";
 export const matterGroup = (m: Pick<Matter, "status" | "conclusion" | "side">): string => (matterSettled(m) ? SETTLED_GROUP : m.side);
 
+/**
+ * Which card each small 事项 is drawn on (2026-11-26, 「挂在相关事项卡上作一行」): `about` followed to a 事项 that is a card
+ * of its own (one with no `about`, or whose chain loops or leads out of the list). Only those with an `about` are keys.
+ */
+export function matterHosts(matters: readonly Pick<Matter, "id" | "about">[]): Map<string, string> {
+  const byId = new Map(matters.map((m) => [m.id, m]));
+  const out = new Map<string, string>();
+  for (const m of matters) {
+    if (!m.about || !byId.has(m.about)) continue;
+    const seen = new Set([m.id]);
+    let host: string | null = m.about;
+    while (host) {
+      const next: string | undefined = byId.get(host)?.about;
+      if (!next || !byId.has(next)) break;
+      if (seen.has(host)) {
+        host = null; // a loop: no card to hang on, it stays one of its own
+        break;
+      }
+      seen.add(host);
+      host = next;
+    }
+    if (host && host !== m.id) out.set(m.id, host);
+  }
+  return out;
+}
+
 /** 子会话 from before 事项 (migration): open or returned → 在做; done or concluded → 关闭. */
 export function statusFromSession(state: "open" | "returned" | "done", conclusion: string | null): MatterStatus {
   return state === "done" || conclusion ? "closed" : "doing";
@@ -261,6 +293,8 @@ export interface NewMatter {
   gate?: GateKind;
   dependsOn?: string[];
   blocker?: string;
+  /** 关于哪件 (Matter.about): the 事项 (id) this small one is about. */
+  about?: string;
 }
 
 /**
@@ -285,6 +319,8 @@ export interface MatterPatch {
   waitingOn?: Party[];
   blocker?: string | null;
   dependsOn?: string[];
+  /** 关于哪件 (Matter.about); null: a 事项 of its own again. */
+  about?: string | null;
   gate?: GateKind | null;
   conclusion?: string | null;
   /** With the conclusion that closes it: the conclusion is a 口径 and goes into 已定的事 (matterDecided; a 「等人确认」

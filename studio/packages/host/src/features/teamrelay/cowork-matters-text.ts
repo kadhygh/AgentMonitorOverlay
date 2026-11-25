@@ -185,7 +185,7 @@ export function mattersSection(cowork: Pick<Cowork, "agents" | "matters">, mark:
     .sort((a, b) => a.no - b.no)
     .map((m) => {
       const deps = waitsOn(m);
-      return `- ${matterLine(m, cowork, mark, null)} · 负责方 ${m.side}${deps.length ? ` · 依赖 ${deps.map((x) => (x ? `事项 ${x.no}` : "（不见了）")).join("、")}` : ""}${m.gate ? " · 闸门" : ""} · threadId ${m.id}`;
+      return `- ${matterLine(m, cowork, mark, null)} · 负责方 ${m.side}${m.about ? ` · 关于事项 ${cowork.matters?.find((x) => x.id === m.about)?.no ?? "?"}` : ""}${deps.length ? ` · 依赖 ${deps.map((x) => (x ? `事项 ${x.no}` : "（不见了）")).join("、")}` : ""}${m.gate ? " · 闸门" : ""} · threadId ${m.id}`;
     })
     .join("\n")}`;
 }

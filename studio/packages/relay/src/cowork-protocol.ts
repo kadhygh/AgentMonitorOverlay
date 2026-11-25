@@ -274,6 +274,8 @@ export interface NewCoworkSession {
   files?: string[];
   /** The gate an AI asks for (2026-11-25): only the 口径 gate's (rules) conclusion goes into 已定的事. */
   gate?: GateKind;
+  /** 关于哪件 (Matter.about, 2026-11-26): the 事项 it is about (id or 「事项 3」); its card shows this one as a line. */
+  about?: string;
   via?: Via;
 }
 
