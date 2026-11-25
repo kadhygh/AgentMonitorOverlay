@@ -186,21 +186,17 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     return this.updateTask(id, patch);
   }
 
-  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; relayAuto?: unknown; leadSessionId?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }): Task {
+  updateTask(id: Id, patch: { title?: unknown; description?: unknown; firstMessage?: unknown; lead?: unknown; leadSessionId?: unknown; column?: unknown; workspaceId?: unknown; topicId?: unknown }): Task {
     const current = this.requireTask(id);
     if (current.remote) throw new HostError("read_only", `这是 ${current.remote.name} 上的远程任务：状态、说明和专题跟着那台电脑走，这里不能改（名字可以改，会改到那边）`);
-    const clean: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "description" | "firstMessage" | "lead">> & { relayAuto?: boolean | null; leadSessionId?: Id | null } = {};
+    const clean: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "description" | "firstMessage" | "lead">> & { leadSessionId?: Id | null } = {};
     // The first session took it into its composer, or the person cleared it ("").
     if (patch.firstMessage !== undefined) clean.firstMessage = firstMessageOf(patch.firstMessage);
     if (patch.lead !== undefined) {
       if (typeof patch.lead !== "boolean") throw new HostError("bad_request", "lead must be true or false");
       clean.lead = patch.lead;
     }
-    if (patch.relayAuto !== undefined) {
-      // null: back to the default, by distance (2026-11-25).
-      if (patch.relayAuto !== null && typeof patch.relayAuto !== "boolean") throw new HostError("bad_request", "relayAuto must be true, false or null");
-      clean.relayAuto = patch.relayAuto;
-    }
+    // relayAuto (「别的任务发来的先问我」) went on 2026-11-25: 先问 is the session's (PATCH /api/sessions/:id askFirst).
     if (patch.leadSessionId !== undefined) {
       // 任务主控 (2026-11-25): one of the task's own main sessions; null goes back to the first the person opened.
       if (patch.leadSessionId !== null) {
@@ -347,7 +343,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const images = this.firstImages(input);
     // A first message with images goes as an ordinary message once the session exists (the runtimes start with text only).
     const resumeFrom = this.resumeFrom(input);
-    const session = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, ...(title ? { title } : {}), ...(input.text && !images.length ? { text: input.text } : {}), options, ...(resumeFrom ? { resumeFrom } : {}) }));
+    if (input.askFirst !== undefined && typeof input.askFirst !== "boolean") throw new HostError("bad_request", "askFirst must be true or false");
+    const started = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, ...(title ? { title } : {}), ...(input.text && !images.length ? { text: input.text } : {}), options, ...(resumeFrom ? { resumeFrom } : {}) }));
+    // 先问 (2026-11-25, plans/mail-release.md): set as it is made, before anyone can send it a message.
+    const session = input.askFirst === true ? this.store.setSessionAskFirst(started.id, true) : started;
+    if (session !== started) this.publish({ type: "session.upserted", session });
     if (images.length) await this.f.sessions.sendMessage(session.id, input.text ?? "", images);
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (owner.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(owner.taskId, {}) });

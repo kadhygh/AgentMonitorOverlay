@@ -138,7 +138,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
     return dismissed;
   }
 
-  /** The decision goes back to the 主控 as mail (the person decides when it enters the conversation). */
+  /** The decision goes back to the 主控 as a message: into its conversation once its turn is over (2026-11-25). */
   private tellLead(plan: TaskPlan, text: string): void {
     try {
       this.f.collab.sendMail(null, { kind: "session", sessionId: plan.fromSessionId }, text);

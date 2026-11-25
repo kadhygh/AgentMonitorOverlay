@@ -594,42 +594,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {task.lead ? "取消主控" : "设为主控"}
             </button>
           )}
-          {!task.archivedAt && !copy && (
-            // 按距离 (2026-11-25, the user 11-15: 默认自动，可配置): what the same topic's 主控 and tasks send comes in by itself
-            // unless this says 先问 (relayAuto false); relayAuto true (the old 「主控传话不用确认」) also takes it from farther.
-            <>
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={task.relayAuto === false}
-              disabled={busy}
-              title="同一个专题的主控和别的任务给这个任务发的传话、留言，先放在「待我处理」里等你点「送进会话」；不勾时直接送进它的会话（等它这一轮做完）。别的专题、没有专题的一直先问你"
-              onClick={() => {
-                setTaskMenu(null);
-                void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { relayAuto: task.relayAuto === false ? null : false }));
-              }}
-              data-testid="task-relay-ask"
-            >
-              {task.relayAuto === false ? "✓ " : ""}别的任务发来的先问我
-            </button>
-            {task.relayAuto === true && (
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked
-                disabled={busy}
-                title="以前设的「主控传话不用确认」：连别的专题、没有专题的任务发来的也直接送进会话。点一下改回按距离：同专题直接送，更远的先问你"
-                onClick={() => {
-                  setTaskMenu(null);
-                  void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { relayAuto: null }));
-                }}
-                data-testid="task-relay-auto"
-              >
-                ✓ 更远的任务发来的也直接送
-              </button>
-            )}
-            </>
-          )}
+          {/* 「别的任务发来的先问我」 went on 2026-11-25 (plans/mail-release.md): 先问 is the session's now (Session.askFirst). */}
           {task.topicId && !copy && <OnCanvasToggle key={task.topicId} link={link} taskId={task.id} topicId={task.topicId} disabled={!!task.archivedAt} onError={(text) => setToast({ text, error: true })} />}
           {task.archivedAt && <span className="menu-note">任务已归档</span>}
         </PopMenu>

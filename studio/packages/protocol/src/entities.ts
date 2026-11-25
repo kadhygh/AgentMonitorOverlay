@@ -51,12 +51,8 @@ export interface Task {
    * project when it is in none). Its sessions get the 主控 role card and may propose tasks and relay messages.
    */
   lead?: boolean;
-  /**
-   * 主控传话不用确认 (stage 16): a 主控's relays go into this task's session without asking the person. Since 2026-11-25
-   * (the user 11-15: 默认自动，可配置; localmail.ts deliveryMode) messages from the same topic go in by themselves when it
-   * is absent; `false` (先问) holds them for the person too; `true` also takes them from farther (another topic, none).
-   */
-  relayAuto?: boolean;
+  // relayAuto (主控传话不用确认, stage 16; 先问 from 11-25) went on 2026-11-25 (plans/mail-release.md): 先问 is a session's
+  // (Session.askFirst). Tasks that had it off had their sessions set to 先问 when the Host started (matters.ts).
   /**
    * 任务主控 (2026-11-25, plans/collab-agent-spec.md §1): the session the person made the task's 主控. Absent: the first
    * main session the person opened in it (not one another session started) — core/role.ts taskLeadOf.
@@ -219,6 +215,12 @@ export interface Session {
    * Absent: never moved — after the ranked ones, by createdAt, so a new session goes to the end as before.
    */
   rank?: number;
+  /**
+   * 先问 (2026-11-25, plans/mail-release.md): messages from other sessions wait for the person (Focus, 待我处理) to send
+   * them in or drop them, instead of going in by themselves (localmail.ts deliveryMode). Set when the session is made
+   * (NewSessionInput.askFirst) or later (PATCH /api/sessions/:id). Absent: they go in by themselves.
+   */
+  askFirst?: boolean;
 }
 
 /** The statuses a session is in once a turn has ended. */
@@ -586,9 +588,9 @@ export interface PlannedTask {
 export const TASK_PLAN_MAX_TASKS = 20;
 
 /**
- * 传话 (stage 16, from the stage 15 design): a 主控 asks Studio to say something in another task's session. The
- * person confirms it first (main window or Focus), unless the task takes relays without asking (relayAuto); then it
- * goes into that task's main session (queued while it runs; a new session when it has none).
+ * 传话 (stage 16, from the stage 15 design): a 主控 asks Studio to say something in another task's session. It goes into
+ * that task's main session (queued while it runs; a new session when it has none); since 2026-11-25 the person confirms it
+ * first only when that session says 先问 (Session.askFirst).
  */
 export interface Relay {
   id: Id;
@@ -919,9 +921,9 @@ export interface ChecklistItem {
 export type MailRecipient = { kind: "session"; sessionId: Id } | { kind: "task"; taskId: Id } | { kind: "topic"; topicId: Id };
 
 /**
- * A message for another session or task. Since 2026-11-25 (localmail.ts) it goes in by itself when the two are close
- * (same task, same topic: deliveryMode); otherwise the person lets it in from 待我处理 (or drops it), or the recipient's
- * agent reads it with `mailbox_read`.
+ * A message for another session or task. Since 2026-11-25 (localmail.ts deliveryMode) it goes into the recipient's
+ * conversation by itself, unless the session says 先问 or there is no session to go into: then the person lets it in
+ * from 待我处理 (or drops it). Agents no longer read a mailbox of their own (mailbox_read went with plans/mail-release.md).
  */
 export interface MailMessage {
   id: Id;
@@ -951,8 +953,14 @@ export interface MailMessage {
   withdrawnAt?: number;
   /** 改写 while still queued. */
   editedAt?: number;
-  /** 先问 (按距离): waiting for the person to send it in. */
+  /** 等你放行 (deliveryMode "ask"): waiting for the person to send it in. */
   ask?: boolean;
+  /**
+   * 旧留言、没送到 (2026-11-25, plans/mail-release.md): mail from before 11-25 that was left for the recipient's own
+   * mailbox_read and never read (the first 11-25 migration had marked it `ask`). Kept in the history as it was, state
+   * "dismissed" and its receipt 处理了; not in 待我处理, not counted by Focus.
+   */
+  lapsed?: true;
   /** A 传话's (via "relay"): the Relay the person decides on. */
   relayId?: Id;
   /** The row it became in the receiving session (an inbox row while queued; 撤回 / 改写 change it). */

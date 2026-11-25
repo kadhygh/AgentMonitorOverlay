@@ -390,4 +390,9 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX mail_from_session ON mail(from_session, created_at);
   ALTER TABLE tasks ADD COLUMN lead_session TEXT;
   `,
+  // 29: 先问 on a session (2026-11-25, plans/mail-release.md; Session.askFirst): 1 holds messages from other sessions for
+  // the person. The tasks' relay_auto stays as a column, read once and cleared by matters.ts's migration.
+  `
+  ALTER TABLE sessions ADD COLUMN ask_first INTEGER NOT NULL DEFAULT 0;
+  `,
 ];

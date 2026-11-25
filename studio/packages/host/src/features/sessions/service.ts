@@ -62,6 +62,20 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return this.wrap(() => this.runtime.rename(sessionId, title));
   }
 
+  /**
+   * 先问 (2026-11-25, plans/mail-release.md): messages from other sessions wait for the person instead of going in by
+   * themselves (localmail.ts deliveryMode). Only new ones: those already queued or waiting stay as they are.
+   */
+  setAskFirst(sessionId: Id, on: unknown): Session {
+    const s = this.requireSession(sessionId);
+    if (typeof on !== "boolean") throw new HostError("bad_request", "askFirst must be true or false");
+    if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be changed");
+    if (!!s.askFirst === on) return s;
+    const next = this.store.setSessionAskFirst(sessionId, on);
+    this.publish({ type: "session.upserted", session: next });
+    return next;
+  }
+
   /** Changes some of the session's options; null (or "") clears one back to the profile's default. */
   updateSessionOptions(sessionId: Id, patch: unknown): Promise<Session> {
     const s = this.store.getSession(sessionId);
@@ -777,9 +791,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (matter && turn.state !== "interrupted") matters.update(matter.id, { waitingOn: [] }, sessionParty(s.id));
     const origin = { kind: "report" as const, from: s.title || "未命名会话", sessionId: s.id, state: turn.state === "interrupted" ? ("stopped" as const) : turn.state === "failed" ? ("failed" as const) : ("done" as const) };
     matters.post({ from: s, to: { kind: "session", sessionId: to }, text, via: "report", matter, open: { kind: "delegate", title: s.title || "派活" }, mode: "auto", origin }).catch(() => {
-      // The caller is gone or archived: it can still read it as mail.
+      // The caller is gone or archived: the report is still kept in the 委派事项 (only recorded: nowhere to put it in).
       try {
-        this.f.collab.sendMail(s.id, { kind: "session", sessionId: to }, text, { via: "report", ...(matter ? { matter: matter.id } : {}) });
+        this.f.collab.sendMail(s.id, { kind: "session", sessionId: to }, text, { via: "report", hold: true, ...(matter ? { matter: matter.id } : {}) });
       } catch {
         // Nowhere to report to.
       }

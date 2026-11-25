@@ -32,8 +32,7 @@ export function toTask(r: Row): Task {
     ...(typeof r.description === "string" && r.description ? { description: r.description } : {}),
     ...(typeof r.first_message === "string" && r.first_message ? { firstMessage: r.first_message } : {}),
     ...(Number(r.lead) === 1 ? { lead: true } : {}),
-    // 0: by distance (the default since 2026-11-25), 1: 不用确认, 2: 先问.
-    ...(Number(r.relay_auto) === 1 ? { relayAuto: true } : Number(r.relay_auto) === 2 ? { relayAuto: false } : {}),
+    // relay_auto (1 不用确认, 2 先问) is no longer read: 先问 is the session's since 2026-11-25 (Store.takeOldRelayAuto).
     ...(typeof r.lead_session === "string" && r.lead_session ? { leadSessionId: r.lead_session } : {}),
     ...parseRemote(r.remote),
     createdAt: str(r.created_at),
@@ -96,6 +95,7 @@ export function toSession(r: Row): Session {
     archivedAt: strOrNull(r.archived_at),
     endedAt: strOrNull(r.ended_at),
     ...(typeof r.rank === "number" ? { rank: r.rank } : {}),
+    ...(Number(r.ask_first) === 1 ? { askFirst: true } : {}),
   };
 }
 

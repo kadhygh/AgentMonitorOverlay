@@ -49,7 +49,8 @@ const until = async (pred: () => boolean) => {
   for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 25));
   expect(pred()).toBe(true);
 };
-const lastMail = () => service.collab.readMailFromSession(leadSession.id).at(-1)?.text;
+/** What was sent to the 主控 (2026-11-25: it goes into its conversation; there is no mailbox to read). */
+const toLead = () => store.listMail({ sessionId: leadSession.id }).map((m) => m.text);
 const userTexts = (sessionId: string) => store.listItems(sessionId).flatMap((i) => (i.type === "user" ? [i.text] : []));
 
 describe("relays (传话)", () => {
@@ -61,28 +62,30 @@ describe("relays (传话)", () => {
     expect(service.relays.send(leadSession.id, { taskId: target.id, text: "先做数据" })).toMatchObject({ state: "pending", toTaskId: target.id });
   });
 
-  it("waits for the person when the task says 先问: dismissed, or delivered into a new session (none yet), marked as from the 主控", async () => {
-    service.tasks.updateTask(target.id, { relayAuto: false });
+  it("waits for the person when the task's session says 先问: dismissed (the 主控 is told in its conversation), or delivered into it, marked as from the 主控", { timeout: 15_000 }, async () => {
+    const asking = await service.tasks.addSession(target.id, { profileId: PROFILES[0]!.id, askFirst: true });
+    expect(service.relays.goesAtOnce(leadSession.id, target.id)).toBe(false);
     const no = service.relays.send(leadSession.id, { taskId: target.id, text: "不用了" });
     // In the person's 待我处理 (2026-11-25) while it waits.
     expect(service.collab.matters.pendingView().asks.map((m) => m.relayId)).toEqual([no.id]);
     expect(service.relays.dismiss(no.id).state).toBe("dismissed");
-    expect(lastMail()).toBe("人没有让你的传话送到「装甲车」。");
+    expect(toLead().at(-1)).toBe("人没有让你的传话送到「装甲车」。");
+    await until(() => userTexts(leadSession.id).some((t) => t.includes("人没有让你的传话送到「装甲车」。")));
     expect(service.collab.matters.pendingView().asks).toEqual([]);
     const yes = service.relays.send(leadSession.id, { taskId: target.id, text: "先迁数据表，界面等我通知" });
     const delivered = await service.relays.deliver(yes.id);
-    expect(delivered).toMatchObject({ state: "delivered", sessionId: expect.any(String) });
+    expect(delivered).toMatchObject({ state: "delivered", sessionId: asking.id });
     const text = userTexts(delivered.sessionId!)[0]!;
     expect(text).toMatch(/^【传话 #\d+ · 事项 \d+「先迁数据表，界面等我通知」】来自任务「迁移主控」/);
     expect(text).toContain("先迁数据表，界面等我通知");
     expect(text).toContain("mailbox_send 带 replyTo");
     // Delivered: no 「传话已送到」 mail any more — its receipt says so.
-    expect(lastMail()).toBeUndefined();
+    expect(store.listMail({ sessionId: leadSession.id }).filter((m) => m.via === "note").map((m) => m.text)).toEqual(["人没有让你的传话送到「装甲车」。"]);
     expect(store.getMail(yes.mailId!)?.receipts?.[0]).toMatchObject({ party: `agent:${delivered.sessionId}`, state: expect.stringMatching(/^(delivered|seen|handled)$/) });
     await expect(service.relays.deliver(yes.id)).rejects.toThrow(/decided already/);
   });
 
-  it("goes at once to a task of the same topic (2026-11-25: relayAuto turned round), into its session; one only on the canvas waits unless the task takes relays", async () => {
+  it("goes at once, into its session (a new one when it has none) — a task only on the canvas too (2026-11-25); its session's 先问 holds it", async () => {
     const opened = service.relays.send(leadSession.id, { taskId: target.id, text: "开始" });
     await until(() => store.getRelay(opened.id)?.state === "delivered");
     // The person cannot send it in a second time.
@@ -92,13 +95,16 @@ describe("relays (传话)", () => {
     await until(() => store.getRelay(sent.id)?.state === "delivered");
     expect(store.getRelay(sent.id)!.sessionId).toBe(first.sessionId);
     await until(() => userTexts(first.sessionId!).at(-1)?.includes("计划改了：先做界面") === true);
-    // A task of another topic, referenced on this topic's canvas: the person confirms, unless relayAuto is on.
+    // A task of another topic, referenced on this topic's canvas: at once as well (distance no longer counts), unless
+    // the session it would go into says 先问.
     const elsewhere = service.topics.createTopic({ title: "别的专题" });
     const ref = store.createTask({ title: "引用来的", workspaceId: alpha.id, topicId: elsewhere.id });
     store.putCanvas({ ...emptyCanvas(topic.id), nodes: [{ id: "n1", kind: "ref", taskId: ref.id, groupId: null, pos: { x: 0, y: 0 } }] });
-    expect(service.relays.goesAtOnce(leadSession.id, ref.id)).toBe(false);
-    service.tasks.updateTask(ref.id, { relayAuto: true });
     expect(service.relays.goesAtOnce(leadSession.id, ref.id)).toBe(true);
+    const refSession = await service.tasks.addSession(ref.id, { profileId: PROFILES[0]!.id });
+    expect(service.relays.goesAtOnce(leadSession.id, ref.id)).toBe(true);
+    service.sessions.setAskFirst(refSession.id, true);
+    expect(service.relays.goesAtOnce(leadSession.id, ref.id)).toBe(false);
   });
 
   it("a 委派's answer comes back to the 主控 by itself: replyTo from the task, and the reply of the turn that read it", { timeout: 15_000 }, async () => {

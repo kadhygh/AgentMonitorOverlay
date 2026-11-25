@@ -8,7 +8,13 @@ export function sessionsRoutes(service: HostService): Route[] {
   return [
     route("PATCH /api/sessions/:id/options", ({ params, body }) => service.sessions.updateSessionOptions(params.id!, body)),
     // 远程副本 (remoteCopy, http/route.ts): renamed on A (RemoteCopies.renameSession, 2026-10-30); its options are A's.
-    route("PATCH /api/sessions/:id", ({ params, body }) => service.sessions.renameSession(params.id!, obj(body).title), { remoteCopy: "forward" }),
+    // 先问 (2026-11-25, Session.askFirst): with the name or on its own.
+    route("PATCH /api/sessions/:id", async ({ params, body }) => {
+      const b = obj(body);
+      if (b.title === undefined && b.askFirst === undefined) throw new HostError("bad_request", "title or askFirst is required");
+      if (b.askFirst !== undefined) service.sessions.setAskFirst(params.id!, b.askFirst);
+      return b.title !== undefined ? service.sessions.renameSession(params.id!, b.title) : service.store.getSession(params.id!)!;
+    }, { remoteCopy: "forward" }),
     route("GET /api/sessions/:id/items", ({ params, query }) => service.sessions.items(params.id!, Number(query.get("after") ?? 0) || 0, Number(query.get("tail") ?? 0) || 0)),
     route("POST /api/sessions/:id/messages", ({ params, body }) => {
       const b = obj(body);

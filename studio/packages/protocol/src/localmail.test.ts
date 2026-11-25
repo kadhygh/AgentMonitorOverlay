@@ -3,19 +3,20 @@ import { deliveryMode, isQueued, matterRef, messageRef, sinceLine, titleFrom } f
 
 // 本机的事项和消息 (2026-11-25): the distance rule and the small readers the Host and the page share.
 
-describe("deliveryMode (按距离)", () => {
-  const t = (id: string, topicId: string | null, relayAuto?: boolean) => ({ id, topicId, ...(relayAuto !== undefined ? { relayAuto } : {}) });
-  it("the person's go at once; the same task at once; the same topic unless 先问; farther waits unless the task takes them", () => {
-    expect(deliveryMode({ fromPerson: true, fromTask: null, fromTopicId: null, toTask: t("b", null, false), toTopicId: null })).toBe("auto");
-    expect(deliveryMode({ fromTask: t("a", "tp"), fromTopicId: "tp", toTask: t("a", "tp", false), toTopicId: null })).toBe("auto");
-    expect(deliveryMode({ fromTask: t("a", "tp"), fromTopicId: "tp", toTask: t("b", "tp"), toTopicId: null })).toBe("auto");
-    expect(deliveryMode({ fromTask: t("a", "tp"), fromTopicId: "tp", toTask: t("b", "tp", false), toTopicId: null })).toBe("ask");
-    expect(deliveryMode({ fromTask: t("a", "tp"), fromTopicId: "tp", toTask: t("b", "other"), toTopicId: null })).toBe("ask");
-    expect(deliveryMode({ fromTask: t("a", null), fromTopicId: null, toTask: t("b", null), toTopicId: null })).toBe("ask");
-    expect(deliveryMode({ fromTask: t("a", null), fromTopicId: null, toTask: t("b", null, true), toTopicId: null })).toBe("auto");
-    // A topic's own session, from a task of it.
-    expect(deliveryMode({ fromTask: t("a", "tp"), fromTopicId: "tp", toTask: null, toTopicId: "tp" })).toBe("auto");
-    expect(deliveryMode({ fromTask: t("a", "x"), fromTopicId: "x", toTask: null, toTopicId: "tp" })).toBe("ask");
+describe("deliveryMode (2026-11-25, plans/mail-release.md「放行只剩两种」)", () => {
+  it("人发的: at once — even to a session that says 先问", () => {
+    expect(deliveryMode({ fromPerson: true, toSession: {} })).toBe("auto");
+    expect(deliveryMode({ fromPerson: true, toSession: { askFirst: true } })).toBe("auto");
+  });
+  it("收信的会话设了先问: waits for the person", () => {
+    expect(deliveryMode({ toSession: { askFirst: true } })).toBe("ask");
+  });
+  it("收信方一个会话都没有: waits for the person (a new session, or dropped)", () => {
+    expect(deliveryMode({ toSession: null })).toBe("ask");
+  });
+  it("其余 (same task, same topic, another topic, none): at once — distance no longer counts", () => {
+    expect(deliveryMode({ toSession: {} })).toBe("auto");
+    expect(deliveryMode({ toSession: { askFirst: false } })).toBe("auto");
   });
 });
 

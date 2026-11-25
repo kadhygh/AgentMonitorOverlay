@@ -91,7 +91,7 @@ describe("AMO MCP", () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_whoami", "board_list", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_place", "canvas_read", "checklist_check", "cowork_ask", "cowork_board", "cowork_conclude", "cowork_mark", "cowork_matter", "cowork_note", "cowork_post", "cowork_read", "cowork_retract", "decision_request", "duty_list", "duty_save", "duty_stop", "handoff_submit", "issue_get", "issue_list", "issue_released", "issue_reply", "issue_update", "list_file_marks",
-      "mailbox_read", "mailbox_send", "mcp_server_list", "mcp_server_save", "project_add", "project_context", "project_group_delete", "project_group_save", "project_remove", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_rename", "session_send", "session_start", "session_tree", "task_describe", "task_get", "task_message", "task_note_add", "task_plan_propose", "task_rename", "team_ask", "team_done", "team_file_get", "team_followup", "team_members", "team_session", "team_sessions", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "view_open",
+      "mailbox_mark", "mailbox_send", "mcp_server_list", "mcp_server_save", "project_add", "project_context", "project_group_delete", "project_group_save", "project_remove", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_rename", "session_send", "session_start", "session_tree", "task_describe", "task_get", "task_message", "task_note_add", "task_plan_propose", "task_rename", "team_ask", "team_done", "team_file_get", "team_followup", "team_members", "team_session", "team_sessions", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "view_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_whoami", "board_list", "canvas_read", "cowork_read", "duty_list", "issue_get", "issue_list", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_tree", "task_get", "team_file_get", "team_members", "team_session", "team_sessions", "topic_docs", "topic_get", "topic_list",
@@ -173,27 +173,31 @@ describe("AMO MCP", () => {
     await client.close();
   });
 
-  it("leaves mail for another session or task, and the recipient reads it once", async () => {
+  // 2026-11-25 (plans/mail-release.md): mailbox_read is gone — messages go into the conversation by themselves; what is
+  // left of it is marking (mailbox_mark, as cowork_mark) and 待你处理.
+  it("sends mail to another session or task; the recipient marks it 处理了 with mailbox_mark and sees what is left", async () => {
     const sender = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
-    // Another task of the topic that says 先问 (2026-11-25, by distance): it waits for the person, or for the recipient's
-    // mailbox_read.
-    service.tasks.updateTask(configTask.id, { relayAuto: false });
+    // The receiving session says 先问: what is sent waits for the person (to the session, or to its task).
+    service.sessions.setAskFirst(configSessionId, true);
     expect((await call(sender, "mailbox_send", { toSessionId: configSessionId, text: "导入接口改好了" })).data).toMatchObject({ seq: 1, matter: "事项 1「导入接口改好了」", to: { kind: "session", sessionId: configSessionId }, state: "waiting for the person" });
-    expect((await call(sender, "mailbox_send", { toTaskId: configTask.id, text: "记得同步配置键" })).data).toMatchObject({ to: { kind: "task" } });
+    expect((await call(sender, "mailbox_send", { toTaskId: configTask.id, text: "记得同步配置键" })).data).toMatchObject({ to: { kind: "task" }, state: "waiting for the person" });
     expect((await call(sender, "mailbox_send", { text: "nobody" })).isError).toBe(true);
     expect((await call(sender, "mailbox_send", { toSessionId: mainSessionId, text: "me" })).isError).toBe(true);
+    // sent: its own still queued.
+    expect(((await call(sender, "mailbox_mark", { sent: true })).data as { queued: Array<{ seq: number }> }).queued.map((m) => m.seq)).toEqual([1, 2]);
+    // Not the sender's to mark.
+    expect((await call(sender, "mailbox_mark", { seqs: ["#1"] })).isError).toBe(true);
     await sender.close();
 
     const reader = await connect(MCP_TOKEN, identities.tokenFor(configSessionId));
-    const read = (await call(reader, "mailbox_read")).data as { messages: Array<{ from: { sessionId: string } | string; text: string; seq: number }>; pending: Array<{ seq?: number }> };
-    expect(read.messages.map((m) => m.text)).toEqual(["导入接口改好了", "记得同步配置键"]);
-    expect(read.messages.map((m) => m.seq)).toEqual([1, 2]);
-    // Read, not answered: 待你处理 until it answers (replyTo) or marks them.
-    expect(read.pending.map((p) => p.seq).sort()).toEqual([1, 2]);
-    expect(((await call(reader, "mailbox_read", { handled: ["#1", 2] })).data as { markedHandled: string[]; pending: unknown[] })).toMatchObject({ markedHandled: ["#1", "#2"], pending: [] });
-    expect(read.messages[0]!.from).toMatchObject({ sessionId: mainSessionId, title: "计划" });
-    expect(((await call(reader, "mailbox_read")).data as { messages: unknown[] }).messages).toEqual([]);
-    expect(service.collab.mail({ forTaskId: configTask.id }).map((m) => m.state)).toEqual(["read", "read"]);
+    // Without seqs or matter: only what is still 待你处理.
+    const left = (await call(reader, "mailbox_mark")).data as { pending: Array<{ seq?: number }>; marked?: unknown };
+    expect(left.pending.map((p) => p.seq).sort()).toEqual([1, 2]);
+    expect(left.marked).toBeUndefined();
+    expect((await call(reader, "mailbox_mark", { seqs: ["#1", 2] })).data).toMatchObject({ marked: ["#1", "#2"], mark: "handled", pending: [] });
+    expect(service.collab.mail({ forTaskId: configTask.id }).map((m) => m.receipts?.[0]?.state)).toEqual(["handled", "handled"]);
+    expect((await call(reader, "mailbox_mark", { seqs: [99] })).isError).toBe(true);
+    expect((await call(reader, "mailbox_mark", { matter: "事项 1", mark: "done" })).isError).toBe(true);
     await reader.close();
   });
 
@@ -303,15 +307,14 @@ describe("AMO MCP", () => {
     await client.close();
   });
 
-  it("asks the person for a decision; the answer comes back as mail", async () => {
+  it("asks the person for a decision; the answer comes back as a message from the person", async () => {
     const client = await connect(MCP_TOKEN, identities.tokenFor(mainSessionId));
     const asked = (await call(client, "decision_request", { question: "重试几次？", options: ["3 次", "5 次"] })).data;
     expect(asked).toMatchObject({ state: "open" });
     expect(service.collab.decisions({ state: "open" })).toMatchObject([{ id: asked.id, sessionId: mainSessionId, taskId: importTask.id, options: ["3 次", "5 次"] }]);
     expect((await call(client, "decision_request", { question: " " })).isError).toBe(true);
-    service.collab.answerDecision(asked.id, "3 次");
-    const read = (await call(client, "mailbox_read")).data as { messages: Array<{ text: string; from: unknown }> };
-    expect(read.messages).toMatchObject([{ text: "针对你的问题「重试几次？」，我的决定：3 次", from: "person" }]);
+    const answered = service.collab.answerDecision(asked.id, "3 次");
+    expect(service.store.getMail(answered.mailId!)).toMatchObject({ text: "针对你的问题「重试几次？」，我的决定：3 次", fromSessionId: null, via: "answer" });
     await client.close();
   });
 

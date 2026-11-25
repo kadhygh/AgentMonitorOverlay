@@ -26,7 +26,6 @@ import {
   type Receipt,
   type ReceiptState,
   type Session,
-  type Task,
 } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError, MAX_NOTE_CHARS } from "../../core/shared.js";
@@ -35,13 +34,14 @@ import { Feature } from "../../core/feature.js";
 // 本机的事项和消息 (2026-11-25, protocol/src/localmail.ts, plans/collab-framework.md「留言和主控的来往也在本轮改」): the
 // Host's own 事项 table and the messages in them. Every 留言 (mailbox_send), 传话 (task_message), session_start's first
 // message and its reports, session_send and the person's messages to a session are a MailMessage with a 「#seq」, a
-// 事项 and a receipt per recipient (排队 → 送到 → 看过 → 处理了, matters.ts). Who it goes in to and when: the distance
-// rule (deliveryMode). No model is spent on any of it.
+// 事项 and a receipt per recipient (排队 → 送到 → 看过 → 处理了, matters.ts). Who it goes in to and when: deliveryMode —
+// into the recipient's conversation by itself, unless that session says 先问 (plans/mail-release.md, 11-25). No model is
+// spent on any of it.
 //
 // Receipts here: 排队 while it waits (in the session's inbox, or for the person's OK); 送到 once it went into the
 // conversation (the inbox says so: SessionInbox.sent); 看过 once the turn that took it in is over (the model has read
-// it) or the agent read it with mailbox_read; 处理了 when the recipient answers it (replyTo), writes anything else in the
-// same 事项 after it, marks it (mailbox_read's `handled`), or the 事项 is closed. A 事项 whose messages are all 处理了
+// it) or the agent marks it so (mailbox_mark); 处理了 when the recipient answers it (replyTo), writes anything else in the
+// same 事项 after it, marks it (mailbox_mark), or the 事项 is closed. A 事项 whose messages are all 处理了
 // and that waits on nobody closes by itself; a new message in a closed one opens it again.
 
 /** kv: a session's 传话 to report back (委派): [{ mail, lead }] — once the turn that read it ends, its reply goes to the 主控. */
@@ -49,7 +49,7 @@ const RELAY_REPORT_KEY = "matters.relay-report:";
 /** kv: the session that opened this one forPerson (its 背景更新 go in with the person's next message). */
 export const FOR_PERSON_KEY = "sessions.for-person:";
 
-/** How a message goes in: by the distance rule, or as the caller says. `none`: only recorded (the caller put it in itself). */
+/** How a message goes in: by deliveryMode, or as the caller says. `none`: only recorded (the caller put it in itself). */
 export type PostMode = "auto" | "ask" | "background" | "none";
 
 export interface PostInput {
@@ -214,7 +214,7 @@ export class LocalMatters extends Feature<"sessions"> {
   // ---- messages
 
   /**
-   * A message in a 事项 (a new one when none is given), going in by the distance rule unless `mode` says otherwise.
+   * A message in a 事项 (a new one when none is given), going in by deliveryMode unless `mode` says otherwise.
    * Returns the message as stored (its receipt says whether it went in).
    */
   async post(input: PostInput): Promise<MailMessage> {
@@ -226,7 +226,7 @@ export class LocalMatters extends Feature<"sessions"> {
 
   /**
    * The message stored (and its 事项 opened or reopened), not put into any session yet: `post` puts it in when the
-   * mode is auto; mode "none" leaves it for the person or the recipient's mailbox_read (the old 留言's way).
+   * mode is auto; with mode "none" the caller puts it in itself (or did: `delivered`).
    */
   record(input: PostInput): { mail: MailMessage; mode: PostMode; target: Session | null } {
     const text = input.text.trim();
@@ -255,7 +255,7 @@ export class LocalMatters extends Feature<"sessions"> {
     } else if (matter.status === "closed") {
       matter = this.update(matter.id, { status: "doing", note: "有新消息" }, author);
     }
-    const mode: PostMode = input.mode ?? this.modeFor(from, input.to, target);
+    const mode: PostMode = input.mode ?? this.modeFor(from, target);
     const now = Date.now();
     const receipt: Receipt = { party, state: "queued", queuedAt: now, deliveredAt: null, seenAt: null, handledAt: null };
     let mail: MailMessage = {
@@ -338,7 +338,7 @@ export class LocalMatters extends Feature<"sessions"> {
           ? `（这是主控的通知：知道就行，不用回。要回话也可以：mailbox_send 带 replyTo: ${mail.seq}。）`
           : `（这是主控委派的事：你这一轮做完后，最后的回复会自动交回主控，不用另外留言；中途要问它，用 mailbox_send 带 replyTo: ${mail.seq}。）`
         : mail.via === "report"
-          ? `（要它接着做，用 session_send 给会话 ${mail.fromSessionId}；不用再做什么的，用 mailbox_read 带 handled: ["#${mail.seq}"] 标成处理了。）`
+          ? `（要它接着做，用 session_send 给会话 ${mail.fromSessionId}；不用再做什么的，用 mailbox_mark 带 seqs: ["#${mail.seq}"] 标成处理了。）`
           : `（要回话：mailbox_send 带 replyTo: ${mail.seq}，会回到${from}那里。）`;
     return [head, "", mail.text, ...(tail ? ["", tail] : [])].join("\n");
   }
@@ -374,15 +374,12 @@ export class LocalMatters extends Feature<"sessions"> {
     return latestMain(this.store.listSessions({ topicId: to.topicId }).filter((s) => !s.taskId)) ?? null;
   }
 
-  /** The distance rule (deliveryMode) for a message from `from` to `to`. */
-  modeFor(from: Session | null, to: MailRecipient, target: Session | null): "auto" | "ask" {
-    if (!from) return "auto";
-    const fromTask = from.taskId ? (this.store.getTask(from.taskId) ?? null) : null;
-    const fromTopicId = fromTask ? fromTask.topicId : from.topicId;
-    const toTaskId = to.kind === "task" ? to.taskId : target?.taskId ?? null;
-    const toTask: Task | null = toTaskId ? (this.store.getTask(toTaskId) ?? null) : null;
-    const toTopicId = to.kind === "topic" ? to.topicId : !toTask ? (target?.topicId ?? null) : null;
-    return deliveryMode({ fromTask, fromTopicId: fromTopicId ?? null, toTask, toTopicId });
+  /**
+   * How a message from `from` goes into `target`, the session it is for (targetSession; null: there is none) —
+   * deliveryMode: at once, unless the session says 先问 or there is none to go into.
+   */
+  modeFor(from: Session | null, target: Session | null): "auto" | "ask" {
+    return deliveryMode({ fromPerson: !from, toSession: target });
   }
 
   bySeq(ref: unknown): MailMessage {
@@ -441,6 +438,7 @@ export class LocalMatters extends Feature<"sessions"> {
   /** Listens to the inbox and to sessions getting free (看过), and fills the indexes from what is stored. */
   watch(): void {
     this.migrate();
+    this.migrateMailRelease();
     for (const m of this.store.listMatters({ open: true })) {
       for (const mail of this.store.listMailInMatter(m.id)) {
         for (const r of mail.receipts ?? []) {
@@ -744,18 +742,44 @@ export class LocalMatters extends Feature<"sessions"> {
     return out;
   }
 
-  /** An agent marks messages it got 处理了 (mailbox_read's `handled`). */
+  /** An agent marks messages it got 处理了 (待我处理's 标处理了 for a 主控's group). */
   markHandledBy(session: Session, refs: unknown): number[] {
-    if (!Array.isArray(refs)) throw new HostError("bad_request", "handled: 写消息编号的列表，如 [\"#12\", 13]");
+    return this.markBy(session, { seqs: refs });
+  }
+
+  /**
+   * mailbox_mark (2026-11-25, as cowork_mark): an agent marks messages to it 处理了 (the default) or 看过 — `seqs` (「#12」,
+   * 12), or every message to it in 事项 `matter` (up to #`upTo`). Returns the #numbers whose receipt moved.
+   */
+  markBy(session: Session, args: { seqs?: unknown; matter?: unknown; upTo?: unknown; mark?: unknown }): number[] {
+    const mark = args.mark ?? "handled";
+    if (mark !== "handled" && mark !== "seen") throw new HostError("bad_request", "mark: handled（处理了，默认）或 seen（看过）");
     const party = sessionParty(session.id);
+    const given = (v: unknown) => v !== undefined && v !== null && v !== "";
+    let mails: MailMessage[];
+    if (given(args.seqs)) {
+      if (!Array.isArray(args.seqs)) throw new HostError("bad_request", "seqs: 写消息编号的列表，如 [\"#12\", 13]");
+      mails = args.seqs.map((ref) => {
+        const mail = this.bySeq(ref);
+        if (!mail.receipts?.some((r) => r.party === party)) throw new HostError("bad_request", `#${mail.seq} 不是发给你的`);
+        return mail;
+      });
+    } else if (given(args.matter)) {
+      const matter = this.resolve(args.matter, session);
+      const upTo = given(args.upTo) ? messageRef(args.upTo) : null;
+      if (given(args.upTo) && !upTo) throw new HostError("bad_request", "upTo: 写消息编号，如 #12");
+      mails = this.store.listMailInMatter(matter.id).filter((m) => m.receipts?.some((r) => r.party === party) && (!upTo || (m.seq ?? 0) <= upTo));
+    } else throw new HostError("bad_request", "给 seqs（消息编号的列表）或 matter（「事项 3」）");
     const done: number[] = [];
-    for (const ref of refs) {
-      const mail = this.bySeq(ref);
-      if (!mail.receipts?.some((r) => r.party === party)) throw new HostError("bad_request", `#${mail.seq} 不是发给你的`);
-      this.setReceipts(mail, "handled", party);
-      if (mail.matter) this.touch(mail.matter);
-      done.push(mail.seq!);
+    const touched = new Set<Id>();
+    for (const mail of mails) {
+      const before = mail.receipts?.find((r) => r.party === party)?.state;
+      const next = this.setReceipts(mail, mark, party);
+      if (next.receipts?.find((r) => r.party === party)?.state !== before) done.push(mail.seq!);
+      if (mark === "seen") this.unseen.get(session.id)?.delete(mail.id);
+      if (mail.matter) touched.add(mail.matter);
     }
+    for (const id of touched) this.touch(id);
     return done;
   }
 
@@ -777,6 +801,38 @@ export class LocalMatters extends Feature<"sessions"> {
       }
     });
     this.log(`matters: ${old.length} 留言 from before got their #seq`);
+  }
+
+  /**
+   * 留言直接送达 (2026-11-25, plans/mail-release.md), once — a second start finds nothing to do:
+   * - mail from before 11-25 that waits for the person only because migrate() marked it `ask` (no 事项: it was left for
+   *   the recipient's mailbox_read, which is gone) is 旧留言、没送到 (`lapsed`): state dismissed, its receipt 处理了. It
+   *   stays in the history; 待我处理 and Focus no longer count it (the user: 「清掉」).
+   * - a task that had 「别的任务发来的先问我」 (tasks.relay_auto 2) has its sessions not archived set to 先问
+   *   (Session.askFirst), so it works as before; 不用确认 (1) needs nothing, everything goes in by itself now. The
+   *   column is cleared as it is read (Store.takeOldRelayAuto).
+   */
+  private migrateMailRelease(): void {
+    const old = this.store.listMail({ states: ["unread"] }).filter((m) => m.ask && !m.matter && !m.relayId && m.withdrawnAt === undefined);
+    let sessions = 0;
+    const askTasks = this.store.transaction(() => {
+      const now = Date.now();
+      for (const m of old) {
+        const next: MailMessage = { ...m, state: "dismissed", handledAt: m.handledAt ?? ts(), lapsed: true, receipts: (m.receipts ?? []).map((r) => advanceReceipt(r, "handled", now, true)) };
+        delete next.ask;
+        this.store.putMail(next);
+      }
+      const tasks = this.store.takeOldRelayAuto();
+      for (const taskId of tasks) {
+        for (const s of this.store.listSessions({ taskId })) {
+          if (s.archivedAt || s.kind === "sub" || s.askFirst) continue;
+          this.store.setSessionAskFirst(s.id, true);
+          sessions++;
+        }
+      }
+      return tasks;
+    });
+    if (old.length || askTasks.length) this.log(`matters: ${old.length} 留言 from before marked 旧留言、没送到; ${askTasks.length} 先问 task(s) → ${sessions} session(s) set to 先问`);
   }
 }
 

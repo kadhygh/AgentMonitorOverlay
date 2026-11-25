@@ -359,21 +359,24 @@ describe("Host API", () => {
     expect((await api("POST", `/api/tasks/${task.id}/notes`, { text: "x".repeat(8001) })).status).toBe(400);
   });
 
-  it("passes mail between sessions and lets the person forward or dismiss it", async () => {
+  it("passes mail between sessions and lets the person forward or dismiss what waits (先问 on the session)", async () => {
     const a = await createTask("a");
     const b = await createTask("b");
+    // 先问 (2026-11-25): set and cleared through PATCH /api/sessions/:id, with or without a name.
+    expect(await ok("PATCH", `/api/sessions/${b.session.id}`, { askFirst: true })).toMatchObject({ id: b.session.id, askFirst: true });
+    expect((await api("PATCH", `/api/sessions/${b.session.id}`, { askFirst: "yes" })).status).toBe(400);
+    expect((await api("PATCH", `/api/sessions/${b.session.id}`, {})).status).toBe(400);
     const toB = service.collab.sendMail(a.session.id, { kind: "session", sessionId: b.session.id }, "接口改好了，你可以接着做导入");
-    expect(toB).toMatchObject({ fromSessionId: a.session.id, fromTaskId: a.task.id, state: "unread" });
+    expect(toB).toMatchObject({ fromSessionId: a.session.id, fromTaskId: a.task.id, state: "unread", ask: true });
     expect(() => service.collab.sendMail(a.session.id, { kind: "session", sessionId: a.session.id }, "me")).toThrow(/itself/);
-    const toTask = await ok<{ id: string; fromSessionId: string | null }>("POST", "/api/mail", { to: { kind: "task", taskId: b.task.id }, text: "记得更新文档" });
+    const toTask = await ok<{ id: string; fromSessionId: string | null }>("POST", "/api/mail", { to: { kind: "task", taskId: a.task.id }, text: "记得更新文档" });
     expect(toTask.fromSessionId).toBeNull();
     expect((await api("POST", "/api/mail", { to: { kind: "task", taskId: "nope" }, text: "x" })).status).toBe(404);
     expect((await api("POST", "/api/mail", { to: { kind: "task", taskId: b.task.id }, text: "x".repeat(8001) })).status).toBe(400);
 
-    // B's mailbox: its own mail and its task's, oldest first; reading marks them read.
-    expect((await ok<Array<{ id: string }>>("GET", `/api/mail?sessionId=${b.session.id}&taskId=${b.task.id}&state=unread`)).map((m) => m.id)).toEqual([toB.id, toTask.id]);
-    expect(service.collab.readMailFromSession(b.session.id).map((m) => m.state)).toEqual(["read", "read"]);
-    expect(service.collab.readMailFromSession(b.session.id)).toEqual([]);
+    // The person's go in by themselves; what an agent sent to the 先问 session waits.
+    expect((await ok<Array<{ id: string }>>("GET", `/api/mail?sessionId=${b.session.id}&taskId=${b.task.id}&state=unread`)).map((m) => m.id)).toEqual([toB.id]);
+    const waiting = service.collab.sendMail(a.session.id, { kind: "task", taskId: b.task.id }, "记得更新文档");
 
     // Forwarding puts it into the conversation as a user message marked as AMO mail.
     const forwarded = await ok<{ state: string }>("POST", `/api/mail/${toB.id}/forward`, {});
@@ -383,8 +386,10 @@ describe("Host API", () => {
       input: [{ type: "text", text: expect.stringMatching(/^【留言 #1 · 事项 1「接口改好了，你可以接着做导入」】来自任务「.*」的会话「a」（s-[^）]+）：\n\n接口改好了/) }],
     });
     // Task mail goes into a session of that task (its latest, unless one is named); dismissing is the other way out.
-    expect((await api("POST", `/api/mail/${toTask.id}/forward`, { sessionId: a.session.id })).status).toBe(400);
-    expect(await ok("PATCH", `/api/mail/${toTask.id}`, { state: "dismissed" })).toMatchObject({ state: "dismissed" });
+    expect((await api("POST", `/api/mail/${waiting.id}/forward`, { sessionId: a.session.id })).status).toBe(400);
+    expect(await ok("PATCH", `/api/mail/${waiting.id}`, { state: "dismissed" })).toMatchObject({ state: "dismissed" });
+    expect(await ok("PATCH", `/api/sessions/${b.session.id}`, { askFirst: false, title: "b2" })).toMatchObject({ title: "b2" });
+    expect(service.store.getSession(b.session.id)?.askFirst).toBeUndefined();
   });
 
   it("answers a decision request and sends the answer back to the asking session", async () => {
@@ -413,7 +418,7 @@ describe("Host API", () => {
     expect(service.store.getMail(service.collab.decisions().find((d) => d.id === late.id)!.mailId!)).toMatchObject({ state: "forwarded" });
     await until(() => status() === "idle", "idle again");
 
-    // Answered while the turn runs: mail for mailbox_read; not read by the end of the turn, it goes in then.
+    // Answered while the turn runs: it waits, and goes in once the turn is over.
     await ok("POST", `/api/sessions/${session.id}/messages`, { text: "[[busy: 600]]" });
     await until(() => status() === "running", "running");
     const during = service.collab.requestDecisionFromSession(session.id, "重试几次？", ["3 次", "5 次"]);
@@ -424,16 +429,8 @@ describe("Host API", () => {
     await until(() => turnStarts().some((t) => t.includes("针对你的问题「重试几次？」，我的决定：5 次")), "the unread answer after the turn");
     expect(service.store.getMail(duringMail)).toMatchObject({ state: "forwarded" });
     await until(() => status() === "idle", "idle after the answer");
-
-    // Read with mailbox_read during the turn: not sent a second time.
-    await ok("POST", `/api/sessions/${session.id}/messages`, { text: "[[busy: 600]]" });
-    await until(() => status() === "running", "running again");
-    const read = service.collab.requestDecisionFromSession(session.id, "要不要发版？", ["发", "不发"]);
-    await ok("POST", `/api/decisions/${read.id}/answer`, { answer: "不发" });
-    expect(service.collab.readMailFromSession(session.id).map((m) => m.text)).toEqual(["针对你的问题「要不要发版？」，我的决定：不发"]);
-    await until(() => status() === "idle", "idle at the end");
-    await new Promise((r) => setTimeout(r, 200));
-    expect(turnStarts().some((t) => t.includes("要不要发版？"))).toBe(false);
+    // Once only (2026-11-25: there is no mailbox_read to read it during the turn any more).
+    expect(turnStarts().filter((t) => t.includes("针对你的问题「重试几次？」")).length).toBe(1);
   });
 
   it("keeps prompt templates, global or for one project", async () => {

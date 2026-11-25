@@ -15,11 +15,10 @@ const DECIDED_SHOWN_MS = 24 * 3600_000;
  *
  * Since 2026-11-25 (本机的事项, plans/collab-framework.md「留言和主控的来往」) it opens a 委派 or 通知 事项 and is its first
  * message: the answer comes back to the 主控 by itself (mailbox_send with replyTo, in the same 事项), and a 委派's turn
- * that read it reports its reply back as well. By distance (localmail.ts deliveryMode, the user 11-15: 默认自动，可配置):
- * to a task of the same topic it goes at once unless the task says 先问 (relayAuto false); to one that is only on the
- * topic's canvas as a reference card, or in a project without topic, the person confirms it first in the main window,
- * Focus or 待我处理, unless the task takes relays without asking (relayAuto true). The 主控 hears of it only when it
- * did not go in (dismissed, failed).
+ * that read it reports its reply back as well. It goes in at once (localmail.ts deliveryMode; since 2026-11-25 distance no
+ * longer counts, plans/mail-release.md), unless the task's latest main session says 先问 (Session.askFirst): then the
+ * person confirms it first in the main window, Focus or 待我处理. A task without a session gets a new one, as before —
+ * not 「没地方送」: a 传话 has always opened one. The 主控 hears of it only when it did not go in (dismissed, failed).
  */
 export class RelaysFeature extends Feature<"collab" | "sessions" | "tasks"> {
   list(): Relay[] {
@@ -59,7 +58,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "tasks"> {
     const from = this.requireSession(fromSessionId);
     const matters = this.f.collab.matters;
     const matter = matters.open({ scopeId: matters.scopeOf(from), kind, title: titleFrom(text, kind === "notice" ? "通知" : "委派"), owner: sessionParty(from.id), tasks: [target.id] });
-    const auto = matters.modeFor(from, { kind: "task", taskId: target.id }, null) === "auto";
+    const auto = this.goesAtOnce(fromSessionId, target.id);
     const id = newId("relay");
     const { mail } = matters.record({ from, to: { kind: "task", taskId: target.id }, text, via: "relay", matter, mode: "none" });
     const relay = this.save({ id, fromSessionId, fromTaskId: facts.task?.id ?? null, toTaskId: target.id, text, state: "pending", createdAt: new Date().toISOString(), decidedAt: null, mailId: mail.id, kind });
@@ -69,10 +68,15 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "tasks"> {
     return relay;
   }
 
-  /** Whether a relay to `taskId` from `fromSessionId` goes in without the person (the distance rule). */
+  /**
+   * Whether a relay to `taskId` from `fromSessionId` goes in without the person: unless the session it would go into says
+   * 先问. With none, a new session is opened for it (deliverNow).
+   */
   goesAtOnce(fromSessionId: Id, taskId: Id): boolean {
     const from = this.store.getSession(fromSessionId);
-    return !!from && this.f.collab.matters.modeFor(from, { kind: "task", taskId }, null) === "auto";
+    if (!from) return false;
+    const session = latestMain(this.store.listSessions({ taskId }));
+    return !session || this.f.collab.matters.modeFor(from, session) === "auto";
   }
 
   /** Relays on their way in (the person's 送进去 while the automatic one runs is refused, not sent twice). */

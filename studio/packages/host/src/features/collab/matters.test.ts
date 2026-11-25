@@ -64,7 +64,9 @@ const idle = (id: string) => until(() => store.getSession(id)?.status === "idle"
 const mail = (m: MailMessage) => store.getMail(m.id)!;
 
 describe("本机的事项", () => {
-  it("goes in by distance: the same topic at once, another topic or none waits for the person (or 先问 on the task); the person sends it in", { timeout: 20_000 }, async () => {
+  // 2026-11-25 (plans/mail-release.md): every message goes in by itself, however far; only a session that says 先问, or
+  // a task or topic with no session to go into, has it wait for the person.
+  it("goes in by itself, near or far; a session set to 先问 holds it for the person, who sends it in; not 先问, it goes in again", { timeout: 20_000 }, async () => {
     const near = await service.collab.sendFromSession(a.id, { toTaskId: taskB.id, text: "掉落表的字段名改成 dropId 了" });
     expect(near).toMatchObject({ seq: 1, via: "mail", state: "forwarded", to: { kind: "task", taskId: taskB.id } });
     await until(() => userTexts(b.id).some((t) => t.includes("dropId")));
@@ -75,27 +77,60 @@ describe("本机的事项", () => {
     await until(() => mail(near).receipts?.[0]?.state === "seen");
     expect(mail(near).receipts?.[0]?.party).toBe(`agent:${b.id}`);
 
-    // Farther: waits in the person's 待我处理.
+    // Farther (a task in no topic): in by itself as well, marked as whose.
     const far = await service.collab.sendFromSession(a.id, { toSessionId: c.id, text: "别处也用这个字段" });
-    expect(far).toMatchObject({ ask: true, state: "unread", receipts: [{ state: "queued" }] });
-    expect(service.collab.matters.pendingView().asks.map((m) => m.id)).toEqual([far.id]);
-    expect(service.collab.matters.pendingView().pending.map((p) => p.seq)).toEqual([far.seq]);
-    await service.collab.forwardMail(far.id);
+    expect(far).toMatchObject({ state: "forwarded" });
+    expect(far.ask).toBeUndefined();
     await until(() => userTexts(c.id).some((t) => t.includes("别处也用这个字段")));
+    expect(userTexts(c.id).find((t) => t.includes("别处也用这个字段"))).toContain("来自任务「掉落表」的会话「表」");
     expect(service.collab.matters.pendingView().asks).toEqual([]);
+    await idle(c.id);
 
-    // 先问 on the task: the same topic waits too.
-    service.tasks.updateTask(taskB.id, { relayAuto: false });
-    const held = await service.collab.sendFromSession(a.id, { toSessionId: b.id, text: "先问的任务" });
-    expect(held.ask).toBe(true);
-    service.tasks.updateTask(taskB.id, { relayAuto: null });
-    expect(store.getTask(taskB.id)?.relayAuto).toBeUndefined();
+    // 先问 on the session: it waits in the person's 待我处理 until sent in — to the session or to its task.
+    expect(service.sessions.setAskFirst(c.id, true)).toMatchObject({ askFirst: true });
+    expect(store.getSession(c.id)?.askFirst).toBe(true);
+    const held = await service.collab.sendFromSession(a.id, { toSessionId: c.id, text: "先问的会话" });
+    const heldTask = await service.collab.sendFromSession(b.id, { toTaskId: lone.id, text: "发给它的任务" });
+    expect(held).toMatchObject({ ask: true, state: "unread", receipts: [{ state: "queued" }] });
+    expect(heldTask).toMatchObject({ ask: true, state: "unread" });
+    expect(service.collab.matters.pendingView().asks.map((m) => m.id)).toEqual([held.id, heldTask.id]);
+    expect(service.collab.matters.pendingView().pending.map((p) => p.seq).sort()).toEqual([held.seq, heldTask.seq].sort());
+    expect(userTexts(c.id).some((t) => t.includes("先问的会话"))).toBe(false);
+    await service.collab.forwardMail(held.id);
+    await until(() => userTexts(c.id).some((t) => t.includes("先问的会话")));
+    expect(service.collab.matters.pendingView().asks.map((m) => m.id)).toEqual([heldTask.id]);
+    // The person's own go in regardless.
+    const mine = service.collab.sendMail(null, { kind: "session", sessionId: c.id }, "人说的一句");
+    expect(mine.ask).toBeUndefined();
+    await until(() => userTexts(c.id).some((t) => t.includes("人说的一句")));
+
+    // Turned off: in by itself again (what waited stays waiting).
+    await idle(c.id);
+    expect(service.sessions.setAskFirst(c.id, false).askFirst).toBeUndefined();
+    const free = await service.collab.sendFromSession(a.id, { toSessionId: c.id, text: "又直接送了" });
+    expect(free.ask).toBeUndefined();
+    await until(() => userTexts(c.id).some((t) => t.includes("又直接送了")));
+    expect(mail(heldTask).ask).toBe(true);
+    expect(() => service.sessions.setAskFirst(c.id, "yes")).toThrow(/askFirst/);
+  });
+
+  it("a session can be made with 先问 (and the PATCH route sets it); a task or topic with no session holds what is sent to it", { timeout: 20_000 }, async () => {
+    const asking = await service.tasks.addSession(lone.id, { profileId: "p-ds", askFirst: true });
+    expect(asking.askFirst).toBe(true);
+    expect(store.getSession(asking.id)?.askFirst).toBe(true);
+    const m = await service.collab.sendFromSession(a.id, { toSessionId: asking.id, text: "新开的先问" });
+    expect(m.ask).toBe(true);
+    const empty = store.createTask({ title: "没会话", workspaceId: alpha.id, topicId: topic.id });
+    const nowhere = await service.collab.sendFromSession(a.id, { toTaskId: empty.id, text: "同专题但没会话" });
+    expect(nowhere).toMatchObject({ ask: true, state: "unread" });
   });
 
   it("a message whose task, session or topic is archived or gone is not listed as waiting; restored, it is again", { timeout: 20_000 }, async () => {
     // A task and a topic without sessions: archiving them says so by their own events only.
     const empty = store.createTask({ title: "没会话", workspaceId: alpha.id });
     const other = service.topics.createTopic({ title: "别的专题" });
+    // (2026-11-25: a session holds them only when it says 先问; a task and a topic without sessions always do.)
+    service.sessions.setAskFirst(c.id, true);
     const toTask = await service.collab.sendFromSession(a.id, { toTaskId: empty.id, text: "给任务" });
     const toSession = await service.collab.sendFromSession(a.id, { toSessionId: c.id, text: "给会话" });
     const toTopic = await service.collab.sendFromSession(a.id, { toTopicId: other.id, text: "给专题" });
@@ -212,7 +247,7 @@ describe("本机的事项", () => {
   describe("turnResult: 「内容同上」 only when what it sent already holds the reply", () => {
     const turnOf = (startedAt: string) => ({ id: "i-turn", sessionId: b.id, seq: 0, createdAt: startedAt, type: "turn" as const, turnId: "t-1", state: "completed" as const, startedAt });
     const replyOf = (markdown: string) => store.appendItem({ id: `i-agent-${markdown.length}`, sessionId: b.id, createdAt: new Date().toISOString(), type: "agent", markdown, streaming: false });
-    const sendToA = (text: string) => service.collab.sendMail(b.id, { kind: "session", sessionId: a.id }, text);
+    const sendToA = (text: string) => service.collab.sendMail(b.id, { kind: "session", sessionId: a.id }, text, { hold: true });
 
     it("the reply adds to a short message: the reply comes along, cut at 4000, with the message's number", () => {
       const turn = turnOf(new Date(Date.now() - 1000).toISOString());
@@ -257,15 +292,88 @@ describe("本机的事项", () => {
     expect(userTexts(forPerson.id).at(-1)).not.toContain("背景更新");
   });
 
-  it("the 留言 from before get their #seq when the Host starts: unread ones wait for the person, the rest are done", async () => {
+  it("the 留言 from before get their #seq when the Host starts; the unread ones are 旧留言、没送到, the rest done", async () => {
     store.putMail({ id: "mail-old-1", fromSessionId: a.id, fromTaskId: taskA.id, to: { kind: "task", taskId: lone.id }, text: "旧的一条", state: "unread", createdAt: "2026-11-01T00:00:00.000Z", handledAt: null });
     store.putMail({ id: "mail-old-2", fromSessionId: a.id, fromTaskId: taskA.id, to: { kind: "session", sessionId: b.id }, text: "旧的转过了", state: "forwarded", createdAt: "2026-11-02T00:00:00.000Z", handledAt: "2026-11-02T01:00:00.000Z" });
     const again = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
-    expect(store.getMail("mail-old-1")).toMatchObject({ seq: 1, ask: true, receipts: [{ party: `agent:task:${lone.id}`, state: "queued" }] });
+    expect(store.getMail("mail-old-1")).toMatchObject({ seq: 1, lapsed: true, state: "dismissed", receipts: [{ party: `agent:task:${lone.id}`, state: "handled", byClose: true }] });
+    expect(store.getMail("mail-old-1")?.ask).toBeUndefined();
     expect(store.getMail("mail-old-2")).toMatchObject({ seq: 2, receipts: [{ party: `agent:${b.id}`, state: "handled" }] });
-    expect(again.collab.matters.pendingView().asks.map((m) => m.id)).toEqual(["mail-old-1"]);
+    expect(store.getMail("mail-old-2")?.lapsed).toBeUndefined();
+    expect(again.collab.matters.pendingView().asks).toEqual([]);
+    expect(again.collab.matters.pendingView().pending).toEqual([]);
     // New ones number on.
     expect((await again.collab.sendFromSession(a.id, { toSessionId: b.id, text: "新的" })).seq).toBe(3);
+  });
+
+  // plans/mail-release.md 第 4、7 条: what 0.9.85's migrate() marked ask (no 事项) is 旧留言、没送到; a task that had
+  // 「别的任务发来的先问我」 has its sessions set to 先问; a second start changes nothing.
+  it("mail-release migration: old ask mail → 旧留言、没送到; relayAuto false → its live sessions 先问; run again, nothing changes", { timeout: 20_000 }, async () => {
+    const b2 = await service.tasks.addSession(taskB.id, { profileId: "p-ds" });
+    const gone = await service.tasks.addSession(taskB.id, { profileId: "p-ds" });
+    await service.sessions.archive(gone.id);
+    // As 0.9.85 left them: ask, a #seq and a queued receipt, no 事项 — one from an agent, one the person's answer.
+    const at = "2026-11-20T00:00:00.000Z";
+    const q = (party: string) => ({ party: party as `agent:${string}`, state: "queued" as const, queuedAt: 1, deliveredAt: null, seenAt: null, handledAt: null });
+    store.putMail({ id: "mail-ask-1", fromSessionId: a.id, fromTaskId: taskA.id, to: { kind: "session", sessionId: c.id }, text: "没人读的", state: "unread", createdAt: at, handledAt: null, seq: 90, via: "mail", receipts: [q(`agent:${c.id}`)], ask: true });
+    store.putMail({ id: "mail-ask-2", fromSessionId: null, fromTaskId: null, to: { kind: "session", sessionId: a.id }, text: "人的回答", state: "unread", createdAt: at, handledAt: null, seq: 91, via: "answer", receipts: [q(`agent:${a.id}`)], ask: true });
+    // A message of today that waits for the person (it has a 事项) is left alone.
+    service.sessions.setAskFirst(c.id, true);
+    const today = await service.collab.sendFromSession(a.id, { toSessionId: c.id, text: "今天的先问" });
+    service.sessions.setAskFirst(c.id, false);
+    // taskB had 先问 (relay_auto 2), lone had 不用确认 (1).
+    store.db.prepare("UPDATE tasks SET relay_auto = 2 WHERE id = ?").run(taskB.id);
+    store.db.prepare("UPDATE tasks SET relay_auto = 1 WHERE id = ?").run(lone.id);
+    expect(service.collab.matters.pendingView().asks.map((m) => m.id).sort()).toEqual(["mail-ask-1", "mail-ask-2", today.id].sort());
+
+    const start = () => new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+    const first = start();
+    for (const id of ["mail-ask-1", "mail-ask-2"]) {
+      expect(store.getMail(id)).toMatchObject({ lapsed: true, state: "dismissed", receipts: [{ state: "handled", byClose: true }] });
+      expect(store.getMail(id)?.ask).toBeUndefined();
+    }
+    expect(store.getMail(today.id)).toMatchObject({ ask: true, state: "unread" });
+    expect(store.getMail(today.id)?.lapsed).toBeUndefined();
+    expect(first.collab.matters.pendingView().asks.map((m) => m.id)).toEqual([today.id]);
+    expect([b.id, b2.id].map((id) => store.getSession(id)?.askFirst)).toEqual([true, true]);
+    expect(store.getSession(gone.id)?.askFirst).toBeUndefined();
+    expect([a.id, c.id].map((id) => store.getSession(id)?.askFirst)).toEqual([undefined, undefined]);
+    const column = () => (store.db.prepare("SELECT id, relay_auto FROM tasks ORDER BY id").all() as Array<{ relay_auto: number }>).map((r) => r.relay_auto);
+    expect(column().every((v) => v === 0)).toBe(true);
+
+    // The person turns 先问 off on one; a second start leaves everything as it is.
+    service.sessions.setAskFirst(b2.id, false);
+    const snapshot = () => JSON.stringify({ mail: store.listMail({}).map((m) => store.getMail(m.id)), sessions: store.listSessions().map((s) => [s.id, s.askFirst ?? null]) });
+    const before = snapshot();
+    start();
+    expect(snapshot()).toBe(before);
+    expect(store.getSession(b2.id)?.askFirst).toBeUndefined();
+  });
+
+  it("mailbox_mark's markBy: by #numbers, a whole 事项 up to a #, 看过 only; only one's own", { timeout: 20_000 }, async () => {
+    const one = await service.collab.sendFromSession(a.id, { toSessionId: b.id, text: "第一条" });
+    const two = await service.collab.sendFromSession(a.id, { matter: one.matter, toSessionId: b.id, text: "第二条" });
+    const three = await service.collab.sendFromSession(a.id, { matter: one.matter, toSessionId: b.id, text: "第三条" });
+    await idle(b.id);
+    await until(() => [one, two, three].every((m) => mail(m).receipts?.[0]?.state === "seen"));
+    const sb = store.getSession(b.id)!;
+    const no = store.getMatter(one.matter!)!.no;
+    expect(service.collab.matters.pendingOf(b.id).map((p) => p.seq).sort()).toEqual([one.seq, two.seq, three.seq]);
+    expect(() => service.collab.matters.markBy(store.getSession(c.id)!, { seqs: [one.seq] })).toThrow(/不是发给你的/);
+    expect(() => service.collab.matters.markBy(sb, {})).toThrow(/seqs/);
+    expect(() => service.collab.matters.markBy(sb, { seqs: [one.seq], mark: "done" })).toThrow(/handled/);
+    // 看过 only (they are already, their turn being over): nothing moves, and they are still 待你处理.
+    expect(service.collab.matters.markBy(sb, { seqs: [`#${one.seq}`], mark: "seen" })).toEqual([]);
+    expect(mail(one).receipts?.[0]?.state).toBe("seen");
+    expect(service.collab.matters.pendingOf(b.id)).toHaveLength(3);
+    // A whole 事项 up to #two.
+    expect(service.collab.matters.markBy(sb, { matter: `事项 ${no}`, upTo: `#${two.seq}` })).toEqual([one.seq, two.seq]);
+    expect(service.collab.matters.pendingOf(b.id).map((p) => p.seq)).toEqual([three.seq]);
+    // Marked again: nothing moves.
+    expect(service.collab.matters.markBy(sb, { seqs: [one.seq] })).toEqual([]);
+    expect(service.collab.matters.markBy(sb, { seqs: [three.seq] })).toEqual([three.seq]);
+    expect(service.collab.matters.pendingOf(b.id)).toEqual([]);
+    expect(store.getMatter(one.matter!)?.status).toBe("closed");
   });
 });
 
@@ -291,6 +399,8 @@ describe("任务主控 and 待我处理's local source", () => {
     service.pending.patrolMs = 3600_000; // ticked by hand
     service.pending.start();
     try {
+      // 先问 on 「掉落界面」's session (2026-11-25): only such a message waits for the person.
+      service.sessions.setAskFirst(b.id, true);
       const far = await service.collab.sendFromSession(c.id, { toTaskId: taskB.id, text: "图标下周才到" });
       await until(() => service.pending.snapshot().groups.some((g) => g.id === "local:me"));
       const me = service.pending.snapshot().groups.find((g) => g.id === "local:me")!;
@@ -299,6 +409,7 @@ describe("任务主控 and 待我处理's local source", () => {
       expect(service.pending.snapshot().mine).toBeGreaterThanOrEqual(1);
       await service.pending.mark({ group: "local:me", keys: [`ask:${far.id}`], mark: "handled" });
       expect(mail(far).state).toBe("dismissed");
+      service.sessions.setAskFirst(b.id, false);
 
       // 「掉落界面」's first session is its 主控: a message that went into its conversation is told, not woken for.
       const near = await service.collab.sendFromSession(a.id, { toSessionId: b.id, text: "字段名改成 dropId" });

@@ -59,23 +59,27 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
   }
 
   /**
-   * Leaves a message for a session or a task, kept for the recipient's mailbox_read or the person's 送进会话 (Studio's
-   * own notes, the answer to a decision, the person's POST /api/mail). `fromSessionId` null: from the person. Since
-   * 2026-11-25 it is a message of a new 事项 (or of `matter`) with a 「#seq」 and a receipt.
+   * A message for a session, a task or a topic from the person (`fromSessionId` null: Studio's own notes, the person's
+   * POST /api/mail) or from a session, as a message of a new 事项 (or of `matter`) with a 「#seq」 and a receipt. Since
+   * 2026-11-25 (plans/mail-release.md: agents no longer read a mailbox of their own) it goes into the recipient's
+   * conversation by itself (deliveryMode: unless the session says 先问, or there is none to go into — then it waits for
+   * the person). `hold`: only recorded — the answer to a decision, which watchAnswers puts in once the turn is over.
    */
-  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown, opts: { via?: LocalMessageVia; matter?: Id } = {}): MailMessage {
+  sendMail(fromSessionId: Id | null, to: unknown, textIn: unknown, opts: { via?: LocalMessageVia; matter?: Id; hold?: boolean } = {}): MailMessage {
     const text = boundedText(textIn, "text", MAX_NOTE_CHARS);
     const recipient = this.validRecipient(to);
     const from = fromSessionId ? this.requireSession(fromSessionId) : null;
     if (from && recipient.kind === "session" && recipient.sessionId === from.id) throw new HostError("bad_request", "a session cannot leave mail for itself");
     const matter = opts.matter ? (this.matters.get(opts.matter) ?? null) : null;
-    return this.matters.record({ from, to: recipient, text, via: opts.via ?? (from ? "mail" : "note"), matter, mode: "none" }).mail;
+    const { mail, mode, target } = this.matters.record({ from, to: recipient, text, via: opts.via ?? (from ? "mail" : "note"), matter, ...(opts.hold ? { mode: "none" as const } : {}) });
+    if (mode === "auto" && target) void this.matters.putIn(mail, target.id).catch((err: unknown) => this.log(`${target.id}: a message could not go into the session: ${err instanceof Error ? err.message : String(err)}`));
+    return mail;
   }
 
   /**
    * mailbox_send (2026-11-25): a message in a 事项 — `replyTo` answers a message (to its sender, in its 事项), `matter`
    * writes in a 事项 (to its other side), otherwise a new 事项 to the session, task or topic named. It goes in by the
-   * distance rule (localmail.ts deliveryMode). `withdraw` / `edit`: 撤回 or 改写 one of the caller's still queued.
+   * rule (localmail.ts deliveryMode). `withdraw` / `edit`: 撤回 or 改写 one of the caller's still queued.
    */
   async sendFromSession(sessionId: Id, args: { toSessionId?: unknown; toTaskId?: unknown; toTopicId?: unknown; text?: unknown; replyTo?: unknown; matter?: unknown; withdraw?: unknown; edit?: unknown }): Promise<MailMessage> {
     const from = this.requireSession(sessionId);
@@ -155,24 +159,6 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     return r.delivered ? this.matters.setReceipts(next, "delivered") : next;
   }
 
-  /**
-   * Mail an agent reads for itself (`mailbox_read`): its own and its owner's unread messages, then marked read (看过).
-   * Messages it is done with are marked first (matters.markHandledBy, mailbox_read's `handled`).
-   */
-  readMailFromSession(sessionId: Id): MailMessage[] {
-    const s = this.requireSession(sessionId);
-    const unread = this.store.listMail({ sessionId, ...(s.taskId ? { taskId: s.taskId } : { topicId: s.topicId! }), states: ["unread"] }).filter((m) => m.via !== "background" && m.withdrawnAt === undefined);
-    const party = sessionParty(sessionId);
-    const messages = unread.map((m) => {
-      const read = this.setMailState(m, "read");
-      // One left for the task or topic: it is this session's now.
-      const own = read.receipts?.map((r) => (r.party === party || r.party.startsWith("agent:task:") || r.party.startsWith("agent:topic:") ? { ...r, party } : r));
-      const next = own ? this.saveMail({ ...read, receipts: own, ask: false }) : read;
-      return this.matters.setReceipts(next, "seen", party);
-    });
-    return messages;
-  }
-
   decisions(filter: { state?: DecisionRequest["state"] } = {}): DecisionRequest[] {
     return this.store.listDecisions(filter);
   }
@@ -192,7 +178,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (!d) throw new HostError("not_found", `decision ${id} not found`);
     if (d.state !== "open") throw new HostError("conflict", "this decision was already answered");
     const answer = boundedText(answerIn, "answer", MAX_QUESTION_CHARS);
-    const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, `针对你的问题「${d.question}」，我的决定：${answer}`, { via: "answer" });
+    const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, `针对你的问题「${d.question}」，我的决定：${answer}`, { via: "answer", hold: true });
     const next: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id };
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });
@@ -203,9 +189,10 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
   /**
    * decision_request does not hold the turn, so the answer often comes after the turn ended — and then it sat in the
    * mailbox unread with nothing happening (2026-11-05, the user: "回复过慢，在会话结束之后才选完，则没有任何反应"; a
-   * Codex session of 10-22 and a DSH one of 10-27 still had theirs unread). The answer stays mail while the turn runs
-   * (mailbox_read finds it there); once the session is out of its turn and has not read it, it goes into the
-   * conversation as a message (the inbox: held while the session is not free, see sessions/inbox.ts).
+   * Codex session of 10-22 and a DSH one of 10-27 still had theirs unread). The answer waits while the turn runs and
+   * goes into the conversation as a message once the session is out of its turn (the inbox: held while the session is
+   * not free, see sessions/inbox.ts). Since 2026-11-25 that is the only way: mailbox_read, which could read it during
+   * the turn, is gone (plans/mail-release.md).
    */
   watchAnswers(): void {
     this.host.on("event", (e) => {
@@ -232,7 +219,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     const ids = this.answersFor.get(s.id);
     this.answersFor.delete(s.id);
     for (const id of ids ?? []) {
-      if (this.store.getMail(id)?.state !== "unread") continue; // read with mailbox_read during the turn
+      if (this.store.getMail(id)?.state !== "unread") continue; // in already (the person sent it in, or a Host before 11-25's mailbox_read)
       void this.forwardMail(id).catch((err: unknown) => this.log(`${s.id}: the answer to a decision could not go into the session: ${err instanceof Error ? err.message : String(err)}`));
     }
   }

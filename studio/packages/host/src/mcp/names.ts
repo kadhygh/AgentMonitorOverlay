@@ -7,7 +7,7 @@
 // session_archive (2026-11-01, 问题 #6): only sessions the caller itself started, so putting them away is as free as starting them.
 // session_send (2026-11-01): the same sessions; telling them more is as free as starting them.
 // session_rename, task_rename (2026-11-11): a name, on the same sessions and tasks as session_archive and task_describe.
-export const AUTO_APPROVED_WRITE_TOOLS = ["task_note_add", "session_rename", "task_rename", "handoff_submit", "mailbox_send", "mailbox_read", "decision_request", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["task_note_add", "session_rename", "task_rename", "handoff_submit", "mailbox_send", "mailbox_mark", "decision_request", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.

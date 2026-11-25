@@ -193,23 +193,21 @@ export class Store extends DocumentStore {
   }
 
   /** `description`, `firstMessage`: empty removes it. */
-  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "archivedAt" | "description" | "firstMessage" | "lead" | "remote">> & { relayAuto?: boolean | null; leadSessionId?: Id | null }): Task {
+  updateTask(id: Id, patch: Partial<Pick<Task, "title" | "column" | "workspaceId" | "topicId" | "archivedAt" | "description" | "firstMessage" | "lead" | "remote">> & { leadSessionId?: Id | null }): Task {
     const task = this.getTask(id);
     if (!task) throw new Error(`task ${id} not found`);
-    const { description: _old, firstMessage: _oldFirst, lead: _wasLead, relayAuto: _wasAuto, remote: _wasRemote, leadSessionId: _wasLeadSession, ...rest } = task;
+    const { description: _old, firstMessage: _oldFirst, lead: _wasLead, remote: _wasRemote, leadSessionId: _wasLeadSession, ...rest } = task;
     const description = patch.description !== undefined ? patch.description.trim() : (task.description ?? "");
     const firstMessage = patch.firstMessage !== undefined ? patch.firstMessage.trim() : (task.firstMessage ?? "");
     const lead = patch.lead !== undefined ? patch.lead : !!task.lead;
-    // true 不用确认, false 先问, null / absent: by distance (2026-11-25).
-    const relayAuto = patch.relayAuto !== undefined ? patch.relayAuto : task.relayAuto;
     const remote = patch.remote !== undefined ? patch.remote : task.remote;
     // 任务主控 the person picked (2026-11-25); null / absent: the default (core/role.ts taskLeadOf).
     const leadSessionId = patch.leadSessionId !== undefined ? patch.leadSessionId : task.leadSessionId;
-    const { description: _d, firstMessage: _f, lead: _l, relayAuto: _r, remote: _m, leadSessionId: _ls, ...plain } = patch;
-    const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(lead ? { lead: true } : {}), ...(relayAuto === true || relayAuto === false ? { relayAuto } : {}), ...(leadSessionId ? { leadSessionId } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
+    const { description: _d, firstMessage: _f, lead: _l, remote: _m, leadSessionId: _ls, ...plain } = patch;
+    const next: Task = { ...rest, ...plain, ...(description ? { description } : {}), ...(firstMessage ? { firstMessage } : {}), ...(lead ? { lead: true } : {}), ...(leadSessionId ? { leadSessionId } : {}), ...(remote ? { remote } : {}), updatedAt: this.timestamp() };
     this.db
-      .prepare("UPDATE tasks SET title = ?, column_name = ?, workspace_id = ?, topic_id = ?, archived_at = ?, description = ?, first_message = ?, lead = ?, relay_auto = ?, lead_session = ?, remote = ?, updated_at = ? WHERE id = ?")
-      .run(next.title, next.column, next.workspaceId || null, next.topicId, next.archivedAt, description || null, firstMessage || null, lead ? 1 : 0, relayAuto === true ? 1 : relayAuto === false ? 2 : 0, leadSessionId || null, remote ? JSON.stringify(remote) : null, next.updatedAt, id);
+      .prepare("UPDATE tasks SET title = ?, column_name = ?, workspace_id = ?, topic_id = ?, archived_at = ?, description = ?, first_message = ?, lead = ?, lead_session = ?, remote = ?, updated_at = ? WHERE id = ?")
+      .run(next.title, next.column, next.workspaceId || null, next.topicId, next.archivedAt, description || null, firstMessage || null, lead ? 1 : 0, leadSessionId || null, remote ? JSON.stringify(remote) : null, next.updatedAt, id);
     return next;
   }
 
@@ -350,6 +348,27 @@ export class Store extends DocumentStore {
         changed.push({ ...s, rank });
       }
       return changed;
+    });
+  }
+
+  /** 先问 (2026-11-25, Session.askFirst): only this column is written — not updatedAt, which Focus and the list follow. */
+  setSessionAskFirst(id: Id, on: boolean): Session {
+    this.db.prepare("UPDATE sessions SET ask_first = ? WHERE id = ?").run(on ? 1 : 0, id);
+    const s = this.getSession(id);
+    if (!s) throw new Error(`session ${id} not found`);
+    return s;
+  }
+
+  /**
+   * The tasks' old 「别的任务发来的先问我」 (tasks.relay_auto: 1 不用确认, 2 先问; 2026-11-25 it became the session's
+   * 先问): the tasks that had 先问, and every task's value cleared to 0 — read once by the migration (matters.ts), which
+   * finds nothing the next time.
+   */
+  takeOldRelayAuto(): Id[] {
+    return this.transaction(() => {
+      const ids = (this.db.prepare("SELECT id FROM tasks WHERE relay_auto = 2 ORDER BY id").all() as Row[]).map((r) => String(r.id));
+      this.db.prepare("UPDATE tasks SET relay_auto = 0 WHERE relay_auto <> 0").run();
+      return ids;
     });
   }
 

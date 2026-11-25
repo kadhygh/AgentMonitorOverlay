@@ -197,7 +197,7 @@ export class LocalPendingSource implements PendingSource {
           ? `- 事项 ${i.matter.no}「${i.matter.title}」· ${MATTER_STATUS_LABEL[i.matter.status]} · 在等你${i.from ? `（${i.from}）` : ""}`
           : `- #${i.seq}${i.from ? ` ${i.from}` : ""}${i.matter ? `（事项 ${i.matter.no}）` : ""}：${i.text.replace(/^#\d+\s*/, "")}`,
       ),
-      "这一轮结束前：回过的（mailbox_send 带 replyTo）会自动标成处理了；没回但已经处理的用 mailbox_read 带 handled 标；只是「收到」的不要回，标处理了就行。",
+      "这一轮结束前：回过的（mailbox_send 带 replyTo）会自动标成处理了；没回但已经处理的用 mailbox_mark 带 seqs 标；只是「收到」的不要回，标处理了就行。",
     ];
     const origin: MessageOrigin = { kind: "mail", from: why.kind === "patrol" ? "巡检" : "我" };
     await this.deps.inbox.put(sessionId, lines.join("\n"), origin);

@@ -87,6 +87,8 @@ export interface NewSessionInput {
   resumeFrom?: string;
   /** 子会话设定 named in the first message (see SubsessionSetup): kept for the new session. */
   subsessions?: SubsessionSetup[];
+  /** 先问 (2026-11-25): messages from other sessions wait for the person (Session.askFirst). Left out: they go in by themselves. */
+  askFirst?: boolean;
 }
 
 /** 接续已有会话 (2026-11-05): a Claude session started outside Studio, as GET /api/claude/outside-sessions lists it. */
@@ -857,7 +859,7 @@ export interface HostRoutes
    * `workspaceId` (null: the common space) only while the task has no sessions. `topicId` moves the task to another
    * topic or out of its topic (null); its place, group and dependencies on the old topic's canvas are removed.
    */
-  "PATCH /api/tasks/:id": { req: { title?: string; description?: string; firstMessage?: string; lead?: boolean; relayAuto?: boolean | null; leadSessionId?: Id | null; column?: TaskColumn; workspaceId?: Id | null; topicId?: Id | null }; res: Task };
+  "PATCH /api/tasks/:id": { req: { title?: string; description?: string; firstMessage?: string; lead?: boolean; leadSessionId?: Id | null; column?: TaskColumn; workspaceId?: Id | null; topicId?: Id | null }; res: Task };
   /** Archives the task and all its sessions; returns the task. */
   "POST /api/tasks/:id/archive": { req: void; res: Task };
   "POST /api/tasks/:id/unarchive": { req: void; res: Task };
@@ -957,7 +959,8 @@ export interface HostRoutes
   /** 分支弹窗: the session's turns, oldest first, and which can be forked through. */
   "GET /api/sessions/:id/fork-turns": { req: void; res: ForkTurn[] };
   /** Renames the session in its runtime too (Codex thread name, Claude session title). */
-  "PATCH /api/sessions/:id": { req: { title: string }; res: Session };
+  /** Its name, and/or 先问 (Session.askFirst, 2026-11-25). */
+  "PATCH /api/sessions/:id": { req: { title?: string; askFirst?: boolean }; res: Session };
   /** Switches the session's model, effort or permissions (null clears back to the default). Codex: from the next turn. */
   "PATCH /api/sessions/:id/options": { req: { model?: string | null; effort?: string | null; permission?: string | null; fast?: boolean | null }; res: Session };
   /** Archives the session together with its forks and subagents; returns every session changed. */

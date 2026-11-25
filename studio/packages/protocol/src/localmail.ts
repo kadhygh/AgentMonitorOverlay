@@ -4,10 +4,10 @@
 // is still a MailMessage (the `mail` table, so the 留言 from before are all there and old Studio pages keep reading it),
 // with the fields below added; a 事项 is a Matter with scope "task".
 //
-// The user 11-24/25: 留言变成事项里的消息 (回话 replyTo 回到原来那条线, 同一件事串成一个对话视图); 按距离自动送 (same task: at
-// once; same topic: at once unless the task says 先问 — relayAuto turned the other way round, as the user had put it on
-// 11-15: 默认自动，可配置; another topic or none: 先问); 排队的消息看得见、撤得回、改得了; 送到时附「发出于 HH:MM，之后你又做了：…」;
-// session_start reports by default, its results being messages of the 委派事项; the person's 留言页 becomes 「待我处理」.
+// The user 11-24/25: 留言变成事项里的消息 (回话 replyTo 回到原来那条线, 同一件事串成一个对话视图); 排队的消息看得见、撤得回、
+// 改得了; 送到时附「发出于 HH:MM，之后你又做了：…」; session_start reports by default, its results being messages of the
+// 委派事项; the person's 留言页 becomes 「待我处理」. 11-25 later (plans/mail-release.md): every message goes into the
+// recipient's conversation by itself, whatever the distance; only a session that says 先问 holds it for the person.
 
 import type { Id, MailMessage, Session, Task, Timestamp } from "./entities.js";
 import type { Matter, MatterStatus, Party, PendingItem, ReceiptState } from "./matters.js";
@@ -32,43 +32,34 @@ export const LOCAL_VIA_LABEL: Record<LocalMessageVia, string> = {
 };
 
 /**
- * 按距离 (the user 11-15 rule 3, 11-24): how a message to another session or task goes in.
+ * How a message to another session or task goes in (deliveryMode).
  * - `auto`: into its conversation once its turn is over (the session's inbox).
- * - `ask`: it waits in 「待我处理」 until the person sends it in (or drops it).
+ * - `ask`: it waits in 「待我处理」 until the person sends it in (or drops it): the session says 先问, or there is none.
  * - `background` (a session opened forPerson, from the session that opened it): with the person's next message.
  */
 export type DeliveryMode = "auto" | "ask" | "background";
 
-/** What deliveryMode needs of the sender and of where the message goes. */
+/** What deliveryMode needs of where the message goes. */
 export interface DistanceInput {
-  /** The sending session's task (null: a topic's own session, or the person). */
-  fromTask: Pick<Task, "id" | "topicId"> | null;
-  /** The sending session's topic (its task's, or its own as a topic session); null when none. */
-  fromTopicId: Id | null;
   /** The person sends: always at once. */
   fromPerson?: boolean;
-  /** The task the message goes to (a session's task); null for a topic's own session. */
-  toTask: Pick<Task, "id" | "topicId" | "relayAuto"> | null;
-  /** The topic it goes to when it is a topic's own session. */
-  toTopicId: Id | null;
+  /**
+   * The session it goes into: the one named, a task's latest main session, a topic's own latest session. null: there
+   * is none (a task or topic without a session: nowhere to put it in).
+   */
+  toSession: Pick<Session, "askFirst"> | null;
 }
 
 /**
- * The rule: the person's go at once; inside one task (the session tree) at once; another task of the same topic at once
- * unless that task says 先问 (relayAuto === false); a topic's own session from a task of it at once; anything farther
- * (another topic — a reference card included —, no topic) waits for the person, unless the receiving task takes
- * messages without asking (relayAuto === true, as 传话 has done since stage 16).
+ * The rule (the user 11-25, plans/mail-release.md「放行只剩两种」): the person's go at once; a session that says 先问
+ * (Session.askFirst) waits for the person; with no session to go into it waits too (the person sends it into a new one,
+ * or drops it); everything else at once — the same task, the same topic, another topic, none. Distance no longer counts:
+ * the 24 that waited on 11-25 were all mail from before, and the 12 since all went in by themselves.
  */
 export function deliveryMode(i: DistanceInput): Exclude<DeliveryMode, "background"> {
   if (i.fromPerson) return "auto";
-  if (i.toTask) {
-    if (i.fromTask && i.fromTask.id === i.toTask.id) return "auto";
-    if (i.toTask.relayAuto === false) return "ask";
-    if (i.fromTopicId && i.toTask.topicId === i.fromTopicId) return "auto";
-    return i.toTask.relayAuto === true ? "auto" : "ask";
-  }
-  if (i.toTopicId && i.fromTopicId === i.toTopicId) return "auto";
-  return "ask";
+  if (!i.toSession) return "ask";
+  return i.toSession.askFirst ? "ask" : "auto";
 }
 
 /** A session's party in the Host's 事项 (its id is its mark). */

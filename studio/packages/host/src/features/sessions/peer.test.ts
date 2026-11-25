@@ -173,7 +173,8 @@ describe("session_start (开会话)", () => {
   });
 
   it("reports every turn that ends: stopped by the person is not done; the turn that finishes reports its reply; mail already left gets one line", async () => {
-    const reports = (s: Session) => userTexts(caller.id).filter((t) => t.includes(`（${s.id}）`));
+    // The reports only (2026-11-25: the mail it leaves the caller goes into the conversation too, as 【留言 …】).
+    const reports = (s: Session) => userTexts(caller.id).filter((t) => t.includes(`（${s.id}）`) && !t.startsWith("【留言"));
     const s = await service.sessions.startPeer(caller.id, { text: "[[slow]]", report: true });
     expect(store.getSession(s.id)?.reportTo).toBe(caller.id);
     await until(() => store.getSession(s.id)?.status === "running");
