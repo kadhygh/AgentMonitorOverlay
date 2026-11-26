@@ -84,7 +84,10 @@ async function signedIn(client: RelayClient, name: string, device: { id: string;
   return s;
 }
 
-describe("传文件's engine (2026-11-23)", () => {
+// 30 s (2026-11-26): alone and idle this case takes 3.6–4.1 s (16 MB through a real service, three 300 ms waits), so in
+// the full run at BelowNormal it went past vitest's 5 s both times (自动打包 Studio 0.9.94 stopped on it); its last poll
+// alone may wait 10 s. As the git tests in remote/views.test.ts (plans/maintenance.md).
+describe("传文件's engine (2026-11-23)", { timeout: 30_000 }, () => {
   it("goes on from where it was after the client stopped part way, on both sides", async () => {
     store = new RelayStore(":memory:");
     const { mkdtempSync } = await import("node:fs");
