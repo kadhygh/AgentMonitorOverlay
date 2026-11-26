@@ -46,6 +46,15 @@
 - 换掉的两处：`teamrelay/CoworkHandoff.tsx`（转到我的会话、开这一方的主控）；`teamrelay/CoworkJoinDialog.tsx`（拉进协作，照「gemini优化」第 4 条：先两张卡选方式，再列表 + 搜索选协作或「协作 › 事项」；已经在里面的、已结束的协作和对方那一方的事项收在「显示……」里；只有一个能选时直接选好；能从别处带着方式和协作打开（`how`、`coworkId`）直接到第二步）。「改角色」对话框照旧。任务页「新会话」、新建任务页这次没换。
 - 第 5 条（会话名带换行）：自动取名用 protocol 的 `titleFromText`（第一行、空白并成一个、最多 60 字），四个 runtime 和新任务名都换了；显示会话名的地方（会话列表、Focus、@ 补全、分支窗口、搜索、Git Review、协作的默认名和 Host 给中转的名字）用 `nameLine` 只取第一行。中转那边没改：中转里看到的名字来自 Studio 加入时报的名字，现在已经是一行；已经带换行加入的，退出再拉进来就好。
 
+### 从对话里拉起协作的做法（11-26 做了，分支 `studio/cowork-start`，「这一批怎么做」第 3 块）
+
+- **工具**：`cowork_start`（Host `features/teamrelay/cowork-start.ts`），在新组 `coworkstart`「拉起协作」里，哪种会话都不默认带（协作还没开时 AI 用 `amo_tools` 加载；`call` 也行，它不用人批准：窗口就是人的批准）。参数是 AI 的草稿：title、goal、repo、branch、people（团队账号或昵称 + why）、invite（给对方的第一句话）、leadBrief（这一方主控的第一句话）。调用只记下草稿（KV `teamrelay.cowork.starts`，一个会话一份：再调一次换掉草稿，窗口重新读）并发 `cowork.starts.changed`，回话说窗口弹了、结果会作为消息回来、这一轮结束；不是团队账号的名字直接说出来（附团队成员）。repo 没写时用会话所在项目的名字。
+- **确认窗口**：单独的新窗口，照计划窗口的做法（`app/src/cowork-start-window.ts`，`#cowork-start?id=…`，一份草稿一个窗口，再要就把它提到前面并重读）；工作台收到 `added` 就开它，还有没决定的时工作台下方一行「会话「X」拉起了协作「Y」，等你确认开启」带「打开」（窗口误关、Studio 重开后用；浏览器里没有窗口，就在页面上弹同一个表单）。界面 `ui/src/teamrelay/CoworkStart.tsx`：标题、目标、仓库分支、拉谁（团队成员列表 + 搜索，AI 建议的排前面、预勾、写「AI 建议：为什么」；没用 SearchList——它是单选，这里要多选，样子照它）、给对方的第一句话；这一方的主控用 `coworkLeadFromChatVersion` + `useSessionPicker`（`currentSessionId` = 拉起它的会话）+ `SessionPickerFields`，默认新建，第一句话预填 leadBrief。
+- **开启**（`POST /api/cowork/starts/:id/confirm`）：先查选的已有会话能不能进协作，不行就什么都不建；用这个人自己的账号 `createCowork`（成员 + 每人一条邀请：给对方的第一句话、AI 写的为什么）；这一方的主控走 `takeTarget` + `join(role lead)`，第一条消息：新开的 = 「X 在会话「…」里和 AI 聊定了设计，开启了协作…」+ 窗口里的第一句话（设计摘要）+ cowork_read 的全貌；已有的别的会话收到 AI 的 leadBrief；就用现在这个会话时不带摘要（它自己聊的），和结果合成一条。拉起它的会话（不是主控时）收到「X 确认开启了」：协作引用、拉了谁、主控是哪个会话（给 mailbox_send 的 id）、人改了什么（标题、目标、仓库分支、多拉 / 没拉谁、第一句话、摘要）。工作台跳到主控（三种都跳；就用现在这个会话时就是原会话）。**取消**：什么都不建，那个会话收到「X 没有开启」。
+- **对方收到邀请**：服务端协作多了 `invites`（表 `cowork_invites`：给谁、谁拉的、第一句话、为什么），`POST /api/cowork` 收 `invites`，`Cowork.invites` 在新服务上总有（没有就是空数组）。中转客户端的协作页上方是邀请卡（「X 拉你进了协作「Y」 · 为什么是你 · 目标 · 想让你」），「让我的主控接手」走已有的 `cowork-lead-<协作>`，「先不」只在这台电脑上收起（localStorage）；这一方有了主控就不显示。Studio 的「开这一方的主控」弹窗显示这句话；主控的第一条消息加上「X 拉 Y 进来时说：……（为什么找 Y：……）」和「挂在 Y 名下、还开着的事项」（`waitingOn` 里有 `person:Y` 的，提示主控接手后看哪些能改成等自己或执行）。
+- **新旧版本**：没升服务的版本号（health `cowork` 照旧）：Studio 看建出来的协作有没有 `invites` 字段认服务新旧——旧服务上没有，就把给对方的第一句话在群聊里 @ 他们发出去。旧 Studio 不带 `invites`，新服务照旧建。中转客户端的界面跟着服务热更新，总是配套的。
+- 「什么时候拉起协作」写进了任务主控卡（`core/role.ts`）、`amo_guide` 的协作一节和 `collab-agent-spec.md`。协作主控卡（`cowork-matters-text.ts` leadCard）没加：那是已经在协作里的会话，且另一块（`studio/ask-people`）在改它。
+
 ### 第二个环节：程序先看工程，AI 之间来回，只在关键处叫人（用户 11-26）
 
 用户说的：策划已经和自己的 AI 聊通大部分事情，边界和决策意图都在那个 AI 的上下文里。程序先让自己的 AI 按策划 AI 给的任务描述去看工程状态，做任务铺开前程序关心的了解和确认；程序和自己的 AI 一般来回 2～3 轮敲定一些确定的内容，再汇总要问的。然后**程序的 AI 去问策划的 AI**，策划的 AI 回答。策划的 AI 认为有细节要人审时，**才弹问题窗口问策划**（这类一般是边界问题；以后新做一个问题窗口，先用现有的卡片试）。策划答了，策划的 AI 再回给程序的 AI。然后看信息全不全、能不能推进，整体这样循环。**AI 只在关键节点把人叫起来。**

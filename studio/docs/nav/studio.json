@@ -291,7 +291,8 @@
         "界面：ui/src/teamrelay/Cowork.tsx（协作条、拉进协作弹窗、转到我的会话弹窗，后者挂在 App.tsx）。",
         "事项和角色（2026-11-24，plans/collab-agent-spec.md；服务有事项 = health cowork ≥ 2，否则走旧的子会话）：角色说明在 cowork-matters-text.ts（leadCard / workerCard，cardFor 拼），叫醒消息是同一文件的 wakeText；AI 写的「事项 3」「#7」「老李的主控」在 cowork-refs.ts 解析；cowork_matter / cowork_mark / cowork_retract 在 cowork.ts 的 matter / mark / retract；主控从事项开执行是 sessions/mcp.ts 的 session_start 带 matter（cowork.ts 的 workerPlan）。",
         "巡检和待处理：cowork-pending.ts 把人和每个主控的待处理交给 features/pending（studio.pending），叫醒走 cowork.ts 的 wakeFor。",
-        "中转的「在我的 Studio 里开这一方的主控」：POST /api/ui/open 的 cowork-lead-<协作 id>（routes.ts），cowork.ts 的 leadAsk 记一条 lead: 的交接，acceptLead 让会话以主控加入并送去 cowork_read 的全貌；界面复用转到我的会话的弹窗。"
+        "中转的「在我的 Studio 里开这一方的主控」：POST /api/ui/open 的 cowork-lead-<协作 id>（routes.ts），cowork.ts 的 leadAsk 记一条 lead: 的交接，acceptLead 让会话以主控加入并送去 cowork_read 的全貌（2026-11-26 起带上邀请的那句话和挂在人名下的事项）；界面复用转到我的会话的弹窗。",
+        "从对话里拉起协作（2026-11-26，plans/cowork.md）：工具 cowork_start（组 coworkstart，不默认带）和草稿、开启、取消在 cowork-start.ts；单独的窗口 app/src/cowork-start-window.ts（#cowork-start?id=…），界面 ui/src/teamrelay/CoworkStart.tsx（工作台的 CoworkStarts 开窗口、列等确认的）；服务端的邀请是 relay/src/cowork.ts 的 cowork_invites，中转客户端的邀请卡是 relay-ui/src/Cowork.tsx 的 InviteCard。"
       ],
       "anchors": [
         { "label": "TeamCowork", "path": "studio/packages/host/src/features/teamrelay/cowork.ts", "anchor": "export class TeamCowork" },
@@ -310,6 +311,9 @@
         { "label": "叫醒消息", "path": "studio/packages/host/src/features/teamrelay/cowork-matters-text.ts", "anchor": "export function wakeText" },
         { "label": "AI 写的指代", "path": "studio/packages/host/src/features/teamrelay/cowork-refs.ts", "anchor": "export function matterRef" },
         { "label": "开主控", "path": "studio/packages/host/src/features/teamrelay/cowork.ts", "anchor": "async leadAsk(" },
+        { "label": "拉起协作（Host）", "path": "studio/packages/host/src/features/teamrelay/cowork-start.ts", "anchor": "export class CoworkStarts" },
+        { "label": "界面：开启协作窗口", "path": "studio/packages/ui/src/teamrelay/CoworkStart.tsx", "anchor": "export function CoworkStartForm" },
+        { "label": "中转客户端：邀请卡", "path": "studio/packages/relay-ui/src/Cowork.tsx", "anchor": "function InviteCard" },
         { "label": "界面：选角色", "path": "studio/packages/ui/src/teamrelay/Cowork.tsx", "anchor": "function RolePicker" }
       ],
       "related": ["studio.teamRelay", "tool.relayService", "studio.collabFramework", "studio.sessions", "studio.pending"],

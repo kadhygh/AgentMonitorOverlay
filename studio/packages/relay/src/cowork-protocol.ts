@@ -64,7 +64,7 @@ export const AGENT_STREAK_MAX = 30;
 /** A long poll on /api/cowork-inbox waits at most this long. */
 export const COWORK_INBOX_MAX_WAIT = 10 * 60_000;
 
-export const COWORK_LIMITS = { title: 200, goal: 20_000, repo: 500, branch: 200, label: 60, mark: 80, eventText: 4_000, files: 50, cardText: 4_000, conclusion: 4_000 };
+export const COWORK_LIMITS = { title: 200, goal: 20_000, repo: 500, branch: 200, label: 60, mark: 80, eventText: 4_000, files: 50, cardText: 4_000, conclusion: 4_000, invite: 4_000, inviteWhy: 300 };
 
 // ---- the cowork
 
@@ -149,6 +149,22 @@ export interface Cowork {
   lastSeq: number;
   /** The board's last operation seq. */
   boardSeq: number;
+  /**
+   * 邀请 (2026-11-26, plans/cowork.md「从对话里拉起协作」): what whoever brought a person in wanted of them (「X 拉你进协作 Y，
+   * 想让你做……」). Always there on a service that keeps them (empty when nobody was invited with words); missing on an
+   * older one — a Studio that sent invites and gets none back says them in the 群聊 instead.
+   */
+  invites?: CoworkInvite[];
+}
+
+/** One person's invite: who brought them in, the first sentence for them, and why they were picked. */
+export interface CoworkInvite {
+  to: string;
+  from: string;
+  text: string;
+  /** Why this person (the AI's line, as the person who started it kept it). */
+  why: string;
+  at: number;
 }
 
 /** A cowork in my list: with what I have not read of its 群聊. */
@@ -164,6 +180,8 @@ export interface NewCowork {
   branch?: string;
   /** People to bring in (besides me). */
   members?: string[];
+  /** What I want of them (2026-11-26): one per person brought in; shown to them as the invite (Cowork.invites). */
+  invites?: Array<{ to: string; text: string; why?: string }>;
   options?: Partial<CoworkOptions>;
   via?: Via;
 }

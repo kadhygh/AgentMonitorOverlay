@@ -4,6 +4,7 @@ import { refId, type TeamSend } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { sizeText } from "@amo-studio/relay/light";
 import { coworkTools } from "./cowork-mcp.js";
+import { coworkStartTools } from "./cowork-start.js";
 
 /** A picture team_file_get also hands over as an image (as relay_file_download): the kinds models read, small ones. */
 const INLINE_IMAGE = /^image\/(png|jpeg|gif|webp)$/;
@@ -121,5 +122,6 @@ export function teamRelayTools(ctx: ToolContext): AmoTool[] {
     },
     // 协作 (2026-11-23): cowork_read / post / ask / board / note.
     ...coworkTools(ctx),
+    ...coworkStartTools(ctx),
   ];
 }

@@ -292,6 +292,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
               )}
             </div>
           </div>
+          <InviteCard />
           {lookOpen && view === "chat" && <LookPanel className="cw-look-drop" onClose={() => setLookOpen(false)} onNotice={openNotice} />}
           {view === "chat" ? chat : <BoardBody focus={boardMatter} chatFocus={boardChat} lookOpen={lookOpen} setLookOpen={setLookOpen} chat={chat} onNotice={openNotice} />}
         </div>
@@ -479,7 +480,80 @@ export function roleText(a: Pick<CoworkAgent, "role" | "matter">, matters: Matte
   return AGENT_ROLE_LABEL[a.role];
 }
 
-function InfoPanel(props: { files: ReturnType<typeof useThreadFiles>; onFiles: (fl: FileList) => void; uploading: boolean; onOpenFile: (id: string) => void; onPeople: () => void; onGoals: () => void; onMatter: () => void }) {
+const INVITE_KEY = "amo-relay.cowork.invite-later";
+
+/**
+ * 邀请 (2026-11-26, plans/cowork.md「从对话里拉起协作」第 4 条): someone started this 协作 from their conversation and brought
+ * me in with a word for me — 「X 拉你进协作 Y，目标……，想让你做……」. My AI runs on my computer with my model, so it comes in
+ * only when I say (「让我的主控接手」: the same road as 在我的 Studio 里开这一方的主控; Studio puts that word and the 事项
+ * waiting on me into its first message). Shown until my side has a 主控, or I put it away (先不: this computer only; the
+ * 协作 goes on without my AI, and the button in 信息栏 is still there).
+ */
+function InviteCard() {
+  const { session, cowork, me, toast } = useCowork();
+  const show = useDisplayName();
+  const invite = cowork.invites?.find((v) => v.to === me);
+  const device = session.snapshot.device?.id ?? null;
+  const [studioWhy, setStudioWhy] = useState<string | null | undefined>(undefined);
+  const key = `${cowork.id} ${invite?.at ?? 0}`;
+  const [later, setLater] = useState(() => {
+    try {
+      return (JSON.parse(localStorage.getItem(INVITE_KEY) ?? "[]") as string[]).includes(key);
+    } catch {
+      return false;
+    }
+  });
+  const hasLead = cowork.agents.some((a) => a.owner === me && a.role === "lead");
+  const shown = !!invite && !hasLead && !cowork.endedAt && !later;
+  useEffect(() => {
+    if (!shown) return;
+    let alive = true;
+    void studioHere(device).then((w) => alive && setStudioWhy(w));
+    return () => void (alive = false);
+  }, [device, shown]);
+  if (!shown || !invite) return null;
+  const putAway = () => {
+    setLater(true);
+    try {
+      const list = (JSON.parse(localStorage.getItem(INVITE_KEY) ?? "[]") as string[]).filter((k) => k !== key);
+      localStorage.setItem(INVITE_KEY, JSON.stringify([...list, key].slice(-50)));
+    } catch {
+      // private mode: put away until the page reloads
+    }
+  };
+  const goal = cowork.goal.trim().replace(/\s+/g, " ");
+  return (
+    <section className="cw-invite" aria-label="邀请" data-testid="cw-invite">
+      <div className="cw-invite-head">
+        <b>
+          {show(invite.from)} 拉你进了协作「{cowork.title}」
+        </b>
+        {invite.why && <span className="muted tiny">为什么是你：{invite.why}</span>}
+      </div>
+      {goal && (
+        <div className="cw-invite-line">
+          <span className="cw-invite-k">目标</span>
+          <span>{goal.length > 200 ? `${goal.slice(0, 200)}…` : goal}</span>
+        </div>
+      )}
+      <div className="cw-invite-line">
+        <span className="cw-invite-k">想让你</span>
+        <span className="cw-invite-text">{invite.text}</span>
+      </div>
+      <div className="cw-invite-acts">
+        <button type="button" className="small primary" disabled={studioWhy !== null || !device} onClick={() => device && void askStudio(leadMark(device, cowork.id), "已交给 Studio：在那边选一个会话（默认新开）当你这一方的主控，它会带着这句话和等你的事项", toast)} title={studioWhy ?? "在这台电脑的 Studio 里开一个会话（默认新开）当你这一方的主控：它收到这句话、目标和挂在你名下的事项"} data-testid="cw-invite-take">
+          让我的主控接手
+        </button>
+        <button type="button" className="small ghost" onClick={putAway} title="在这台电脑上收起；协作照样在，你这一方暂时没有主控，信息栏里随时能开" data-testid="cw-invite-later">
+          先不
+        </button>
+        {studioWhy && <span className="muted tiny">{studioWhy}</span>}
+      </div>
+    </section>
+  );
+}
+
+function InfoPanel(props:{ files: ReturnType<typeof useThreadFiles>; onFiles: (fl: FileList) => void; uploading: boolean; onOpenFile: (id: string) => void; onPeople: () => void; onGoals: () => void; onMatter: () => void }) {
   const { session, cowork, data, me, toast, openMatter, matters } = useCowork();
   const show = useDisplayName();
   const people = usePeople();

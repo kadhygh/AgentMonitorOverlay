@@ -116,6 +116,17 @@ describe("协作：成员和权限", () => {
     await wang.updateCowork(id, { ended: false });
     expect((await wang.postCowork(id, { body: "还有一件事" })).message?.body).toBe("还有一件事");
   });
+
+  it("keeps an invite per person brought in (2026-11-26, 从对话里拉起协作): who, the first sentence, why; only for its members", async () => {
+    const { wang, li, zhou } = await service();
+    const cw = await wang.createCowork({ title: "冰冻改版", goal: "冰冻可配", members: ["程序老李", "美术小周"], invites: [{ to: "程序老李", text: "先看一下冰冻的实现，能不能挡子弹", why: "管战斗" }, { to: "美术小周", text: "  " }] });
+    expect(cw.invites).toEqual([{ to: "程序老李", from: "策划小王", text: "先看一下冰冻的实现，能不能挡子弹", why: "管战斗", at: expect.any(Number) }]);
+    expect((await li.cowork(cw.id)).cowork.invites?.map((v) => v.to)).toEqual(["程序老李"]);
+    expect((await zhou.coworks())[0]!.invites).toHaveLength(1);
+    // Without invites: an empty list (this service keeps them), not missing.
+    expect((await wang.createCowork({ title: "空的", members: ["程序老李"] })).invites).toEqual([]);
+    await expect(wang.createCowork({ title: "错的", members: ["程序老李"], invites: [{ to: "美术小周", text: "你也来" }] })).rejects.toMatchObject({ status: 400 });
+  });
 });
 
 describe("协作：agent", () => {

@@ -204,6 +204,7 @@
 | lead | 主控 | task_plan_propose、task_message、topic_doc_write |
 | cowork | 协作 | cowork_read、cowork_post、cowork_mark、cowork_note、cowork_retract |
 | coworklead | 协作主控 | cowork_matter、cowork_ask、cowork_board |
+| coworkstart | 拉起协作 | cowork_start（11-26 加，`plans/cowork.md`「从对话里拉起协作」；哪种会话都不默认带，设计聊定时 AI 自己加载；663 B） |
 | team | 中转 | team_* 7 个 |
 | issues | 问题页 | issue_* 5 个 |
 | duty | 值守 | duty_list、duty_save、duty_stop |

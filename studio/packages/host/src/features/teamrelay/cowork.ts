@@ -38,7 +38,7 @@ export const OLD_SERVICE = {
 /** A handoff that asks for this side's 主控 (2026-11-24): `lead:<coworkId>` in place of a 子会话. */
 const LEAD_ASK = "lead:";
 /** What takes a handoff (POST /api/cowork/handoff/accept): one of the person's sessions, or a new one (`start`; `newTask` is the older form). */
-type HandoffTake = { sessionId?: unknown; start?: NewSessionTarget; newTask?: { workspaceId?: unknown; profileId?: unknown } };
+export type HandoffTake = { sessionId?: unknown; start?: NewSessionTarget; newTask?: { workspaceId?: unknown; profileId?: unknown } };
 /** Per agent (`<coworkId> <mark>`), the last seq cowork_read showed it. */
 const READ_KEY = "teamrelay.cowork.read";
 const VIA_CLIENT = "AMO Studio";
@@ -153,7 +153,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
   }
 
   /** A session that can be in a 协作: one of this Host's own, a main session or a branch, not archived. */
-  private joinable(sessionId: Id): Session {
+  joinable(sessionId: Id): Session {
     const s = this.store.getSession(sessionId);
     if (!s) throw new HostError("not_found", `没有会话 ${sessionId}`);
     if (s.archivedAt || s.writer === "archived") throw new HostError("read_only", "这个会话已归档，不能拉进协作");
@@ -1445,7 +1445,9 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     if (!cowork.members.includes(me)) throw new HostError("bad_request", `${me} 不在协作「${cowork.title}」里`);
     if (cowork.endedAt !== null) throw new HostError("conflict", `协作「${cowork.title}」已经结束了`);
     const threadId = `${LEAD_ASK}${coworkId}`;
-    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: cowork.title, title: cowork.title, from: me, to: me, at: new Date().toISOString(), lead: true };
+    // 邀请 (2026-11-26, 从对话里拉起协作): the word whoever brought me in left for me goes with the 主控 (the dialog shows it).
+    const inv = cowork.invites?.find((v) => v.to === me);
+    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: cowork.title, title: cowork.title, from: me, to: me, at: new Date().toISOString(), lead: true, ...(inv ? { invite: { from: inv.from, text: inv.text, why: inv.why } } : {}) };
     this.saveHandoffs([...this.handoffs().filter((x) => x.threadId !== threadId), h], threadId);
     return h;
   }
@@ -1508,7 +1510,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
    * form, project and model). A new one starts without a first message: what the person wrote for it (`said`) goes into
    * the message the Host sends it, with the 子会话 or the 协作 — else it would start a turn on its own before it is told why.
    */
-  private async takeTarget(input: HandoffTake, defaults: { taskTitle: string; sessionTitle: string }): Promise<{ target: Session; made: boolean; said: string }> {
+  async takeTarget(input: HandoffTake, defaults: { taskTitle: string; sessionTitle: string }): Promise<{ target: Session; made: boolean; said: string }> {
     if (input.start) {
       const start = input.start;
       const session = start.session && typeof start.session === "object" ? start.session : null;
@@ -1538,6 +1540,13 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     return { target: this.joinable(text(input.sessionId, "sessionId")), made: false, said: "" };
   }
 
+  /** The open 事项 waiting on this person in person (not on an AI). Empty on an older service (no 事项). */
+  async waitingOnPerson(coworkId: string, person: string): Promise<Matter[]> {
+    const { client } = this.relay();
+    const { cowork } = await this.call(() => client.cowork(coworkId));
+    return (cowork.matters ?? []).filter((m) => m.status !== "closed" && m.waitingOn.includes(personParty(person))).sort((a, b) => a.no - b.no);
+  }
+
   /** 开这一方的主控: the session (or a new task's) joins as 主控 and gets its card and the 协作 as cowork_read shows it. */
   private async acceptLead(threadId: string, input: HandoffTake): Promise<{ taskId: Id; sessionId: Id }> {
     const h = this.handoffs().find((x) => x.threadId === threadId) ?? (await this.leadAsk(threadId.slice(LEAD_ASK.length)));
@@ -1551,11 +1560,16 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     else if (!already) await this.join(target.id, h.coworkId, made ? (input.start?.session?.title?.trim() ? target.title : "主控") : undefined, { role: "lead" });
     const hint = coworkHint(this.store, target.id);
     const overview = await this.read(target.id, { coworkId: h.coworkId });
+    const waiting = await this.waitingOnPerson(h.coworkId, me);
     const body = [
       `【协作「${h.coworkTitle}」· ${me} 让你当这一方的主控】`,
       // The line the folded row shows first, then the card.
       `${me} 在 AMO 中转里让这个会话当协作「${h.coworkTitle}」里 ${me} 这一方的主控。先读下面的角色说明、目标、已定的事和事项，和 ${me} 在这个对话里对一下接下来怎么推进；之后有人 @ 你、有事项在等你时，Studio 会把待你处理的送进这个对话。`,
       ...(hint?.lines ?? []),
+      // 邀请 and 挂在人名下的事项 (2026-11-26, plans/cowork.md 第 4 条): what the other side wants of this side, and what
+      // was opened for the person while this side had no 主控 — for the 主控 to take on (「在等谁」 to itself or an 执行).
+      ...(h.invite ? [`${h.invite.from} 拉 ${me} 进来时说：${h.invite.text}${h.invite.why ? `（为什么找 ${me}：${h.invite.why}）` : ""}`] : []),
+      ...(waiting.length ? [`挂在 ${me} 名下、还开着的事项（这一方之前没有主控，只能等 ${me} 本人）：\n${waiting.map((m) => `- 事项 ${m.no}「${m.title}」（${MATTER_STATUS_LABEL[m.status]}）`).join("\n")}\n你接手后看一遍：你能处理的，把「在等谁」改成你自己或派出去的执行（cowork_matter update waitingOn）；真要 ${me} 拿主意的，照旧等 ${me}。`] : []),
       ...(said ? [`${me} 另外交代：${said}`] : []),
       overview,
     ].join("\n\n");

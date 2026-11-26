@@ -1092,6 +1092,20 @@ export interface HostRoutes
   /** Puts one away (不转了). */
   "POST /api/cowork/handoff/dismiss": { req: { threadId: string }; res: { ok: true } };
   /**
+   * 从对话里拉起协作 (2026-11-26, plans/cowork.md): what an AI asked to start with cowork_start, waiting for the person in
+   * the 开启协作 window. The people it can pick from: the team (not me).
+   */
+  "GET /api/cowork/starts": { req: void; res: import("./entities.js").CoworkStart[] };
+  "GET /api/cowork/starts/:id/people": { req: void; res: { me: string; members: Array<{ name: string; nick: string; role: string; online: boolean }> } };
+  /**
+   * 开启: the 协作 is made with the person's account (title, goal, repository and branch as they left them), the people
+   * brought in with the invite, and this side's 主控 — the conversation itself, another session, or a new one — joins
+   * as 主控 with the design summary. The AI that asked is told what was made and what the person changed.
+   */
+  "POST /api/cowork/starts/:id/confirm": { req: import("./entities.js").CoworkStartConfirm; res: { coworkId: string; taskId: Id; sessionId: Id } };
+  /** 取消: nothing is made; the AI that asked is told so. */
+  "POST /api/cowork/starts/:id/cancel": { req: void; res: { ok: true } };
+  /**
    * 复制会话引用 (2026-11-23, refs.ts): `Studio 会话「名」 studio:<设备号>:<会话id>（任务 …）`, the device being this computer's.
    */
   "GET /api/sessions/:id/ref": { req: void; res: { text: string } };
@@ -1137,6 +1151,8 @@ export type HostEvent = { seq: number } & (
   | { type: "cowork.joined.changed"; joined: import("./entities.js").CoworkJoin[] }
   /** 转到我的会话: the handoffs waiting, all of them; `added` is the one that just came (the workbench comes forward for it). */
   | { type: "cowork.handoffs.changed"; handoffs: import("./entities.js").CoworkHandoff[]; added?: string }
+  /** 拉起协作 (2026-11-26): the starts waiting; `added` is the one an AI just asked for (its window opens). */
+  | { type: "cowork.starts.changed"; starts: import("./entities.js").CoworkStart[]; added?: string }
   /** 待我处理 changed (any source): the whole snapshot. */
   | { type: "pending.changed"; snapshot: import("./pending.js").PendingSnapshot }
   /** A session became a 脉络会话 or stopped being one, or its AI wrote a round's title or a point (track_note). */

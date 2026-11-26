@@ -6,6 +6,7 @@ import { newId } from "../../store/store.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { TeamCowork } from "./cowork.js";
+import { CoworkStarts } from "./cowork-start.js";
 import { CoworkPendingSource } from "./cowork-pending.js";
 
 // 会话里用中转 (2026-10-30, plans/done/relay-in-sessions.md): a session asks someone on the team to confirm something through
@@ -32,6 +33,8 @@ type Questions = TeamSend["questions"];
 export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab"> {
   /** 协作 (2026-11-23, cowork.ts): this computer's sessions in coworks, their state, what comes for them, cowork_*. */
   readonly cowork: TeamCowork = new TeamCowork(this.host, this);
+  /** 从对话里拉起协作 (2026-11-26, cowork-start.ts): cowork_start's drafts, the 开启协作 window's confirm and cancel. */
+  readonly coworkStart: CoworkStarts = new CoworkStarts(this.host, this.cowork, this);
   private running = false;
   private abort: AbortController | null = null;
   private scanning: Promise<void> | null = null;

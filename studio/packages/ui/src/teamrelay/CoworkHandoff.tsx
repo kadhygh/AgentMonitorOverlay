@@ -58,6 +58,14 @@ function HandoffDialog({ link, handoff: h, world, profiles }: { link: HostLink; 
           ? `你在 AMO 中转里要在这台电脑上开协作「${h.coworkTitle}」里你这一方的主控。选一个会话当主控（建议新开一个）：它会以主控加入协作，收到目标、已定的事和开着的事项；之后有人 @ 它、有事项在等它时，Studio 把待它处理的送进去。`
           : `你在 AMO 中转里把协作「${h.coworkTitle}」的子会话「${h.title}」（${h.from} 问 ${h.to}）转到了这里。选一个会话接手：它会被拉进这个协作，收到子会话的全文；你和它商量后，可以让它替你回复，也可以自己去回。`}
       </span>
+      {/* 邀请 (2026-11-26, 从对话里拉起协作): what whoever brought me in wants; it goes into the 主控's first message. */}
+      {h.lead && h.invite && (
+        <span className="cowork-invite-line" data-testid="handoff-invite">
+          <b>{h.invite.from} 拉你进来时说：</b>
+          {h.invite.text}
+          <span className="cowork-dim">（这句话和挂在你名下、还开着的事项会一起送给主控）</span>
+        </span>
+      )}
       <SessionPickerFields picker={picker} link={link} profiles={profiles} busy={busy} onSubmit={() => void act("accept")} testId="handoff" />
       {error && (
         <span className="form-error" role="alert">

@@ -5,6 +5,7 @@ import { ScopeNav } from "./board/ScopeNav.js";
 import { useHostState } from "./host/useHostState.js";
 import { QuickStart } from "./newtask/QuickStart.js";
 import { CoworkHandoffs } from "./teamrelay/Cowork.js";
+import { CoworkStarts } from "./teamrelay/CoworkStart.js";
 import { needsPerson, taskSessions, taskStatus } from "./lib/status.js";
 import { useUnreadMail } from "./collab/useInbox.js";
 import { useOpenDecisions } from "./collab/DecisionPanel.js";
@@ -393,6 +394,8 @@ export function App() {
       )}
       {/* 转到我的会话 (2026-11-23): a 子会话 the 中转 client handed to Studio here asks which session takes it. */}
       <CoworkHandoffs link={link} tasks={state.tasks} sessions={state.sessions} workspaces={state.workspaces} topics={state.topics} profiles={state.profiles} />
+      {/* 从对话里拉起协作 (2026-11-26): an AI's cowork_start opens the 开启协作 window; while one waits, a line with 打开. */}
+      <CoworkStarts link={link} world={{ tasks: state.tasks, sessions: state.sessions, workspaces: state.workspaces, topics: state.topics }} profiles={state.profiles} />
       {quickOpen && (
         <QuickStart
           link={link}

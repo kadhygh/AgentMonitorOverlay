@@ -39,7 +39,7 @@ export function taskLeadOf(store: Store, taskId: Id): Id | null {
 /** The 任务主控's card (plans/collab-agent-spec.md §1「任务主控」, its wording). */
 export function taskLeadCard(task: Pick<Task, "title">): string {
   const name = task.title.split("\n").map((l) => l.trim()).find(Boolean) ?? "未命名任务";
-  return `你是任务「${name}」的**主控**。你开的会话是执行会话：它们每一轮的结果自动回到你这里（作为那件委派事项的消息）；要补充或改口，用 \`session_send\`（还没送到时可以撤回、改写）。别的任务、别的会话给你的消息会自动进来，回话用 \`replyTo\` 回到原来那条线。`;
+  return `你是任务「${name}」的**主控**。你开的会话是执行会话：它们每一轮的结果自动回到你这里（作为那件委派事项的消息）；要补充或改口，用 \`session_send\`（还没送到时可以撤回、改写）。别的任务、别的会话给你的消息会自动进来，回话用 \`replyTo\` 回到原来那条线。和人聊定了设计、人要拉团队里别的人（程序、美术）一起做时，用 \`amo_tools\` 加载 coworkstart，调 \`cowork_start\` 拉起 AMO 中转上的协作（弹窗由人确认、选人，不用在对话里再问）。`;
 }
 
 /** What the session is: 主控 (its task is marked so, or it is a topic's own session), 执行, or a branch of one. */

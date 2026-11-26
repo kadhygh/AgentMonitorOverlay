@@ -31,6 +31,9 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
   { id: "lead", name: "主控", brief: "拆任务提案、给别的任务传话、写专题文档", tools: ["task_plan_propose", "task_message", "topic_doc_write"] },
   { id: "cowork", name: "协作", brief: "AMO 中转的协作：读、发言、标处理了、记事件、撤回", tools: ["cowork_read", "cowork_post", "cowork_mark", "cowork_note", "cowork_retract"] },
   { id: "coworklead", name: "协作主控", brief: "协作里开、改、关事项，要人拍板，白板", tools: ["cowork_matter", "cowork_ask", "cowork_board"] },
+  // 从对话里拉起协作 (2026-11-26, plans/cowork.md): not given by default — loaded when the design is settled and the person
+  // wants others in (the user: 这时 agent 加载协作的工具，由 agent 拉起协作).
+  { id: "coworkstart", name: "拉起协作", brief: "设计聊定、要拉别人一起做时：弹窗让人确认开启协作、选人", tools: ["cowork_start"] },
   { id: "team", name: "中转", brief: "通过 AMO 中转问团队里的人", tools: ["team_members", "team_ask", "team_followup", "team_done", "team_session", "team_file_get", "team_sessions"] },
   { id: "issues", name: "问题页", brief: "团队服务器问题页上的问题（AMO 自己的问题）", tools: ["issue_list", "issue_get", "issue_reply", "issue_update", "issue_released"] },
   { id: "duty", name: "值守", brief: "值守项：看、加、改、关", tools: ["duty_list", "duty_save", "duty_stop"] },

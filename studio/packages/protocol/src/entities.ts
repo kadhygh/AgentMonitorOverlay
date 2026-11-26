@@ -746,6 +746,49 @@ export interface CoworkHandoff {
    * new task's) joins as this side's 主控 and is given the 协作's goal, 已定的事 and 事项.
    */
   lead?: true;
+  /**
+   * `lead`: the word whoever brought me in left for me (2026-11-26, 从对话里拉起协作 — 「X 拉你进协作 Y，想让你做……」); it
+   * goes into the 主控's first message.
+   */
+  invite?: { from: string; text: string; why: string };
+}
+
+/** 拉起协作 (2026-11-26, plans/cowork.md「从对话里拉起协作」): what the AI drafted from the design talked through. */
+export interface CoworkStartDraft {
+  title: string;
+  /** 目标说明 (Markdown), taken from the design. */
+  goal: string;
+  repo: string;
+  branch: string;
+  /** Whom to bring in (team accounts) and one line why. */
+  people: Array<{ name: string; why: string }>;
+  /** 给对方的第一句话: what they are wanted for, shown to them as the invite. */
+  invite: string;
+  /** 这一方主控的第一句话: the design summary and the goal, for a new 主控. */
+  leadBrief: string;
+}
+
+/** A start waiting for the person in the 开启协作 window. */
+export interface CoworkStart {
+  id: string;
+  /** The conversation it was asked from (its AI is told how it went). */
+  sessionId: Id;
+  sessionTitle: string;
+  at: Timestamp;
+  draft: CoworkStartDraft;
+}
+
+/** 开启: the window's fields as the person left them, and who leads this side. */
+export interface CoworkStartConfirm {
+  title: string;
+  goal: string;
+  repo: string;
+  branch: string;
+  /** Account names. */
+  people: string[];
+  invite: string;
+  /** `current`: the conversation it was asked from; `existing`: another of the person's sessions; `new`: a new one (its first sentence is the design summary as they left it). */
+  lead: { kind: "current" | "existing"; sessionId: Id } | { kind: "new"; start: import("./api.js").NewSessionTarget };
 }
 export const TOPIC_DOC_BODY_MAX = 50_000;
 

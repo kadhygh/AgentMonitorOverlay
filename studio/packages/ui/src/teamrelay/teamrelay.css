@@ -56,3 +56,34 @@
 .cowork-label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .cowork-label input { flex: 1; min-width: 0; }
 .cowork-name-preview { color: var(--text-dim); white-space: nowrap; }
+
+/* 开启协作 (2026-11-26, plans/cowork.md「从对话里拉起协作」): the window with the AI's draft, and in the workbench the line
+   for a start still waiting. */
+.cstart-win { height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); }
+.cstart-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-bottom: 1px solid var(--border); background: var(--panel); --titlebar-h: 40px; }
+.cstart-bar .titlebar-mark { width: 18px; height: 18px; }
+.cstart-bar .win-btn { width: 40px; }
+.cstart-bar .spacer { flex: 1; }
+.cstart-title { flex: none; font-weight: 600; color: var(--chat-label); }
+.cstart-from { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--chat-dim); }
+.cstart-body { flex: 1; min-height: 0; overflow-y: auto; }
+.cstart { display: flex; flex-direction: column; gap: 12px; max-width: 720px; margin: 0 auto; padding: 16px 22px 20px; }
+.cstart-goal { min-height: 110px; resize: vertical; line-height: 1.6; font-family: inherit; }
+.cstart-where { display: grid; grid-template-columns: 1fr 1.4fr; gap: 6px; }
+.cstart-people { max-height: 30vh; }
+.cstart-person { cursor: pointer; }
+.cstart-person-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.cstart-person-top input { flex: none; margin: 0; align-self: center; }
+.cstart-person-top .spick-main { flex: 0 1 auto; min-width: 0; }
+.cstart-person-top .spick-sub { flex: 1 1 auto; min-width: 0; }
+.cstart-why { padding-left: 22px; font-size: var(--fs-cap); color: var(--text-dim); }
+.cstart-lead { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.cstart-actions { position: sticky; bottom: 0; padding: 10px 0 2px; border-top: 1px solid var(--border); background: var(--bg); }
+.cstart-dialog { width: min(760px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow-y: auto; }
+.cstart-dialog .cstart { padding: 0; }
+.cstart-waiting { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-radius: var(--r-l); border: 1px solid var(--attention-border, var(--attention)); background: var(--panel); box-shadow: var(--shadow-pop, 0 6px 24px rgba(0, 0, 0, 0.18)); font-size: var(--fs-sm); max-width: min(640px, calc(100vw - 40px)); }
+.cstart-waiting-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cstart-waiting-row > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cstart-waiting-row .btn-ghost { flex: none; }
+/* 开这一方的主控 from an invite (2026-11-26): the word that came with it. */
+.cowork-invite-line { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-left: 3px solid var(--attention); border-radius: var(--r-l); background: var(--attention-bg, var(--panel-raised)); font-size: var(--fs-sm); white-space: pre-wrap; }

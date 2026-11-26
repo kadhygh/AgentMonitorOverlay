@@ -143,6 +143,8 @@ electron.contextBridge.exposeInMainWorld("amo", {
   canvasMiniTop: (on?: boolean): Promise<boolean> => electron.ipcRenderer.invoke("amo:canvas-mini-top", on),
   /** 计划窗口 (2026-11-09): the plan of a session (its latest, or the version `itemId`) in its own window. */
   openPlan: (target: { sessionId: string; itemId?: string }): Promise<void> => electron.ipcRenderer.invoke("amo:open-plan", target),
+  /** 开启协作窗口 (2026-11-26): an AI's cowork_start draft, for the person to change and confirm. */
+  openCoworkStart: (target: { id: string }): Promise<void> => electron.ipcRenderer.invoke("amo:open-cowork-start", target),
   /**
    * 会话弹窗 (2026-11-16): a card of 脉络's building, its session's conversation in a window of its own (the one not
    * pinned is reused). From the workbench: open, close a building's (`all`: pinned ones too), bring one forward, and

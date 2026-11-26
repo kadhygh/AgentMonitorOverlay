@@ -156,6 +156,10 @@ export class CoworkStore {
         payload TEXT NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, decided_at INTEGER, result_thread TEXT, result_seq INTEGER
       );
       CREATE INDEX IF NOT EXISTS cowork_drafts_owner ON cowork_drafts(cowork_id, owner, state);
+      CREATE TABLE IF NOT EXISTS cowork_invites (
+        cowork_id TEXT NOT NULL, to_name TEXT NOT NULL, from_name TEXT NOT NULL, text TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+        PRIMARY KEY (cowork_id, to_name)
+      );
     `);
     this.board = new CoworkBoard(this.db, now);
     // 主控 / 执行 (2026-11-24, protocol/matters.ts): an agent's role and, for an 执行, its 事项. Agents from before (and
@@ -275,6 +279,7 @@ export class CoworkStore {
       matters: this.matters.list(id),
       lastSeq: thread.lastSeq,
       boardSeq: this.board.seq(id),
+      invites: (this.db.prepare("SELECT * FROM cowork_invites WHERE cowork_id = ? ORDER BY at, rowid").all(id) as Row[]).map((v) => ({ to: String(v.to_name), from: String(v.from_name), text: String(v.text), why: String(v.why), at: Number(v.at) })),
     };
   }
 
@@ -359,11 +364,13 @@ export class CoworkStore {
     for (const p of people) if (!this.store.isMember(p)) throw new RelayError("not_found", `没有这个人：${p}`);
     const options = cleanOptions(n.options, DEFAULT_COWORK_OPTIONS);
     const via = checkVia(n.via);
+    const invites = this.cleanInvites(n.invites, people);
     return this.store.tx(() => {
       const id = newId("t");
       const at = this.now();
       this.db.prepare("INSERT INTO threads (id, kind, title, created_by, created_at, updated_at) VALUES (?, 'cowork', ?, ?, ?, ?)").run(id, title, me, at, at);
       for (const p of [me, ...people]) this.db.prepare("INSERT INTO thread_members (thread_id, name) VALUES (?, ?)").run(id, p);
+      for (const v of invites) this.db.prepare("INSERT INTO cowork_invites (cowork_id, to_name, from_name, text, why, at) VALUES (?, ?, ?, ?, ?, ?)").run(id, v.to, me, v.text, v.why, at);
       this.db.prepare("INSERT INTO coworks (id, goal, repo, branch, options, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(id, goal, repo, branch, JSON.stringify(options), me, at, at);
       if (goal) this.db.prepare("INSERT INTO cowork_goals (cowork_id, at, by_name, via, goal) VALUES (?, ?, ?, ?, ?)").run(id, at, me, JSON.stringify(via), goal);
       const where = [repo, branch].filter(Boolean).join(" · ");
@@ -371,6 +378,21 @@ export class CoworkStore {
       const message = this.store.insertMessage(id, me, via, "event", `发起了协作「${title}」${people.length ? `，拉进了 ${people.join("、")}` : ""}`, null);
       return { cowork: this.view(id), message, events };
     });
+  }
+
+  /** 邀请 (2026-11-26): one per person brought in, the first sentence for them (blank ones are left out). */
+  private cleanInvites(value: unknown, people: readonly string[]): Array<{ to: string; text: string; why: string }> {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) throw new RelayError("bad_request", "invites 应当是数组");
+    const out = new Map<string, { to: string; text: string; why: string }>();
+    for (const v of value as Array<{ to?: unknown; text?: unknown; why?: unknown }>) {
+      const to = typeof v?.to === "string" ? v.to.trim() : "";
+      if (!people.includes(to)) throw new RelayError("bad_request", `邀请的人要在 members 里：${to || "（没写）"}`);
+      const text = cleanText(v.text, "给对方的第一句话", COWORK_LIMITS.invite, false);
+      if (!text) continue;
+      out.set(to, { to, text, why: cleanText(v.why, "为什么拉他", COWORK_LIMITS.inviteWhy, false) });
+    }
+    return [...out.values()];
   }
 
   /** 改标题、目标（留历史）、仓库分支、选项；`ended` 结束或重新打开. Anyone in it may. */

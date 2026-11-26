@@ -47,6 +47,11 @@ export function teamRelayRoutes(service: HostService): Route[] {
     route("POST /api/cowork/handoff", ({ body }) => cowork.handoff((body as { threadId?: unknown } | null)?.threadId)),
     route("GET /api/cowork/handoffs", () => cowork.handoffs()),
     route("POST /api/cowork/handoff/accept", ({ body }) => cowork.acceptHandoff((body ?? {}) as never)),
+    // 从对话里拉起协作 (2026-11-26, cowork-start.ts): the 开启协作 window.
+    route("GET /api/cowork/starts", () => service.teamRelay.coworkStart.list()),
+    route("GET /api/cowork/starts/:id/people", ({ params }) => service.teamRelay.coworkStart.people(params.id)),
+    route("POST /api/cowork/starts/:id/confirm", ({ params, body }) => service.teamRelay.coworkStart.confirm(params.id, (body ?? {}) as never)),
+    route("POST /api/cowork/starts/:id/cancel", ({ params }) => service.teamRelay.coworkStart.cancel(params.id)),
     route("POST /api/cowork/handoff/dismiss", ({ body }) => cowork.dismissHandoff((body as { threadId?: unknown } | null)?.threadId)),
     // 复制会话引用 and the 协作 line opening the 中转 client (2026-11-23).
     route("GET /api/sessions/:id/ref", ({ params }) => cowork.sessionRef(params.id)),

@@ -75,6 +75,7 @@ export const KV_KEYS: readonly KvKey[] = [
   // 协作 (2026-11-23)
   { key: "teamrelay.cowork.joined", scope: "global", owner: "features/teamrelay/cowork.ts", what: "协作：这台电脑拉进协作的会话（上次从服务读到的，带报的状态）" },
   { key: "teamrelay.cowork.handoffs", scope: "global", owner: "features/teamrelay/cowork.ts", what: "协作：中转客户端交过来、还没接手的子会话（转到我的会话）" },
+  { key: "teamrelay.cowork.starts", scope: "global", owner: "features/teamrelay/cowork-start.ts", what: "拉起协作：AI 用 cowork_start 交的草稿，等人在「开启协作」窗口里开启或取消（每个会话一份）" },
   { key: "teamrelay.cowork.read", scope: "global", owner: "features/teamrelay/cowork.ts", what: "协作：每个 agent 的 cowork_read 读到哪（序号）" },
   { key: "teamrelay.cowork.tell", scope: "global", owner: "core/cowork.ts", what: "协作：人下一条消息要带给会话的话（被拉进协作、协作里有 N 条新的）" },
   { key: "teamrelay.cowork.cards", scope: "global", owner: "core/cowork.ts", what: "协作：每个会话在各协作里的角色和角色卡（amo_whoami 读）" },
