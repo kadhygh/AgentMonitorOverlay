@@ -22,9 +22,16 @@ export const MCP_SECRET_MASK = "••••••";
 /** Studio's own name for its MCP: never one of the person's. */
 export const AMO_MCP_SERVER_NAME = "amo";
 
-/** Names of the person's servers that are off unless turned on (the user, 2026-11-04: amo-relay duplicates team_ask). */
+/**
+ * Names of the person's servers that are off unless turned on (the user, 2026-11-04: amo-relay duplicates team_ask).
+ * claude.ai Claude Docs (the user, 2026-11-26: 「默认关掉吧」): the claude.ai account's connector for docs kept there, which
+ * comes with the Claude Code login into every Claude session — a paragraph of instructions (「make a doc here, not a
+ * local file」, against plans kept in the repository) and eight tools nobody here asked for, and it reconnected again
+ * and again in a long session, changing the tool list each time.
+ */
 export const MCP_OFF_BY_DEFAULT: Record<string, string> = {
   "amo-relay": "和 Studio 自带的中转（team_ask）重复，默认不启用",
+  "claude.ai Claude Docs": "claude.ai 账号上的在线文档连接器，只有 Claude 的会话会加载；AMO 里的工作用不到，默认不启用，要用时打开",
 };
 
 export const MCP_LIMITS = { servers: 50, name: 64 } as const;

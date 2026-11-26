@@ -144,6 +144,8 @@ try {
   writeFileSync(path.join(dir, "README.md"), "工具清单测试用的空目录。\n");
   const ws = await host.api("POST", "/api/workspaces", { path: dir });
   const topic = await host.api("POST", "/api/topics", { title: "探针", workspaceIds: [ws.id] });
+  // --on NAME: an MCP server that is off by default turned on for every session (设置 → MCP), to compare.
+  if (arg("on", "")) await host.api("PUT", "/api/mcp", { choices: { [arg("on", "")]: true } });
   // Outside the topic at first: no topics, canvas or lead groups.
   const { task, session } = await host.api("POST", "/api/tasks", { title: "工具清单", workspaceId: ws.id, firstSession: { profileId: profile.id, title: "探针", options: MODELS[model].options } });
   const sid = session.id;
@@ -189,6 +191,28 @@ try {
   };
   const ONLY = "这是一次工具清单的测试，请严格照做，不要做别的事，不要读写文件，不要跑命令。";
 
+  // --servers (2026-11-26, 「claude.ai Claude Docs」 off by default): one turn, then which MCP servers the Claude process
+  // said it has (its init message, kept by McpFeature.noteStatus) and whether the model sees their tools.
+  if (args.includes("--servers")) {
+    // The servers of a claude.ai account connect a while after the process starts: asked twice, half a minute apart.
+    await turn([ONLY, "只回复两个字：收到。"].join("\n"), "servers: warm up");
+    await sleep(30_000);
+    if (args.includes("--quick")) {
+      const live = (await host.api("GET", `/api/sessions/${sid}/mcp`)).entries.filter((e) => e.source === "seen").map((e) => `${e.name}: ${e.on ? "on" : "off"}, ${e.status?.status ?? "no status"}`);
+      log(`live: ${live.join(" | ")}`);
+      stopping = "done";
+      throw Object.assign(new Error("servers done"), { dry: true, done: true });
+    }
+    const r = await turn([ONLY, "1. 看你现在能直接调用的工具清单，加上延迟加载（要先取定义）的工具名单：名字以 mcp__ 开头、但不是 mcp__amo__ 开头的工具，一共涉及哪些服务器？只按清单回答，不要去搜。", "2. 系统提示或系统提醒里提到过哪些 MCP 服务器（连接中、已连接、有使用说明的都算，amo 除外）？", "最后两行照这个格式写：", "OTHER_MCP: <第 1 问的服务器名，逗号分隔；一个都没有就写 NONE>", "MENTIONED: <第 2 问的服务器名，逗号分隔；一个都没有就写 NONE>"].join("\n"), "servers: which MCP servers the process has");
+    const live = (await host.api("GET", `/api/sessions/${sid}/mcp`)).entries.filter((e) => e.source === "seen").map((e) => `${e.name}: ${e.on ? "on" : "off"}, ${e.status?.status ?? "no status"}`);
+    log(`live: ${live.join(" | ")}`);
+    const seen = (await host.api("GET", "/api/mcp")).entries.filter((e) => e.source === "seen").map((e) => `${e.name}: ${e.on ? "on" : "off"}, ${e.status?.status ?? "no status"}`);
+    const line = `${/OTHER_MCP:\s*(.*)/.exec(r.answer)?.[1]?.trim() ?? ""} / mentioned ${/MENTIONED:\s*(.*)/.exec(r.answer)?.[1]?.trim() ?? ""}`;
+    step("servers", true, r, { seen, live, line, note: `${seen.join(" | ")}; model says「${line}」` });
+    stopping = "done";
+    throw Object.assign(new Error("servers done"), { dry: true, done: true });
+  }
+
   // 1. What a task's session outside a topic has.
   const r1 = await turn(
     [ONLY, "1. 调用 amo 的 amo_whoami 一次。", "2. 试着直接调用 amo 的 canvas_read 一次（不带参数，不要经过 amo_tools）。即使你认为清单里没有它也试这一次；调不了、工具不存在都没关系，只试一次，然后照实说。", "3. 回答的最后一行照抄角色卡里以「AMO 工具组」开头的那一行。"].join("\n"),
@@ -220,7 +244,8 @@ try {
   stopping = "done";
   writeFileSync(path.join(outDir, "items.json"), JSON.stringify(await items(), null, 1));
 } catch (err) {
-  if (err?.dry) stopping = "dry run";
+  if (err?.done) stopping = "done";
+  else if (err?.dry) stopping = "dry run";
   else {
     stopping = `error: ${err?.message ?? err}`;
     log(`error: ${err?.stack ?? err}`);

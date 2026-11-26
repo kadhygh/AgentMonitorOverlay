@@ -277,6 +277,13 @@ export class McpFeature extends Feature {
         else if (c.source === "project") out.enableJson.push(e.name);
       } else if (e.on && c.spec) out.explicit[e.name] = expandVars(c.spec);
     }
+    // Off by default and not known here yet (2026-11-26): a claude.ai connector is listed only once a Claude session
+    // reported it, so the first session on a computer would still load it. Denied by name all the same, unless a
+    // choice already turns it on.
+    if (native && loadLocal) {
+      const levels = [this.global().on ?? {}, ws ? this.projectChoices(ws.id) : {}, own];
+      for (const name of Object.keys(MCP_OFF_BY_DEFAULT)) if (!byName.has(name) && !levels.reduce<boolean>((on, level) => level[name] ?? on, false)) out.deny.push(name);
+    }
     return out;
   }
 

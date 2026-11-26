@@ -148,7 +148,8 @@ describe("MCP 设置", () => {
     const native = service.mcp.launch({ workspaceId: ws.id }, true);
     expect(native.strict).toBe(false);
     expect(native.explicit).toEqual({ img: { type: "stdio", command: "npx", env: { IMG_KEY: "sk-1" } } });
-    expect(native.deny.sort()).toEqual(["amo-relay", "figma"]);
+    // 「claude.ai Claude Docs」 (off by default, 2026-11-26) is denied before any Claude session reported it.
+    expect(native.deny.sort()).toEqual(["amo-relay", "claude.ai Claude Docs", "figma"]);
     expect(native.enableJson.sort()).toEqual(["shared-new", "shared-ok"]);
     // Elsewhere (DSH, another account's dir): everything that is on, passed explicitly; strict.
     const explicit = service.mcp.launch({ workspaceId: ws.id, mcp: { img: false } }, false);
@@ -169,11 +170,29 @@ describe("MCP 设置", () => {
       { name: "figma", status: "needs-auth", source: "user" },
       { name: "plugin:github", status: "connected", source: "plugin" },
       { name: "amo", status: "connected", source: "sdk" },
+      { name: "claude.ai Claude Docs", status: "connected", source: "claudeai" },
     ]);
     const entries = service.mcp.state().entries;
     expect(entries.find((e) => e.name === "figma")?.status?.status).toBe("needs-auth");
     expect(entries.find((e) => e.name === "plugin:github")).toMatchObject({ source: "seen", on: true });
     expect(entries.some((e) => e.name === "amo")).toBe(false);
+    // The claude.ai docs connector (2026-11-26): off unless turned on, and a Claude session in the person's own config
+    // dir is started with it denied.
+    expect(entries.find((e) => e.name === "claude.ai Claude Docs")).toMatchObject({ source: "seen", on: false });
+    expect(entries.find((e) => e.name === "claude.ai Claude Docs")?.note).toContain("默认不启用");
+    const ws = store.addWorkspace({ name: "Alpha", path: project });
+    expect(service.mcp.launch({ workspaceId: ws.id }, true).deny).toContain("claude.ai Claude Docs");
+    service.mcp.setGlobal({ choices: { "claude.ai Claude Docs": true } });
+    expect(service.mcp.launch({ workspaceId: ws.id }, true).deny).not.toContain("claude.ai Claude Docs");
+  });
+
+  it("denies a server that is off by default before any Claude session reported it, unless a choice turns it on (2026-11-26)", () => {
+    const ws = store.addWorkspace({ name: "Alpha", path: project });
+    expect(service.mcp.state().entries.some((e) => e.name === "claude.ai Claude Docs")).toBe(false);
+    expect(service.mcp.launch({ workspaceId: ws.id }, true).deny).toContain("claude.ai Claude Docs");
+    // Not in a process that is given only what Studio passes.
+    expect(service.mcp.launch({ workspaceId: ws.id }, false).deny).toEqual([]);
+    expect(service.mcp.launch({ workspaceId: ws.id, mcp: { "claude.ai Claude Docs": true } }, true).deny).not.toContain("claude.ai Claude Docs");
   });
 });
 

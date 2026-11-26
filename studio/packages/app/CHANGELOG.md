@@ -7,6 +7,7 @@
 - Gemini（测试功能「Gemini（Antigravity）」）的额度显示在左下角了：Gemini 的 5 小时和每周两格，各自用了多少、几点重置，和 GPT、Claude 的一样。数字是 agy 自己的 `/usage` 命令给的（不跑模型，每次约 6 秒），左下角打开时最多每分钟读一次，平时 5 分钟。
   - 在 设置 → 模型 → Gemini 里勾了 Claude 或 GPT-OSS 型号时，多两格「Claude/GPT」：agy 里这些型号另算一份额度。
   - agy 没登录或读不出来时，和以前一样：只在一轮碰到额度用完时标满。不想看可以在 设置 → 额度 里关掉。
+- Claude 的会话默认不再加载「claude.ai Claude Docs」（claude.ai 账号上的在线文档连接器，跟着 Claude Code 的登录进来）：AMO 里的工作用不到它，它每轮都占一段使用说明和几个工具，还会让 Claude 把「写个文档」建到 claude.ai 上而不是仓库里。要用的话在 设置 → MCP 里打开（它要有 Claude 会话见过一次才会列出来），或在某个会话的 MCP 开关里单独打开。已经在跑的 Claude 会话等它的进程下次重开时生效。
 
 ## 0.9.93（2026-11-26）
 
