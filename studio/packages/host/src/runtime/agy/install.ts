@@ -18,6 +18,8 @@ export const AGY_MODELS_KEY = "settings:agy-models";
 export const AGY_TIER_KEY = "agy:tier";
 /** A turn ran into a used-up quota: when, which model's (null: not known), when it resets (null: agy did not say). */
 export const AGY_QUOTA_KEY = "agy:quota";
+/** agy's own `/usage` last read (2026-11-26, usage.ts parseAgyUsage): when, its rows, or why it gave none. */
+export const AGY_USAGE_KEY = "agy:usage";
 
 export function readAgyTier(kv: { getKv(key: string): { value: string } | undefined }): string | null {
   return kv.getKv(AGY_TIER_KEY)?.value || null;

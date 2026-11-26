@@ -117,7 +117,15 @@
 - 工具调用的 ACP 形态和审批选项（option 的 kind、id）；MCP 工具调用会不会经 request_permission 问。
 - 一轮在跑时再发消息（排队）、取消、进程退出后续接。
 - `AGY_CLI_DISABLE_AUTO_UPDATE` 真的关掉了自更新。
-- 通过 agy 用 Claude / GPT-OSS 模型是否也吃同一份 Google 额度。
+- ~~通过 agy 用 Claude / GPT-OSS 模型是否也吃同一份 Google 额度。~~ 不是（11-26 本机实测 `agy -p /usage`）：「Gemini Models」和「Claude and GPT models」各有一份 5 小时、一份每周的额度。
+
+## 左下角额度：agy 自己的 `/usage`（11-26）
+
+用户 11-26：「gemini的额度追踪接上来吗」→「接着做」。agy 不经 ACP 报额度，但它交互界面的 `/usage`（「View model quota usage」）在打印模式也能用：`agy -p /usage` 按行输出「模型组 \t 窗口 \t 剩余% \t 重置时刻」（1970 年 = 这个窗口还没开始用）。本机 1.5.16 实测：约 6.5 秒，不跑模型，不在 agy 里留会话，额度不变。跑的是 agy 自己的命令，Studio 仍然不读 agy 的令牌、不自己调 Google 的接口（「条款」那条不变）。
+
+- 做法（`runtime/agy/agy-runtime.ts` usage、`usage.ts` parseAgyUsage）：读数存 kv `agy:usage`；从没读过时等它读完；左下角「刷新」（打开着每 5 分钟一次）距上次满 1 分钟才再跑；普通读取满 5 分钟在后台跑、先给上次的；读失败也记下，免得每次都跑。在 `probe` 目录里跑，环境和会话一样（关自更新、去掉 Google 的变量）；Host 关闭时停掉还在跑的那次。
+- 显示：「Gemini 5 小时」「Gemini 每周」；「Claude/GPT …」只在设置里勾了这些型号时出现。一轮碰到额度用完、而且比上次读数新时，照旧标满那个模型（读数会滞后）；读不出时也退回到这个。
+- 没验证：agy 没登录时 `/usage` 实际输出什么（假 agy 按「失败退出」测的）；付费账号的行会不会多出别的窗口（认不出的窗口名原样显示）。
 
 ## 条款
 

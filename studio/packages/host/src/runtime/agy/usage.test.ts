@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationMs, quotaHit, quotaText, resetTime, tierName, turnUsage } from "./usage.js";
+import { durationMs, parseAgyUsage, quotaHit, quotaText, resetTime, tierName, turnUsage, usageOrder, usageWindowLabel } from "./usage.js";
 
 // What agy tells of a turn's tokens, its quota and the plan (2026-11-25, 事项 6). The shapes are ACP's draft and
 // t3code's notes; a real agy is still to be checked (协作事项 5).
@@ -80,5 +80,28 @@ describe("tierName", () => {
     expect(tierName({ antigravity: { tier: true, userTier: { displayName: "Free" } } })).toBe("Free");
     expect(tierName(undefined)).toBeNull();
     expect(tierName({ other: { tier: "x" } })).toBeNull();
+  });
+});
+
+// agy -p /usage as a real agy 1.5.16 printed it (2026-11-26).
+describe("parseAgyUsage", () => {
+  const REAL = ["Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-03T07:19:09Z", "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-11-26T12:19:09Z", "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z", "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z"].join("\r\n");
+
+  it("reads each window: whose models, which window, what is left, when it resets (1970: not started)", () => {
+    expect(parseAgyUsage(REAL)).toEqual([
+      { group: "gemini", window: "每周", remaining: 98, resetsAt: "2026-12-03T07:19:09.000Z" },
+      { group: "gemini", window: "5 小时", remaining: 91, resetsAt: "2026-11-26T12:19:09.000Z" },
+      { group: "other", window: "每周", remaining: 100, resetsAt: null },
+      { group: "other", window: "5 小时", remaining: 100, resetsAt: null },
+    ]);
+    expect(parseAgyUsage(REAL).map(usageWindowLabel)).toEqual(["每周", "5 小时", "Claude/GPT 每周", "Claude/GPT 5 小时"]);
+    expect(parseAgyUsage(REAL).sort(usageOrder).map(usageWindowLabel)).toEqual(["5 小时", "每周", "Claude/GPT 5 小时", "Claude/GPT 每周"]);
+  });
+
+  it("keeps words it does not know, and skips lines of another shape", () => {
+    expect(parseAgyUsage("Imagen Models\tDaily Limit Remaining\t40.5%\t2026-11-27T00:00:00Z\nFetching…\n\tx\t\t")).toEqual([{ group: "Imagen", window: "每天", remaining: 40.5, resetsAt: "2026-11-27T00:00:00.000Z" }]);
+    expect(parseAgyUsage("Gemini Models\tMonthly Limit Remaining\t50%\tnever")).toEqual([{ group: "gemini", window: "Monthly", remaining: 50, resetsAt: null }]);
+    expect(parseAgyUsage("You are not logged into Antigravity.")).toEqual([]);
+    expect(parseAgyUsage("")).toEqual([]);
   });
 });

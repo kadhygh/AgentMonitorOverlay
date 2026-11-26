@@ -78,3 +78,22 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
   await expect(panel).toContainText("按整轮估算");
   await screenshot(studio.app, "studio", "agy-turn-usage", page);
 });
+
+// 2026-11-26 (the user: 「gemini的额度追踪接上来吗」): 左下角 reads agy's own `agy -p /usage` (the stand-in prints what a
+// real agy 1.5.16 did: Gemini 98% of the week and 91% of the 5 hours left).
+test("Gemini (Antigravity): 左下角 shows Gemini's 5-hour and weekly windows from agy's /usage", async () => {
+  studio = await launchStudio({ agy: true });
+  const { page } = studio;
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
+  await page.locator(".usage-toggle").click();
+  const list = page.getByTestId("usage-list");
+  await expect(list).toContainText("5 小时剩 91%", { timeout: 30_000 });
+  await expect(list).toContainText("每周剩 98%");
+  await expect(list).not.toContainText("Claude/GPT");
+  await screenshot(studio.app, "studio", "agy-usage-footer", page);
+  // Claude or GPT turned on in 设置: their own windows too (not started yet: no reset time).
+  await studio.api("PUT", "/api/agy", { extraModels: ["claude-sonnet-4-6"] });
+  await list.getByRole("button", { name: "刷新" }).click();
+  await expect(list).toContainText("Claude/GPT 5 小时剩 100%");
+  await screenshot(studio.app, "studio", "agy-usage-footer-others", page);
+});

@@ -61,6 +61,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "agy:config-options", scope: "global", owner: "runtime/agy/install.ts", what: "agy 上次给的型号、思考强度和模式" },
   { key: "agy:tier", scope: "global", owner: "runtime/agy/install.ts", what: "agy 在 _meta.antigravity 里报的套餐名（设置页显示）" },
   { key: "agy:quota", scope: "global", owner: "runtime/agy/install.ts", what: "Gemini 额度用完的时间和重置时间（左下角额度标满，到点清掉）" },
+  { key: "agy:usage", scope: "global", owner: "runtime/agy/install.ts", what: "agy 自己的 /usage 上次读到的各窗口剩余和重置时间（左下角额度）" },
   { key: "duty.items", scope: "global", owner: "features/duty/service.ts", what: "值守项" },
   { key: "duty.runs", scope: "global", owner: "features/duty/service.ts", what: "值守的运行记录" },
   { key: "duty.found", scope: "global", owner: "features/duty/service.ts", what: "值守检查上次找到的" },

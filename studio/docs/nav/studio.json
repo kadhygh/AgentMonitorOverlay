@@ -753,6 +753,7 @@
         { "label": "AgyRuntime", "path": "studio/packages/host/src/runtime/agy/agy-runtime.ts", "anchor": "export class AgyRuntime" },
         { "label": "找 agy、环境、KV", "path": "studio/packages/host/src/runtime/agy/install.ts", "anchor": "export function resolveAgy" },
         { "label": "ACP 事件 → 会话条目", "path": "studio/packages/host/src/runtime/agy/transcript.ts", "anchor": "export class AgyTranscript" },
+        { "label": "左下角额度（agy -p /usage）", "path": "studio/packages/host/src/runtime/agy/usage.ts", "anchor": "export function parseAgyUsage" },
         { "label": "权限映射", "path": "studio/packages/host/src/runtime/choices.ts", "anchor": "export function agyPermissionMode" },
         { "label": "测试功能开关隐藏渠道", "path": "studio/packages/host/src/host-process.ts", "anchor": "AGY_PROFILE_ID" },
         { "label": "设置 → Antigravity", "path": "studio/packages/ui/src/settings/AgySection.tsx", "anchor": "export function AgySection" },

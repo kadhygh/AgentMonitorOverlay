@@ -87,7 +87,7 @@ export function AgySection({ link }: { link: HostLink }) {
       {status?.tier && !status.unavailable && (
         <div className="settings-row" data-testid="agy-tier">
           <span className="settings-label">套餐</span>
-          <span className="settings-hint" title="agy 开会话时自己报的套餐名；额度剩多少 agy 不告诉 Studio，用完时会话里会说、左下角会标出来">
+          <span className="settings-hint" title="agy 开会话时自己报的套餐名；额度剩多少在左下角（从 agy 自己的 /usage 读，设置 → 额度 里可以关）">
             {status.tier}
           </span>
         </div>

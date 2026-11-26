@@ -22,7 +22,10 @@
 // session/new and resume name the plan in _meta.antigravity.tier.
 // $FAKE_AGY_HOME (default the working folder) keeps the sessions (another process can resume them) and the sign-in;
 // FAKE_AGY_NEEDS_LOGIN=1 makes session/new refuse ("Authentication required") until `authenticate` was called.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// Print mode, `node fake-agy-agent.js -p /usage` (2026-11-26): the windows as agy 1.5.16 printed them (USAGE_LINES), or
+// $FAKE_AGY_HOME/fake-agy-usage.txt when it is there; each run adds a line to $FAKE_AGY_HOME/fake-agy-usage-runs;
+// FAKE_AGY_USAGE_FAIL=1 fails as a signed-out agy would.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -276,6 +279,34 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
 }
 
 let buffer = "";
+/** What a real agy 1.5.16 printed for `-p /usage` (11-26; 1970: a window not started yet). */
+const USAGE_LINES = [
+  "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-03T07:19:09Z",
+  "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-11-26T12:19:09Z",
+  "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+  "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+].join("\n");
+
+const printAt = process.argv.indexOf("-p");
+if (printAt >= 0) {
+  const prompt = process.argv[printAt + 1] ?? "";
+  if (prompt === "/usage") {
+    mkdirSync(home, { recursive: true });
+    appendFileSync(join(home, "fake-agy-usage-runs"), "run\n");
+  }
+  if (prompt !== "/usage") {
+    writeSync(1, `MOCK-AGY: ${prompt}\n`);
+    process.exit(0);
+  } else if (process.env.FAKE_AGY_USAGE_FAIL === "1") {
+    writeSync(2, "You are not logged into Antigravity.\n");
+    process.exit(1);
+  } else {
+    const custom = join(home, "fake-agy-usage.txt");
+    writeSync(1, `${existsSync(custom) ? readFileSync(custom, "utf8") : USAGE_LINES}\n`);
+    process.exit(0);
+  }
+}
+
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
   buffer += chunk;

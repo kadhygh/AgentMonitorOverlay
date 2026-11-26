@@ -142,3 +142,61 @@ function textOf(v: unknown): string | null {
   }
   return null;
 }
+
+// ---- agy's own /usage (2026-11-26) ------------------------------------------------------------------------------------
+// 左下角's 额度 for Gemini (the user, 11-26: 「gemini的额度追踪接上来吗」→「接着做」): `agy -p /usage` — agy's own slash
+// command in its print mode, no model call, no conversation left behind (seen on a real agy 1.5.16) — prints one line per
+// window, tab-separated: the models it counts for, the window, what is left, when it resets:
+//   Gemini Models	Five Hour Limit Remaining	91%	2026-11-26T12:19:09Z
+//   Claude and GPT models	Weekly Limit Remaining	100%	1970-01-01T00:00:00Z   (1970: not started, no reset yet)
+// Studio runs agy's command; it still reads no token of agy's and asks Google nothing itself (plans/agy.md「条款」).
+
+/** One window of `/usage`: whose models ("gemini" / "other" for Claude and GPT / agy's own words), left in %, reset. */
+export interface AgyUsageRow {
+  group: string;
+  window: string;
+  remaining: number;
+  resetsAt: string | null;
+}
+
+/** `/usage`'s lines as rows; lines of another shape are skipped (none at all: not a reading). */
+export function parseAgyUsage(text: string): AgyUsageRow[] {
+  const rows: AgyUsageRow[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const cells = line.split("\t").map((c) => c.trim());
+    if (cells.length < 4) continue;
+    const left = /^(\d+(?:\.\d+)?)\s*%$/.exec(cells[2]!);
+    if (!left) continue;
+    const at = Date.parse(cells[3]!);
+    const group = /gemini/i.test(cells[0]!) ? "gemini" : /claude|gpt/i.test(cells[0]!) ? "other" : cells[0]!.replace(/\s*models?$/i, "");
+    // A reset before 2000 is agy's 1970 for a window not started yet.
+    rows.push({ group, window: windowName(cells[1]!), remaining: Math.min(100, Number(left[1])), resetsAt: Number.isFinite(at) && new Date(at).getUTCFullYear() >= 2000 ? new Date(at).toISOString() : null });
+  }
+  return rows;
+}
+
+function windowName(text: string): string {
+  if (/five[\s-]*hour|5[\s-]*hour/i.test(text)) return "5 小时";
+  if (/week/i.test(text)) return "每周";
+  if (/da(y|ily)/i.test(text)) return "每天";
+  return text.replace(/\s*limit remaining$/i, "").trim() || text;
+}
+
+/**
+ * The label of a group's window in 左下角, under the account's own name 「Gemini」: Gemini's as GPT's are (「5 小时」,
+ * 「每周」), the others with whose they are (「Claude/GPT 每周」).
+ */
+export function usageWindowLabel(row: Pick<AgyUsageRow, "group" | "window">): string {
+  if (row.group === "gemini") return row.window;
+  return `${row.group === "other" ? "Claude/GPT" : row.group} ${row.window}`;
+}
+
+/** 左下角's order: Gemini's first, then each group's shortest window first (5 小时 before 每周, as GPT's). */
+export function usageOrder(a: Pick<AgyUsageRow, "group" | "window">, b: Pick<AgyUsageRow, "group" | "window">): number {
+  const group = (r: Pick<AgyUsageRow, "group">) => (r.group === "gemini" ? 0 : r.group === "other" ? 1 : 2);
+  const span = (r: Pick<AgyUsageRow, "window">) => {
+    const i = ["5 小时", "每天", "每周"].indexOf(r.window);
+    return i < 0 ? 9 : i;
+  };
+  return group(a) - group(b) || span(a) - span(b);
+}

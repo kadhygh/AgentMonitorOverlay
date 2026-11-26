@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { inTurn, titleFromText, type AccountUsage, type AgyCheck, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
@@ -13,9 +14,9 @@ import { AcpConnection, AcpError } from "../acp.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 import { rotateLog } from "../dsh/dsh-runtime.js";
-import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, agyEnv, readAgyModels, readAgyQuota, resolveAgy } from "./install.js";
+import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, resolveAgy } from "./install.js";
 import { AgyTranscript, type AcpUpdate } from "./transcript.js";
-import { quotaHit, quotaText, tierName, type AcpTurnUsage } from "./usage.js";
+import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
 
 // Gemini sessions on Google's Antigravity CLI over ACP (plans/agy.md, 2026-11-24). Each session runs its own
 // `agy acp` in its workspace, as DSH's do; the sign-in is the person's own in agy (Studio never sees it). What was
@@ -101,11 +102,25 @@ interface Live {
   mcpKey: string;
 }
 
+/** agy's `/usage` as last read (kv agy:usage): when, its windows, or why it gave none. */
+interface AgyUsageReading {
+  at: string;
+  rows: AgyUsageRow[] | null;
+  error?: string;
+}
+/** A plain read of 左下角 asks agy again after this; 刷新 (the footer open, every 5 min) no sooner than USAGE_MIN_MS. */
+const USAGE_EVERY_MS = 5 * 60_000;
+const USAGE_MIN_MS = 60_000;
+const USAGE_TIMEOUT_MS = 30_000;
+
 export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly live = new Map<Id, Live>();
   private readonly starting = new Map<Id, Promise<Live>>();
   private readonly mcpTold = new Map<Id, string>();
   private closing = false;
+  /** The `/usage` run going on (one at a time), and what stops it when the Host closes. */
+  private usageRun: Promise<AgyUsageReading> | null = null;
+  private readonly usageAbort = new AbortController();
 
   constructor(private readonly options: AgyRuntimeOptions) {
     super(options.store, "agy", options.now, options.profiles);
@@ -248,15 +263,101 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /**
-   * 左下角's 额度 (事项 6): agy says nothing of its quota over ACP and Studio asks Google nothing (plans/agy.md「条款」),
-   * so this is only what a turn ran into — used up, with the reset time when agy gave one — until that time passes or a
-   * turn goes through again. The quota is a model's (ybf's agy, 11-25: "on this model"), so it shows only while that
-   * model is in use: a live session's, or the one a new Gemini session gets; not when the model is not known. Otherwise
-   * nothing (null), as before.
+   * 左下角's 额度 (2026-11-26, the user: 「gemini的额度追踪接上来吗」→「接着做」): agy's own `/usage` (usage.ts
+   * parseAgyUsage) — Gemini's 5-hour and weekly windows, and Claude/GPT's once one of those models is turned on in 设置.
+   * agy says nothing of its quota over ACP, so Studio runs agy's command (about 6 s, no model call); it still reads no
+   * token of agy's and asks Google nothing itself (plans/agy.md「条款」). Read when never read (waited for), on 刷新 when
+   * the last is a minute old (waited for), on a plain read when it is 5 minutes old (in the background: the last one now).
+   * A used-up quota a turn ran into after the last reading wins (quotaHitUsage); without a reading it is all there is.
    */
-  async usage(profileId: Id): Promise<AccountUsage | null> {
+  async usage(profileId: Id, refresh = false): Promise<AccountUsage | null> {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
     if (!profile) return null;
+    let reading = this.usageReading();
+    const age = reading ? this.now().getTime() - Date.parse(reading.at) : Infinity;
+    if (!this.closing && !(age < (refresh ? USAGE_MIN_MS : USAGE_EVERY_MS))) {
+      const run = this.readUsage();
+      if (!reading || refresh) reading = await run;
+      else void run;
+    }
+    return this.usageOf(profile, reading);
+  }
+
+  /** 远程额度: what was read last, without running agy. */
+  cachedUsage(profileId: Id): AccountUsage | null {
+    const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
+    return profile ? this.usageOf(profile, this.usageReading()) : null;
+  }
+
+  private usageOf(profile: ModelProfile, reading: AgyUsageReading | null): AccountUsage | null {
+    const hit = this.quotaHitUsage(profile);
+    if (hit && reading && hit.updatedAt && Date.parse(hit.updatedAt) > Date.parse(reading.at)) return hit;
+    // Claude and GPT through agy: only once the person turned one of them on (2026-11-24: off by default).
+    const others = readAgyModels(this.store).some((id) => !isGemini(id));
+    const windows = (reading?.rows ?? []).filter((r) => r.group !== "other" || others).sort(usageOrder).map((r) => ({ label: usageWindowLabel(r), usedPercent: Math.max(0, Math.round(100 - r.remaining)), resetsAt: r.resetsAt }));
+    if (reading && windows.length) return { profileId: profile.id, label: profile.label, windows, note: null, updatedAt: reading.at };
+    return hit;
+  }
+
+  private usageReading(): AgyUsageReading | null {
+    try {
+      const v = JSON.parse(this.store.getKv(AGY_USAGE_KEY)?.value ?? "null") as AgyUsageReading | null;
+      return v && typeof v.at === "string" ? { at: v.at, rows: Array.isArray(v.rows) ? v.rows : null, ...(v.error ? { error: v.error } : {}) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Runs `agy -p /usage` (one at a time) and keeps what it said; a failure is kept too, so it is not run again at once. */
+  private readUsage(): Promise<AgyUsageReading> {
+    if (this.usageRun) return this.usageRun;
+    const run = (async (): Promise<AgyUsageReading> => {
+      const at = this.now().toISOString();
+      let reading: AgyUsageReading;
+      try {
+        let command: string;
+        let args: string[];
+        if (this.options.agent) {
+          command = this.options.agent.command;
+          args = [...this.options.agent.args, "-p", "/usage"];
+        } else {
+          const launch = resolveAgy(this.baseEnv());
+          if ("error" in launch) throw new Error(launch.error);
+          command = launch.path;
+          args = ["-p", "/usage"];
+        }
+        const cwd = join(this.options.dir, "probe");
+        mkdirSync(cwd, { recursive: true });
+        const env = agyEnv({ ...shellHelpEnv(this.store), ...withoutHostEnv(this.baseEnv()) });
+        const out = await new Promise<string>((resolve, reject) =>
+          execFile(command, args, { cwd, env, encoding: "utf8", timeout: USAGE_TIMEOUT_MS, windowsHide: true, maxBuffer: 1 << 20, signal: this.usageAbort.signal }, (err, stdout, stderr) =>
+            err ? reject(new Error(`${(stdout + "\n" + stderr).trim().split(/\r?\n/)[0] || err.message}`)) : resolve(stdout),
+          ),
+        );
+        const rows = parseAgyUsage(out);
+        reading = rows.length ? { at, rows } : { at, rows: null, error: out.trim().split(/\r?\n/)[0] || "agy /usage printed nothing" };
+      } catch (err) {
+        reading = { at, rows: null, error: err instanceof Error ? err.message : String(err) };
+      }
+      // The Host closing: its store may be closed already.
+      if (this.closing) return reading;
+      if (reading.error) this.emit("log", `agy /usage gave no reading: ${reading.error.slice(0, 300)}`);
+      this.store.setKv(AGY_USAGE_KEY, JSON.stringify(reading));
+      return reading;
+    })().finally(() => {
+      if (this.usageRun === run) this.usageRun = null;
+    });
+    this.usageRun = run;
+    return run;
+  }
+
+  /**
+   * A used-up quota a turn ran into (事项 6) — used up, with the reset time when agy gave one — until that time passes or
+   * a turn goes through again. The quota is a model's (ybf's agy, 11-25: "on this model"), so it shows only while that
+   * model is in use: a live session's, or the one a new Gemini session gets; not when the model is not known.
+   */
+  private quotaHitUsage(profile: ModelProfile): AccountUsage | null {
+    const profileId = profile.id;
     const hit = readAgyQuota(this.store);
     if (!hit) return null;
     if (hit.resetsAt && Date.parse(hit.resetsAt) <= this.now().getTime()) {
@@ -399,6 +500,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async closeAll(): Promise<void> {
     this.closing = true;
+    this.usageAbort.abort();
+    await this.usageRun?.catch(() => undefined);
     await Promise.all([...this.live.keys()].map((id) => this.release(id)));
   }
 

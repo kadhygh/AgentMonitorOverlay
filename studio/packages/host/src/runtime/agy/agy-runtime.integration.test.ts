@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -251,9 +251,11 @@ describe("agy runtime", () => {
 
     // ybf's agy, 11-25: "…on this model. Your quota will reset after 4h24m40s." (testkit QUOTA).
     const RESET_MS = (4 * 3600 + 24 * 60 + 40) * 1000;
+    // These are what 左下角 has when agy's /usage gives nothing (2026-11-26): only what a turn ran into.
+    const noUsage = { env: { FAKE_AGY_USAGE_FAIL: "1" } };
 
     it("says a used-up quota (a refusal) as such, marks 左下角's 额度 for that model until a turn goes through", async () => {
-      const host = await boot();
+      const host = await boot(noUsage);
       expect(await agyUsage(host)).toBeUndefined();
       const s = await start(host, "[[quota]]");
       await settled(host, s.id);
@@ -270,7 +272,7 @@ describe("agy runtime", () => {
     });
 
     it("marks 左下角 only while the model that ran out is in use", async () => {
-      const host = await boot();
+      const host = await boot(noUsage);
       await call(host, "PUT", "/api/agy", { extraModels: ["claude-sonnet-4-6"] });
       const s = await start(host, "你好");
       await idle(host, s.id);
@@ -285,7 +287,7 @@ describe("agy runtime", () => {
     });
 
     it("does not take a tool's quota error for the session's (the turn goes on)", async () => {
-      const host = await boot();
+      const host = await boot(noUsage);
       const s = await start(host, "[[tool-quota]]");
       await idle(host, s.id);
       const list = await items(host, s.id);
@@ -296,7 +298,7 @@ describe("agy runtime", () => {
     });
 
     it("says a used-up quota (a failed prompt) with the reset time from its delay", async () => {
-      const host = await boot();
+      const host = await boot(noUsage);
       const s = await start(host, "[[quota-error]]");
       await settled(host, s.id);
       const list = await items(host, s.id);
@@ -309,11 +311,58 @@ describe("agy runtime", () => {
     });
 
     it("keeps 「模型拒绝了这个请求」 for a refusal that is not about the quota", async () => {
-      const host = await boot();
+      const host = await boot(noUsage);
       const s = await start(host, "[[refuse]]");
       await settled(host, s.id);
       expect(notices(await items(host, s.id))).toEqual(["模型拒绝了这个请求"]);
       expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    // 2026-11-26 (the user: 「gemini的额度追踪接上来吗」): agy's own `agy -p /usage`, its lines as a real agy 1.5.16 printed them.
+    const usageRuns = () => {
+      try {
+        return readFileSync(join(root, "agy-home", "fake-agy-usage-runs"), "utf8").split("\n").filter(Boolean).length;
+      } catch {
+        return 0;
+      }
+    };
+    const refreshed = async (host: RunningHost) => (await call<Array<{ profileId: string; windows: Array<{ label: string; usedPercent: number | null; resetsAt: string | null }>; updatedAt: string | null }>>(host, "GET", "/api/usage?refresh=1")).find((u) => u.profileId === AGY_PROFILE_ID);
+
+    it("shows agy's /usage in 左下角: Gemini's windows, Claude/GPT's once turned on; asks agy again no sooner than a minute", async () => {
+      const host = await boot();
+      const u = await refreshed(host);
+      expect(u?.windows).toEqual([
+        { label: "5 小时", usedPercent: 9, resetsAt: "2026-11-26T12:19:09.000Z" },
+        { label: "每周", usedPercent: 2, resetsAt: "2026-12-03T07:19:09.000Z" },
+      ]);
+      expect(u?.updatedAt).toEqual(expect.any(String));
+      expect(usageRuns()).toBe(1);
+      // 刷新 again at once, and a plain read: the reading of a moment ago.
+      await refreshed(host);
+      await agyUsage(host);
+      expect(usageRuns()).toBe(1);
+      // Claude/GPT through agy: once one of them is turned on in 设置; not started yet, so no reset time.
+      await call(host, "PUT", "/api/agy", { extraModels: ["claude-sonnet-4-6"] });
+      expect((await agyUsage(host))?.windows.slice(2)).toEqual([
+        { label: "Claude/GPT 5 小时", usedPercent: 0, resetsAt: null },
+        { label: "Claude/GPT 每周", usedPercent: 0, resetsAt: null },
+      ]);
+      expect(usageRuns()).toBe(1);
+    });
+
+    it("shows nothing when agy's /usage fails, and does not run it again at once", async () => {
+      const host = await boot(noUsage);
+      expect(await refreshed(host)).toBeUndefined();
+      expect(await agyUsage(host)).toBeUndefined();
+      expect(usageRuns()).toBe(1);
+    });
+
+    it("a used-up quota a turn ran into after the last /usage wins until agy is asked again", async () => {
+      const host = await boot();
+      expect((await refreshed(host))?.windows[0]?.label).toBe("5 小时");
+      const s = await start(host, "[[quota]]");
+      await settled(host, s.id);
+      expect((await agyUsage(host))?.windows).toEqual([{ label: "Gemini 3.8 Flash 额度", usedPercent: 100, resetsAt: expect.any(String) }]);
     });
 
     it("shows the plan agy names at session/new, and none when it names none", async () => {
