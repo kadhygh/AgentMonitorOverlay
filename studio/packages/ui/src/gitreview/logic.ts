@@ -1,4 +1,4 @@
-import { isCommitRef, isObjectId, type GitChangedFile, type GitCommentRange, type GitDiffLine, type GitFileDiff, type GitFileStatus, type GitLineSide, type GitReviewComment, type Session, type StateSnapshot } from "@amo-studio/protocol";
+import { isCommitRef, nameLine, isObjectId, type GitChangedFile, type GitCommentRange, type GitDiffLine, type GitFileDiff, type GitFileStatus, type GitLineSide, type GitReviewComment, type Session, type StateSnapshot } from "@amo-studio/protocol";
 
 // Pure logic of the Git Review window: its address, the file list, the rows of a diff, where comments sit, and the
 // session the comments go to by default.
@@ -169,7 +169,7 @@ export function sessionChoices(state: Pick<StateSnapshot, "sessions" | "tasks" |
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((s) => {
       const owner = s.taskId ? state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务" : state.topics.find((t) => t.id === s.topicId)?.title || "专题";
-      return { id: s.id, label: `${owner} · ${s.title || "新会话"}` };
+      return { id: s.id, label: `${owner} · ${nameLine(s.title, "新会话")}` };
     });
 }
 

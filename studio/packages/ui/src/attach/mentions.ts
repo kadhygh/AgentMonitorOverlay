@@ -1,4 +1,4 @@
-import { lineSuffix, RUNTIME_LABELS, type FileMark, type ProjectFile, type Session, type SubsessionPermission, type SubsessionSetup, type Task, type Workspace } from "@amo-studio/protocol";
+import { lineSuffix, nameLine, RUNTIME_LABELS, type FileMark, type ProjectFile, type Session, type SubsessionPermission, type SubsessionSetup, type Task, type Workspace } from "@amo-studio/protocol";
 import { baseName, dirName } from "./refs.js";
 
 // "@" in a session's composer (stage 11): grouped suggestions — tasks, sessions of the same project or topic, recently
@@ -130,7 +130,7 @@ export function mentionGroups(input: {
   const pinned = input.pinnedTask ?? (() => false);
   const under = input.sessionsUnderTasks ? taskSessions(input.sessions) : null;
   const titleOf = (t: Task) => t.title || "未命名任务";
-  const matchingSessions = (t: Task) => (under?.get(t.id) ?? []).filter((s) => contains(s.title || "未命名会话", q));
+  const matchingSessions = (t: Task) => (under?.get(t.id) ?? []).filter((s) => contains(nameLine(s.title, "未命名会话"), q));
   const tasks = [...input.tasks]
     .sort((a, b) => Number(pinned(b)) - Number(pinned(a)))
     .filter((t) => !t.archivedAt && (contains(titleOf(t), q) || (!!q && matchingSessions(t).length > 0)))
@@ -139,7 +139,7 @@ export function mentionGroups(input: {
       const own: MentionOption = { kind: "task", id: t.id, name: titleOf(t), hint: t.column === "done" ? "完成" : "" };
       if (!under) return [own];
       const shown = (contains(titleOf(t), q) ? (under.get(t.id) ?? []) : matchingSessions(t)).slice(0, SESSIONS_PER_TASK);
-      return [own, ...shown.map((s): MentionOption => ({ kind: "session", id: s.id, name: s.title || "未命名会话", hint: RUNTIME_LABELS[s.runtime] ?? "", sub: true }))];
+      return [own, ...shown.map((s): MentionOption => ({ kind: "session", id: s.id, name: nameLine(s.title, "未命名会话"), hint: RUNTIME_LABELS[s.runtime] ?? "", sub: true }))];
     });
   const projects = (input.projects ?? [])
     .filter((w) => contains(w.name, q))
@@ -147,9 +147,9 @@ export function mentionGroups(input: {
     .map((w): MentionOption => ({ kind: "project", id: w.id, name: w.name, hint: w.path }));
   const taskTitle = new Map(input.tasks.map((t) => [t.id, titleOf(t)]));
   const sessions = (input.current && !under ? nearbySessions(input.sessions, input.current) : [])
-    .filter((s) => contains(s.title || "未命名会话", q))
+    .filter((s) => contains(nameLine(s.title, "未命名会话"), q))
     .slice(0, PER_GROUP)
-    .map((s): MentionOption => ({ kind: "session", id: s.id, name: s.title || "未命名会话", hint: s.taskId ? (taskTitle.get(s.taskId) ?? "") : "专题会话" }));
+    .map((s): MentionOption => ({ kind: "session", id: s.id, name: nameLine(s.title, "未命名会话"), hint: s.taskId ? (taskTitle.get(s.taskId) ?? "") : "专题会话" }));
   const marks = (input.marks ?? [])
     .filter((m) => m.exists && (contains(m.path, q) || contains(m.note, q)))
     .slice(0, PER_GROUP)

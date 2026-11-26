@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type JSX } from "react";
-import { buildSessionTree, type ModelProfile, type Session, type SessionNode, type Task, type Workspace } from "@amo-studio/protocol";
+import { buildSessionTree, nameLine, type ModelProfile, type Session, type SessionNode, type Task, type Workspace } from "@amo-studio/protocol";
 import { shortModel } from "../lib/profiles.js";
 import { sessionModelName, storedChoices } from "../lib/choices.js";
 import type { HostLink } from "../host/client.js";
@@ -208,7 +208,7 @@ ${formatDay(s.archivedAt)} 归档` : ""}`}
                   >
                     <span className="srow-top">
                       <ArchiveIcon size={13} />
-                      <span className="srow-title">{s.title || "新会话"}</span>
+                      <span className="srow-title">{nameLine(s.title, "新会话")}</span>
                       <span className="srow-time">{relativeTime(s.archivedAt ?? s.updatedAt)}</span>
                     </span>
                     <span className="srow-meta">
@@ -366,7 +366,7 @@ function TreeLevel({
                 className={depth > 0 ? "srow tree-row child" : "srow tree-row"}
                 aria-current={s.id === selected}
                 aria-level={depth + 1}
-                title={[s.title || "新会话", [kind, modelOf(s), look.label, relativeTime(s.updatedAt)].join(" · "), starter ? `由「${starter.title || "新会话"}」开的，单独归档` : "", forkedFrom ? `${forkedFrom}${peer ? "，平级会话，单独归档" : ""}` : "", project ? `在项目「${project}」里工作（和任务的项目不同）` : "", order && level.length > 1 ? "拖动可以调整顺序（同一层里），Alt ↑ / ↓ 也行" : ""].filter(Boolean).join("\n")}
+                title={[nameLine(s.title, "新会话"), [kind, modelOf(s), look.label, relativeTime(s.updatedAt)].join(" · "), starter ? `由「${nameLine(starter.title, "新会话")}」开的，单独归档` : "", forkedFrom ? `${forkedFrom}${peer ? "，平级会话，单独归档" : ""}` : "", project ? `在项目「${project}」里工作（和任务的项目不同）` : "", order && level.length > 1 ? "拖动可以调整顺序（同一层里），Alt ↑ / ↓ 也行" : ""].filter(Boolean).join("\n")}
                 onClick={() => onSelect(s.id)}
                 draggable={!!order && level.length > 1}
                 onDragStart={(e) => {
@@ -395,7 +395,7 @@ function TreeLevel({
                 data-depth={depth}
               >
                 <span className="tree-icon">{starter ? DELEGATED_ICON : TREE_ICON[s.kind]}</span>
-                <span className="srow-title">{s.title || "新会话"}</span>
+                <span className="srow-title">{nameLine(s.title, "新会话")}</span>
                 {peer && (
                   <span className="tree-ws" title={forkedFrom} data-testid="session-forked-from">
                     第 {s.forkOf!.turn} 轮分出
@@ -493,11 +493,11 @@ function SessionDetail({ session: s, all, project, model, letters }: { session: 
   ].filter(Boolean);
   return (
     <div className="slist-detail" data-testid="session-detail">
-      <span className="slist-detail-title">{s.title || "新会话"}</span>
+      <span className="slist-detail-title">{nameLine(s.title, "新会话")}</span>
       <span>
         {[kindText(s, all), model].filter(Boolean).join(" · ")} · <span style={{ color: look.text }}>{look.label}</span> · {relativeTime(s.updatedAt)}
       </span>
-      {starter && <span>由「{starter.title || "新会话"}」开的</span>}
+      {starter && <span>由「{nameLine(starter.title, "新会话")}」开的</span>}
       {project && <span>在项目「{project}」里工作</span>}
       {parts.length > 0 && <span>{parts.join(" · ")}</span>}
       {(letters > 0 || s.writer === "terminal-shared") && <span>{[letters > 0 ? `${letters} 条留言` : "", s.writer === "terminal-shared" ? "终端已接入" : ""].filter(Boolean).join(" · ")}</span>}

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Session, SessionItem } from "@amo-studio/protocol";
+import { nameLine, type Session, type SessionItem } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { relativeTime, SESSION_LOOK, type StatusLook } from "../lib/status.js";
@@ -92,7 +92,7 @@ export function FocusEntry({
                   {cut} 个子会话被中断
                 </b>
               )}
-              {session.title ? ` · ${session.title}` : ""}
+              {session.title ? ` · ${nameLine(session.title)}` : ""}
             </span>
           </span>
           <span className="focus-time">{relativeTime(session.updatedAt)}</span>

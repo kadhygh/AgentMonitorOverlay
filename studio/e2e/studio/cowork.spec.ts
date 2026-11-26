@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, test, type ElectronApplication } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { CoworkJoin, Session, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
@@ -14,6 +14,14 @@ import { launchStudio, screenshot, studioRoot, type Studio } from "../support/st
 
 const relay = (await import(pathToFileURL(join(studioRoot, "packages", "relay", "dist", "index.js")).href)) as typeof import("../../packages/relay/src/index.js");
 const account = (await import(pathToFileURL(join(studioRoot, "packages", "account", "dist", "index.js")).href)) as typeof import("../../packages/account/src/index.js");
+
+/** The same view in the dark theme (2026-11-26: the pickers are checked in both), then back. */
+async function darkShot(page: Page, shoot: () => Promise<unknown>): Promise<void> {
+  const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await shoot();
+  await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
+}
 
 const lastCopied = (app: ElectronApplication) => app.evaluate(() => (globalThis as { __amoCopied?: string[] }).__amoCopied?.at(-1));
 
@@ -63,15 +71,27 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   await page.getByTestId("session-more").click();
   await page.getByTestId("session-cowork").click();
   const dialog = page.getByTestId("cowork-join-dialog");
-  await expect(dialog.getByTestId("cowork-choice")).toContainText("射速调整");
-  await expect(dialog.getByTestId("cowork-choice")).toContainText("把射速上限做成可配");
+  // 先选方式，再选内容 (2026-11-26, 「gemini优化」第 4 条): two ways first; this side has no 主控 yet and no 事项 is open.
+  await expect(dialog.getByTestId("cowork-how-lead")).toContainText("1 个协作可以当");
+  await expect(dialog.getByTestId("cowork-how-worker")).toContainText("协作里还没有你这一方开着的事项");
+  await expect(dialog.getByTestId("cowork-choice-row")).toHaveCount(0);
+  await expect(dialog.getByTestId("cowork-join")).toBeDisabled();
+  await screenshot(app, "cowork", "C1a-join-how", page);
+  await dialog.getByTestId("cowork-how-lead").click();
+  // The only 协作 it can lead is picked; the box searches by title, people, repo, branch.
+  const choice = dialog.getByTestId("cowork-choice-row");
+  await expect(choice).toContainText("射速调整");
+  await expect(choice).toContainText("把射速上限做成可配");
+  await expect(choice).toHaveAttribute("aria-selected", "true");
+  await dialog.getByTestId("cowork-choice-search").fill("不相干");
+  await expect(choice).toHaveCount(0);
+  await dialog.getByTestId("cowork-choice-search").fill("feat/rate");
+  await expect(choice).toHaveCount(1);
   await expect(dialog.getByTestId("cowork-label")).toHaveValue("射速文档");
   await expect(dialog).toContainText("别人看到的是「策划小王 的 AI · 射速文档」");
-  // 主控 or 执行 (2026-11-24): this side has no 主控 yet and no 事项 is open, so 主控.
-  await expect(dialog.getByTestId("cowork-role-lead")).toBeChecked();
-  await expect(dialog.getByTestId("cowork-role-worker")).toBeDisabled();
-  await expect(dialog.getByTestId("cowork-roles")).toContainText("协作里还没有开着的事项");
+  await expect(dialog.getByTestId("cowork-join")).toHaveText("当主控");
   await screenshot(app, "cowork", "C1-join-dialog", page);
+  await darkShot(page, () => screenshot(app, "cowork", "C1-join-dialog-dark", page));
   await dialog.getByTestId("cowork-join").click();
   await expect(dialog).toHaveCount(0);
   const line = page.getByTestId("cowork-line");
@@ -81,6 +101,19 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   const mark = (await studio.api<CoworkJoin[]>("GET", "/api/cowork/joined"))[0]!.mark;
   await expect.poll(async () => (await coder.cowork(c.id)).cowork.agents.map((a) => [a.name, a.state]), { timeout: 30_000 }).toEqual([["策划小王 的 AI · 射速文档", "idle"]]);
   await screenshot(app, "cowork", "C2-line", page);
+
+  // Again: the 协作 it is already in is folded under 「显示已加入 / 已结束的」, greyed when shown.
+  await page.getByTestId("session-more").click();
+  await page.getByTestId("session-cowork").click();
+  await dialog.getByTestId("cowork-how-lead").click();
+  await expect(dialog.getByTestId("cowork-how-lead")).toContainText("没有还缺主控的协作");
+  await expect(choice).toHaveCount(0);
+  await dialog.getByTestId("cowork-show-rest").click();
+  await expect(choice).toContainText("射速调整（已经在里面）");
+  await expect(choice).toBeDisabled();
+  await screenshot(app, "cowork", "C1b-join-folded", page);
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toHaveCount(0);
 
   // 复制会话引用 and 复制编号 (2026-11-23): the lines to paste to an AI, the session's with the mark the 协作 knows it by.
   await page.getByTestId("session-more").click();
@@ -133,12 +166,30 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
 
   // 转到我的会话: the coder asks the planner in a 子会话; the 中转 client on this computer hands it to Studio (through
   // POST /api/ui/open, as a client that knows only that route does); a session here takes it.
+  // 通用的选会话 (2026-11-26): another session to pick from, named with a line break (shown as its first line).
+  await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "打包脚本", workspaceId: ws.id, firstSession: { profileId: "claude-mock", title: "改打包\n顺手看看签名" } });
   const asked = await coder.askCowork(c.id, { to: "策划小王", title: "射速曲线", body: "线性还是指数？" });
   await studio.api("POST", "/api/ui/open", { sessionId: `cowork-to-${asked.thread!.id}` });
   const handoff = page.getByTestId("cowork-handoff-dialog");
   await expect(handoff).toContainText("协作「射速调整」的子会话「射速曲线」（程序老李 问 策划小王）", { timeout: 30_000 });
-  await expect(handoff.getByTestId("handoff-session")).toContainText("射速文档 · 射速文档");
+  // 已有的会话 first, the newest picked; searched by words, or a pasted 复制会话引用 picks its session.
+  await expect(handoff.getByTestId("handoff-existing")).toBeChecked();
+  const rows = handoff.getByTestId("handoff-session-row");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("改打包");
+  await expect(rows.first()).not.toContainText("顺手看看签名");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  const search = handoff.getByTestId("handoff-session-search");
+  await search.fill("射速 alpha");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("任务「射速文档」");
+  await search.fill(`Studio 会话「射速文档」 ${mark}（任务 ${task.id}）`);
+  await expect(handoff.getByTestId("handoff-session-note")).toHaveText("✓ 认出了会话引用：「射速文档」里的「射速文档」");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute("aria-selected", "true");
+  await expect(rows).toHaveAttribute("data-id", session.id);
   await screenshot(app, "cowork", "C5-handoff", page);
+  await darkShot(page, () => screenshot(app, "cowork", "C5-handoff-dark", page));
   await handoff.getByTestId("handoff-accept").click();
   await expect(handoff).toHaveCount(0);
   const handed = transcript.getByTestId("msg-origin").filter({ hasText: "策划小王 把子会话「射速曲线」转给你（协作「射速调整」）" });
@@ -176,14 +227,47 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   await expect(page.getByTestId("cowork-bar")).toHaveCount(0);
   await expect.poll(async () => (await coder.cowork(c.id)).cowork.agents).toEqual([]);
 
+  // 拉进协作, 接一件事项当执行 (2026-11-26): 「协作 › 事项」 of this side's open 事项; 事项 1 is the coder's (he asked
+  // in it), so it is folded under 「显示对方那一方的事项」.
+  await page.getByTestId("session-more").click();
+  await page.getByTestId("session-cowork").click();
+  await expect(dialog.getByTestId("cowork-how-worker")).toContainText("协作里还没有你这一方开着的事项");
+  await dialog.getByTestId("cowork-how-worker").click();
+  const matterRow = dialog.getByTestId("cowork-matter-row");
+  await expect(matterRow).toHaveCount(0);
+  await dialog.getByTestId("cowork-show-rest").click();
+  await expect(matterRow).toContainText("事项 1「射速曲线」");
+  await expect(matterRow).toContainText("协作「射速调整」");
+  await expect(matterRow).toContainText("程序老李 那一方的");
+  await dialog.getByTestId("cowork-matter-search").fill("射速曲线");
+  await matterRow.click();
+  await expect(matterRow).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByTestId("cowork-join")).toHaveText("接事项 1");
+  await screenshot(app, "cowork", "C10-join-worker", page);
+  await dialog.getByRole("button", { name: "取消" }).click();
+  await expect(dialog).toHaveCount(0);
+
   // 在我的 Studio 里开这一方的主控 (2026-11-24): the 中转 client asks through POST /api/ui/open; a session here takes it
-  // and is given the 协作 (goal, 已定的事, 事项).
+  // and is given the 协作 (goal, 已定的事, 事项). A new one by default (2026-11-26): 建在哪 and 新会话那一套.
   await studio.api("POST", "/api/ui/open", { sessionId: `cowork-lead-${c.id}` });
   const leadAsk = page.getByTestId("cowork-handoff-dialog");
   await expect(leadAsk).toContainText("在 Studio 里开「射速调整」这一方的主控", { timeout: 30_000 });
   await expect(leadAsk.getByTestId("handoff-new")).toBeChecked();
+  await expect(leadAsk.getByTestId("place-new-task")).toHaveAttribute("aria-pressed", "true");
+  await expect(leadAsk.getByTestId("place-task-title")).toHaveAttribute("placeholder", "任务名：可不填，就叫「协作：射速调整」");
+  await expect(leadAsk.getByTestId("new-session-title")).toHaveAttribute("placeholder", "可不填：就叫「射速调整 · 主控」");
   await screenshot(app, "cowork", "C12-lead-ask", page);
+  await darkShot(page, () => screenshot(app, "cowork", "C12-lead-ask-dark", page));
+  // Or in a task here: a pasted task number picks it.
+  await leadAsk.getByTestId("place-in-task").click();
+  await leadAsk.getByTestId("place-task-search").fill(`任务「射速文档」 ${task.id}`);
+  await expect(leadAsk.getByTestId("place-task-note")).toHaveText("✓ 认出了任务编号：「射速文档」");
+  await expect(leadAsk.getByTestId("place-task-row")).toHaveAttribute("aria-selected", "true");
+  await screenshot(app, "cowork", "C12a-lead-in-task", page);
+  await leadAsk.getByTestId("place-new-task").click();
   await leadAsk.getByTestId("handoff-existing").check();
+  await leadAsk.getByTestId("handoff-session-search").fill(mark);
+  await expect(leadAsk.getByTestId("handoff-session-row")).toHaveAttribute("data-id", session.id);
   await leadAsk.getByTestId("handoff-accept").click();
   await expect(leadAsk).toHaveCount(0);
   const leadMsg = transcript.getByTestId("msg-origin").filter({ hasText: "让你当这一方的主控" });
@@ -195,6 +279,21 @@ test("协作: 拉进协作, the AI's state, an @ folded into the conversation, c
   await screenshot(app, "cowork", "C13-lead-landed", page);
   await line.getByTestId("cowork-leave").click();
   await expect(page.getByTestId("cowork-bar")).toHaveCount(0);
+
+  // A new 主控 in a new task, its name and a word for it (2026-11-26): the word goes with the 协作, not as a turn of its own.
+  await studio.api("POST", "/api/ui/open", { sessionId: `cowork-lead-${c.id}` });
+  await expect(leadAsk.getByTestId("handoff-new")).toBeChecked({ timeout: 30_000 });
+  await leadAsk.getByTestId("place-task-title").fill("射速主控");
+  await leadAsk.getByTestId("new-session-text").fill("先把射速表的列对一遍");
+  await leadAsk.getByTestId("handoff-accept").click();
+  await expect(leadAsk).toHaveCount(0);
+  await expect.poll(async () => (await studio!.api<{ tasks: Task[] }>("GET", "/api/state")).tasks.find((t) => t.title === "射速主控")?.workspaceId, { timeout: 30_000 }).toBe(ws.id);
+  await expect.poll(async () => (await studio!.api<CoworkJoin[]>("GET", "/api/cowork/joined")).map((j) => [j.label, j.role]), { timeout: 30_000 }).toEqual([["主控", "lead"]]);
+  const newLead = page.getByTestId("thread").getByTestId("msg-origin").filter({ hasText: "让你当这一方的主控" });
+  await expect(newLead).toBeVisible({ timeout: 60_000 });
+  await newLead.getByTestId("msg-origin-toggle").click();
+  await expect(newLead.getByTestId("msg-origin-body")).toContainText("策划小王 另外交代：先把射速表的列对一遍");
+  await screenshot(app, "cowork", "C13b-new-lead-landed", page);
 });
 
 // 2026-11-26 (plans/cowork.md「11-26 定」a b): a 主控 asking its own person at a 闸门 no longer opens a 「等人确认」 事项 in 中转

@@ -1,4 +1,4 @@
-import type { StateSnapshot } from "@amo-studio/protocol";
+import { nameLine, type StateSnapshot } from "@amo-studio/protocol";
 
 // The search box left of "+ 新任务" (stage 14): tasks and sessions by name, project and topic. Pure, so it is tested
 // without the page.
@@ -49,7 +49,7 @@ export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "wor
       id: s.id,
       taskId: s.taskId,
       topicId: s.topicId,
-      title: s.title || "新会话",
+      title: nameLine(s.title, "新会话"),
       owner,
       where,
       archived: !!s.archivedAt || !!task?.archivedAt,

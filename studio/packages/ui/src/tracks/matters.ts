@@ -1,4 +1,4 @@
-import { inTurn, messageOrigin, splitRoleUpdate, type DecisionRequest, type Session, type SessionItem, type TeamThread } from "@amo-studio/protocol";
+import { inTurn, messageOrigin, nameLine, splitRoleUpdate, type DecisionRequest, type Session, type SessionItem, type TeamThread } from "@amo-studio/protocol";
 
 // 事项 (2026-11-15, plans/collab-framework.md): one session carries several small loops at once — it asked someone
 // through 中转, it started a sub-session, it waits for an approval — and the conversation shows them only as they came,
@@ -95,7 +95,7 @@ export function sessionMatters({ session, sessions, threads, items, decisions, n
   // Sessions it started (session_start), and its CLI's own subagents while they run.
   for (const s of sessions) {
     if (s.id === session.id) continue;
-    const name = s.title || "未命名会话";
+    const name = nameLine(s.title, "未命名会话");
     const since = at(s.updatedAt);
     if (s.kind === "sub") {
       if (s.parentId === session.id && s.status === "running") out.push({ key: `sub:${s.id}`, kind: "subagent", state: "run", open: true, title: `子 agent「${name}」`, note: `在跑${waited(at(s.createdAt))}`, since: at(s.createdAt), sessionId: s.id });

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULT_REMOTE_SECURITY, isCommon, NO_REMOTE_PROJECTS, REMOTE_KINDS, remoteCreateOpen, remoteStartFor, topicWorkspaceIds, type HostEvent, type Id, type PromptTemplate, type RemoteAllowedProjects, type RemoteCatalog, type RemoteCreateAnswer, type RemoteMcpList, type RemotePush, type RemoteSecurity, type RemoteStart, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { DEFAULT_REMOTE_SECURITY, isCommon, titleFromText, NO_REMOTE_PROJECTS, REMOTE_KINDS, remoteCreateOpen, remoteStartFor, topicWorkspaceIds, type HostEvent, type Id, type PromptTemplate, type RemoteAllowedProjects, type RemoteCatalog, type RemoteCreateAnswer, type RemoteMcpList, type RemotePush, type RemoteSecurity, type RemoteStart, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import type { DeviceRef } from "@amo-studio/relay";
 import { HostError } from "../../core/shared.js";
 import { mcpForPeer, type RemoteContext, type RemoteGrants } from "./grants.js";
@@ -309,7 +309,7 @@ export class RemoteCreates {
     const name = this.ctx.deviceName();
     if (!remoteCreateOpen({ workspaceIds: this.liveProjects(), common: this.allowedProjects().common })) throw new HostError("bad_request", `${name} 还没勾远端允许的项目：在那台电脑的 远程 → 远程设置 里勾`);
     const text = textOf(body.text, "第一句话", TEXT_MAX, true);
-    const title = textOf(body.title, "任务名", TITLE_MAX, false) || text.slice(0, 60);
+    const title = textOf(body.title, "任务名", TITLE_MAX, false) || titleFromText(text);
     let workspaceId: Id | null = null;
     if (body.workspaceId === null || body.workspaceId === undefined || body.workspaceId === "") {
       if (!this.allowedProjects().common) throw new HostError("bad_request", `${name} 不允许远程任务不选项目（公共文件夹）：选一个项目`);

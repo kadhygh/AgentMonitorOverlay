@@ -392,7 +392,7 @@ export function App() {
         />
       )}
       {/* 转到我的会话 (2026-11-23): a 子会话 the 中转 client handed to Studio here asks which session takes it. */}
-      <CoworkHandoffs link={link} tasks={state.tasks} sessions={state.sessions} workspaces={state.workspaces} profiles={state.profiles} />
+      <CoworkHandoffs link={link} tasks={state.tasks} sessions={state.sessions} workspaces={state.workspaces} topics={state.topics} profiles={state.profiles} />
       {quickOpen && (
         <QuickStart
           link={link}

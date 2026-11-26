@@ -91,6 +91,18 @@ export interface NewSessionInput {
   askFirst?: boolean;
 }
 
+/**
+ * 通用的选会话 / 新建会话 (2026-11-26, plans/cowork.md): where a new session goes — a task's (`taskId`), or a new task's first
+ * in a project (`workspaceId`, optional `topicId`, `taskTitle`; blank: the caller's default) — and how it starts.
+ */
+export interface NewSessionTarget {
+  taskId?: Id;
+  workspaceId?: Id;
+  topicId?: Id | null;
+  taskTitle?: string;
+  session: NewSessionInput;
+}
+
 /** 接续已有会话 (2026-11-05): a Claude session started outside Studio, as GET /api/claude/outside-sessions lists it. */
 export interface OutsideSession {
   /** Claude Code's session id. */
@@ -1072,10 +1084,11 @@ export interface HostRoutes
   /** The handoffs not taken or put away yet. */
   "GET /api/cowork/handoffs": { req: void; res: import("./entities.js").CoworkHandoff[] };
   /**
-   * Takes one: into `sessionId`, or a new task's first session (`newTask`: its project and model). That session joins the
-   * 协作 and gets the 子会话 in full.
+   * Takes one: into `sessionId`, or a new session (`start`, 2026-11-26: a new task's or one in a task, set up as the 新会话
+   * dialog sets it; its first sentence goes with what the Host sends it); `newTask` (its project and model) is the older
+   * form. That session joins the 协作 and gets the 子会话 in full.
    */
-  "POST /api/cowork/handoff/accept": { req: { threadId: string; sessionId?: Id; newTask?: { workspaceId: Id; profileId: Id } }; res: { taskId: Id; sessionId: Id } };
+  "POST /api/cowork/handoff/accept": { req: { threadId: string; sessionId?: Id; start?: NewSessionTarget; newTask?: { workspaceId: Id; profileId: Id } }; res: { taskId: Id; sessionId: Id } };
   /** Puts one away (不转了). */
   "POST /api/cowork/handoff/dismiss": { req: { threadId: string }; res: { ok: true } };
   /**

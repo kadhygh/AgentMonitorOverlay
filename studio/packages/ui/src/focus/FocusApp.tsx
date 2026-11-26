@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { remoteHeldTasks, type Session, type StateSnapshot } from "@amo-studio/protocol";
+import { nameLine, remoteHeldTasks, type Session, type StateSnapshot } from "@amo-studio/protocol";
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
@@ -637,7 +637,7 @@ export function FocusApp() {
                   <DecisionCard
                     link={link}
                     decision={d}
-                    sessionTitle={`${title(s)} · ${s.title || "会话"}`}
+                    sessionTitle={`${title(s)} · ${nameLine(s.title, "会话")}`}
                     className="focus-detail focus-decision"
                     onWriteElsewhere={() => goToDeal(d.sessionId, d.taskId)}
                   />
@@ -690,7 +690,7 @@ export function FocusApp() {
                           <span className="focus-sub">
                             {r.label} · {handled ? "已处理" : "未处理"}
                             {count > 1 ? ` · ${count} 次` : ""}
-                            {s?.title ? ` · ${s.title}` : ""}
+                            {s?.title ? ` · ${nameLine(s.title)}` : ""}
                           </span>
                         </span>
                         <span className="focus-time">{relativeTime(at)}</span>

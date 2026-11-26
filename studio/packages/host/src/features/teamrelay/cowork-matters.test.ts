@@ -228,6 +228,32 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(store.listTasks()).toHaveLength(tasks);
   }, 30_000);
 
+  it("通用的选会话 (2026-11-26): a handoff taken by a new session set up like 新会话 — a new task in a topic, or one in a task; what the person wrote goes with the 子会话, not as a turn of its own", async () => {
+    const { service, store, told, coderClient } = await setup();
+    const alpha = store.listWorkspaces().find((w) => w.name === "alpha")!;
+    const topic = store.createTopic({ title: "射速专题", workspaceIds: [alpha.id] });
+    const c = await coderClient.createCowork({ title: "穿透", goal: "子弹能穿透 3 个敌人。", members: ["策划小王"] });
+    // 开这一方的主控 into a new task in a topic, named by the person, with a word for it.
+    const h = await service.teamRelay.cowork.leadAsk(c.id);
+    const made = await service.teamRelay.cowork.acceptHandoff({ threadId: h.threadId, start: { workspaceId: alpha.id, topicId: topic.id, taskTitle: "穿透主控", session: { profileId: "p", title: "穿透 · 我的主控", text: "先看碰撞层" } } });
+    expect(store.getTask(made.taskId)).toMatchObject({ title: "穿透主控", topicId: topic.id, workspaceId: alpha.id });
+    expect(store.getSession(made.sessionId)?.title).toBe("穿透 · 我的主控");
+    expect(service.teamRelay.cowork.joined().find((j) => j.sessionId === made.sessionId)).toMatchObject({ role: "lead", label: "穿透 · 我的主控" });
+    const first = told.filter((t) => t.sessionId === made.sessionId);
+    expect(first).toHaveLength(1);
+    expect(first[0]!.text).toContain("策划小王 另外交代：先看碰撞层");
+    expect(first[0]!.text).toContain("子弹能穿透 3 个敌人。");
+    // 转到我的会话 into a new session of that task, no name: named after the 子会话.
+    const asked = await coderClient.askCowork(c.id, { to: "策划小王", title: "穿透几层", body: "3 层够吗？" });
+    await service.teamRelay.cowork.handoff(asked.thread!.id);
+    const into = await service.teamRelay.cowork.acceptHandoff({ threadId: asked.thread!.id, start: { taskId: made.taskId, session: { profileId: "p" } } });
+    expect(into.taskId).toBe(made.taskId);
+    expect(into.sessionId).not.toBe(made.sessionId);
+    expect(store.getSession(into.sessionId)?.title).toBe("穿透几层");
+    expect(told.find((t) => t.sessionId === into.sessionId)!.text).toContain("3 层够吗？");
+    await expect(service.teamRelay.cowork.acceptHandoff({ threadId: asked.thread!.id, start: { taskId: "task-nope", session: { profileId: "p" } } })).rejects.toThrow(/这个任务不在了或已归档/);
+  }, 30_000);
+
   it("cowork_matter opens one waiting on 「程序老李 的主控」; cowork_post answers by #seq and marks it handled; cowork_mark; cowork_retract before seen; close writes 已定的事", async () => {
     const { service, session, coderClient, tool } = await setup();
     const c = await coderClient.createCowork({ title: "射速", members: ["策划小王"] });

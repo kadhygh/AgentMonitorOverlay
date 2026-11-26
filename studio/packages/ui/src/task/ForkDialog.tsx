@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ForkRequest, ForkTurn, McpSessionState, ModelProfile, Session } from "@amo-studio/protocol";
+import { nameLine, type ForkRequest, type ForkTurn, type McpSessionState, type ModelProfile, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { activeModel, effortLabel, useProfileChoices } from "../lib/choices.js";
@@ -15,7 +15,7 @@ const offerOf = (s: McpSessionState): McpOfferLoad => ({ list: { entries: s.entr
 
 type Mode = "sub" | "peer";
 
-const defaultTitle = (session: Session, turn: ForkTurn | undefined) => `${session.title || "会话"} · ${turn ? `第 ${turn.n} 轮分支` : "分支"}`;
+const defaultTitle = (session: Session, turn: ForkTurn | undefined) => `${nameLine(session.title, "会话")} · ${turn ? `第 ${turn.n} 轮分支` : "分支"}`;
 
 /**
  * `remote` (远程分支, 2026-11-12): the session is a remote task's copy — the branch is made on that computer (`name`),
@@ -98,7 +98,7 @@ export function ForkDialog({ link, session, profile, turnId, remote, onClose, on
         <span className="modal-title" id="fork-dialog-title">
           分支
         </span>
-        <span className="fork-from">从「{session.title || "会话"}」</span>
+        <span className="fork-from">从「{nameLine(session.title, "会话")}」</span>
       </div>
       <div className="fork-field">
         <span className="fork-label">从哪轮</span>

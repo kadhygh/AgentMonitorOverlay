@@ -1,0 +1,37 @@
+/* 通用的选会话 / 新建会话 (2026-11-26, plans/cowork.md「通用的选会话 / 新建会话窗口」): the search list, the ways, 建在哪. */
+.spick-dialog { width: min(680px, calc(100vw - 40px)); }
+.spick { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.spick-modes { display: flex; gap: 6px; flex-wrap: wrap; }
+.spick-mode { flex: 1 1 180px; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--r-l); border: 1px solid var(--border); cursor: pointer; min-width: 0; }
+.spick-mode.on { border-color: var(--primary); background: var(--tint); }
+.spick-mode.off { opacity: 0.6; cursor: default; }
+.spick-mode input[type="radio"] { margin-top: 3px; }
+.spick-mode-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: var(--fs-sm); }
+.spick-new { display: flex; flex-direction: column; gap: 12px; }
+
+.spick-search { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.spick-note { font-size: var(--fs-sm); color: var(--attention); }
+.spick-note.ok { color: var(--text); }
+.spick-list { display: flex; flex-direction: column; gap: 4px; max-height: 34vh; overflow: auto; padding: 1px; }
+.spick-row { display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 6px 10px; border-radius: var(--r-l); border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; min-width: 0; }
+.spick-row:hover:not(:disabled) { border-color: var(--border-strong); }
+.spick-row.on { border-color: var(--primary); background: var(--tint); }
+.spick-row.off { opacity: 0.6; cursor: default; }
+.spick-main { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spick-sub { color: var(--text-dim); font-size: var(--fs-cap); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spick-off { color: var(--text-dim); font-size: var(--fs-cap); }
+.spick-empty, .spick-more { padding: 2px 2px; }
+.spick-rest { align-self: flex-start; }
+
+.spick-place-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.spick-place-row .fork-input { grid-column: 1 / -1; }
+
+/* 拉进协作: the two ways as cards, then the step's list. */
+.spick-step { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); font-weight: 600; }
+.spick-step-no { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--border-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--text-dim); }
+.cowork-join-dialog { width: min(600px, 92vw); }
+.cowork-how { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.cowork-how-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: var(--r-l); border: 1px solid var(--border); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.cowork-how-card:hover { border-color: var(--border-strong); }
+.cowork-how-card.on { border-color: var(--primary); background: var(--tint); }
+.cowork-how-count { color: var(--text-dim); font-size: var(--fs-cap); }

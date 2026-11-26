@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { refId, sessionRefText, taskRefText } from "./refs.js";
+import { nameLine, pastedRef, refId, sessionRefText, taskRefText, titleFromText } from "./refs.js";
+
+describe("通用的选会话 (2026-11-26): what a pasted line names; names as one line", () => {
+  it("a 复制会话引用 line, its mark alone, a bare session id, a task's line or id", () => {
+    expect(pastedRef("Studio 会话「射速文档」 studio:d_1a2b:s-99b524f2-aaaa（任务 task-dba55279-bbbb）")).toEqual({ sessionId: "s-99b524f2-aaaa", deviceId: "d_1a2b", taskId: "task-dba55279-bbbb" });
+    expect(pastedRef(" studio:d_1:s-1234abcd ")).toEqual({ sessionId: "s-1234abcd", deviceId: "d_1" });
+    expect(pastedRef("s-99b524f2-1c2d")).toEqual({ sessionId: "s-99b524f2-1c2d" });
+    expect(pastedRef("任务「射速上限可配」 task-dba55279-0000")).toEqual({ taskId: "task-dba55279-0000" });
+    expect(pastedRef("task-dba55279")).toEqual({ taskId: "task-dba55279" });
+    // Words to search are not a reference; a name in 「」 naming one is not taken.
+    expect(pastedRef("射速")).toBeNull();
+    expect(pastedRef("s-")).toBeNull();
+    expect(pastedRef("Studio 会话「studio:d:s-12345678」")).toBeNull();
+  });
+
+  it("a name made from a first message: its first line, cut; shown names keep one line", () => {
+    expect(titleFromText("我现在要测试一下 amo中的gemini会话是不是能使用\n你先开一个协作…")).toBe("我现在要测试一下 amo中的gemini会话是不是能使用");
+    expect(titleFromText("\n\n  先读   设计文档 \n第二行")).toBe("先读 设计文档");
+    expect(titleFromText("字".repeat(80))).toBe(`${"字".repeat(59)}…`);
+    expect(titleFromText(" \n ")).toBe("");
+    expect(nameLine("Gemini 测试主控\n你先开一个协作")).toBe("Gemini 测试主控");
+    expect(nameLine("", "新会话")).toBe("新会话");
+    expect(nameLine(null, "会话")).toBe("会话");
+  });
+});
 
 // 复制引用 (2026-11-23): the lines Studio copies, and the ids an AI takes out of those the 中转 client copies.
 
