@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Avatar, preview, timeText, useChatTitle, useDisplayName, Who } from "./bits.js";
+import { Avatar, AvatarScope, preview, timeText, useChatTitle, useDisplayName, Who } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { copyText } from "./env.js";
 import { ListRow, ListSection } from "./Layout.js";
@@ -231,6 +231,7 @@ export function ChatView({ session, thread, toast, onArchive, onNewTopic }: { se
   };
 
   return (
+    <AvatarScope names={thread.members}>
     <section className="view" aria-label={group ? title : other}>
       <header className="page-head">
         <div className="head-main">
@@ -290,6 +291,7 @@ export function ChatView({ session, thread, toast, onArchive, onNewTopic }: { se
       {dialog === "rename" && <RenameDialog session={session} thread={thread} onClose={() => setDialog(null)} toast={toast} />}
       {dialog === "topic" && <NewTopicDialog other={other} onClose={() => setDialog(null)} onNewTopic={onNewTopic} />}
     </section>
+    </AvatarScope>
   );
 }
 

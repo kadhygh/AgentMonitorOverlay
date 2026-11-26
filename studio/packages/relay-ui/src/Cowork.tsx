@@ -4,7 +4,7 @@ import { agentOf, CoworkComposer, CoworkContext, CoworkMessages, markMine, matte
 import { MatterBody, NewMatterDialog } from "./CoworkMatter.js";
 import { askStudio, leadMark, patrolMark, studioHere } from "./coworkHandoff.js";
 import { agentChip, STATE_LEGEND, STATE_MARK, STATE_WORD } from "./coworkText.js";
-import { Avatar, avatarColor, timeText, useDisplayName, usePeople, Who } from "./bits.js";
+import { AgentAvatar, Avatar, avatarColor, AvatarScope, timeText, useDisplayName, usePeople, Who } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { FilesList, FileViewer, PickFiles, useThreadFiles, useUpload } from "./Files.js";
 import { FloatTabs, FloatWindow, useFloats } from "./Floats.js";
@@ -197,6 +197,8 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
     else if (focus?.seq) openNotice(focus.seq);
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Its people's colours (2026-11-26): in the order they came, then an AI's owner who is not (or no longer) in it.
+  const avatarNames = useMemo(() => [cowork.createdBy, ...cowork.members, ...cowork.agents.map((a) => a.owner)], [cowork.createdBy, cowork.members, cowork.agents]);
   const ctx: CoworkCtx = { session, cowork, data, me, matters, looks, toHandle, openMatter, openBoard, replacing, setReplacing, toast };
   const ended = !!cowork.endedAt;
   const leftover = ended ? [] : (data.drafts ?? []).filter((d) => d.state === "pending" && d.owner === me);
@@ -239,6 +241,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
 
   return (
     <CoworkContext.Provider value={ctx}>
+      <AvatarScope names={avatarNames}>
       <div className={`view cowork-view ${view === "board" ? "on-board" : ""}`}>
         <div className="cw-main">
           <div className="page-head">
@@ -307,6 +310,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
       {dialog === "people" && <AddPeopleDialog onClose={() => setDialog(null)} />}
       {dialog === "goals" && <GoalsDialog onClose={() => setDialog(null)} />}
       {viewing && <FileViewer session={session} fileId={viewing} onClose={() => setViewing(null)} toast={toast} />}
+      </AvatarScope>
     </CoworkContext.Provider>
   );
 }
@@ -620,7 +624,7 @@ function InfoPanel(props: { files: ReturnType<typeof useThreadFiles>; onFiles: (
             const role = roleText(a, matters);
             return (
               <div key={a.mark} className="cw-person agent" data-agent={a.mark}>
-                <span className="avatar ai small">AI</span>
+                <AgentAvatar owner={a.owner} label={a.label} small />
                 <span className="cw-person-text">
                   <b>{show(a.owner)} 的 AI</b>
                   <span className="muted tiny">

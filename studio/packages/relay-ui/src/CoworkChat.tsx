@@ -1,6 +1,6 @@
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { agentChip, agentRoute, agentWhat, atQuery, deliverySteps, matchTargets, mentionsIn, STATE_WORD, type MentionTarget } from "./coworkText.js";
-import { Avatar, timeText, useDisplayName, useListed, usePeople, Who } from "./bits.js";
+import { AgentAvatar, Avatar, timeText, useDisplayName, useListed, usePeople, Who } from "./bits.js";
 import { Markdown } from "./Markdown.js";
 import { errorText, messageMenu } from "./Messages.js";
 import { basisOf, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, noticeOf, partyText, sideText, sinceState, type LookItem, type LookKind } from "./matterView.js";
@@ -325,7 +325,7 @@ function CoworkMessage({ m, prev, replied, me, questions, bySeq }: { m: Message;
     );
   return (
     <article id={`msg-${m.seq}`} data-seq={m.seq} className={`msg ${mine ? "mine" : "theirs"} kind-${m.kind} ${continues ? "continues" : ""} ${ai ? "by-ai" : ""} ${m.supersededBy !== undefined ? "superseded" : ""} ${handle ? "to-handle" : ""}`} onContextMenu={(e) => openMenu(e, menu())}>
-      <div className="msg-av">{!continues && (ai ? <span className="avatar ai" title={agent?.name ?? `${m.author} 的 AI`}>AI</span> : <Avatar name={m.author} />)}</div>
+      <div className="msg-av">{!continues && (ai ? <AgentAvatar owner={m.author} label={agent?.label} /> : <Avatar name={m.author} />)}</div>
       <div className="msg-col">
         <div className="msg-head">
           {mineAi ? (
@@ -707,7 +707,7 @@ export function CoworkComposer(props: { threadId?: string; placeholder: string; 
             const i = shown.indexOf(t);
             return (
               <button key={t.id} type="button" role="option" aria-selected={i === pick} className="cw-at" data-agent={a.mark} onMouseDown={(e) => (e.preventDefault(), choose(t))} onMouseEnter={() => setPick(i)}>
-                <span className="avatar ai small">AI</span>
+                <AgentAvatar owner={a.owner} label={a.label} small />
                 <span className="cw-at-text">
                   <b>{a.name}</b>
                   <span className="muted tiny">{agentWhat(a)}</span>
@@ -738,11 +738,13 @@ export function CoworkComposer(props: { threadId?: string; placeholder: string; 
                 // My own AI on this computer: a click goes to its session in Studio (2026-11-23).
                 studioWhere(a.mark, a.owner, me, device) === "here" ? (
                   <button key={a.mark} type="button" className={`cw-route-ai st-${a.state}`} data-agent={a.mark} title="我的 AI：点一下在 Studio 里打开它的会话" onClick={() => void openStudio(a.mark, toast)}>
+                    <AgentAvatar owner={a.owner} label={a.label} small />
                     <b>{STATE_MARK_OF[a.state]}</b> {agentRoute(a)}
                     <span className="cw-route-go">在 Studio 里打开 ↗</span>
                   </button>
                 ) : (
                   <span key={a.mark} className={`st-${a.state}`} data-agent={a.mark}>
+                    <AgentAvatar owner={a.owner} label={a.label} small />
                     <b>{STATE_MARK_OF[a.state]}</b> {agentRoute(a)}
                   </span>
                 ),

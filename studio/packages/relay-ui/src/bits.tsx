@@ -1,7 +1,5 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { chatTitleFor, isListed, VERDICT_LABEL, type Member, type Message, type ThreadView } from "./shared.js";
-
-const HUES = [18, 42, 160, 200, 230, 280, 330, 100];
 
 /** Who is who (name → member, with nickname and picture), provided by the signed-in screen. */
 export const PeopleContext = createContext<ReadonlyMap<string, Member>>(new Map());
@@ -24,21 +22,90 @@ export function useListed(me: string): (name: string) => boolean {
   };
 }
 
-/** The colour of someone's initial: picked from the account name, so it stays when the nickname changes. */
-export function avatarColor(name: string): string {
+/** The colours of initials (2026-11-26). The user: 「不同人，如果没设置过头像，那么同一个对话里他们头像会用不同的配色来
+ *  展示区别」 — so a conversation hands these out in turn (AvatarScope) instead of each name hashing to one of a few hues,
+ *  where two people in one 协作 could get the same. Ordered so the first few are far apart; every one keeps white
+ *  letters readable (contrast ≥ 4.8) and shows on the light and the dark background alike. */
+export const AVATAR_PALETTE = ["#b4532a", "#2f6aa3", "#2a8059", "#8648ad", "#8f6410", "#1b7780", "#ad3c6a", "#5458b5", "#637221", "#8a5537"] as const;
+
+function nameHash(name: string): number {
   let h = 0;
   for (const c of name) h = (h * 31 + c.codePointAt(0)!) >>> 0;
-  return `hsl(${HUES[h % HUES.length]} 32% 42%)`;
+  return h;
 }
 
-/** Their picture, or their initial on a colour picked from the name, so people are told apart at a glance. */
+/** The colour picked from a name alone, where there is no conversation to share colours out in (the list of chats, my
+ *  settings, a 协作's own square): from the account name, so it stays when the nickname changes. */
+export function avatarColor(name: string): string {
+  return AVATAR_PALETTE[nameHash(name) % AVATAR_PALETTE.length]!;
+}
+
+/** name → its turn in the palette for one conversation; null outside one. */
+const AvatarScopeContext = createContext<ReadonlyMap<string, number> | null>(null);
+
+/** One conversation (a 协作 with its 事项 and 板, a chat, a session): its people, in the order they came, get the palette's
+ *  colours one after another — different from each other until there are more people than colours — and keep them in
+ *  every place of it (messages, the member list, @, the board's 「X 在拖」). Another conversation may give them others. */
+export function AvatarScope({ names, children }: { names: readonly string[]; children: ReactNode }) {
+  const key = names.join("\n");
+  const order = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of names) if (!m.has(n)) m.set(n, m.size);
+    return m;
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <AvatarScopeContext.Provider value={order}>{children}</AvatarScopeContext.Provider>;
+}
+
+/** Someone's colour here: their turn in the conversation; someone not in it (they left) a colour nobody in it has while
+ *  there is one; outside a conversation, from the name. */
+export function useAvatarColor(): (name: string) => string {
+  const order = useContext(AvatarScopeContext);
+  return (name) => {
+    if (!order) return avatarColor(name);
+    const i = order.get(name);
+    if (i !== undefined) return AVATAR_PALETTE[i % AVATAR_PALETTE.length]!;
+    const free = AVATAR_PALETTE.filter((_, j) => j >= order.size);
+    return free.length ? free[nameHash(name) % free.length]! : avatarColor(name);
+  };
+}
+
+/** Their picture, or their initial on their colour in this conversation, so people are told apart at a glance. */
 export function Avatar({ name, small = false, big = false }: { name: string; small?: boolean; big?: boolean }) {
   const m = usePeople().get(name);
+  const color = useAvatarColor()(name);
   const cls = `avatar ${small ? "small" : ""} ${big ? "big" : ""}`;
-  if (m?.avatar) return <img className={cls} src={m.avatar} alt="" />;
+  if (m?.avatar) return <img className={cls} src={m.avatar} alt="" data-av={name} />;
   return (
-    <span className={cls} style={{ background: avatarColor(name) }}>
+    <span className={cls} style={{ background: color }} data-av={name}>
       {(m?.nick || name).slice(0, 1)}
+    </span>
+  );
+}
+
+/** An AI's own face (2026-11-26, the user: 「AI 要有专属的头像，并且有位置可以放主人的角标。这样就好区分了」): a rounded
+ *  square with a robot drawn in it — not an initial in a circle like a person's — on its owner's colour here, so it goes
+ *  with them, and the owner's picture (or initial) small in the bottom-right corner. Hover: 「X 的 AI · 会话名」. */
+export function AgentAvatar({ owner, label, small = false }: { owner: string; label?: string | null; small?: boolean }) {
+  const m = usePeople().get(owner);
+  const show = useDisplayName();
+  const color = useAvatarColor()(owner);
+  const title = `${show(owner)} 的 AI${label ? ` · ${label}` : ""}`;
+  return (
+    <span className={`avatar ai-av ${small ? "small" : ""}`} style={{ background: color }} title={title} role="img" aria-label={title} data-owner={owner}>
+      <svg className="ai-bot" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 3.6v2.9M2.8 11v3M21.2 11v3M9.6 15.6h4.8" />
+        <circle cx="12" cy="3" r="1.1" fill="currentColor" stroke="none" />
+        <rect x="4.6" y="6.5" width="14.8" height="12" rx="3.6" />
+        <circle cx="9.3" cy="11.8" r="1.5" fill="currentColor" stroke="none" />
+        <circle cx="14.7" cy="11.8" r="1.5" fill="currentColor" stroke="none" />
+      </svg>
+      {m?.avatar ? (
+        <img className="ai-owner" src={m.avatar} alt="" />
+      ) : (
+        <span className="ai-owner" style={{ background: color }}>
+          {(m?.nick || owner).slice(0, 1)}
+        </span>
+      )}
     </span>
   );
 }

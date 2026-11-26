@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Avatar, timeText, Who } from "./bits.js";
+import { AgentAvatar, Avatar, timeText, Who } from "./bits.js";
 import { Markdown } from "./Markdown.js";
 import { copyRef, openMenu, openStudio, RefsContext, studioWhere, type MenuItem } from "./RefChips.js";
 import { patchMessage, type Session } from "./session.js";
@@ -121,7 +121,7 @@ function MessageItem({ m, prev, me, questions, refOf }: { m: Message; prev: Mess
   // mine with 「我」 and a tinted body.
   return (
     <article className={`msg ${mine ? "mine" : "theirs"} kind-${m.kind} ${continues ? "continues" : ""}`} data-seq={m.seq} onContextMenu={(e) => openMenu(e, messageMenu(m, me, refs, refOf))}>
-      <div className="msg-av">{!continues && (ai ? <span className="avatar ai" title={`${m.author} 的 AI`}>AI</span> : <Avatar name={m.author} />)}</div>
+      <div className="msg-av">{!continues && (ai ? <AgentAvatar owner={m.author} label={m.via.kind === "ai" ? m.via.client : null} /> : <Avatar name={m.author} />)}</div>
       <div className="msg-col">
       <div className="msg-head">
         <b>

@@ -691,7 +691,19 @@ input.list-search { flex: none; width: auto; margin: 0 12px 8px; min-height: 30p
 .msg.continues { padding-top: 2px; }
 .msg-av { flex: none; width: 32px; }
 .msg-av .avatar { width: 32px; height: 32px; font-size: 13px; }
-.avatar.ai { border-radius: 8px; background: var(--ai-bg); color: var(--ai); border: 1px solid var(--ai-border); font-family: var(--font-code); font-size: 11px; font-weight: 600; }
+/* An AI's face (AgentAvatar, 2026-11-26): a rounded square with a robot, on its owner's colour, and the owner small in
+   the bottom-right corner (ringed in the page's colour so it stands off the square). */
+.avatar.ai-av { position: relative; border-radius: 28%; color: #fff; }
+.ai-av .ai-bot { width: 66%; height: 66%; margin: 0 8% 10% 0; }
+.ai-av .ai-owner { position: absolute; right: -3px; bottom: -3px; width: 52%; height: 52%; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 0.7em; font-weight: 700; line-height: 1; object-fit: cover; box-shadow: 0 0 0 1.5px var(--panel); }
+.avatar.small.ai-av .ai-bot { width: 74%; height: 74%; margin: 0 12% 12% 0; }
+.avatar.small.ai-av .ai-owner { width: 50%; height: 50%; right: -2px; bottom: -2px; font-size: 0.6em; }
+.cw-route-v .ai-av { vertical-align: middle; margin: 0 6px 2px 0; }
+/* The member list and @: two lines a row, so faces a little bigger than 20px, where the owner's initial in an AI's
+   corner can still be read (2026-11-26). */
+.cw-person .avatar, .cw-at .avatar { width: 26px; height: 26px; font-size: 12px; }
+.cw-person .avatar.ai-av .ai-bot, .cw-at .avatar.ai-av .ai-bot { width: 70%; height: 70%; margin: 0 10% 10% 0; }
+.cw-person .avatar.ai-av .ai-owner, .cw-at .avatar.ai-av .ai-owner { width: 54%; height: 54%; right: -3px; bottom: -3px; font-size: 0.66em; }
 .msg-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
 .msg-head { gap: 2px 8px; margin-bottom: 3px; }
 .me-tag { font-size: 11px; color: var(--text-faint); }

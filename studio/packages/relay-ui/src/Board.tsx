@@ -6,7 +6,7 @@ import { agentOf, matterWhy, useCowork } from "./CoworkChat.js";
 import { MatterBody } from "./CoworkMatter.js";
 import { boundsOf, cardFor, edgeArrow, HUNG_MAX, layoutMatters, MATTER_CARD, splitBoard, type Rect } from "./matterBoard.js";
 import { isQuiet, LOOK_WORD, MATTER_CLS, MATTER_MARK, matterChip, matterLabel, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
-import { Avatar, avatarColor, timeText, useDisplayName } from "./bits.js";
+import { Avatar, timeText, useAvatarColor, useDisplayName } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { errorText } from "./Messages.js";
 import { useSession } from "./session.js";
@@ -67,6 +67,8 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
   const { focus } = props;
   const { session, cowork, me, toast, matters, looks } = useCowork();
   const show = useDisplayName();
+  // (the 协作's colours, 2026-11-26: 「X 在拖」 and a card someone picked are in the colour their picture has in the 群聊)
+  const colorOf = useAvatarColor();
   const { connection } = useSession(session);
   const [model, setModel] = useState<BoardModel>(emptyBoard);
   const modelRef = useRef(model);
@@ -702,8 +704,8 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
                 // (a 事项's card is dragged under the 事项's id)
                 const it = model.items[p.dragging!.id] ?? layout.cards[p.dragging!.id]!;
                 return (
-                  <div key={`g-${p.name}`} className="bd-ghost" style={{ left: p.dragging!.x, top: p.dragging!.y, width: it.w, height: it.h, borderColor: avatarColor(p.name) }}>
-                    <span style={{ background: avatarColor(p.name) }}>{show(p.name)} 在拖</span>
+                  <div key={`g-${p.name}`} className="bd-ghost" style={{ left: p.dragging!.x, top: p.dragging!.y, width: it.w, height: it.h, borderColor: colorOf(p.name) }}>
+                    <span style={{ background: colorOf(p.name) }}>{show(p.name)} 在拖</span>
                   </div>
                 );
               })}
@@ -859,12 +861,12 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
           </span>
         )}
         {(placeBy || moving) && (
-          <span className="bd-tag who" style={{ background: avatarColor(placeBy ?? moving!.name) }}>
+          <span className="bd-tag who" style={{ background: colorOf(placeBy ?? moving!.name) }}>
             {matterLockText("place", show(placeBy ?? moving!.name))}
           </span>
         )}
         {!placeBy && !moving && editBy && (
-          <span className="bd-tag who" style={{ background: avatarColor(editBy) }}>
+          <span className="bd-tag who" style={{ background: colorOf(editBy) }}>
             {matterLockText("edit", show(editBy))}
           </span>
         )}
@@ -905,7 +907,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
     const theirs = others.filter((p) => p.selected.includes(it.id));
     const aiNew = !!it.updatedAgent && now - it.updatedAt < AI_RECENT_MS;
     const isEditing = editing?.id === it.id;
-    const outline = theirs[0] ? avatarColor(theirs[0].name) : undefined;
+    const outline = theirs[0] ? colorOf(theirs[0].name) : undefined;
     const creator = it.updatedAgent ? (agentOf(cowork, it.updatedAgent)?.name ?? "AI") : show(it.createdBy);
     let head: ReactNode;
     let body: ReactNode;
@@ -967,7 +969,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
         )}
         <span className="bd-tags">
           {theirs.map((p) => (
-            <span key={p.name} className="bd-tag who" style={{ background: avatarColor(p.name) }}>
+            <span key={p.name} className="bd-tag who" style={{ background: colorOf(p.name) }}>
               {show(p.name)} 选中
             </span>
           ))}

@@ -69,7 +69,7 @@
     {
       "id": "tool.relayClient",
       "label": "AMO 中转客户端（界面和外壳）",
-      "aliases": ["中转客户端", "relay-ui", "relay-app", "热更新", "loader", "window.log", "second-instance", "单实例", "关不上又弹出来", "已接手", "复制给 AI", "查看器面板", "open-thread", "布局 A", "IM 三栏", "图标栏", "信息栏", "列表栏", "浮动弹窗", "子会话弹窗", "协作页"],
+      "aliases": ["中转客户端", "relay-ui", "relay-app", "热更新", "loader", "window.log", "second-instance", "单实例", "关不上又弹出来", "已接手", "复制给 AI", "查看器面板", "open-thread", "布局 A", "IM 三栏", "图标栏", "信息栏", "列表栏", "浮动弹窗", "子会话弹窗", "协作页", "头像", "avatar", "AI 头像", "主人角标", "头像配色"],
       "category": "tool",
       "purpose": "中转的桌面客户端：外壳（relay-app，平台装、平台更新）加载从服务器热更新的界面（relay-ui）；和 Studio 互相跳转（中转 → Studio 找数据目录调 Host 的 /api/ui/open，Studio → 中转带 --open-thread 启动）。",
       "anchors": [
@@ -82,6 +82,7 @@
         { "label": "布局 A 的框架（图标栏、列表栏、右边可收起的信息栏）", "path": "studio/packages/relay-ui/src/Layout.tsx", "anchor": "export function SidePanel" },
         { "label": "浮动弹窗（协作的子会话和白板用：拖动、改大小、层级、收起成标签）", "path": "studio/packages/relay-ui/src/Floats.tsx", "anchor": "export function FloatWindow" },
         { "label": "各页的列表和主区（待处理、聊天、成员…）", "path": "studio/packages/relay-ui/src/Home.tsx", "anchor": "<Rail" },
+        { "label": "头像：没图片的人在一个对话里按进来先后分色（AvatarScope，协作 / 聊天 / 会话各套一层），AI 的头像（机器人、主人的颜色、右下角主人角标）", "path": "studio/packages/relay-ui/src/bits.tsx", "anchor": "export function AgentAvatar" },
         { "label": "改动说明（外壳）", "path": "studio/packages/relay-app/CHANGELOG.md" }
       ],
       "related": ["tool.relayService", "app.shell", "tool.platform", "tool.relayTransfer"],

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { FilesList, FileViewer, loadNotedFiles, useThreadFiles, useUpload } from "./Files.js";
-import { sessionStatus, timeText, waitedText, Who } from "./bits.js";
+import { AvatarScope, sessionStatus, timeText, waitedText, Who } from "./bits.js";
 import { SideBlock, SidePanel, useSidePanel } from "./Layout.js";
 import { Dialog, Field } from "./Dialog.js";
 import { copyText, shell } from "./env.js";
@@ -263,7 +263,10 @@ export function SessionView(props: {
       <AiBand thread={thread} me={me} limits={settings} onPickup={() => void copyPickup()} onCopy={() => void copyAll()} onCopyNew={sinceMine ? () => void copyNew() : undefined} onAct={(a, t) => void act(a, t)} />
       {viewing && <FileViewer session={session} fileId={viewing} onClose={() => setViewing(null)} toast={toast} />}
       {taking && <TakeDialog session={session} thread={thread} onClose={() => setTaking(false)} toast={toast} />}
-      <MessageList messages={messages} error={error} me={me} questions={questions} empty="还没有消息" refOf={(m) => ({ text: messageRef(m.seq, { name: requestRef(thread) }), what: `这条消息（#${m.seq}）` })} />
+      {/* (the asker first, then whom it went to: two colours, 2026-11-26) */}
+      <AvatarScope names={[r.from, r.to, ...thread.members]}>
+        <MessageList messages={messages} error={error} me={me} questions={questions} empty="还没有消息" refOf={(m) => ({ text: messageRef(m.seq, { name: requestRef(thread) }), what: `这条消息（#${m.seq}）` })} />
+      </AvatarScope>
       {dock}
       </div>
       {side.open && (
