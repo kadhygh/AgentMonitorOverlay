@@ -1233,3 +1233,35 @@ dl.cw-minfo { margin: 0; display: flex; flex-direction: column; }
 .cw-draft-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .cw-draft-head .tag { background: var(--ai-bg); color: var(--ai); }
 .cw-draft-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* AI 之间连续往来 (2026-11-27, plans/cowork.md「11-27」第 2 条): the stop as a banner over its thread, the AIs that went on
+   marked by name, 「还剩 N 条」 as a number to click; the same mark on the list, the board card and 成员. */
+.cw-streak { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 8px 20px 0; padding: 10px 12px; border: 2px solid var(--attention); border-left-width: 5px; border-radius: var(--r-m); background: var(--attention-bg); color: var(--text); font-size: 13px; }
+.cw-streak.slim { flex-direction: row; align-items: center; gap: 8px; padding: 5px 10px; border-width: 1px; border-left-width: 4px; font-size: 12px; }
+.cw-streak-head { display: flex; align-items: center; gap: 8px; }
+.cw-streak-head b { font-size: 14px; }
+.cw-streak-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--attention); color: var(--on-attention); font-weight: 800; font-size: 12px; }
+.cw-streak-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cw-streak-ai { padding: 1px 8px; border-radius: var(--r-s); border: 1px solid var(--attention); background: var(--panel); color: var(--text); font-weight: 700; font-size: 12px; }
+.cw-streak-acts { display: flex; gap: 8px; }
+.cw-streak-left { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 3px 20px; border-bottom: 1px solid var(--border); background: var(--panel-raised); }
+.cw-streak-num { height: auto; padding: 1px 9px; border: 1px solid var(--attention); border-radius: 999px; background: var(--attention-bg); color: var(--text); font-size: 12px; font-weight: 700; cursor: pointer; }
+.cw-streak-num:hover { background: var(--attention); color: var(--on-attention); }
+.cw-streak-rows { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 6px 20px; border-bottom: 2px solid var(--attention); background: var(--attention-bg); }
+.cw-streak-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.cw-streak-row button { flex: none; }
+.cw-look.paused { background: var(--attention); color: var(--on-attention); }
+.cw-lookrow.paused { border-left-color: var(--attention); }
+.cw-lookrow-acts { display: flex; flex: none; gap: 6px; }
+.cw-paused-tag { margin-left: 6px; padding: 0 6px; border-radius: var(--r-s); background: var(--attention); color: var(--on-attention); font-size: 11px; font-weight: 700; white-space: nowrap; }
+.cw-person.agent.paused { box-shadow: inset 3px 0 0 var(--attention); }
+.cw-mattercard.look-paused, .cw-hung-row.look-paused { border: 2px solid var(--attention); border-left-width: 4px; }
+.bd-card.k-matter.paused, .bd-card.k-matter.look-paused { border: 2.5px solid var(--attention); border-left-width: 4px; }
+.bd-look-tag.paused { background: var(--attention); color: var(--on-attention); }
+.bd-paused { display: block; padding: 2px 6px; border-radius: var(--r-s); background: var(--attention-bg); color: var(--text); font-size: 11px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-streak-left { color: var(--text-dim); }
+.bd-chat-body .cw-streak { margin: 6px 10px 0; }
+.bd-chat-body .cw-streak-left, .bd-chat-body .cw-streak-rows { padding-left: 10px; padding-right: 10px; }
+.cw-matter .cw-streak { margin: 6px 12px 0; }
+.cw-matter .cw-streak-left { padding: 3px 12px; }
+.cw-row-jump { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px; }
+.cw-row-jump:hover { text-decoration-style: solid; }

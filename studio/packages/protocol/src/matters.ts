@@ -356,9 +356,10 @@ export const MATTER_LIMITS = { title: 200, blocker: 500, conclusion: 4_000, wait
 /**
  * open 开了; say 发言 (nothing asked of anyone); address @ 或回复 (waits on whom it names until they say something there);
  * answer 确认回复 (a person answering what they were asked to confirm); bind 绑了执行会话; push 推送 (commits); verify 验证结果
- * (passed or not); ask 确认请求 (cowork_ask: waits on that person); limit AI 来回到上限; conclude 结论 (closes it); manual 手改.
+ * (passed or not); ask 确认请求 (cowork_ask: waits on that person); limit AI 来回到上限; resume 让 AI 继续 (a person lifted the
+ * pause without saying anything there, 2026-11-27); conclude 结论 (closes it); manual 手改.
  */
-export type MatterEventKind = "open" | "say" | "address" | "answer" | "bind" | "push" | "verify" | "ask" | "limit" | "conclude" | "manual";
+export type MatterEventKind = "open" | "say" | "address" | "answer" | "bind" | "push" | "verify" | "ask" | "limit" | "resume" | "conclude" | "manual";
 export const MATTER_EVENT_LABEL: Record<MatterEventKind, string> = {
   open: "开了",
   say: "发言",
@@ -369,6 +370,7 @@ export const MATTER_EVENT_LABEL: Record<MatterEventKind, string> = {
   verify: "验证结果",
   ask: "确认请求",
   limit: "AI 来回到上限",
+  resume: "让 AI 继续",
   conclude: "结论",
   manual: "手改",
 };
@@ -429,6 +431,8 @@ export interface MatterState {
   history: MatterChange[];
   lastEventAt: number;
   limited: boolean;
+  /** The status it had when the limit stopped it: 让 AI 继续 puts it back (2026-11-27). */
+  limitFrom?: MatterStatus;
   commits: string[];
   conclusion: string | null;
   /** The last conclusion's `decided` (Matter.decided). */
@@ -479,6 +483,7 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       answered();
       if (person && next.limited) {
         next.limited = false;
+        delete next.limitFrom;
         next.asks = next.asks.filter((a) => a.reason !== "limit");
       }
       if (e.kind === "address" && e.to?.length) ask("address", e.to, "waiting");
@@ -500,9 +505,19 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       break;
     case "limit":
       if (prev.status === "closed") break;
+      if (!prev.limited) next.limitFrom = prev.status;
       next.limited = true;
       ask("limit", e.to ?? [], "confirm");
       status = working();
+      break;
+    case "resume":
+      // 让 AI 继续 (2026-11-27, plans/cowork.md「11-27」第 2 条): nobody answered anything, so only the pause goes — what else
+      // it waited for still does, and a status the limit took it out of (待核对, 已推送…) comes back.
+      if (prev.status === "closed" || !prev.limited) break;
+      next.limited = false;
+      next.asks = next.asks.filter((a) => a.reason !== "limit");
+      status = prev.limitFrom && !WORKING.has(prev.limitFrom) ? prev.limitFrom : working();
+      delete next.limitFrom;
       break;
     case "push":
       next.commits = [...new Set([...prev.commits, ...(e.commits ?? [])])];
@@ -522,6 +537,7 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       status = "closed";
       next.asks = [];
       next.limited = false;
+      delete next.limitFrom;
       if (e.conclusion !== undefined) next.conclusion = e.conclusion;
       if (e.decided !== undefined) next.decided = e.decided;
       break;
@@ -532,9 +548,11 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       if (status === "closed") {
         next.asks = [];
         next.limited = false;
+        delete next.limitFrom;
       } else if (e.to !== undefined) {
         next.asks = [];
         next.limited = false;
+        delete next.limitFrom;
         ask("manual", e.to, status === "confirm" ? "confirm" : "waiting");
         if (e.status === undefined && WORKING.has(prev.status)) status = working();
       }
@@ -803,11 +821,24 @@ export function messageRecipients(input: RecipientInput): Party[] {
  * until it is checked; closed: a 事项 another side took part in was closed (the 「事项 N 关了」 line, MatterMessageFields
  * `closed`: its other sides' 主控 and people), until I have seen it. Each until I mark it 处理了 (a 知会: 看过了), the 事项
  * closes or (quiet) something happens in it. The 群聊's messages without @ are only unread, never 待我处理. While a 事项
- * is `limited` its AIs get nothing from it.
+ * is `limited` its AIs get nothing from it. paused (people only, 2026-11-27): AIs went AGENT_ROUNDS_MAX messages in a row
+ * in a thread (the 群聊 or a 事项) — for the owners of those AIs and whoever started the 协作, until someone lets them go
+ * on (or says something there), or they put it away (看一下再说).
  */
-export type PendingKind = "mention" | "reply" | "waiting" | "message" | "notice" | "quiet" | "review" | "closed";
+export type PendingKind = "mention" | "reply" | "waiting" | "message" | "notice" | "quiet" | "review" | "closed" | "paused";
 /** A kind as a word for lists (the client's 要你看, the Host's wake line). */
-export const PENDING_KIND_WORD: Record<PendingKind, string> = { mention: "@ 你", reply: "回你", waiting: "等你", message: "给你", notice: "知会", quiet: "久没动静", review: "待核对", closed: "关了" };
+export const PENDING_KIND_WORD: Record<PendingKind, string> = { mention: "@ 你", reply: "回你", waiting: "等你", message: "给你", notice: "知会", quiet: "久没动静", review: "待核对", closed: "关了", paused: "AI 暂停了" };
+
+/**
+ * A thread where AIs stopped (2026-11-27, the service's CoworkStreak): whom it calls (`to`: the owners of the AIs in that run
+ * and the 协作's starter, less those who put it away), the message that reached the limit and when.
+ */
+export interface PausedThread {
+  threadId: string;
+  seq: number;
+  at: number;
+  to: readonly Party[];
+}
 
 /**
  * Why it is mine (the Host writes the wake-up line from it, plans/collab-agent-spec.md 第 2 节: 「谁、何时、为什么变成等我」):
@@ -880,16 +911,22 @@ const WAIT_TEXT: Record<MatterWaitReason, (seq: number | null) => string> = {
 };
 
 /** A participant's 待我处理, newest first: what pendingFor's rules (PendingKind) find in these 事项 and messages. */
-export function pendingFor(party: Party, scope: MatterScope, scopeId: string, matters: readonly Matter[], messages: readonly PendingMessage[], opts: { now?: number } = {}): PendingItem[] {
+export function pendingFor(party: Party, scope: MatterScope, scopeId: string, matters: readonly Matter[], messages: readonly PendingMessage[], opts: { now?: number; paused?: readonly PausedThread[]; ended?: boolean } = {}): PendingItem[] {
   const byId = new Map(matters.map((m) => [m.id, m]));
   const agent = party.startsWith("agent:");
+  // An ended 协作 asks nothing of its people any more (2026-11-27, plans/cowork.md「11-27」第 3 条: 「苦无棋子修改」 ended with
+  // 1 left that nobody could find or clear). Its AIs are not asked either: their Studio leaves an ended one alone.
+  if (opts.ended && !agent) return [];
   const items: PendingItem[] = [];
   const of = (m: Matter | undefined) => ({ matter: m?.id ?? null, matterNo: m?.no ?? null, matterTitle: m?.title ?? null, matterStatus: m?.status ?? null });
+  const paused = agent ? [] : (opts.paused ?? []).filter((p) => p.to.includes(party));
   for (const m of matters) {
     if (m.status === "closed" || (agent && m.limited)) continue;
     // Asked in their Studio session (2026-11-26): the card is there; 中转 does not call them for it too.
     if (m.waitingOn.includes(party) && m.waitingWhy?.reason === "studio") {
       // nothing: their AI asked them in Studio
+    } else if (m.waitingOn.includes(party) && m.waitingWhy?.reason === "limit") {
+      // its 「AI 暂停了」 item below (opts.paused): put away with 看一下再说, it is not 等你 either
     } else if (m.waitingOn.includes(party)) {
       const w = m.waitingWhy;
       const since = w?.at ?? [...m.history].reverse().find((h) => h.to === m.status)?.at ?? m.updatedAt;
@@ -921,6 +958,9 @@ export function pendingFor(party: Party, scope: MatterScope, scopeId: string, ma
     const p = parseParty(party);
     const noticed = p?.kind === "person" && !!msg.notice?.includes(p.name);
     if (!mentioned && !replied && !noticed && !msg.matter) continue;
+    // 「回你」 in the 群聊 from an AI is done once seen (the user 11-26/27: 「进度、知会、AI 之间的来回都不叫人」, over the 11-25
+    // rule that kept it until 处理了): opening the 群聊 reads it. @ 你 and 知会 still wait for 处理了.
+    if (!msg.matter && replied && !mentioned && !noticed && p?.kind === "person" && msg.author.startsWith("agent:") && r.state === "seen") continue;
     const kind: PendingKind = mentioned ? "mention" : replied ? "reply" : noticed ? "notice" : "message";
     const where = matter ? `事项 ${matter.no}` : "群聊";
     // An AI's answer that is its own judgement, 知会'd to the person it speaks for (2026-11-25).
@@ -929,6 +969,12 @@ export function pendingFor(party: Party, scope: MatterScope, scopeId: string, ma
     const item: PendingItem = { kind, scope, scopeId, ...of(matter), seq: msg.seq, seqs: [msg.seq, ...(msg.replyTo ? [msg.replyTo] : [])], since: msg.createdAt, why: { by: msg.author, at: msg.createdAt, reason: kind, text }, text: `#${msg.seq} ${oneLine(msg.body)}` };
     if (kind !== "message") item.body = msg.body;
     items.push(item);
+  }
+  for (const p of paused) {
+    const m = byId.get(p.threadId);
+    if (m?.status === "closed") continue;
+    const where = m ? `事项 ${m.no}` : "群聊";
+    items.push({ kind: "paused", scope, scopeId, ...of(m), seq: p.seq, seqs: [p.seq], since: p.at, why: { by: null, at: p.at, reason: "paused", text: `${where}里 AI 之间连续 ${AGENT_ROUNDS_MAX} 条没人说话，已暂停：看一眼，让 AI 继续或在那里说一句` }, text: m ? `事项 ${m.no} · ${oneLine(m.title)}` : `群聊 · AI 之间连续 ${AGENT_ROUNDS_MAX} 条没人说话（到 #${p.seq}）` });
   }
   // Newest first; at the same moment a 事项's own state (等你, 久没动静) before its messages, then by #seq, so two reads agree.
   const at = (i: PendingItem) => i.seq ?? Number.MAX_SAFE_INTEGER;

@@ -371,12 +371,13 @@ export async function startRelayServer(opts: RelayServerOptions): Promise<RelayS
   const lockPushed = (id: string, card: string) => push(cowork.people(id), { type: "board-lock", coworkId: id, card, lock: cowork.board.lockOf(id, card) });
   const presencePushed = (id: string) => push(cowork.people(id), { type: "board-presence", coworkId: id, presence: cowork.board.presenceOf(id) });
   /** A message in a cowork's thread went out: to its people, then the agents it woke; a 子会话 moved the cowork's list. */
-  const coworkPosted = (out: { thread: Thread; message: Message; deliveries: CoworkDelivery[]; events: CoworkEvent[] }) => {
+  const coworkPosted = (out: { thread: Thread; message: Message; deliveries: CoworkDelivery[]; events: CoworkEvent[]; streakChanged?: true }) => {
     announce(out.thread, out.message);
     deliveriesChanged(out.deliveries);
     const coworkId = cowork.coworkOf(out.thread);
     if (coworkId) coworkEvents(coworkId, out.events);
-    if (out.thread.kind === "request" && out.thread.request?.coworkId) coworkChanged(out.thread.request.coworkId);
+    // (a 子会话's message changes its card; one that moves an AI-to-AI run shown changes the cowork's `streaks`)
+    if (coworkId && (out.thread.kind === "request" || out.streakChanged)) coworkChanged(coworkId);
   };
   /** Long polls on /api/cowork/pending: a participant's list changed (or the wait ran out). */
   const pendingWaiters = new Set<{ party: string; owner: string; done(): void }>();
@@ -947,6 +948,18 @@ export async function startRelayServer(opts: RelayServerOptions): Promise<RelayS
           coworkEvents(id, out.events);
           deliveriesChanged(out.dropped);
           return send(res, 200, { ok: true });
+        }
+        // AI 之间连续往来 (2026-11-27): 让 AI 继续 (the count starts again; the last message wakes whom it @-ed) / 看一下再说.
+        if (body && sub === "/streak") {
+          const out = cowork.resumeStreak(id, me, body);
+          coworkChanged(id);
+          deliveriesChanged(out.deliveries);
+          return send(res, 200, { cowork: out.cowork });
+        }
+        if (body && sub === "/streak/dismiss") {
+          const out = cowork.dismissStreak(id, me, body);
+          coworkChanged(id);
+          return send(res, 200, { cowork: out.cowork });
         }
         if (body && (sub === "/agents" || sub === "/agents/role")) {
           const out = sub === "/agents" ? cowork.joinAgent(id, me, body.mark, body.label, body.role, body.matter) : cowork.setRole(id, me, body);

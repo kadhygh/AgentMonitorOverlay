@@ -85,7 +85,7 @@ export function Home({ session, onLogout, resumeOpen = null, updatedTo = null }:
   const [hiddenOpen, setHiddenOpen] = useState(false);
   // 协作: the one open, and a 子会话 to open in it (from 待处理, a notification, Studio's 在中转里打开).
   const [coworkId, setCoworkId] = useState<string | null>(null);
-  const [coworkFocus, setCoworkFocus] = useState<{ sub?: string; seq?: number; n: number } | null>(null);
+  const [coworkFocus, setCoworkFocus] = useState<{ sub?: string; seq?: number; look?: boolean; n: number } | null>(null);
   const [coworkQuery, setCoworkQuery] = useState("");
   const availability = transferAvailability({ device, transfersOk });
   // The engine that moves the bytes (transfer.ts): while signed in on a desktop client that has 传文件.
@@ -419,7 +419,7 @@ export function Home({ session, onLogout, resumeOpen = null, updatedTo = null }:
         search={{ value: coworkQuery, onChange: setCoworkQuery, placeholder: "搜索协作、目标、成员" }}
         foot={strips}
       >
-        <CoworkList session={session} openId={coworkId} query={coworkQuery} onOpen={(id) => (setCoworkFocus(null), setCoworkId(id))} />
+        <CoworkList session={session} openId={coworkId} query={coworkQuery} onOpen={(id, look) => (setCoworkFocus(look ? { look: true, n: Date.now() } : null), setCoworkId(id))} />
       </ListPane>
     );
   } else if (view === "tasks") {

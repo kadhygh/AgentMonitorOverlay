@@ -133,6 +133,20 @@ describe("status from events", () => {
     expect(applyMatterEvent(limited, { kind: "say", at: 4, by: WANG, seq: 41 })).toMatchObject({ limited: false, status: "doing", waitingOn: [] });
   });
 
+  it("让 AI 继续 (2026-11-27): only the pause goes — what it still waited on stays, a status the limit took it out of comes back", () => {
+    // Waiting on the other side's 主控 when it stopped: back to waiting on it.
+    const asked = run(open, { kind: "bind", at: 2, by: L }, { kind: "address", at: 3, by: L, seq: 5, to: [W] }, { kind: "limit", at: 4, by: W, seq: 40, to: [WANG, LI] });
+    expect(applyMatterEvent(asked, { kind: "resume", at: 5, by: WANG })).toMatchObject({ status: "waiting", limited: false, waitingOn: [W], waitingWhy: { reason: "address" } });
+    // 待核对 when it stopped: 待核对 again (a person speaking makes it 在做, as before).
+    const review = run(open, { kind: "bind", at: 2, by: L }, { kind: "verify", at: 3, by: LW, seq: 6, passed: true }, { kind: "limit", at: 4, by: W, seq: 40, to: [WANG] });
+    expect(review.status).toBe("confirm");
+    const back = applyMatterEvent(review, { kind: "resume", at: 5, by: WANG, note: "让 AI 继续" });
+    expect(back).toMatchObject({ status: "review", limited: false, waitingOn: [] });
+    expect(back.history.at(-1)).toMatchObject({ from: "confirm", to: "review", event: "resume", note: "让 AI 继续" });
+    // Nothing stopped: nothing changes.
+    expect(applyMatterEvent(back, { kind: "resume", at: 6, by: WANG }).status).toBe("review");
+  });
+
   it("kept as it goes = worked out again from all the events; the history names the event", () => {
     const events: MatterEvent[] = [open, { kind: "bind", at: 2, by: L }, { kind: "address", at: 3, by: LW, seq: 5, to: [W] }, { kind: "say", at: 4, by: W, seq: 6 }, { kind: "push", at: 5, by: LW, seq: 7, commits: ["aa11"] }];
     let s: MatterState | null = null;

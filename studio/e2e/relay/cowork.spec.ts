@@ -229,8 +229,9 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await A.locator(".rail-item", { hasText: "待处理" }).click();
   await wangStudio.postCowork(cw.id, { kind: "text", body: "@程序老李 过热的颜色读哪个字段？", mentions: ["程序老李"] });
   await expect(A.locator(".list-body .cw-wait.at", { hasText: "过热的颜色读哪个字段" })).toContainText("@ 你 · ");
-  // (小王's AI's answer to my message is mine to look at too: a reply to me, 2026-11-25.)
-  await expect(A.locator(".list-body .cw-wait.at", { hasText: "起转 0.8 秒" })).toContainText("回你 · ");
+  // (小王's AI's answer to my message was mine until 处理了 (2026-11-25); since 11-27 it is done once seen — the user:
+  // 「进度、知会、AI 之间的来回都不叫人」 — and I read it in the 群聊 above.)
+  await expect(A.locator(".list-body .cw-wait", { hasText: "起转 0.8 秒" })).toHaveCount(0);
   await expect(A.locator(".rail-item", { hasText: "协作" }).locator(".badge")).toHaveText("1");
   // ---- 老李's AI @-s 小王: out at once (no drafts since 2026-11-24 — the 事项's gates replace 「AI 发起 @ 和提问」).
   const d = await liStudio.postCowork(cw.id, { kind: "text", body: "@策划小王 FireTimer 起转段推上去了（3f2a91c），曲线那边按 0.8 秒接就行。", mentions: ["策划小王"], via: viaLi });
@@ -405,7 +406,8 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await expect(panel.locator(".cw-lookrow").nth(0).locator(".cw-look")).toHaveText("等你确认");
   await expect(panel.locator(".cw-lookrow.look")).toContainText("过热颜色读哪个字段");
   await expect(panel.locator(".cw-lookrow.notice", { hasText: "过热的颜色读哪个字段？" }).locator(".cw-look")).toHaveText("群聊 · @ 你");
-  await expect(panel.locator(".cw-lookrow.notice", { hasText: "起转 0.8 秒" }).locator(".cw-look")).toHaveText("群聊 · 回你");
+  // (小王's AI's 回你 is not here: I saw it in the 群聊, and since 11-27 that is the end of it.)
+  await expect(panel.locator(".cw-lookrow", { hasText: "起转 0.8 秒" })).toHaveCount(0);
   const noticeRow = panel.locator(".cw-lookrow.notice", { hasText: "弹壳动画按每秒 20 发" });
   await expect(noticeRow.locator(".cw-look")).toHaveText("群聊 · 知会");
   await noSideOverflow(A);
@@ -416,10 +418,8 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await noticeRow.getByRole("button", { name: "看过了" }).click();
   await expect.poll(lookN).toBe(n0 - 1);
   await expect(noticeRow).toHaveCount(0);
-  await panel.locator(".cw-lookrow.notice", { hasText: "起转 0.8 秒" }).getByRole("button", { name: "看过了" }).click();
-  await expect.poll(lookN).toBe(n0 - 2);
   await panel.locator(".cw-lookrow.notice", { hasText: "过热的颜色读哪个字段？" }).getByRole("button", { name: "看过了" }).click();
-  await expect.poll(lookN).toBe(n0 - 3);
+  await expect.poll(lookN).toBe(n0 - 2);
   await panel.locator(".cw-lookrow", { hasText: "满速段改成每秒 18 发" }).click();
   const gateWin = mwin(A, "满速段改成每秒 18 发");
   await expect(gateWin.locator(".cw-confirm-row", { hasText: "例子" })).toContainText("108 发");
@@ -427,7 +427,7 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await gateWin.getByRole("textbox", { name: "有问题，回一句" }).fill("先别改：美术的弹壳动画按 20 发做的");
   await gateWin.getByRole("button", { name: "回过去" }).click();
   await expect(gateWin.locator(".cw-sub-meta .cw-state")).toHaveText("◐ 在做");
-  await expect.poll(lookN).toBe(n0 - 4);
+  await expect.poll(lookN).toBe(n0 - 3);
   await gateWin.getByRole("button", { name: "关闭", exact: true }).click();
   await panel.getByRole("button", { name: "收起" }).click();
   await expect(panel).toHaveCount(0);

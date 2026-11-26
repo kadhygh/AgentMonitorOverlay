@@ -66,7 +66,7 @@ async function team() {
 describe("协作：成员和权限", () => {
   it("is made with its people; only they see it or change anything in it", async () => {
     const { wang, li, out } = await service();
-    expect((await wang.health()).cowork).toBe(5);
+    expect((await wang.health()).cowork).toBe(6);
     const cw = await wang.createCowork({ title: "射速改版", goal: "射速 10 → 12", repo: "game", branch: "feat/rate", members: ["程序老李"] });
     expect(cw).toMatchObject({ title: "射速改版", goal: "射速 10 → 12", repo: "game", branch: "feat/rate", members: ["策划小王", "程序老李"], options: { aiInitiate: false }, endedAt: null });
     expect((await li.coworks()).map((c) => c.id)).toEqual([cw.id]);
@@ -233,7 +233,7 @@ describe("协作：agent", () => {
       const out = await who.postCowork(id, { body: `第 ${i} 条`, agentMentions: [other], via: ai(self) });
       expect([i, queued(out), out.events?.map((e) => e.kind)]).toEqual([i, i < AGENT_STREAK_MAX ? 1 : 0, i === AGENT_STREAK_MAX ? ["paused"] : []]);
     }
-    await expect.poll(() => of(events, "cowork-event").filter((e) => e.event.kind === "paused").map((e) => [e.event.text, e.event.data?.threadId])).toEqual([[`AI 之间已经连续往来 ${AGENT_STREAK_MAX} 条，等人看一下：有人在这里说一句话，AI 才会再被叫醒`, id]]);
+    await expect.poll(() => of(events, "cowork-event").filter((e) => e.event.kind === "paused").map((e) => [e.event.text, e.event.data?.threadId])).toEqual([[`AI 之间已经连续往来 ${AGENT_STREAK_MAX} 条，没人说话，已暂停：有人在这里说一句话、或点「让 AI 继续」，AI 才会再被叫醒`, id]]);
     // A 子会话 counts on its own: an agent's message there still wakes the agent that started it.
     expect(queued(await wang.postCowork(id, { threadId: sub.thread!.id, body: "不叠", via: ai(WANG_AI) }))).toBe(1);
     // A person's word in the 群聊 starts the count again (an event, like someone joining, does not).

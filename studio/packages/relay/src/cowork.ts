@@ -6,6 +6,7 @@ import {
   AGENT_ROLE_LABEL,
   AGENT_STALE_MS,
   AGENT_STREAK_MAX,
+  AGENT_STREAK_SHOW,
   COWORK_LIMITS,
   DEFAULT_COWORK_OPTIONS,
   MATTER_EDIT_FIELDS,
@@ -39,6 +40,7 @@ import {
   type NewCoworkMatter,
   type CoworkMatterPatch,
   type Party,
+  type PausedThread,
   type PendingList,
   type SupersedeResult,
   type AgentReport,
@@ -61,6 +63,7 @@ import {
   type CoworkReask,
   type CoworkPostResult,
   type CoworkSession,
+  type CoworkStreak,
   type DeliveryReason,
   type DraftDecision,
   type NewCowork,
@@ -161,6 +164,10 @@ export class CoworkStore {
         cowork_id TEXT NOT NULL, to_name TEXT NOT NULL, from_name TEXT NOT NULL, text TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
         PRIMARY KEY (cowork_id, to_name)
       );
+      CREATE TABLE IF NOT EXISTS cowork_streaks (
+        thread_id TEXT PRIMARY KEY, cowork_id TEXT NOT NULL, reset_seq INTEGER NOT NULL DEFAULT 0, reset_by TEXT, reset_at INTEGER,
+        dismissed_seq INTEGER, dismissed TEXT NOT NULL DEFAULT '[]'
+      );
     `);
     this.board = new CoworkBoard(this.db, now);
     // 主控 / 执行 (2026-11-24, protocol/matters.ts): an agent's role and, for an 执行, its 事项. Agents from before (and
@@ -169,6 +176,7 @@ export class CoworkStore {
     const acols = (this.db.prepare("PRAGMA table_info(cowork_agents)").all() as Row[]).map((r) => String(r.name));
     if (!acols.includes("role")) this.db.exec("ALTER TABLE cowork_agents ADD COLUMN role TEXT; ALTER TABLE cowork_agents ADD COLUMN matter TEXT;");
     this.matters = new CoworkMatters(store, this.db, now);
+    this.matters.pendingExtra = (id, party) => this.pendingExtra(id, party);
     store.messageHook = (m) => this.decorate(m);
   }
 
@@ -281,6 +289,7 @@ export class CoworkStore {
       lastSeq: thread.lastSeq,
       boardSeq: this.board.seq(id),
       invites: (this.db.prepare("SELECT * FROM cowork_invites WHERE cowork_id = ? ORDER BY at, rowid").all(id) as Row[]).map((v) => ({ to: String(v.to_name), from: String(v.from_name), text: String(v.text), why: String(v.why), at: Number(v.at) })),
+      streaks: this.streaks(id, r),
     };
   }
 
@@ -439,6 +448,8 @@ export class CoworkStore {
         this.db.prepare("UPDATE coworks SET ended_at = NULL WHERE id = ?").run(id);
         events.push(this.event(id, me, via, "reopened", "重新打开了协作"));
       }
+      // Ended or reopened, its people's 待我处理 change (an ended one asks nothing of them, 2026-11-27): read again and pushed.
+      if (patch.ended !== undefined) this.matters.touch(id);
       if (events.length) this.db.prepare("UPDATE coworks SET updated_at = ? WHERE id = ?").run(at, id);
       return { cowork: this.view(id), events, dropped };
     });
@@ -662,8 +673,8 @@ export class CoworkStore {
    * the 子会话 it is in (unless it wrote it). Nothing else wakes an agent (plans/cowork.md「唤醒」). An agent's own message
    * answers what it was delivered in that thread, and the message it replies to (`replyTo`). Once agents have written
    * AGENT_STREAK_MAX messages in a row in this thread with no person's in between, an agent's message wakes nobody and a
-   * "paused" event says so (once); a person's message starts the count again. Returns the deliveries made or moved on,
-   * and that event.
+   * "paused" event says so (once); a person's message, or a person's 让 AI 继续 (resumeStreak), starts the count again.
+   * Returns the deliveries made or moved on, and that event.
    */
   private afterMessage(thread: Thread, message: Message): { deliveries: CoworkDelivery[]; events: CoworkEvent[]; limit: string[] | null } {
     const coworkId = this.coworkOf(thread);
@@ -673,48 +684,16 @@ export class CoworkStore {
     const events: CoworkEvent[] = [];
     let paused = false;
     if (message.via.kind === "ai") {
-      const streak = Number(
-        (
-          this.db
-            .prepare(
-              "SELECT COUNT(*) AS n FROM messages WHERE thread_id = ? AND seq <= ? AND kind <> 'event' AND json_extract(via, '$.kind') = 'ai' AND seq > COALESCE((SELECT MAX(seq) FROM messages WHERE thread_id = ? AND seq <= ? AND kind <> 'event' AND COALESCE(json_extract(via, '$.kind'), 'person') <> 'ai'), 0)",
-            )
-            .get(thread.id, message.seq, thread.id, message.seq) as Row
-        ).n,
-      );
-      paused = streak >= AGENT_STREAK_MAX;
+      const run = this.streakOf(thread.id, message.seq);
+      paused = run.count >= AGENT_STREAK_MAX;
       // In a 事项 (2026-11-25, plans/collab-agent-spec.md 第 7 节): it turns 等人确认, waiting on the people whose AIs went on.
-      if (streak === AGENT_STREAK_MAX && this.matters.isMatter(thread.id))
-        limit = [
-          ...new Set(
-            (
-              this.db
-                .prepare("SELECT DISTINCT author FROM messages WHERE thread_id = ? AND seq <= ? AND kind <> 'event' AND json_extract(via, '$.kind') = 'ai' AND seq > COALESCE((SELECT MAX(seq) FROM messages WHERE thread_id = ? AND seq <= ? AND kind <> 'event' AND COALESCE(json_extract(via, '$.kind'), 'person') <> 'ai'), 0)")
-                .all(thread.id, message.seq, thread.id, message.seq) as Row[]
-            ).map((r) => String(r.author)),
-          ),
-        ];
-      if (streak === AGENT_STREAK_MAX)
-        events.push(this.event(coworkId, message.author, message.via, "paused", `AI 之间已经连续往来 ${AGENT_STREAK_MAX} 条，等人看一下${thread.kind === "request" ? `（子会话「${thread.title}」）` : ""}：有人在这里说一句话，AI 才会再被叫醒`, { threadId: thread.id }));
+      if (run.count === AGENT_STREAK_MAX && this.matters.isMatter(thread.id)) limit = run.owners;
+      if (run.count === AGENT_STREAK_MAX)
+        events.push(this.event(coworkId, message.author, message.via, "paused", `AI 之间已经连续往来 ${AGENT_STREAK_MAX} 条，没人说话，已暂停${thread.kind === "request" ? `（子会话「${thread.title}」）` : ""}：有人在这里说一句话、或点「让 AI 继续」，AI 才会再被叫醒`, { threadId: thread.id }));
     }
-    const wake = new Map<string, DeliveryReason>();
-    for (const m of message.agentMentions ?? []) if (m !== authorAgent) wake.set(m, "mention");
-    if (thread.request) {
-      const starter = (this.db.prepare("SELECT cw_agent FROM threads WHERE id = ?").get(thread.id) as Row | undefined)?.cw_agent;
-      if (starter != null && String(starter) !== authorAgent && !wake.has(String(starter))) wake.set(String(starter), "reply");
-    }
-    if (paused) wake.clear();
-    const changed: string[] = [];
+    const wake = paused ? new Map<string, DeliveryReason>() : this.wakes(thread, message, authorAgent);
+    const changed = this.deliver(coworkId, thread, message, authorAgent, wake);
     const at = this.now();
-    for (const [mark, reason] of wake) {
-      const a = this.db.prepare("SELECT owner FROM cowork_agents WHERE cowork_id = ? AND mark = ? AND left_at IS NULL").get(coworkId, mark) as Row | undefined;
-      if (!a) continue;
-      const id = newId("dl");
-      this.db
-        .prepare("INSERT INTO cowork_deliveries (id, cowork_id, agent, owner, thread_id, seq, message_id, from_name, from_agent, reason, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
-        .run(id, coworkId, mark, String(a.owner), thread.id, message.seq, message.id, message.author, authorAgent, reason, at);
-      changed.push(id);
-    }
     if (authorAgent) {
       const answered = this.db.prepare("SELECT id FROM cowork_deliveries WHERE cowork_id = ? AND agent = ? AND state IN ('queued', 'delivered') AND ((thread_id = ? AND state = 'delivered') OR seq = ?)").all(coworkId, authorAgent, thread.id, message.replyTo ?? -1) as Row[];
       for (const r of answered) {
@@ -724,6 +703,137 @@ export class CoworkStore {
     }
     if (changed.length || message.agentMentions?.length) this.db.prepare("UPDATE coworks SET updated_at = ? WHERE id = ?").run(at, coworkId);
     return { deliveries: changed.map((d) => this.delivery(d)), events, limit };
+  }
+
+  /** Whom a message wakes: the agents it @-s, and in a 子会话 the agent that started it (unless it wrote it). */
+  private wakes(thread: Thread, message: Message, authorAgent: string | null): Map<string, DeliveryReason> {
+    const wake = new Map<string, DeliveryReason>();
+    for (const m of message.agentMentions ?? []) if (m !== authorAgent) wake.set(m, "mention");
+    if (thread.request) {
+      const starter = (this.db.prepare("SELECT cw_agent FROM threads WHERE id = ?").get(thread.id) as Row | undefined)?.cw_agent;
+      if (starter != null && String(starter) !== authorAgent && !wake.has(String(starter))) wake.set(String(starter), "reply");
+    }
+    return wake;
+  }
+
+  /** Queues the message for those agents (the ones still in the cowork): the deliveries' ids. */
+  private deliver(coworkId: string, thread: Thread, message: Message, authorAgent: string | null, wake: Map<string, DeliveryReason>): string[] {
+    const out: string[] = [];
+    const at = this.now();
+    for (const [mark, reason] of wake) {
+      const a = this.db.prepare("SELECT owner FROM cowork_agents WHERE cowork_id = ? AND mark = ? AND left_at IS NULL").get(coworkId, mark) as Row | undefined;
+      if (!a) continue;
+      const id = newId("dl");
+      this.db
+        .prepare("INSERT INTO cowork_deliveries (id, cowork_id, agent, owner, thread_id, seq, message_id, from_name, from_agent, reason, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)")
+        .run(id, coworkId, mark, String(a.owner), thread.id, message.seq, message.id, message.author, authorAgent, reason, at);
+      out.push(id);
+    }
+    return out;
+  }
+
+  // ---- AI 之间连续往来 (2026-11-27, plans/cowork.md「11-27 用下来要改的」第 2 条: the stop was one line in the 群聊 and easy to
+  // miss): each thread's run, shown past AGENT_STREAK_SHOW, a banner once stopped, 让 AI 继续 and 看一下再说.
+
+  /**
+   * One thread's run up to `upTo`: the agents' messages since the last person's word there or the last 让 AI 继续, who
+   * wrote them, and the message that reached AGENT_STREAK_MAX.
+   */
+  private streakOf(threadId: string, upTo = Number.MAX_SAFE_INTEGER): CoworkStreak {
+    const person = Number((this.db.prepare("SELECT MAX(seq) AS s FROM messages WHERE thread_id = ? AND seq <= ? AND kind <> 'event' AND COALESCE(json_extract(via, '$.kind'), 'person') <> 'ai'").get(threadId, upTo) as Row).s ?? 0);
+    const r = this.db.prepare("SELECT * FROM cowork_streaks WHERE thread_id = ?").get(threadId) as Row | undefined;
+    const from = Math.max(person, r ? Number(r.reset_seq) : 0);
+    // (everything after a person's last word is an agent's)
+    const rows = this.db.prepare("SELECT seq, author, created_at, json_extract(via, '$.conv') AS conv FROM messages WHERE thread_id = ? AND seq > ? AND seq <= ? AND kind <> 'event' ORDER BY seq").all(threadId, from, upTo) as Row[];
+    const hit = rows.length >= AGENT_STREAK_MAX ? rows[AGENT_STREAK_MAX - 1]! : null;
+    const by = new Map<string, number>();
+    for (const m of rows) if (m.conv != null) by.set(String(m.conv), (by.get(String(m.conv)) ?? 0) + 1);
+    const pausedSeq = hit ? Number(hit.seq) : null;
+    return {
+      threadId,
+      count: rows.length,
+      paused: !!hit,
+      agents: [...by].sort((a, b) => b[1] - a[1]).map(([mark]) => mark),
+      owners: [...new Set(rows.map((m) => String(m.author)))],
+      pausedSeq,
+      pausedAt: hit ? Number(hit.created_at) : null,
+      dismissed: r && pausedSeq !== null && Number(r.dismissed_seq) === pausedSeq ? (JSON.parse(String(r.dismissed)) as string[]) : [],
+    };
+  }
+
+  /** The runs worth showing (AGENT_STREAK_SHOW or more): the 群聊's and the open 事项's; none once it has ended. */
+  private streaks(id: string, r: Row = this.row(id)): CoworkStreak[] {
+    if (r.ended_at != null) return [];
+    return [id, ...this.sessionIds(id)]
+      .filter((t) => t === id || this.matters.get(t)?.status !== "closed")
+      .map((t) => this.streakOf(t))
+      .filter((s) => s.count >= AGENT_STREAK_SHOW);
+  }
+
+  /** What the cowork adds to a 待我处理 there (CoworkMatters.pendingExtra): the stops that call this person, whether it ended. */
+  private pendingExtra(id: string, party: Party): { paused?: PausedThread[]; ended?: boolean } {
+    const r = this.db.prepare("SELECT * FROM coworks WHERE id = ?").get(id) as Row | undefined;
+    if (!r) return {};
+    if (r.ended_at != null) return { ended: true };
+    if (!party.startsWith("person:")) return {};
+    // Those whose AIs went on and whoever started the 协作 (the user 11-27: 只叫卷进这串来回的 AI 的主人和发起协作的人).
+    const people = new Set(this.people(id));
+    const paused = this.streaks(id, r)
+      .filter((s) => s.paused)
+      .map((s) => ({ threadId: s.threadId, seq: s.pausedSeq!, at: s.pausedAt!, to: [...new Set([...s.owners, String(r.created_by)])].filter((n) => people.has(n) && !s.dismissed.includes(n)).map(personParty) }));
+    return { paused };
+  }
+
+  /**
+   * 让 AI 继续 (POST …/streak, a person): the run in this thread counts from here — also before it stopped (the user 11-27:
+   * 「比如还有 10 条，我点击一下数字就清掉了」) — with a line in the 群聊 (and in the 事项) saying who did. A 事项 the stop made
+   * 等人确认 goes back to what it was (the "resume" event); the last message, which woke nobody, wakes whom it @-ed now.
+   */
+  resumeStreak(id: string, me: string, b: { threadId?: unknown; via?: unknown }): { cowork: Cowork; deliveries: CoworkDelivery[] } {
+    const r = this.rowFor(id, me);
+    this.writable(r);
+    if (checkVia(b?.via).kind === "ai") throw new RelayError("forbidden", "让 AI 继续要人自己点：AI 不能替人清零");
+    const threadId = this.threadRef(id, me, b?.threadId);
+    const run = this.streakOf(threadId);
+    if (!run.count) throw new RelayError("conflict", "这里 AI 之间现在没有连续往来，不用清零");
+    return this.store.tx(() => {
+      const m = this.matters.get(threadId);
+      const at = this.now();
+      const text = `让 AI 继续了${m ? `（事项 ${m.no}「${m.title}」）` : ""}：AI 之间的来回从这里重新数，再最多 ${AGENT_STREAK_MAX} 条${run.paused ? "" : `（清零时已经 ${run.count} 条）`}`;
+      const last = this.db.prepare("SELECT seq FROM messages WHERE thread_id = ? AND kind <> 'event' ORDER BY seq DESC LIMIT 1").get(threadId) as Row | undefined;
+      if (m) this.matters.posted(this.store.insertMessage(threadId, me, { kind: "person" }, "event", text, null).seq);
+      const line = this.store.insertMessage(id, me, { kind: "person" }, "event", text, null);
+      this.matters.posted(line.seq);
+      this.db
+        .prepare("INSERT INTO cowork_streaks (thread_id, cowork_id, reset_seq, reset_by, reset_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET reset_seq = excluded.reset_seq, reset_by = excluded.reset_by, reset_at = excluded.reset_at, dismissed_seq = NULL, dismissed = '[]'")
+        .run(threadId, id, line.seq, me, at);
+      if (m?.limited) this.matters.apply(m.id, { kind: "resume", at, by: personParty(me), note: "让 AI 继续" });
+      let deliveries: string[] = [];
+      const msg = run.paused && last ? this.store.messageBySeq(Number(last.seq)) : null;
+      if (msg && msg.via.kind === "ai") {
+        const thread = this.store.threadById(threadId);
+        const had = new Set((this.db.prepare("SELECT agent FROM cowork_deliveries WHERE seq = ?").all(msg.seq) as Row[]).map((x) => String(x.agent)));
+        const author = msg.via.conv ?? null;
+        deliveries = this.deliver(id, thread, msg, author, new Map([...this.wakes(thread, msg, author)].filter(([mark]) => !had.has(mark))));
+      }
+      this.matters.touch(id);
+      return { cowork: this.view(id), deliveries: deliveries.map((d) => this.delivery(d)) };
+    });
+  }
+
+  /** 看一下再说 (POST …/streak/dismiss): this stop leaves my 要你看 (the banner stays for the others, and comes back for me
+   * at the next stop). */
+  dismissStreak(id: string, me: string, b: { threadId?: unknown }): { cowork: Cowork } {
+    this.rowFor(id, me);
+    const threadId = this.threadRef(id, me, b?.threadId);
+    const run = this.streakOf(threadId);
+    if (!run.paused) throw new RelayError("conflict", "这里的 AI 没有暂停");
+    if (!run.dismissed.includes(me))
+      this.db
+        .prepare("INSERT INTO cowork_streaks (thread_id, cowork_id, dismissed_seq, dismissed) VALUES (?, ?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET dismissed_seq = excluded.dismissed_seq, dismissed = excluded.dismissed")
+        .run(threadId, id, run.pausedSeq, JSON.stringify([...run.dismissed, me]));
+    this.matters.touch(id);
+    return { cowork: this.view(id) };
   }
 
   /** What my agents (marks starting with `prefix`: this Studio's) have waiting, and how much they have not read. */
@@ -949,7 +1059,11 @@ export class CoworkStore {
       return { ...res, superseded };
     });
     const message = this.store.messageBySeq(out.message.seq)!;
-    return { thread: this.store.threadById(threadId), message, deliveries: after.deliveries, events: after.events, ...(after.superseded ? { superseded: after.superseded } : {}) };
+    // The run shown (还剩 N 条, the banner) moved: the cowork is pushed again — a 群聊 message is not otherwise (2026-11-27).
+    const run = this.streakOf(threadId).count;
+    const was = via.kind === "ai" ? run - 1 : this.streakOf(threadId, message.seq - 1).count;
+    const streakChanged = run !== was && Math.max(run, was) >= AGENT_STREAK_SHOW;
+    return { thread: this.store.threadById(threadId), message, deliveries: after.deliveries, events: after.events, ...(after.superseded ? { superseded: after.superseded } : {}), ...(streakChanged ? { streakChanged: true as const } : {}) };
   }
 
   private inCowork(coworkId: string, threadId: string): boolean {
@@ -982,9 +1096,12 @@ export class CoworkStore {
   private limitReached(coworkId: string, thread: Thread, message: Message, owners: string[]): void {
     const m = this.matters.get(thread.id);
     if (!m) return;
-    this.matters.apply(m.id, { kind: "limit", at: this.now(), by: authorParty(message), seq: message.seq, to: owners.map(personParty) });
+    // And whoever started the 协作 (2026-11-27, the user: 只叫卷进这串来回的 AI 的主人和发起协作的人).
+    const people = new Set(this.people(coworkId));
+    const to = [...new Set([...owners, String(this.row(coworkId).created_by)])].filter((n) => people.has(n));
+    this.matters.apply(m.id, { kind: "limit", at: this.now(), by: authorParty(message), seq: message.seq, to: to.map(personParty) });
     const nicks = this.nicks();
-    const who = owners.map((o) => nicks.get(o) ?? o).join("、");
+    const who = to.map((o) => nicks.get(o) ?? o).join("、");
     const line = this.store.insertMessage(coworkId, message.author, message.via, "event", `事项 ${m.no}「${m.title}」里 AI 之间来回了 ${AGENT_STREAK_MAX} 条，没有人说话：停下来等 ${who} 看一下，AI 先不再被叫醒`, null);
     this.matters.posted(line.seq);
   }
@@ -1496,7 +1613,15 @@ export class CoworkStore {
     const seqs = Array.isArray(b.seqs) ? b.seqs.map((x) => this.seqRef(x, "seqs")) : null;
     const matter = b.matter === undefined || b.matter === null || b.matter === "" ? null : this.matterRef(coworkId, b.matter).id;
     const upTo = typeof b.upTo === "number" ? b.upTo : null;
-    return { changed: this.store.tx(() => this.matters.mark(coworkId, partyOf(me, via), b.mark as "seen" | "handled", seqs, matter, upTo)) };
+    return {
+      changed: this.store.tx(() => {
+        const changed = this.matters.mark(coworkId, partyOf(me, via), b.mark as "seen" | "handled", seqs, matter, upTo);
+        // A stop's 要你看 item carries the stop's seq: 处理了 on it (Studio's 待我处理 has only that button) is 看一下再说.
+        if (via.kind !== "ai" && b.mark === "handled" && seqs?.length)
+          for (const s of this.streaks(coworkId).filter((x) => x.paused && seqs.includes(x.pausedSeq!) && !x.dismissed.includes(me))) this.dismissStreak(coworkId, me, { threadId: s.threadId });
+        return changed;
+      }),
+    };
   }
 
   /**

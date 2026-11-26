@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BoardBody } from "./Board.js";
-import { agentOf, CoworkComposer, CoworkContext, CoworkMessages, markMine, matterWhy, useCowork, type CoworkCtx } from "./CoworkChat.js";
+import { agentOf, CoworkComposer, CoworkContext, CoworkMessages, markMine, matterWhy, PausedMatters, StreakBar, useCowork, type CoworkCtx } from "./CoworkChat.js";
 import { MatterBody, NewMatterDialog } from "./CoworkMatter.js";
 import { askStudio, leadMark, patrolMark, studioHere } from "./coworkHandoff.js";
 import { agentChip, STATE_LEGEND, STATE_MARK, STATE_WORD } from "./coworkText.js";
@@ -10,7 +10,7 @@ import { FilesList, FileViewer, PickFiles, useThreadFiles, useUpload } from "./F
 import { FloatTabs, FloatWindow, useFloats } from "./Floats.js";
 import { ListRow, ListSection, SideBlock, SidePanel, useSidePanel } from "./Layout.js";
 import { Markdown } from "./Markdown.js";
-import { asksAnswer, lookItems, LOOK_WORD, MATTER_CLS, matterLabel, matterState, mattersOf, openLine, partyText, pendingSeqs, waitsInStudio, type LookItem } from "./matterView.js";
+import { asksAnswer, lookItems, LOOK_WORD, MATTER_CLS, matterLabel, matterState, mattersOf, openLine, partyText, pausedAgents, pendingSeqs, waitsInStudio, type LookItem } from "./matterView.js";
 import { errorText, useMessages } from "./Messages.js";
 import { EMPTY_COWORK_DATA, useSession, type Session } from "./session.js";
 import { copyRef, openMenu, openStudio, studioWhere, type MenuItem } from "./RefChips.js";
@@ -42,23 +42,37 @@ export function coworkWaiting(s: { coworks: CoworkListItem[]; pending: Session["
   return { rows, count: rows.length };
 }
 
-/** A cowork's unread (its 群聊 and its 事项) and whether something there @-s me. */
+/**
+ * A cowork's number: its 要你看 (the person's 待我处理 from the service, the same pendingFor as Studio's), nothing else
+ * (2026-11-27, plans/cowork.md「11-27」第 3 条). It used to be the unread past my read mark summed over the 群聊, every 事项
+ * and every AI's 子会话: AIs' 「进度：…」 and their talk in threads I never open (a 子会话, a 事项 between AIs) kept a
+ * number nobody could find or clear, in an ended 协作 too (「关卡设计」, 「苦无棋子修改」). The 群聊's unread now only makes
+ * the row bold. An ended one has neither. `fresh`: one I was pulled into and have never opened — counted once on the 协作
+ * icon, so a new 协作 still shows (opening it clears it).
+ */
 function unreadOf(session: Session, c: CoworkListItem) {
+  if (c.endedAt) return { unread: false, fresh: false, mine: 0, atMe: null };
   const ids = new Set([c.id, ...c.sessions.map((s) => s.id), ...(c.matters ?? []).map((m) => m.id)]);
   const st = session.snapshot;
-  const unread = st.threads.filter((t) => ids.has(t.id)).reduce((n, t) => n + t.unread, 0);
+  const g = st.threads.find((t) => t.id === c.id);
+  const unread = (g?.unread ?? 0) > 0;
+  const mine = lookItems(st.pending[c.id]?.items ?? [], mattersOf(c)).length;
   const atMe = st.mentions.find((m) => ids.has(m.threadId)) ?? null;
-  return { unread, atMe };
+  return { unread, fresh: unread && !g?.readSeq, mine, atMe };
 }
 
+/** The 协作 icon's number: all the 要你看 of the 协作 going on, as their rows add up, and one for each never opened. */
 export function coworkUnreadCount(session: Session): number {
-  return session.snapshot.coworks.filter((c) => unreadOf(session, c).unread > 0).length;
+  return session.snapshot.coworks.reduce((n, c) => {
+    const u = unreadOf(session, c);
+    return n + (u.mine || (u.fresh ? 1 : 0));
+  }, 0);
 }
 
 const coworkInitial = (title: string) => (title.trim() || "协").slice(0, 1);
 
 /** The rows of the list: 进行中, then 已结束. */
-export function CoworkList({ session, openId, query, onOpen }: { session: Session; openId: string | null; query: string; onOpen: (id: string) => void }) {
+export function CoworkList({ session, openId, query, onOpen }: { session: Session; openId: string | null; query: string; onOpen: (id: string, look?: boolean) => void }) {
   const st = useSession(session);
   const show = useDisplayName();
   const q = query.trim().toLowerCase();
@@ -66,19 +80,31 @@ export function CoworkList({ session, openId, query, onOpen }: { session: Sessio
   const going = list.filter((c) => !c.endedAt);
   const ended = list.filter((c) => c.endedAt);
   const row = (c: CoworkListItem) => {
-    const { unread, atMe } = unreadOf(session, c);
+    const { unread, mine, atMe } = unreadOf(session, c);
     const g = st.threads.find((t) => t.id === c.id);
     const last = g?.last;
     const decided = (st.coworkData[c.id]?.events ?? []).filter((e) => e.kind === "decision" && decisionStands(e.data?.threadId, mattersOf(c))).length;
     const open = mattersOf(c).filter((m) => m.status !== "closed").length;
-    const mine = lookItems(st.pending[c.id]?.items ?? [], mattersOf(c)).length;
-    const sub = atMe ? (
+    // AIs stopped somewhere in it (2026-11-27): said first, it is what most needs a person.
+    const stopped = c.endedAt ? 0 : (c.streaks ?? []).filter((x) => x.paused).length;
+    // The number is a way in (2026-11-27, 「数字点了要跳到那一条」): a click on it opens the 协作 on that one thing (or on 要你看
+    // when there are more); the rest of the row opens it as before.
+    const jump = (label: string) => (
+      <span className="at-me cw-row-jump" title="点一下直接跳到要你看的那一条（不止一条时打开「要你看」）" onClick={(e) => (e.stopPropagation(), onOpen(c.id, true))}>
+        {label}
+      </span>
+    );
+    const sub = stopped ? (
+      <>
+        {jump(`[AI 暂停了${stopped > 1 ? ` ${stopped} 处` : ""}]`)} {mine ? `要你看 ${mine}` : "AI 之间连续 30 条没人说话"}
+      </>
+    ) : atMe ? (
       <>
         <span className="at-me">[@我]</span> {show(atMe.author)}：{atMe.body.replace(/\s+/g, " ").slice(0, 40)}
       </>
     ) : mine && !c.endedAt ? (
       <>
-        <span className="at-me">[要你看 {mine}]</span> {last && last.kind !== "event" ? `${show(last.author)}：${last.body.replace(/\s+/g, " ").slice(0, 30)}` : ""}
+        {jump(`[要你看 ${mine}]`)} {last && last.kind !== "event" ? `${show(last.author)}：${last.body.replace(/\s+/g, " ").slice(0, 30)}` : ""}
       </>
     ) : c.endedAt ? (
       `已结束${decided ? ` · 已定 ${decided} 件` : ""}`
@@ -99,9 +125,9 @@ export function CoworkList({ session, openId, query, onOpen }: { session: Sessio
         title={c.title}
         time={timeText(c.updatedAt)}
         sub={sub}
-        badge={unread}
+        badge={mine}
         current={c.id === openId}
-        unread={unread > 0}
+        unread={unread || mine > 0}
         label={c.title}
         onClick={() => onOpen(c.id)}
       />
@@ -133,7 +159,7 @@ const savedView = (): "chat" | "board" => {
  * One 协作. `focus` opens a 事项 (from 待处理, a notification, a reference): on the board as its drawer, over the 群聊 as a
  * window; `focus.seq` a 群聊 message (a 知会).
  */
-export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { session: Session; cowork: CoworkListItem; toast: (t: string) => void; focus: { sub?: string; seq?: number; n: number } | null; onOpenFile?: (id: string) => void }) {
+export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { session: Session; cowork: CoworkListItem; toast: (t: string) => void; focus: { sub?: string; seq?: number; look?: boolean; n: number } | null; onOpenFile?: (id: string) => void }) {
   const st = useSession(session);
   const show = useDisplayName();
   const floats = useFloats();
@@ -196,6 +222,25 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
     if (focus?.sub) openMatter(focus.sub);
     else if (focus?.seq) openNotice(focus.seq);
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened from the list with something mine in it (2026-11-27, 「数字点了要跳到那一条」): the one thing at once, or 要你看
+  // open when there are more — once the list has come.
+  const lookWanted = useRef(false);
+  useEffect(() => {
+    if (focus?.look) lookWanted.current = true;
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!lookWanted.current || !st.pending[cowork.id]) return;
+    lookWanted.current = false;
+    const only = looks.length === 1 ? looks[0]! : null;
+    if (only?.kind === "matter") openMatter(only.matter.id);
+    else if (only?.kind === "notice" && only.matter) openMatter(only.matter);
+    else if (only?.kind === "notice") setTimeout(() => openNotice(only.seq), 50);
+    else if (looks.length) setLookOpen(true);
+    else {
+      const stop = (cowork.streaks ?? []).find((x) => x.paused && x.threadId !== cowork.id);
+      if (stop) openMatter(stop.threadId);
+    }
+  }, [focus?.n, st.pending[cowork.id]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Its people's colours (2026-11-26): in the order they came, then an AI's owner who is not (or no longer) in it.
   const avatarNames = useMemo(() => [cowork.createdBy, ...cowork.members, ...cowork.agents.map((a) => a.owner)], [cowork.createdBy, cowork.members, cowork.agents]);
@@ -218,6 +263,8 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
   const chat = (
     <>
       <AskStrip />
+      <StreakBar threadId={cowork.id} />
+      <PausedMatters />
       <OpenStrip />
       <CoworkMessages threadId={cowork.id} messages={messages} error={error} typing={typing} withEvents empty="群里还没有消息。群聊只发进度和 @；具体的事开成事项。" after={leftover.map((d) => <LeftoverDraft key={d.id} draft={d} />)} />
       <div className="cw-dock">
@@ -325,7 +372,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
 function AskStrip() {
   const { looks, openMatter, cowork } = useCowork();
   const show = useDisplayName();
-  const asks = looks.filter((l): l is Extract<LookItem, { kind: "matter" }> => l.kind === "matter" && l.look !== "look");
+  const asks = looks.filter((l): l is Extract<LookItem, { kind: "matter" }> => l.kind === "matter" && l.look !== "look" && l.look !== "paused");
   if (!asks.length || cowork.endedAt) return null;
   return (
     <div className="cw-askstrip" role="region" aria-label="在问你">
@@ -356,7 +403,7 @@ function OpenStrip() {
       <span className="cw-openline-k">开着的事 {list.length}</span>
       {list.slice(0, MAX).map((m) => (
         <button key={m.id} type="button" className={`cw-openchip st-${MATTER_CLS[m.status]} ${mine.has(m.id) ? "mine" : ""}`} onClick={() => openMatter(m.id)} title={`${matterLabel(m)}「${m.title}」 · ${matterWhy(m, cowork.agents, show, me)}`}>
-          <b>{matterLabel(m)}</b> {m.waitingOn.length ? `等${m.waitingOn.map((p) => (p === personParty(me) ? "你" : partyText(p, cowork.agents, show))).join("、")}${m.status === "confirm" ? (!asksAnswer(m) && !waitsInStudio(m) ? "确认" : "回答") : ""}` : matterState(m)}
+          <b>{matterLabel(m)}</b> {m.limited ? matterState(m) : m.waitingOn.length ? `等${m.waitingOn.map((p) => (p === personParty(me) ? "你" : partyText(p, cowork.agents, show))).join("、")}${m.status === "confirm" ? (!asksAnswer(m) && !waitsInStudio(m) ? "确认" : "回答") : ""}` : matterState(m)}
         </button>
       ))}
       {list.length > MAX && <span className="muted tiny">还有 {list.length - MAX} 件</span>}
@@ -370,14 +417,41 @@ function OpenStrip() {
  */
 export function LookPanel({ className, onClose, onNotice, onMatter }: { className?: string; onClose: () => void; onNotice: (seq: number) => void; onMatter?: (id: string) => void }) {
   const ctx = useCowork();
-  const { looks, openMatter, cowork } = ctx;
+  const { looks, openMatter, cowork, session, toast } = ctx;
   const show = useDisplayName();
+  const [busy, setBusy] = useState(false);
+  // What only asks to be seen (知会, @, 回你, 「事项 N 关了」, a stop): all at once (2026-11-27, plans/cowork.md「11-27」第 3 条,
+  // 「一键都看过了」). What waits for my answer or confirmation stays: that needs me to answer.
+  const notices = looks.filter((l): l is Extract<LookItem, { kind: "notice" }> => l.kind === "notice");
+  const allSeen = async () => {
+    setBusy(true);
+    try {
+      for (const mark of ["seen", "handled"] as const) {
+        const seqs = notices.filter((l) => !l.paused && l.mark === mark).map((l) => l.seq);
+        if (seqs.length) await session.client.markCowork(cowork.id, { mark, seqs });
+      }
+      for (const l of notices.filter((x) => x.paused)) session.putCowork(await session.client.dismissCoworkStreak(cowork.id, l.paused === cowork.id ? undefined : l.paused));
+      // The stops in 事项 (a row each above) and the threads read.
+      for (const l of looks) if (l.kind === "matter" && l.look === "paused") session.putCowork(await session.client.dismissCoworkStreak(cowork.id, l.matter.id));
+      toast("都记成看过了；等你确认、回答的还在");
+    } catch (err) {
+      toast(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const seeable = notices.length + looks.filter((l) => l.kind === "matter" && l.look === "paused").length;
   return (
     <div className={`cw-lookpanel ${className ?? ""}`} role="region" aria-label="要你看">
       <div className="cw-lookpanel-head">
         <b>要你看</b>
         <span className={`badge ${looks.length ? "" : "quiet"}`}>{looks.length}</span>
         <span className="grow" />
+        {seeable > 1 && (
+          <button type="button" className="small" disabled={busy} onClick={() => void allSeen()} title="知会、@ 你、回你、「事项关了」和 AI 暂停的提示，一次都记成看过了；等你确认、等你回答的不动">
+            都看过了
+          </button>
+        )}
         <button type="button" className="link tiny" onClick={onClose}>
           收起
         </button>
@@ -411,9 +485,20 @@ export function LookPanel({ className, onClose, onNotice, onMatter }: { classNam
               <b>{l.text}</b>
               {l.why && <span className="muted tiny">{l.why}</span>}
             </button>
-            <button type="button" className="small" onClick={() => void markMine(ctx, l.mark, [l.seq], "记下了：看过了")}>
-              看过了
-            </button>
+            {l.paused ? (
+              <span className="cw-lookrow-acts">
+                <button type="button" className="small primary" disabled={busy} onClick={() => void session.client.resumeCoworkStreak(cowork.id, l.paused === cowork.id ? undefined : l.paused).then((c) => (session.putCowork(c), toast("AI 可以接着来回了")), (err) => toast(errorText(err)))}>
+                  让 AI 继续
+                </button>
+                <button type="button" className="small ghost" disabled={busy} onClick={() => void session.client.dismissCoworkStreak(cowork.id, l.paused === cowork.id ? undefined : l.paused).then((c) => (session.putCowork(c), toast("收起了")), (err) => toast(errorText(err)))}>
+                  看一下再说
+                </button>
+              </span>
+            ) : (
+              <button type="button" className="small" onClick={() => void markMine(ctx, l.mark, [l.seq], "记下了：看过了")}>
+                看过了
+              </button>
+            )}
           </div>
         ),
       )}
@@ -585,6 +670,7 @@ function InfoPanel(props:{ files: ReturnType<typeof useThreadFiles>; onFiles: (f
   const show = useDisplayName();
   const people = usePeople();
   const ended = !!cowork.endedAt;
+  const stoppedAis = pausedAgents(cowork);
   const [goalEdit, setGoalEdit] = useState<string | null>(null);
   const [whereEdit, setWhereEdit] = useState<{ repo: string; branch: string } | null>(null);
   const [studioWhy, setStudioWhy] = useState<string | null | undefined>(undefined);
@@ -723,11 +809,19 @@ function InfoPanel(props:{ files: ReturnType<typeof useThreadFiles>; onFiles: (f
             // 在 Studio 里打开 (2026-11-23): my own AIs only; one on another computer says so instead.
             const where = studioWhere(a.mark, a.owner, me, device);
             const role = roleText(a, matters);
+            const stopped = stoppedAis.has(a.mark);
             return (
-              <div key={a.mark} className="cw-person agent" data-agent={a.mark}>
+              <div key={a.mark} className={`cw-person agent ${stopped ? "paused" : ""}`} data-agent={a.mark}>
                 <AgentAvatar owner={a.owner} label={a.label} small />
                 <span className="cw-person-text">
-                  <b>{show(a.owner)} 的 AI</b>
+                  <b>
+                    {show(a.owner)} 的 AI
+                    {stopped && (
+                      <span className="cw-paused-tag" title="它和别的 AI 连续来回了 30 条没人说话，已暂停：横条上点「让 AI 继续」">
+                        ! 暂停了
+                      </span>
+                    )}
+                  </b>
                   <span className="muted tiny">
                     <span className={`cw-role ${a.role ?? "none"}`}>{role}</span>
                     {a.label}

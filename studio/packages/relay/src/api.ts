@@ -455,6 +455,14 @@ export class RelayClient {
   async leaveCoworkAgent(id: string, mark: string): Promise<Cowork> {
     return (await this.call<{ cowork: Cowork }>("POST", `/api/cowork/${encodeURIComponent(id)}/agents/leave`, { mark })).cowork;
   }
+  /** 让 AI 继续 (COWORK_STREAK_VERSION, a person): the AI-to-AI count in that thread (the 群聊 when left out) starts again. */
+  async resumeCoworkStreak(id: string, threadId?: string): Promise<Cowork> {
+    return (await this.call<{ cowork: Cowork }>("POST", `/api/cowork/${encodeURIComponent(id)}/streak`, { threadId: threadId ?? null })).cowork;
+  }
+  /** 看一下再说: this stop leaves my 要你看. */
+  async dismissCoworkStreak(id: string, threadId?: string): Promise<Cowork> {
+    return (await this.call<{ cowork: Cowork }>("POST", `/api/cowork/${encodeURIComponent(id)}/streak/dismiss`, { threadId: threadId ?? null })).cowork;
+  }
   /**
    * Studio: how my agents are (待命 idle / 处理中 busy / 等主人 owner; offline when Studio closes). Send it at least every
    * AGENT_REPORT_MS and whenever one changes; no report for AGENT_STALE_MS shows them 不在线.

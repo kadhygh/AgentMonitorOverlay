@@ -386,7 +386,7 @@ describe("AI 之间、知会、久没动静", () => {
     expect([...now.waitingOn].sort()).toEqual([personParty("程序老李"), personParty("策划小王")].sort());
     expect((await wang.messages(id)).messages.at(-1)?.body).toBe(`事项 1「穿透判定」里 AI 之间来回了 ${AGENT_STREAK_MAX} 条，没有人说话：停下来等 程序老李、策划小王 看一下，AI 先不再被叫醒`);
     expect((await li.coworkPending({ coworkId: id, party: agentParty(LI_AI) })).lists[0]!.items).toEqual([]);
-    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => [i.kind, i.matterNo, i.why.reason])).toEqual([["waiting", 1, "limit"]]);
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => [i.kind, i.matterNo, i.why.reason])).toEqual([["paused", 1, "paused"]]);
     await wang.postCowork(id, { threadId: m.id, body: "按 2 个穿透做，别再争了" });
     expect((await wang.cowork(id)).cowork.matters!.find((x) => x.id === m.id)!).toMatchObject({ status: "doing", limited: false, waitingOn: [] });
   });
@@ -898,5 +898,99 @@ describe("问题卡片收得掉（11-27：人「不答了」，AI 撤回、修�
     expect(after.waitingOn).toEqual([agentParty(WANG_AI)]);
     expect(after.waitingWhy?.reason).not.toBe("studio");
     expect((await wang.messages(m.id)).messages.at(-1)!.body).toBe("撤回了在 Studio 里问 策划小王 的问题「穿透上限定几个」");
+  });
+});
+
+// 11-27 from use (plans/cowork.md「11-27 用下来要改的」第 2、3 条): the stop after AGENT_STREAK_MAX was one line in the 群聊 and
+// easy to miss; an ended 协作 kept a number nobody could find or clear.
+describe("11-27：AI 暂停看得见、能清；结束的协作不挂数字", () => {
+  const ZHOU_AI = "studio:d_zhou000000000000000000:s-art";
+  it("群聊: the run shows past half, can be cleared early, stops at the limit calling the AIs' owners and the starter; 看一下再说 and 让 AI 继续", async () => {
+    const { wang, li, zhou, id } = await team();
+    await wang.addCoworkMembers(id, ["美术小周"]);
+    await zhou.joinCoworkAgent(id, ZHOU_AI, "美术资源", { role: "lead" });
+    const streak = async () => (await wang.cowork(id)).cowork.streaks ?? [];
+    let n = 0;
+    for (let i = 0; i < 14; i++) {
+      n++;
+      const [who, self, other] = n % 2 ? [li, LI_AI, ZHOU_AI] : [zhou, ZHOU_AI, LI_AI];
+      await who.postCowork(id, { body: `进度 ${n}`, agentMentions: [other], via: ai(self) });
+    }
+    expect(await streak()).toEqual([]);
+    n++;
+    await li.postCowork(id, { body: `进度 ${n}`, agentMentions: [ZHOU_AI], via: ai(LI_AI) });
+    expect(await streak()).toEqual([expect.objectContaining({ threadId: id, count: 15, paused: false, owners: ["程序老李", "美术小周"] })]);
+    // Cleared before it stops (the user: 「还有 10 条，我点击一下数字就清掉了」): a line says who, and the count starts again.
+    await expect(li.resumeCoworkStreak(id, undefined)).resolves.toBeTruthy();
+    expect(await streak()).toEqual([]);
+    expect((await wang.messages(id)).messages.at(-1)).toMatchObject({ kind: "event", author: "程序老李", body: `让 AI 继续了：AI 之间的来回从这里重新数，再最多 ${AGENT_STREAK_MAX} 条（清零时已经 15 条）` });
+    // An AI may not.
+    const byAi = await fetch(`${server!.url}/api/cowork/${id}/streak`, { method: "POST", headers: { authorization: `Bearer ${li.key}`, "content-type": "application/json" }, body: JSON.stringify({ via: ai(LI_AI) }) });
+    expect(byAi.status).toBe(403);
+    n = 0;
+    for (let i = 0; i < AGENT_STREAK_MAX; i++) {
+      n++;
+      const [who, self, other] = n % 2 ? [li, LI_AI, ZHOU_AI] : [zhou, ZHOU_AI, LI_AI];
+      await who.postCowork(id, { body: `进度 ${n}`, agentMentions: [other], via: ai(self) });
+    }
+    const [stop] = await streak();
+    expect(stop).toMatchObject({ threadId: id, count: AGENT_STREAK_MAX, paused: true, agents: [LI_AI, ZHOU_AI], owners: ["程序老李", "美术小周"], dismissed: [] });
+    // Called: the two owners and whoever started it (小王, no AI in this run); not anyone else.
+    const paused = async (c: RelayClient) => (await c.coworkPending({ coworkId: id })).lists[0]!.items.filter((i) => i.kind === "paused");
+    for (const c of [wang, li, zhou]) expect((await paused(c)).map((i) => [i.matter, i.seq, i.why.reason])).toEqual([[null, stop!.pausedSeq, "paused"]]);
+    // 看一下再说: off 小王's list only.
+    await wang.dismissCoworkStreak(id);
+    expect(await paused(wang)).toEqual([]);
+    expect((await paused(li)).length).toBe(1);
+    expect((await streak())[0]!.dismissed).toEqual(["策划小王"]);
+    // Studio's 待我处理 has only 处理了: on the stop's item it is 看一下再说 (an AI's 处理了 is not).
+    await li.markCowork(id, { mark: "handled", seqs: [stop!.pausedSeq!], via: ai(LI_AI) });
+    expect((await paused(li)).length).toBe(1);
+    await li.markCowork(id, { mark: "handled", seqs: [stop!.pausedSeq!] });
+    expect(await paused(li)).toEqual([]);
+    expect((await streak())[0]!.dismissed).toEqual(["策划小王", "程序老李"]);
+    // 让 AI 继续: everyone's goes, the last message (which woke nobody) wakes whom it @-ed.
+    // (the 30th was 小周's AI's, @-ing 老李's)
+    const before = (await li.coworkInbox("studio:d_li", { waitMs: 0 })).items.length;
+    await zhou.resumeCoworkStreak(id);
+    expect(await streak()).toEqual([]);
+    for (const c of [wang, li, zhou]) expect(await paused(c)).toEqual([]);
+    expect((await wang.messages(id)).messages.at(-1)).toMatchObject({ kind: "event", author: "美术小周", body: `让 AI 继续了：AI 之间的来回从这里重新数，再最多 ${AGENT_STREAK_MAX} 条` });
+    expect((await li.coworkInbox("studio:d_li", { waitMs: 0 })).items.length).toBe(before + 1);
+    expect((await li.postCowork(id, { body: "接着", agentMentions: [ZHOU_AI], via: ai(LI_AI) })).deliveries?.filter((d) => d.state === "queued").length).toBe(1);
+  });
+
+  it("事项: at the limit 等人确认 on the owners and the starter, as 「AI 暂停了」 in their 要你看; 让 AI 继续 puts back the status it had", async () => {
+    const { wang, li, zhou, id } = await team();
+    await wang.addCoworkMembers(id, ["美术小周"]);
+    await zhou.joinCoworkAgent(id, ZHOU_AI, "美术资源", { role: "lead" });
+    const m = (await li.openMatter(id, { title: "穿透判定", body: "改碰撞层", via: ai(LI_AI) })).matter;
+    await li.postCowork(id, { threadId: m.id, body: "推了，测过了", verify: { passed: true, how: "单测" }, via: ai(LI_AI) });
+    const now = async () => (await wang.cowork(id)).cowork.matters!.find((x) => x.id === m.id)!;
+    expect((await now()).status).toBe("review");
+    for (let i = 3; i <= AGENT_STREAK_MAX; i++) await (i % 2 ? zhou : li).postCowork(id, { threadId: m.id, body: `第 ${i} 条`, via: ai(i % 2 ? ZHOU_AI : LI_AI) });
+    const stopped = await now();
+    expect(stopped).toMatchObject({ status: "confirm", limited: true, waitingWhy: { reason: "limit" } });
+    expect([...stopped.waitingOn].sort()).toEqual([personParty("程序老李"), personParty("策划小王"), personParty("美术小周")].sort());
+    expect((await wang.cowork(id)).cowork.streaks).toEqual([expect.objectContaining({ threadId: m.id, paused: true, owners: ["程序老李", "美术小周"] })]);
+    // Not 「等你」 (that is for a question): 「AI 暂停了」 on the 事项.
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => [i.kind, i.matterNo])).toEqual([["paused", 1]]);
+    await wang.resumeCoworkStreak(id, "事项 1");
+    expect(await now()).toMatchObject({ status: "review", limited: false, waitingOn: [] });
+    expect((await wang.messages(m.id)).messages.at(-1)).toMatchObject({ kind: "event", body: expect.stringContaining("让 AI 继续了（事项 1「穿透判定」）") });
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
+  });
+
+  it("an ended 协作 asks nothing of its people (the 「苦无棋子修改」 case: 1 left after it ended); reopened, it does again", async () => {
+    const { wang, li, id } = await team();
+    // What stayed: an AI's message that @-ed the person, never marked 处理了.
+    await li.postCowork(id, { body: "进度：穿透改完了 @策划小王", mentions: ["策划小王"], via: ai(LI_AI) });
+    const mine = async () => (await wang.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => i.kind);
+    expect(await mine()).toEqual(["mention"]);
+    await wang.updateCowork(id, { ended: true });
+    expect(await mine()).toEqual([]);
+    expect((await wang.coworkPending({})).lists.find((l) => l.coworkId === id)!.items).toEqual([]);
+    await wang.updateCowork(id, { ended: false });
+    expect(await mine()).toEqual(["mention"]);
   });
 });

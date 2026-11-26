@@ -220,4 +220,47 @@ describe("pendingFor", () => {
     expect(d.added.map((i) => i.seq)).toEqual([9]);
     expect(d.gone).toEqual([]);
   });
+
+  // 2026-11-27 (plans/cowork.md「11-27 用下来要改的」第 3 条): 「关卡设计」 kept 16 for dhy — the AIs' 「进度：…」 in the 群聊,
+  // replies to what he had said, seen but never 处理了 and with nowhere to mark them; 「苦无棋子修改」 kept 1 after it ended.
+  it("进度不叫人 (the user 11-26/27): the 群聊's messages that do not @, answer or 知会 a person are never theirs; an AI's 回你 is done once seen; @ and 知会 wait for 处理了", () => {
+    const L = agentParty(L_LEAD);
+    // 「关卡设计」's 16 「进度：…」 as plain posts: nothing (delivered or seen).
+    const progress = Array.from({ length: 16 }, (_, i) => msg(10 + i, { author: L, body: `进度：第 ${i + 1} 步`, receipts: [receipt(WANG, i % 2 ? "seen" : "delivered")] }));
+    const rest = [
+      msg(40, { author: L, replyTo: 1, replyToAuthor: WANG, receipts: [receipt(WANG, "seen")] }),
+      msg(41, { author: L, mentions: [WANG], receipts: [receipt(WANG, "seen")] }),
+      msg(42, { author: L, notice: ["策划小王"], receipts: [receipt(WANG)] }),
+      msg(43, { author: L, replyTo: 2, replyToAuthor: WANG, receipts: [receipt(WANG)] }),
+      msg(44, { author: LI, replyTo: 3, replyToAuthor: WANG, receipts: [receipt(WANG, "seen")] }),
+    ];
+    // #40 (an AI's 回你, seen) is done; #43 not seen yet is still mine; a person's 回你 (#44) stays until 处理了.
+    expect(pendingFor(WANG, "cowork", "t_c", [], [...progress, ...rest]).map((i) => [i.kind, i.seq])).toEqual([
+      ["reply", 44],
+      ["reply", 43],
+      ["notice", 42],
+      ["mention", 41],
+    ]);
+  });
+  it("an ended 协作 asks nothing of its people", () => {
+    const msgs = [msg(41, { mentions: [WANG], receipts: [receipt(WANG)] })];
+    const waiting = [matter({ status: "confirm", waitingOn: [WANG] })];
+    expect(pendingFor(WANG, "cowork", "t_c", waiting, msgs).length).toBe(2);
+    expect(pendingFor(WANG, "cowork", "t_c", waiting, msgs, { ended: true })).toEqual([]);
+  });
+  it("AI 暂停了: one item for each person a stop calls, in the 群聊 or on its 事项 (not 等你); none for AIs or a closed 事项", () => {
+    const limited = matter({ status: "confirm", limited: true, waitingOn: [WANG, LI], waitingWhy: { reason: "limit", by: agentParty(L_LEAD), at: 500, seq: 50 } });
+    const paused = [
+      { threadId: "t_c", seq: 30, at: 300, to: [WANG] },
+      { threadId: "t_m1", seq: 50, at: 500, to: [WANG] },
+    ];
+    expect(pendingFor(WANG, "cowork", "t_c", [limited], [], { paused }).map((i) => [i.kind, i.matter, i.seq, i.why.reason])).toEqual([
+      ["paused", "t_m1", 50, "paused"],
+      ["paused", null, 30, "paused"],
+    ]);
+    // 程序老李 put it away (看一下再说: not in `to`): nothing, not 等你 either.
+    expect(pendingFor(LI, "cowork", "t_c", [limited], [], { paused })).toEqual([]);
+    expect(pendingFor(agentParty(W_LEAD), "cowork", "t_c", [limited], [], { paused })).toEqual([]);
+    expect(pendingFor(WANG, "cowork", "t_c", [matter({ status: "closed" })], [], { paused: [paused[1]!] })).toEqual([]);
+  });
 });

@@ -3,11 +3,11 @@ import { agentChip, agentRoute, agentWhat, atQuery, deliverySteps, matchTargets,
 import { AgentAvatar, Avatar, timeText, useDisplayName, useListed, usePeople, Who } from "./bits.js";
 import { Markdown } from "./Markdown.js";
 import { errorText, messageMenu } from "./Messages.js";
-import { basisOf, LOOK_WORD, MATTER_CLS, matterLabel, matterState, noticeOf, partyText, sideText, sinceState, waitsInStudio, type LookItem, type LookKind } from "./matterView.js";
+import { basisOf, LOOK_WORD, lookTag, MATTER_CLS, matterLabel, matterState, noticeOf, partyText, sideText, sinceState, streakIn, waitsInStudio, type LookItem, type LookKind } from "./matterView.js";
 import { copyRef, openMenu, openStudio, RefsContext, studioWhere, type MenuItem } from "./RefChips.js";
 import { matterRef, messageRef } from "./refs.js";
 import type { CoworkData, Session } from "./session.js";
-import { canRewrite, GATE_LABEL, RECEIPT_STATE_LABEL, receiptSummary, type CoworkAgent, type CoworkEvent, type CoworkListItem, type Matter, type Message, type Question } from "./shared.js";
+import { AGENT_STREAK_MAX, canRewrite, GATE_LABEL, RECEIPT_STATE_LABEL, receiptSummary, type CoworkAgent, type CoworkEvent, type CoworkListItem, type Matter, type Message, type Question } from "./shared.js";
 
 // A 协作's conversation (2026-11-23, plans/cowork.md「人输入时看到的 agent 状态」, prototype A; 2026-11-25 the communication
 // plan, plans/collab-framework.md「11-24」): its 群聊 or a 事项's messages — people and the AIs they brought in, a 事项 folded
@@ -548,8 +548,127 @@ export function matterWhy(m: Matter, agents: CoworkAgent[], show: (n: string) =>
   if (m.blocker) return `卡在：${m.blocker}`;
   // Asked in their Studio (2026-11-26): it is the person who has it now, not their AI.
   if (waitsInStudio(m)) return `在等 ${m.waitingOn.map((p) => (p === `person:${me}` ? "你" : `${partyText(p, agents, show)} 本人`)).join("、")}回答（${m.waitingOn.includes(`person:${me}`) ? "你的 AI 在 Studio 里问你" : "他的 AI 在 Studio 里问他"}）· ${timeText(since.at)} 起`;
+  // Stopped by the limit (2026-11-27): say that, not only whom it waits on (it reads like a question otherwise).
+  if (m.limited) return `! AI 之间连续 ${AGENT_STREAK_MAX} 条没人说话，已暂停 · 等 ${m.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, agents, show))).join("、")} 看一下 · ${timeText(since.at)} 起`;
   if (m.waitingOn.length) return `在等 ${m.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, agents, show))).join("、")} · ${timeText(since.at)} 起${since.note ? ` · ${since.note}` : ""}`;
   return since.note ? `${since.note} · ${timeText(since.at)}` : `${timeText(since.at)} 起`;
+}
+
+/**
+ * AI 之间连续往来 on one thread (2026-11-27, plans/cowork.md「11-27 用下来要改的」第 2 条: the stop was one line in the 群聊 and
+ * 「很容易没看到」). Stopped: a banner over the thread — that it stopped, whose AIs went back and forth (their names marked),
+ * whom it calls; 「让 AI 继续」 (the count starts again, the 群聊 gets a line saying who) and, for those it calls, 「看一下再说」
+ * (only my 提示 goes: the banner shrinks to a line for me, the others still have theirs). Going and past half: 「还剩 N 条」,
+ * and a click on the number starts the count again (the user: 「比如还有 10 条，我点击一下数字就清掉了」).
+ */
+export function StreakBar({ threadId, where = "" }: { threadId: string; where?: string }) {
+  const { cowork, session, me, toast } = useCowork();
+  const show = useDisplayName();
+  const [busy, setBusy] = useState(false);
+  const s = streakIn(cowork, threadId);
+  if (!s || cowork.endedAt) return null;
+  const sub = threadId === cowork.id ? undefined : threadId;
+  const act = async (what: "resume" | "dismiss") => {
+    setBusy(true);
+    try {
+      session.putCowork(what === "resume" ? await session.client.resumeCoworkStreak(cowork.id, sub) : await session.client.dismissCoworkStreak(cowork.id, sub));
+      toast(what === "resume" ? `AI 可以接着来回了：从这里重新数，再最多 ${AGENT_STREAK_MAX} 条` : "收起了：你的「要你看」里不再列它，别人那里还在");
+    } catch (err) {
+      toast(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const ais = s.agents.map((mark) => ({ mark, name: agentOf(cowork, mark)?.name ?? "已离开的 AI" }));
+  if (!s.paused)
+    return (
+      <div className="cw-streak-left" data-thread={threadId} role="status">
+        <span className="muted tiny">
+          AI 之间连续 {s.count} 条没人说话{where}，到 {AGENT_STREAK_MAX} 条会暂停
+        </span>
+        <button type="button" className="cw-streak-num" disabled={busy} onClick={() => void act("resume")} title={`点一下清零：AI 之间的来回从这里重新数，再最多 ${AGENT_STREAK_MAX} 条（群聊里记一行是你清的）`}>
+          还剩 {s.left} 条
+        </button>
+      </div>
+    );
+  const called = [...new Set([...s.owners, cowork.createdBy])].filter((n) => cowork.members.includes(n));
+  const mine = called.includes(me);
+  const resume = (
+    <button type="button" className="small primary" disabled={busy} onClick={() => void act("resume")} title={`计数从这里重新数，再最多 ${AGENT_STREAK_MAX} 条；最后那条 @ 了谁就叫醒谁`}>
+      让 AI 继续
+    </button>
+  );
+  if (s.dismissed.includes(me))
+    return (
+      <div className="cw-streak slim" data-thread={threadId} role="status">
+        <span className="cw-streak-mark" aria-hidden="true">
+          !
+        </span>
+        <span>
+          AI 暂停了{where} · {ais.map((a) => a.name).join("、")}
+        </span>
+        <span className="grow" />
+        {resume}
+      </div>
+    );
+  return (
+    <div className="cw-streak" data-thread={threadId} role="alert">
+      <div className="cw-streak-head">
+        <span className="cw-streak-mark" aria-hidden="true">
+          !
+        </span>
+        <b>
+          AI 之间连续 {AGENT_STREAK_MAX} 条没人说话，已暂停{where}
+        </b>
+        {s.pausedAt && <span className="muted tiny">{timeText(s.pausedAt)}</span>}
+      </div>
+      <div className="cw-streak-who">
+        <span className="muted tiny">是这几个 AI 在来回：</span>
+        {ais.map((a) => (
+          <span key={a.mark} className="cw-streak-ai" data-agent={a.mark}>
+            ! {a.name}
+          </span>
+        ))}
+      </div>
+      <div className="muted tiny">
+        它们现在发的消息不再叫醒别的 AI。叫了 {called.map((n) => (n === me ? "你" : show(n))).join("、")} 来看：看一眼来回的内容，在这里说一句话，或点「让 AI 继续」。
+      </div>
+      <div className="cw-streak-acts">
+        {resume}
+        {mine && (
+          <button type="button" className="small ghost" disabled={busy} onClick={() => void act("dismiss")} title="只收起你的提示（「要你看」里也不再列它）；别人的还在，下次再停还会叫你">
+            看一下再说
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Over the 群聊: the 事项 whose AIs stopped (each with 「打开」), so a stop inside a 事项 is seen without opening it. */
+export function PausedMatters() {
+  const { cowork, matters, openMatter } = useCowork();
+  const list = (cowork.streaks ?? []).filter((s) => s.paused && s.threadId !== cowork.id).flatMap((s) => {
+    const m = matters.find((x) => x.id === s.threadId);
+    return m && m.status !== "closed" ? [{ s, m }] : [];
+  });
+  if (!list.length || cowork.endedAt) return null;
+  return (
+    <div className="cw-streak-rows" role="region" aria-label="AI 暂停了的事项">
+      {list.map(({ s, m }) => (
+        <div key={m.id} className="cw-streak-row" data-matter={m.id}>
+          <span className="cw-look paused">{LOOK_WORD.paused}</span>
+          <b className="cw-askrow-title">
+            {matterLabel(m)}「{m.title}」
+          </b>
+          <span className="muted tiny">{s.agents.map((mark) => agentOf(cowork, mark)?.name ?? "已离开的 AI").join("、")}</span>
+          <button type="button" className="small" onClick={() => openMatter(m.id)}>
+            打开看
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /**
@@ -573,7 +692,7 @@ export function MatterCard({ threadId, at, by }: { threadId: string; at: number;
       <span className="cw-subcard-top">
         <span className="tag">{matterLabel(m)}</span>
         <span className="cw-subcard-title">{m.title}</span>
-        {look && <span className={`cw-look ${look}`}>{LOOK_WORD[look]}</span>}
+        {look && <span className={`cw-look ${look}`}>{lookTag(look)}</span>}
         <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
         {!!t?.unread && <span className="badge">{t.unread}</span>}
       </span>

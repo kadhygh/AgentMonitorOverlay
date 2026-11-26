@@ -1,4 +1,4 @@
-import { basisText, MATTER_STATUS_LABEL, matterQuiet, parseParty, personParty, type CoworkAgent, type CoworkSession, type Matter, type MatterStatus, type Message, type MessageBasis, type Party, type PendingItem } from "./shared.js";
+import { AGENT_STREAK_MAX, basisText, MATTER_STATUS_LABEL, matterQuiet, parseParty, personParty, type CoworkAgent, type CoworkSession, type CoworkStreak, type Matter, type MatterStatus, type Message, type MessageBasis, type Party, type PendingItem } from "./shared.js";
 
 // 事项 in the 中转 client (2026-11-25, plans/collab-framework.md「11-24」「看过原型后定的」; prototype
 // studio/out/cowork-flow/board.html): how a 事项 reads — its state as a mark and a word, whose it is, whom it waits on and
@@ -11,7 +11,8 @@ export const MATTER_WORD: Record<MatterStatus, string> = MATTER_STATUS_LABEL;
 export const MATTER_CLS: Record<MatterStatus, string> = { todo: "todo", doing: "doing", waiting: "wait", confirm: "confirm", pushed: "pushed", review: "pushed", verified: "done", closed: "done" };
 export const matterChip = (s: MatterStatus) => `${MATTER_MARK[s]} ${MATTER_WORD[s]}`;
 /** A 事项's chip: an AI's plain question to a person waits for an answer, not a confirmation (2026-11-26). */
-export const matterState = (m: Pick<Matter, "status" | "kind" | "gate" | "owner" | "waitingWhy">) => (m.status === "confirm" && asksAnswer(m) ? `${MATTER_MARK.confirm} 等人回答` : matterChip(m.status));
+// Stopped by the AI-to-AI limit (2026-11-27): it says so — 「等人回答」 read like a question to answer.
+export const matterState = (m: Pick<Matter, "status" | "kind" | "gate" | "owner" | "waitingWhy"> & { limited?: boolean }) => (m.status === "confirm" && m.limited ? `${MATTER_MARK.confirm} AI 暂停了` : m.status === "confirm" && asksAnswer(m) ? `${MATTER_MARK.confirm} 等人回答` : matterChip(m.status));
 
 /**
  * A cowork's 事项. An older service has only 子会话: each is taken as the 事项 the new one would have made of it (open and
@@ -92,10 +93,14 @@ export const isQuiet = (m: Pick<Matter, "status" | "updatedAt"> & { lastEventAt?
 /**
  * 等你确认: a 事项 waits on me as a 闸门 (等人确认); 等你回答 (2026-11-26, plans/cowork.md「给人的问题卡片」): it asks me a
  * question that is no 闸门 (an AI's cowork_ask with no gate); 叫你来看: it waits on me otherwise, or something in it is to
- * me. A person's 「请人确认」 stays 等你确认, as it was.
+ * me. A person's 「请人确认」 stays 等你确认, as it was. AI 暂停了 (2026-11-27): its AIs went AGENT_STREAK_MAX in a row with
+ * nobody saying anything, and I am one of those it calls (an owner of those AIs, or the 协作's starter).
  */
-export type LookKind = "confirm" | "answer" | "look";
-export const LOOK_WORD: Record<LookKind, string> = { confirm: "等你确认", answer: "等你回答", look: "叫你来看" };
+export type LookKind = "confirm" | "answer" | "paused" | "look";
+export const LOOK_WORD: Record<LookKind, string> = { confirm: "等你确认", answer: "等你回答", paused: "AI 暂停了", look: "叫你来看" };
+/** The 「是我的」 tag on a 事项's card. A paused one's state chip already says 「! AI 暂停了」 beside it, so the tag only says
+ * it is mine to look at (2026-11-27: the card said 暂停了 twice). */
+export const lookTag = (l: LookKind) => (l === "paused" ? "要你看" : LOOK_WORD[l]);
 /** A 闸门 (a 「等人确认」 on a gate), not a plain question. */
 export const isGateMatter = (m: Pick<Matter, "kind" | "gate">) => m.kind === "confirm" || !!m.gate;
 /** It waits on a person whose own AI asked them in their Studio session (2026-11-26): the person, not the AI, has it. */
@@ -113,12 +118,13 @@ export type LookItem =
    * 群聊里的知会: a 群聊 message to me not dealt with yet — an @ or a reply (「看过了」 marks it 处理了) or one marked 知会
    * (「看过了」 marks it 看过, which is all a 知会 asks, the service 2026-11-25). `text`: the whole message when the service sends it.
    * Also, one row each (2026-11-25, 「v6 之后定的」): an AI's answer in a 事项 that was its own judgement (「! 我的判断」), and
-   * 「事项 N 关了」 when the other side closed one I took part in — `matter` and `where` say which.
+   * 「事项 N 关了」 when the other side closed one I took part in — `matter` and `where` say which. `paused` (2026-11-27): the
+   * 群聊's AIs stopped (its thread): 让 AI 继续 / 看一下再说 instead of 看过了.
    */
-  | { kind: "notice"; seq: number; since: number; text: string; mark: "seen" | "handled"; why: string | null; word: string; where: string; matter?: string };
+  | { kind: "notice"; seq: number; since: number; text: string; mark: "seen" | "handled"; why: string | null; word: string; where: string; matter?: string; paused?: string };
 
 /** What a 群聊 row of 「要你看」 is, in a word. */
-export const NOTICE_WORD: Partial<Record<PendingItem["kind"], string>> = { notice: "知会", mention: "@ 你", reply: "回你", message: "给你", closed: "关了" };
+export const NOTICE_WORD: Partial<Record<PendingItem["kind"], string>> = { notice: "知会", mention: "@ 你", reply: "回你", message: "给你", closed: "关了", paused: "AI 暂停了" };
 /** The word for an AI's answer that was its own judgement, 知会'd to me (pendingFor's why starts with 「!」). */
 export const JUDGED_WORD = "! 我的判断";
 
@@ -130,7 +136,8 @@ export function lookItems(items: readonly PendingItem[], matters: readonly Matte
   for (const i of items) {
     const why = i.why?.text ?? null;
     if (!i.matter) {
-      if (i.seq !== null) notices.push({ kind: "notice", seq: i.seq, since: i.since, text: i.body ?? i.text.replace(/^#\d+\s*/, ""), mark: i.kind === "notice" ? "seen" : "handled", why, word: NOTICE_WORD[i.kind] ?? "叫你", where: "群聊" });
+      if (i.kind === "paused" && i.seq !== null) notices.push({ kind: "notice", seq: i.seq, since: i.since, text: i.why.text, mark: "seen", why: null, word: LOOK_WORD.paused, where: "群聊", paused: i.scopeId });
+      else if (i.seq !== null) notices.push({ kind: "notice", seq: i.seq, since: i.since, text: i.body ?? i.text.replace(/^#\d+\s*/, ""), mark: i.kind === "notice" ? "seen" : "handled", why, word: NOTICE_WORD[i.kind] ?? "叫你", where: "群聊" });
       continue;
     }
     // 「事项 N 关了」 and a 知会 in a 事项 (an AI's answer of its own judgement): a row each, 看过了 is all they ask.
@@ -143,15 +150,28 @@ export function lookItems(items: readonly PendingItem[], matters: readonly Matte
     if (!m || m.status === "closed") continue;
     const row = per.get(m.id) ?? { kind: "matter" as const, look: "look" as LookKind, matter: m, since: i.since, seqs: [], why };
     if (i.kind === "waiting" && m.status === "confirm") row.look = asksAnswer(m) ? "answer" : "confirm";
+    if (i.kind === "paused" && row.look === "look") row.look = "paused";
     if (i.seq !== null && !row.seqs.includes(i.seq)) row.seqs.push(i.seq);
     if (i.since >= row.since) row.why = why ?? row.why;
     row.since = Math.max(row.since, i.since);
     per.set(m.id, row);
   }
-  const rank = (l: LookKind) => (l === "look" ? 1 : 0);
+  const rank = (l: LookKind) => (l === "look" ? 2 : l === "paused" ? 1 : 0);
   const rows = [...per.values()].sort((a, b) => rank(a.look) - rank(b.look) || b.since - a.since);
   return [...rows, ...notices.sort((a, b) => b.since - a.since)];
 }
+
+/**
+ * A thread's AI-to-AI run as the service sends it (Cowork.streaks: AGENT_STREAK_SHOW or more), with what is left before it
+ * stops; null when it is not shown (2026-11-27).
+ */
+export function streakIn(c: { streaks?: CoworkStreak[] }, threadId: string): (CoworkStreak & { left: number }) | null {
+  const s = c.streaks?.find((x) => x.threadId === threadId);
+  return s ? { ...s, left: Math.max(0, AGENT_STREAK_MAX - s.count) } : null;
+}
+
+/** The AIs (marks) in a run that stopped anywhere in the 协作: they are marked on the 成员 list. */
+export const pausedAgents = (c: { streaks?: CoworkStreak[] }): Set<string> => new Set((c.streaks ?? []).filter((s) => s.paused).flatMap((s) => s.agents));
 
 /** The 事项 that wait on me (for the board's thick outline and 「要我看的」), with which kind. */
 export function myLooks(items: readonly LookItem[]): Map<string, LookKind> {
@@ -161,7 +181,8 @@ export function myLooks(items: readonly LookItem[]): Map<string, LookKind> {
 }
 
 /** The seqs of messages that are mine to mark 处理了 (in 待我处理 with a message). */
-export const pendingSeqs = (items: readonly PendingItem[]) => new Set(items.filter((i) => i.seq !== null).map((i) => i.seq!));
+// (not a stop's: its #seq is the message that reached the limit, nothing there is mine to mark — 2026-11-27)
+export const pendingSeqs = (items: readonly PendingItem[]) => new Set(items.filter((i) => i.seq !== null && i.kind !== "paused").map((i) => i.seq!));
 
 /** Waits on someone other than me (the board's 「在等别人的」). */
 export const waitsOnOthers = (m: Pick<Matter, "waitingOn" | "status">, me: string) => m.status !== "closed" && m.waitingOn.length > 0 && !m.waitingOn.includes(personParty(me));

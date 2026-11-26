@@ -25,6 +25,7 @@ import {
   type MatterState,
   type MatterStatus,
   type Party,
+  type PausedThread,
   type PendingList,
   type PendingMessage,
   type Receipt,
@@ -663,6 +664,10 @@ export class CoworkMatters {
     return [...people.map(personParty), ...agents];
   }
 
+  /** What the cowork adds to everyone's 待我处理 there (CoworkStore sets it, 2026-11-27): the threads whose AIs stopped, and
+   * whether it has ended. */
+  pendingExtra: (coworkId: string, party: Party) => { paused?: PausedThread[]; ended?: boolean } = () => ({});
+
   /** A participant's 待我处理 in a cowork, with its version (bumped here when the list changed). */
   pending(coworkId: string, party: Party): PendingList & { coworkId: string } {
     const matters = this.list(coworkId);
@@ -692,7 +697,7 @@ export class CoworkMatters {
       if (extra.supersededBy !== undefined) pm.supersededBy = extra.supersededBy;
       return pm;
     });
-    const items = pendingFor(party, "cowork", coworkId, matters, messages, { now: this.now() });
+    const items = pendingFor(party, "cowork", coworkId, matters, messages, { now: this.now(), ...this.pendingExtra(coworkId, party) });
     const key = pendingKey(items);
     const had = this.db.prepare("SELECT key, version FROM cowork_pending WHERE cowork_id = ? AND party = ?").get(coworkId, party) as Row | undefined;
     let version = had ? Number(had.version) : 1;

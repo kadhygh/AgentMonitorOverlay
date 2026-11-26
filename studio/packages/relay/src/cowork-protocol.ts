@@ -31,7 +31,7 @@ import type { Message, NewMessage, NewQuestion, Question, Thread, Via } from "./
 export * from "@amo-studio/protocol/matters";
 
 /** /api/health's `cowork`: this set of calls' version (missing on a service from before it). */
-export const COWORK_VERSION = 5;
+export const COWORK_VERSION = 6;
 /** A service whose `cowork` is at least this has 事项, receipts, roles and 待我处理 (the section 「事项」 below). */
 export const COWORK_MATTERS_VERSION = 2;
 /**
@@ -85,6 +85,18 @@ export const BOARD_PRESENCE_MS = 20_000;
  * there wake no agent any more and an event of kind "paused" says so; a person's message there starts the count again.
  */
 export const AGENT_STREAK_MAX = 30;
+/**
+ * 还剩 N 条 (2026-11-27, plans/cowork.md「11-27」第 2 条, the user: 「比如还有 10 条，我点击一下数字就清掉了」): a thread's run shows
+ * (Cowork.streaks) once this many of AGENT_STREAK_MAX are used — past half, so a short exchange does not light anything.
+ */
+export const AGENT_STREAK_SHOW = 15;
+/**
+ * At least this (2026-11-27): Cowork.streaks, POST …/streak (让 AI 继续: the count starts again, also before it stopped) and
+ * …/streak/dismiss (看一下再说), the 「AI 暂停了」 待我处理 (people: the AIs' owners and the 协作's starter), and an ended
+ * 协作 asking nothing of its people. The client is served with the service, so it is always the matching one; a Studio
+ * reads none of it.
+ */
+export const COWORK_STREAK_VERSION = 6;
 /** A long poll on /api/cowork-inbox waits at most this long. */
 export const COWORK_INBOX_MAX_WAIT = 10 * 60_000;
 
@@ -179,6 +191,30 @@ export interface Cowork {
    * older one — a Studio that sent invites and gets none back says them in the 群聊 instead.
    */
   invites?: CoworkInvite[];
+  /** AI 之间连续往来 (COWORK_STREAK_VERSION): the threads whose run is AGENT_STREAK_SHOW or more (stopped ones too); not
+   * the closed 事项's, none in an ended 协作. */
+  streaks?: CoworkStreak[];
+}
+
+/**
+ * One thread's AI-to-AI run (2026-11-27): the agents' messages there since the last person's word or 让 AI 继续. At
+ * AGENT_STREAK_MAX it stops (`paused`): agents' messages there wake no agent until a person says something there or lets
+ * them go on.
+ */
+export interface CoworkStreak {
+  /** The 群聊 (the cowork's id) or a 事项's thread. */
+  threadId: string;
+  count: number;
+  paused: boolean;
+  /** The AIs that wrote in this run (marks), most messages first — whose AIs set it off. */
+  agents: string[];
+  /** Their owners: they and the 协作's starter are called when it stops. */
+  owners: string[];
+  /** Stopped: the message that reached the limit (#seq) and when. */
+  pausedSeq: number | null;
+  pausedAt: number | null;
+  /** Those who put this stop away (看一下再说): out of their 要你看; the banner stays for the others. */
+  dismissed: string[];
 }
 
 /** One person's invite: who brought them in, the first sentence for them, and why they were picked. */
@@ -307,7 +343,7 @@ export interface CoworkPost extends NewMessage {
 }
 
 /** A message went out (with the deliveries it made), or an agent's message was kept as a draft for its owner. */
-export type CoworkPostResult = { thread: Thread; message: Message; deliveries: CoworkDelivery[]; events: CoworkEvent[]; superseded?: SupersedeResult; draft?: undefined } | { draft: CoworkDraft; thread?: undefined; message?: undefined; deliveries?: undefined; events?: undefined };
+export type CoworkPostResult = { thread: Thread; message: Message; deliveries: CoworkDelivery[]; events: CoworkEvent[]; superseded?: SupersedeResult; streakChanged?: true; draft?: undefined } | { draft: CoworkDraft; thread?: undefined; message?: undefined; deliveries?: undefined; events?: undefined };
 
 /** A new 子会话: a request to a person in the cowork (every member is in it). From an AI it always needs a reply. */
 export interface NewCoworkSession {

@@ -5,7 +5,7 @@ import { LookPanel } from "./Cowork.js";
 import { agentOf, matterWhy, useCowork } from "./CoworkChat.js";
 import { MatterBody } from "./CoworkMatter.js";
 import { boundsOf, cardFor, edgeArrow, HUNG_MAX, layoutMatters, MATTER_CARD, splitBoard, type Rect } from "./matterBoard.js";
-import { isQuiet, LOOK_WORD, MATTER_CLS, MATTER_MARK, matterLabel, matterState, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
+import { isQuiet, LOOK_WORD, lookTag, MATTER_CLS, MATTER_MARK, matterLabel, matterState, myLooks, partyText, sideText, streakIn, waitsOnOthers } from "./matterView.js";
 import { Avatar, timeText, useAvatarColor, useDisplayName } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { errorText } from "./Messages.js";
@@ -815,10 +815,12 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
     const moving = others.find((p) => p.dragging?.id === m.id);
     const placeBy = lockedBy(model, matterLockKey("place", m.id), me, now);
     const editBy = lockedBy(model, matterLockKey("edit", m.id), me, now);
+    // Its AIs stopped (2026-11-27): marked on the card for everyone, not only those it calls.
+    const run = settled ? null : streakIn(cowork, m.id);
     return (
       <div
         key={cid}
-        className={`bd-card k-matter st-${MATTER_CLS[m.status]} ${look ? `look-${look}` : ""} ${shown(m) ? "" : "dim"} ${drawer === m.id ? "on" : ""}`}
+        className={`bd-card k-matter st-${MATTER_CLS[m.status]} ${look ? `look-${look}` : ""} ${run?.paused ? "paused" : ""} ${shown(m) ? "" : "dim"} ${drawer === m.id ? "on" : ""}`}
         data-matter={m.id}
         style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
         onPointerDown={(e) => onCardDown(e, pseudo)}
@@ -828,7 +830,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
       >
         {look && (
           <span className={`bd-look-tag ${look}`}>
-            {LOOK_WORD[look]} · {lookFrom ? matterLabel(lookFrom) : show(me)}
+            {lookTag(look)} · {lookFrom ? matterLabel(lookFrom) : show(me)}
           </span>
         )}
         <span className="bd-head">
@@ -837,6 +839,11 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
           <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
         </span>
         <b className="bd-title">{m.title}</b>
+        {run?.paused ? (
+          <span className="bd-paused">! AI 暂停了：{run.agents.map((a) => partyText(`agent:${a}`, cowork.agents, show)).join("、")} 连续来回 30 条</span>
+        ) : run ? (
+          <span className="bd-meta bd-streak-left">AI 之间连续 {run.count} 条 · 还剩 {run.left} 条</span>
+        ) : null}
         <span className="bd-meta">负责 {sideText(m, cowork.agents, show)}</span>
         {settled && m.conclusion ? (
           <span className="bd-conclusion">

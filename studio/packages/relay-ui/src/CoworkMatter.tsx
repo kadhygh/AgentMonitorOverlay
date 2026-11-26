@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { canHandToStudio, toMySession } from "./coworkHandoff.js";
-import { agentOf, CoworkComposer, CoworkMessages, markMine, matterWhy, useCowork } from "./CoworkChat.js";
+import { agentOf, CoworkComposer, CoworkMessages, markMine, matterWhy, StreakBar, useCowork } from "./CoworkChat.js";
 import { timeText, useDisplayName, useListed } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { asksAnswer, basisOf, confirmParts, inferredCount, LOOK_WORD, MATTER_CLS, matterLabel, matterState, partyText, sideText, type LookItem } from "./matterView.js";
@@ -153,7 +153,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
           </div>
         )}
       </div>
-      {(details || (look && !ended) || hung.length > 0) && (
+      {(details || (look && !ended && look.look !== "paused") || hung.length > 0) && (
         <div className="cw-matter-top">
           {details && (
             <div className="cw-matter-details" aria-label="事项详情">
@@ -170,7 +170,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
               </ol>
             </div>
           )}
-          {look && !ended && (askedMe && look.look !== "look" ? <ConfirmBox matter={m} first={first ?? null} questions={round} edited={edited} /> : <LookBox look={look} />)}
+          {look && !ended && look.look !== "paused" && (askedMe && look.look !== "look" ? <ConfirmBox matter={m} first={first ?? null} questions={round} edited={edited} /> : <LookBox look={look} />)}
           {hung.length > 0 && (
             <div className="cw-hung" aria-label="挂在这件上的小事项">
               <div className="muted tiny">挂在这件上的 · {hung.length}</div>
@@ -191,6 +191,8 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
           )}
         </div>
       )}
+      {/* AI 之间连续往来 (2026-11-27): the stop as a banner over its conversation, or 「还剩 N 条」 */}
+      <StreakBar threadId={m.id} />
       <div className="cw-matter-talk" aria-label={`事项里的消息 · ${messages ? live : "…"}`}>
         <CoworkMessages threadId={m.id} messages={messages} error={error} typing={typing} empty="还没有消息。" />
         {m.status !== "closed" && !ended && <CoworkComposer threadId={m.id} placeholder="在这件事项里说…（只送到相关的主控和执行；@ 谁就叫醒谁）" onTyping={setTyping} />}
