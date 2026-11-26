@@ -1034,10 +1034,19 @@ export interface DecisionRequest {
   topicId?: Id | null;
   question: string;
   options: string[];
-  state: "open" | "answered" | "withdrawn";
+  /**
+   * declined (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「给人家个按钮点击拒绝并且说出缘由」): the person
+   * did not answer — 「不答了」, with `declineReason` when they gave one; it goes back to the AI as an answer would
+   * (answeredAt is when). withdrawn: the AI took it back (withdrawnAt), or recorded the gate itself.
+   */
+  state: "open" | "answered" | "withdrawn" | "declined";
   answer: string | null;
   createdAt: Timestamp;
   answeredAt: Timestamp | null;
+  declineReason?: string;
+  /** 改过 (2026-11-27): the AI changed the question and options while it was open (decision_request / cowork_ask `edit`). */
+  editedAt?: Timestamp;
+  withdrawnAt?: Timestamp;
   /** The mail the answer went back as (2026-11-05): still unread once the turn is over, it goes in as a message. */
   mailId?: Id;
   /**

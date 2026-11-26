@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FormField, QuestionPrompt, SessionItem } from "@amo-studio/protocol";
-import { advance, answersSummary, answerText, choose, formSummary, isLongPlan, pendingQuestion, planTitle, skipAndMaybeSubmit, startFlow, toAnswers, typeOther, type QuestionItem } from "./flow.js";
+import { advance, answersSummary, carryFlow, answerText, choose, formSummary, isLongPlan, pendingQuestion, planTitle, skipAndMaybeSubmit, startFlow, toAnswers, typeOther, type QuestionItem } from "./flow.js";
 
 const QS: QuestionPrompt[] = [
   { id: "a", question: "单选？", options: [{ label: "甲" }, { label: "乙" }], other: true },
@@ -8,6 +8,25 @@ const QS: QuestionPrompt[] = [
 ];
 
 describe("question flow", () => {
+  it("keeps what still fits when the AI changes the card (改过): same words keep their draft, dropped options go, new ones start empty", () => {
+    let f = choose(startFlow(QS), QS, "乙");
+    f = choose(f, QS, "一");
+    f = typeOther(f, QS, "四");
+    const next: QuestionPrompt[] = [
+      { id: "x", question: "新的？", options: [{ label: "是" }], other: true },
+      { id: "y", question: "多选？", options: [{ label: "一" }, { label: "五" }], multiSelect: true, other: true },
+    ];
+    const carried = carryFlow(f, QS.map((q) => q.question), next);
+    expect(carried.drafts).toEqual([
+      { selected: [], other: "", skipped: false },
+      { selected: ["一"], other: "四", skipped: false },
+    ]);
+    expect(carryFlow({ ...f, index: 1 }, QS.map((q) => q.question), next.slice(0, 1)).index).toBe(0);
+    // One question reworded: it is the same question, the text written stays.
+    const single = typeOther(startFlow(QS.slice(0, 1)), QS.slice(0, 1), "都不要");
+    expect(carryFlow(single, ["单选？"], [{ id: "z", question: "单选（改）？", options: [{ label: "丙" }], other: true }]).drafts).toEqual([{ selected: [], other: "都不要", skipped: false }]);
+  });
+
   it("moves on after a single choice and toggles multi-select", () => {
     let f = startFlow(QS);
     f = choose(f, QS, "乙");

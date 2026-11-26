@@ -1028,6 +1028,8 @@ export interface HostRoutes
   /** Answers a decision; the answer goes back to the asking session as mail. */
   /** answers: one per question of a card of several (DecisionRequest.questions); answer is then left out or their text. */
   "POST /api/decisions/:id/answer": { req: { answer?: string; answers?: string[] }; res: DecisionRequest };
+  /** 不答了 (2026-11-27): the card goes; the AI gets 「我没答：原因」 as it would an answer (a 协作's is recorded there too). */
+  "POST /api/decisions/:id/decline": { req: { reason?: string }; res: DecisionRequest };
   /** Checklist items, `?taskId=` for one task; ordered by task, then position. */
   "GET /api/checklist": { req: void; res: ChecklistItem[] };
   "PATCH /api/checklist/:id": { req: { done: boolean }; res: ChecklistItem };

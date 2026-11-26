@@ -77,6 +77,11 @@
 .qc-progress { padding: 0 2px; font-size: 13px; color: var(--chat-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qc-error { flex: 1; min-width: 0; text-align: right; font-size: 12px; color: var(--error-text); }
 .qc-foot .btn-ghost, .qc-foot .btn-primary { flex: none; }
+/* 不答了 (2026-11-27): the footer becomes one line for why. 改过: the AI changed the card. */
+.qc-decline .qc-decline-reason { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--chat-input-border); border-radius: var(--r-s); background: var(--chat-input-bg); color: inherit; font: inherit; font-size: 13px; }
+.qc-decline .qc-decline-reason::placeholder { color: var(--chat-caption); }
+.qc-decline .qc-error { flex: none; max-width: 40%; }
+.qc-kind.qc-edited { color: var(--attention); border-color: var(--attention-border); }
 
 /* MCP forms */
 .qc-form { padding: 10px 18px 2px; display: flex; flex-direction: column; gap: 14px; }

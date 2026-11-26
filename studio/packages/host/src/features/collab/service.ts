@@ -169,32 +169,69 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
    */
   requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[]): DecisionRequest {
     const s = this.requireSession(sessionId);
-    const question = boundedText(questionIn, "question", MAX_QUESTION_CHARS);
-    const cut = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
-    const optionsOf = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, 6) : []);
-    const options = optionsOf(optionsIn);
-    const questions = (questionsIn ?? []).slice(0, 10).flatMap((q): DecisionQuestion[] => {
-      const t = cut(q?.text, MAX_QUESTION_CHARS);
-      if (!t) return [];
-      const opts = optionsOf(q.options);
-      const recommend = cut(q.recommend, MAX_OPTION_CHARS);
-      const ifNoAnswer = cut(q.ifNoAnswer, 500);
-      const detail = cut(q.detail, MAX_QUESTION_CHARS);
-      return [{ text: t, ...(opts.length ? { options: opts } : {}), ...(recommend && opts.includes(recommend) ? { recommend } : {}), ...(ifNoAnswer ? { ifNoAnswer } : {}), ...(detail ? { detail } : {}) }];
-    });
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}), ...(questions.length ? { questions } : {}) };
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;
   }
 
-  /** Takes an open question off the person's screen (no answer goes back): the asking AI settled it another way. */
+  /**
+   * A card of this session's that is still open (撤回 / 改, 2026-11-27, the user: 「提问卡片允许 AI 撤回或者修改」), or why not:
+   * answered or declined, it cannot be taken back or changed — the AI asks again.
+   */
+  ownOpenDecision(sessionId: Id, idIn: unknown): DecisionRequest {
+    const id = typeof idIn === "string" ? idIn.trim() : "";
+    const d = id ? this.store.getDecision(id) : undefined;
+    if (!d || d.sessionId !== sessionId) throw new HostError("not_found", `这个会话没有问过 ${id || "（没写编号）"} 这张卡片：写 decision_request 返回的 id（dec-…）`);
+    if (d.state === "open") return d;
+    const again = "情况变了就再问一张。";
+    if (d.state === "answered") throw new HostError("conflict", `${d.id} 已经答了，撤不回也改不了（答案进你的对话）。${again}`);
+    if (d.state === "declined") throw new HostError("conflict", `${d.id} 人已经不答了${d.declineReason ? `（${d.declineReason}）` : ""}。${again}`);
+    throw new HostError("conflict", `${d.id} 已经撤回了。`);
+  }
+
+  /** 改 (2026-11-27): new question and options in place, the card marked 改过; the person's draft keeps what still fits (the card does). */
+  editDecision(id: Id, questionIn: unknown, optionsIn: unknown, questionsIn?: DecisionQuestion[], cowork?: DecisionCowork): DecisionRequest {
+    const d = this.store.getDecision(id);
+    if (!d || d.state !== "open") throw new HostError("conflict", `decision ${id} is not open`);
+    const card = decisionCard(questionIn, optionsIn, questionsIn);
+    const next: DecisionRequest = { ...d, ...card, editedAt: new Date().toISOString(), ...(cowork ? { cowork } : {}) };
+    if (!card.questions) delete next.questions;
+    this.store.putDecision(next);
+    this.publish({ type: "decision.upserted", decision: next });
+    return next;
+  }
+
+  /** Takes an open question off the person's screen (no answer goes back): the asking AI settled it another way, or took it back. */
   withdrawDecision(id: Id): DecisionRequest | null {
     const d = this.store.getDecision(id);
     if (!d || d.state !== "open") return null;
-    const next: DecisionRequest = { ...d, state: "withdrawn" };
+    const next: DecisionRequest = { ...d, state: "withdrawn", withdrawnAt: new Date().toISOString() };
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });
+    return next;
+  }
+
+  /**
+   * 不答了 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「给人家个按钮点击拒绝并且说出缘由」): the person answers
+   * none of it, with a reason or not. It goes back to the AI as an answer would (a message once its turn is over); a 协作's
+   * is recorded there too (cowork.ts recordDecision: 「X 没答：原因」 in the 事项, which stops waiting on them).
+   */
+  declineDecision(id: Id, reasonIn: unknown): DecisionRequest {
+    const d = this.store.getDecision(id);
+    if (!d) throw new HostError("not_found", `decision ${id} not found`);
+    if (d.state !== "open") throw new HostError("conflict", d.state === "withdrawn" ? "这个问题已经收起了" : "this decision was already answered");
+    const reason = typeof reasonIn === "string" ? reasonIn.trim().slice(0, 500) : "";
+    const c = d.cowork;
+    const why = reason ? `：${reason}` : "（没写原因）";
+    const said = c
+      ? `协作「${c.coworkTitle}」的${c.gate ? "确认" : "提问"}「${c.title}」（${c.gateLabel}），我没答${why}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发。情况变了就按现在的情况来，要我定的再问一张。）`
+      : `你的问题「${d.question.split("\n")[0]}」我没答${why}`;
+    const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, said, { via: "answer", hold: true });
+    const next: DecisionRequest = { ...d, state: "declined", answeredAt: new Date().toISOString(), mailId: mail.id, ...(reason ? { declineReason: reason } : {}) };
+    this.store.putDecision(next);
+    this.publish({ type: "decision.upserted", decision: next });
+    this.deliverAnswer(next);
     return next;
   }
 
@@ -238,7 +275,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
       if (e.type === "session.upserted" && this.answersFor.has(e.session.id) && !inTurn(e.session.status)) this.forwardAnswers(e.session);
     });
     // Answers a Host before a restart had not handed on yet (a decision without mailId predates this: left as it was).
-    for (const d of this.store.listDecisions({ state: "answered" })) if (d.mailId && this.store.getMail(d.mailId)?.state === "unread") this.deliverAnswer(d);
+    for (const d of [...this.store.listDecisions({ state: "answered" }), ...this.store.listDecisions({ state: "declined" })]) if (d.mailId && this.store.getMail(d.mailId)?.state === "unread") this.deliverAnswer(d);
   }
 
   /** Sessions with an answered decision still to hand on: session id -> mail ids. */
@@ -331,4 +368,22 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     this.publish({ type: "checklist.upserted", item: next });
     return next;
   }
+}
+
+/** A decision card's text: the question, its options, and a card of several's questions, each cut to size (at most 10). */
+function decisionCard(questionIn: unknown, optionsIn: unknown, questionsIn?: DecisionQuestion[]): Pick<DecisionRequest, "question" | "options" | "questions"> {
+  const question = boundedText(questionIn, "question", MAX_QUESTION_CHARS);
+  const cut = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+  const optionsOf = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, 6) : []);
+  const options = optionsOf(optionsIn);
+  const questions = (questionsIn ?? []).slice(0, 10).flatMap((q): DecisionQuestion[] => {
+    const t = cut(q?.text, MAX_QUESTION_CHARS);
+    if (!t) return [];
+    const opts = optionsOf(q.options);
+    const recommend = cut(q.recommend, MAX_OPTION_CHARS);
+    const ifNoAnswer = cut(q.ifNoAnswer, 500);
+    const detail = cut(q.detail, MAX_QUESTION_CHARS);
+    return [{ text: t, ...(opts.length ? { options: opts } : {}), ...(recommend && opts.includes(recommend) ? { recommend } : {}), ...(ifNoAnswer ? { ifNoAnswer } : {}), ...(detail ? { detail } : {}) }];
+  });
+  return { question, options, ...(questions.length ? { questions } : {}) };
 }

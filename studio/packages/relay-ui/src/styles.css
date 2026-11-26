@@ -1151,6 +1151,13 @@ dl.cw-minfo { margin: 0; display: flex; flex-direction: column; }
 .cw-confirm-ask { display: flex; flex-direction: column; gap: 6px; }
 .cw-confirm-ask textarea { width: 100%; }
 .cw-confirm .cw-answer { max-height: none; background: var(--panel); }
+/* 不答了 / 改过 (2026-11-27): a quiet way out under the card, and a mark when the asker changed it. */
+.cw-decline { display: flex; justify-content: flex-end; }
+.cw-decline.open { flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.cw-decline.open input { width: 100%; }
+.cw-decline .cw-edit-acts { align-items: center; }
+.cw-decline .cw-edit-acts .muted { flex: 1; }
+.cw-confirm-head .cw-edited { font-weight: 400; color: var(--attention); border: 1px solid currentColor; line-height: 16px; }
 
 /* members: roles, 开主控 */
 .cw-role { margin-right: 6px; font-size: 10px; font-weight: 700; line-height: 16px; padding: 0 5px; border-radius: var(--r-s); vertical-align: 1px; border: 1px solid var(--border); color: var(--text-dim); }

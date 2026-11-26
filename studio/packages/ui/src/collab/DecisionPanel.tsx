@@ -40,6 +40,17 @@ export function DecisionCard({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 不答了 (2026-11-27): here without a reason (Focus cannot take typing); the workbench's card asks why.
+  const decline = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await call(link, "POST /api/decisions/:id/decline", { id: decision.id }, {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
   const answer = async (value: string) => {
     if (!value.trim()) return;
     setBusy(true);
@@ -57,6 +68,7 @@ export function DecisionCard({
         <span className="decision-from">{sessionTitle ? `${sessionTitle} 在等你决定` : "等你决定"}</span>
         <span className="decision-kind">{decision.cowork ? `协作「${decision.cowork.coworkTitle}」· ${decision.cowork.gateLabel}` : "AMO MCP · 非阻断"}</span>
         <span className="decision-hint">{decision.cowork ? `回答会发回，也记回协作的${decision.cowork.matterNo ? `事项 ${decision.cowork.matterNo}` : "群聊"}` : "回答会作为留言发回"}</span>
+        {decision.editedAt && <span className="decision-kind" data-testid="decision-edited" title="AI 在你回答前改过这个问题">改过</span>}
       </div>
       <div className="decision-question">{decision.question}</div>
       {/* Several questions (2026-11-26): answered on the card of pages, not with one tap here. */}
@@ -92,6 +104,9 @@ export function DecisionCard({
         </button>
       </form>
       )}
+      <button type="button" className="btn-ghost small dim decision-decline" disabled={busy} title="不回答：卡片收起，告诉 AI 你没答" onClick={() => void decline()}>
+        不答了
+      </button>
       {error && (
         <span className="form-error" role="alert">
           {error}
@@ -127,7 +142,17 @@ export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; de
   const c = decision.cowork;
   const eyebrow = c ? `协作「${c.coworkTitle}」· ${c.gate ? c.gateLabel : (decision.questions?.length ?? 0) > 1 ? c.title : "问你"}` : "等你决定";
   const origin = c ? `答了会记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}` : "跨工具请求 · AMO MCP";
-  return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={eyebrow} origin={origin} interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} />;
+  // 不答了 (2026-11-27, the user: 「给人家个按钮点击拒绝并且说出缘由」): back to the AI as an answer would, a 协作's recorded there.
+  const decline = async (reason: string): Promise<string | null> => {
+    try {
+      await call(link, "POST /api/decisions/:id/decline", { id: decision.id }, reason ? { reason } : {});
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  };
+  // 改过 (2026-11-27): the AI changed it — a new card (key), the draft carried over to what still fits (PromptCard).
+  return <PromptCard key={`${decision.id}:${decision.editedAt ?? ""}`} link={link} sessionId={decision.sessionId} item={item} eyebrow={eyebrow} origin={origin} interaction="mail" onClose={onClose} onReply={answer} onDecline={decline} allowSkip={false} edited={!!decision.editedAt} />;
 }
 
 /** Compact rows reopen a decision's popup; options no longer take space from the conversation. */

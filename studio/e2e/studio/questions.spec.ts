@@ -92,9 +92,15 @@ test("answers Claude's questions in a popup over the conversation", async () => 
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
   await page.getByTestId("question-record").last().getByRole("button", { name: "回答" }).click();
-  await card.getByRole("button", { name: "不回答" }).click();
+  // 不答了 with a reason (2026-11-27): Claude reads why; the record says it.
+  await card.getByRole("button", { name: "不答了…" }).click();
+  await card.getByLabel("不答的原因").fill("先不做重试，等接口定了再说");
+  await screenshot(app, "studio", "question-decline", page);
+  await card.getByRole("button", { name: "确定不答" }).click();
   await expect(page.getByTestId("msg-agent").last()).toContainText("without answering", { timeout: 60_000 });
+  await expect(page.getByTestId("msg-agent").last()).toContainText("Their reason: 先不做重试，等接口定了再说");
   await expect(page.getByTestId("question-record").last()).toHaveAttribute("data-state", "dismissed");
+  await expect(page.getByTestId("question-record").last()).toContainText("你没答：先不做重试，等接口定了再说");
 });
 
 test("reviews a plan in its own window: annotate and write, kept across closing, 要修改, then approve and leave plan mode", async () => {

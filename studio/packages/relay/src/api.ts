@@ -31,6 +31,7 @@ import type {
   CoworkMarkResult,
   CoworkMatterEvents,
   CoworkMatterPatch,
+  CoworkReask,
   CoworkMatterResult,
   CoworkMessageRewrite,
   CoworkPending,
@@ -521,6 +522,16 @@ export class RelayClient {
     return this.call("POST", `/api/cowork/${encodeURIComponent(id)}/matters`, n);
   }
   /** 改事项 (a 主控 or a person): `base` is the version read; an older one is refused (409). `matter`: its id or 「事项 3」. */
+  /** 撤回 my question nobody answered yet (COWORK_RETRACT_VERSION): it closes quietly, a line says so. */
+  async withdrawAsk(id: string, matter: string, b: { reason?: string; via?: Via } = {}): Promise<Matter> {
+    return (await this.call<{ matter: Matter }>("POST", `/api/cowork/${encodeURIComponent(id)}/matters/${matterInPath(matter)}/withdraw`, b)).matter;
+  }
+
+  /** 改 my question nobody answered yet (COWORK_RETRACT_VERSION): shown 改过; a question with the same text keeps its id. */
+  async editAsk(id: string, matter: string, b: CoworkReask): Promise<Matter> {
+    return (await this.call<{ matter: Matter }>("POST", `/api/cowork/${encodeURIComponent(id)}/matters/${matterInPath(matter)}/ask`, b)).matter;
+  }
+
   async patchMatter(id: string, matter: string, patch: CoworkMatterPatch): Promise<Matter> {
     return (await this.call<{ matter: Matter }>("PATCH", `/api/cowork/${encodeURIComponent(id)}/matters/${matterInPath(matter)}`, patch)).matter;
   }

@@ -885,7 +885,11 @@ const REPORT_MAX = 4000;
 function questionReply(body: unknown): QuestionReply {
   const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   switch (b.action) {
-    case "dismiss":
+    case "dismiss": {
+      // 不答了 (2026-11-27): an optional reason, for the agent.
+      const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 500) : "";
+      return reason ? { action: "dismiss", reason } : { action: "dismiss" };
+    }
     case "approve":
       return { action: b.action };
     case "revise": {

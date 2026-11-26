@@ -449,3 +449,76 @@ test("协作: cowork_ask without a gate is a card of several questions for my ow
   expect((await matter()).waitingWhy?.reason).not.toBe("studio");
   await screenshot(app, "cowork", "C21-ask-answered", page);
 });
+
+// 2026-11-27 (plans/cowork.md「11-27 用下来要改的」1, the user: 「提问卡片允许 AI 撤回或者修改…或者给人家个按钮点击拒绝并且说出
+// 缘由」): the 主控 changes its card (改过; what he wrote for a question still asked stays), he 不答了 with a reason (it comes
+// back into the conversation and is recorded in the 事项, the wait gone), and another card it takes back (gone from the
+// screen, a line in the 事项, the wait gone).
+test("协作: my own person's card — the AI changes it (改过), he 不答了 with a reason, the AI takes another back", async () => {
+  test.setTimeout(240_000);
+  root = mkdtempSync(join(tmpdir(), "amo-cowork-e2e-"));
+  store = new relay.RelayStore(join(root, "relay", "relay.db"));
+  server = await relay.startRelayServer({ store, filesDir: join(root, "relay", "files"), host: "127.0.0.1", port: 0, name: "测试组" });
+  const plannerKey = store.register("策划小王", "pw-aaaa").key;
+  const coderKey = store.register("程序老李", "pw-bbbb").key;
+  const coder = new relay.RelayClient(server.url, coderKey);
+  const home = join(root, "home");
+  await account.saveAccount({ server: server.url, name: "策划小王", key: plannerKey }, { env: { AMO_HOME: home } });
+  const c = await coder.createCowork({ title: "射速调整", goal: "把射速上限做成可配。", repo: "game", branch: "feat/rate", members: ["策划小王"] });
+  studio = await launchStudio({ env: { AMO_HOME: home } });
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "射速文档", workspaceId: ws.id, firstSession: { profileId: "claude-mock", title: "射速文档", text: "先读一下设计文档。" } });
+  await page.getByTestId("task-card").filter({ hasText: "射速文档" }).click();
+  const transcript = page.getByTestId("thread");
+  await expect(transcript).toContainText("先读一下设计文档。", { timeout: 60_000 });
+  const joined = await studio.api<CoworkJoin>("POST", "/api/cowork/join", { sessionId: session.id, coworkId: c.id, role: "lead" });
+  await expect(page.getByTestId("cowork-line").getByTestId("cowork-role")).toHaveText("主控", { timeout: 30_000 });
+  const m = (await coder.openMatter(c.id, { title: "冰冻效果", body: "冰冻的敌人挡不挡子弹、冻几秒？", waitingOn: [`agent:${joined.mark}`] })).matter;
+  const mcp = async (tool: string, args: Record<string, unknown>, done: string) => {
+    await expect(page.getByTestId("cowork-line").getByTestId("cowork-state")).toHaveText("✓ 待命", { timeout: 60_000 });
+    await studio!.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: ${tool} ${JSON.stringify(args)}]]` });
+    await expect(transcript).toContainText(done, { timeout: 60_000 });
+  };
+  const matter = async () => (await coder.cowork(c.id)).cowork.matters!.find((x) => x.id === m.id)!;
+  const open = () => studio!.api<Array<{ id: string; editedAt?: string }>>("GET", "/api/decisions?state=open");
+
+  await mcp("cowork_ask", { to: "策划小王", matter: "事项 1", title: "冰冻的两件事", questions: [{ text: "冰冻的敌人挡不挡子弹？", options: ["挡", "不挡"] }, { text: "冰冻持续几秒？", options: ["2 秒", "3 秒"] }] }, "弹出了问题卡片");
+  const card = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(card).toContainText("冰冻的敌人挡不挡子弹？", { timeout: 30_000 });
+  // He writes his answer to the second one, then the AI changes the first.
+  await card.locator(".qc-pager").getByRole("button", { name: "下一题" }).click();
+  await card.getByPlaceholder("其他：写下你的答案").fill("2.5 秒");
+  const [d] = await open();
+  await mcp("cowork_ask", { edit: d!.id, questions: [{ text: "冰冻的敌人被子弹打碎吗？", options: ["打碎", "不碎"] }, { text: "冰冻持续几秒？", options: ["2 秒", "3 秒"] }] }, "改好了给 策划小王 的卡片");
+  // Still on the page he was on, what he wrote there kept; the changed question on the first page.
+  await expect(card.getByTestId("question-edited")).toHaveText("改过", { timeout: 30_000 });
+  await expect(card.getByRole("heading")).toHaveText("冰冻持续几秒？");
+  await expect(card.getByPlaceholder("其他：写下你的答案")).toHaveValue("2.5 秒");
+  await card.locator(".qc-pager").getByRole("button", { name: "上一题" }).click();
+  await expect(card.getByRole("heading")).toHaveText("冰冻的敌人被子弹打碎吗？");
+  expect((await open()).map((x) => [x.id, !!x.editedAt])).toEqual([[d!.id, true]]);
+  await screenshot(app, "cowork", "C22-ask-edited", page);
+
+  // 不答了 with a reason: into the conversation, recorded in 事项 1 as his word, the wait gone.
+  await card.getByRole("button", { name: "不答了…" }).click();
+  await card.getByLabel("不答的原因").fill("不归我定，问美术");
+  await screenshot(app, "cowork", "C22-ask-decline", page);
+  await darkShot(page, () => screenshot(app, "cowork", "C22-ask-decline-dark", page));
+  await card.getByRole("button", { name: "确定不答" }).click();
+  await expect(card).toHaveCount(0);
+  await expect(transcript).toContainText("我没答：不归我定，问美术", { timeout: 30_000 });
+  await expect.poll(async () => (await coder.messages(m.id)).messages.find((x) => x.body.startsWith("策划小王 在 Studio 会话里没答"))?.body ?? "", { timeout: 30_000 }).toMatch(/^策划小王 在 Studio 会话里没答：冰冻的两件事（提问，.+）\n原因：不归我定，问美术$/);
+  await expect.poll(async () => (await matter()).waitingOn.includes("person:策划小王"), { timeout: 30_000 }).toBe(false);
+
+  // Another card, taken back by the AI: gone from the screen, a line in 事项 1, the wait gone.
+  await mcp("cowork_ask", { to: "策划小王", matter: "事项 1", title: "冰冻要不要音效", questions: [{ text: "冰冻要不要音效？", options: ["要", "不要"] }] }, "弹出了问题卡片");
+  await expect(card).toContainText("冰冻要不要音效？", { timeout: 30_000 });
+  await expect.poll(async () => (await matter()).waitingWhy?.reason, { timeout: 30_000 }).toBe("studio");
+  const [d2] = await open();
+  await mcp("cowork_ask", { withdraw: d2!.id }, "撤回了给 策划小王 的卡片");
+  await expect(card).toHaveCount(0, { timeout: 30_000 });
+  expect(await open()).toEqual([]);
+  await expect.poll(async () => (await coder.messages(m.id)).messages.at(-1)?.body ?? "", { timeout: 30_000 }).toBe("撤回了在 Studio 里问 策划小王 的问题「冰冻要不要音效」");
+  await expect.poll(async () => (await matter()).waitingOn.includes("person:策划小王"), { timeout: 30_000 }).toBe(false);
+});

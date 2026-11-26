@@ -823,3 +823,80 @@ describe("问人（11-26：问题卡片、在 Studio 里问自己的人）", () 
     expect(after.waitingWhy).toMatchObject({ reason: "studio", by: agentParty(LI_AI) });
   });
 });
+
+describe("问题卡片收得掉（11-27：人「不答了」，AI 撤回、修改）", () => {
+  // plans/cowork.md「11-27 用下来要改的」1, the user: 「提问卡片允许 AI 撤回或者修改…或者给人家个按钮点击拒绝并且说出缘由」.
+  const setup = async () => {
+    const t = await team();
+    await t.wang.addCoworkMembers(t.id, ["美术小周"]);
+    const base = (await t.li.openMatter(t.id, { title: "受击特效", body: "特效怎么播", via: ai(LI_AI) })).matter;
+    const asked = await t.li.askCowork(t.id, { to: "美术小周", title: "受击特效两件事", body: "背景", question: true, about: "事项 1", questions: [{ text: "叠不叠", options: ["叠", "只播一次"] }, { text: "颜色", options: ["红", "白"] }], via: ai(LI_AI) });
+    const now = async () => (await t.li.cowork(t.id)).cowork.matters!.find((m) => m.id === asked.thread!.id)!;
+    return { ...t, base, sub: asked.thread!.id, round: asked.message!.seq, now };
+  };
+
+  it("不答了: the person declines with a reason — it closes quietly, the AI gets 「没答：原因」 as a reply, the 事项 it is about a line", async () => {
+    const { wang, li, zhou, id, base, sub, now } = await setup();
+    // Only the person asked, and as a reply.
+    await expect(wang.send(sub, { kind: "reply", body: "x", declined: true } as never)).rejects.toMatchObject({ status: 400 });
+    await expect(li.postCowork(id, { threadId: sub, kind: "reply", body: "x", declined: true, via: ai(LI_AI) })).rejects.toMatchObject({ status: 400 });
+    const out = await zhou.send(sub, { kind: "reply", body: "过时了，已经改成别的方案", declined: true } as never);
+    expect(out.message).toMatchObject({ kind: "reply", declined: true, body: "没答：过时了，已经改成别的方案" });
+    expect(await now()).toMatchObject({ status: "closed", decided: false, conclusion: "美术小周 没答：过时了，已经改成别的方案" });
+    const line = (await li.messages(base.id)).messages.filter((m) => m.kind === "event").at(-1)!;
+    expect(line.body).toMatch(/^美术小周 没答事项 2「受击特效两件事」（.+，#\d+）：过时了，已经改成别的方案$/);
+    // Nobody gets 「关了」; the asking AI gets the decline as the reply it is.
+    for (const c of [wang, li, zhou]) expect((await c.coworkPending({ coworkId: id })).lists[0]!.items.filter((i) => i.kind === "closed")).toEqual([]);
+    const inbox = await li.coworkInbox("studio:d_li00000000000000000000000:", { waitMs: 0 });
+    expect(inbox.items.filter((i) => i.delivery.reason === "reply").map((i) => i.message.body)).toContain("没答：过时了，已经改成别的方案");
+    // A closed one cannot be declined again.
+    await expect(zhou.send(sub, { kind: "reply", body: "", declined: true } as never)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("撤回: the AI takes back its question while unanswered — closed quietly, off the person's 要你看, a line here and in the 事项 it is about; answered, it cannot", async () => {
+    const { li, wang, zhou, id, base, sub, now } = await setup();
+    expect((await zhou.coworkPending({ coworkId: id })).lists[0]!.items.some((i) => i.matter === sub)).toBe(true);
+    // Only who asked.
+    await expect(wang.withdrawAsk(id, sub, { via: ai(WANG_AI) })).rejects.toMatchObject({ status: 403 });
+    const m = await li.withdrawAsk(id, "事项 2", { reason: "方案改了", via: ai(LI_AI) });
+    expect(m).toMatchObject({ status: "closed", decided: false, conclusion: "程序老李 的 AI 撤回了问题：方案改了" });
+    expect((await zhou.coworkPending({ coworkId: id })).lists[0]!.items.filter((i) => i.matter === sub)).toEqual([]);
+    expect((await li.messages(sub)).messages.at(-1)).toMatchObject({ kind: "event", author: "程序老李", body: "撤回了问题：方案改了" });
+    expect((await li.messages(base.id)).messages.at(-1)!.body).toMatch(/^程序老李 的 AI 撤回了事项 2「受击特效两件事」的问题（.+）：方案改了$/);
+    expect((await now()).status).toBe("closed");
+    // Gone: neither again nor changed.
+    await expect(li.withdrawAsk(id, sub, { via: ai(LI_AI) })).rejects.toMatchObject({ status: 409 });
+    await expect(li.editAsk(id, sub, { title: "新的", via: ai(LI_AI) })).rejects.toMatchObject({ status: 409 });
+    // Answered: 「再问一次」.
+    const again = await li.askCowork(id, { to: "美术小周", title: "再问", body: "b", question: true, questions: [{ text: "叠不叠", options: ["叠", "只播一次"] }], via: ai(LI_AI) });
+    await zhou.send(again.thread!.id, { kind: "reply", body: "", answers: [{ questionId: "q1", choice: "叠" }] });
+    await expect(li.withdrawAsk(id, again.thread!.id, { via: ai(LI_AI) })).rejects.toThrow(/再问一次/);
+  });
+
+  it("改问题: the AI changes the round — 改过, the title and questions replaced, a question with the same text keeps its id; an answer then closes it", async () => {
+    const { li, wang, zhou, id, sub, round, now } = await setup();
+    await expect(wang.editAsk(id, sub, { title: "x", via: ai(WANG_AI) })).rejects.toMatchObject({ status: 403 });
+    await expect(li.editAsk(id, sub, { questions: [], via: ai(LI_AI) })).rejects.toMatchObject({ status: 400 });
+    const m = await li.editAsk(id, sub, { title: "受击特效只剩一件事", body: "背景：改了", questions: [{ text: "叠不叠", options: ["叠", "只播一次", "最多 3 层"] }, { text: "要不要震屏" }], via: ai(LI_AI) });
+    expect(m).toMatchObject({ title: "受击特效只剩一件事", status: "confirm" });
+    const msgs = (await zhou.messages(sub)).messages;
+    const edited = msgs.find((x) => x.seq === round)!;
+    expect(edited).toMatchObject({ body: "背景：改了", editedAt: expect.any(Number) });
+    expect(edited.questions!.map((q) => [q.id, q.text])).toEqual([["q1", "叠不叠"], ["r1", "要不要震屏"]]);
+    expect(msgs.at(-1)!.body).toMatch(/^改了问题（#\d+，.+）$/);
+    // Answered against the new round: closed with its answers.
+    await zhou.send(sub, { kind: "reply", body: "", answers: [{ questionId: "q1", choice: "最多 3 层" }, { questionId: "r1", text: "不要" }] });
+    expect((await now()).conclusion).toContain("要不要震屏 → 不要");
+  });
+
+  it("unasking: the AI takes back what it asked its own person in Studio — the 事项 stops waiting on them, a line says so", async () => {
+    const { wang, li, id } = await team();
+    const m = (await li.openMatter(id, { title: "穿透上限", body: "要定上限", side: "策划小王", via: ai(LI_AI) })).matter;
+    await wang.patchMatter(id, m.id, { asking: "策划小王", via: ai(WANG_AI) });
+    await expect(wang.patchMatter(id, m.id, { unasking: "策划小王" })).rejects.toMatchObject({ status: 400 });
+    const after = await wang.patchMatter(id, m.id, { unasking: "策划小王", note: "穿透上限定几个", via: ai(WANG_AI) });
+    expect(after.waitingOn).toEqual([agentParty(WANG_AI)]);
+    expect(after.waitingWhy?.reason).not.toBe("studio");
+    expect((await wang.messages(m.id)).messages.at(-1)!.body).toBe("撤回了在 Studio 里问 策划小王 的问题「穿透上限定几个」");
+  });
+});

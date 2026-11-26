@@ -163,6 +163,9 @@ export interface Message {
   closed?: boolean;
   /** 2026-11-26: a person's word on a 闸门, recorded by their AI (MatterMessageFields `gate`). */
   gate?: GateKind;
+  /** 不答了 (2026-11-27, COWORK_RETRACT_VERSION): a reply that answers none of the questions — its body says so, with the
+   * person's reason if they gave one. */
+  declined?: true;
   createdAt: number;
 }
 
@@ -275,6 +278,8 @@ export interface NewMessage {
   notes?: string[];
   /** In a chat: who is @-ed (they must be in it; bring others in first with addMembers). */
   mentions?: string[];
+  /** 协作 (CoworkPost.declined, 2026-11-27): a reply answering none of the questions — 不答了, `body` the reason. */
+  declined?: boolean;
   via?: Via;
 }
 

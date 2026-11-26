@@ -70,6 +70,26 @@ export function skipAndMaybeSubmit(flow: Flow, questions: readonly QuestionPromp
   return advance(next, questions);
 }
 
+/**
+ * The AI changed the card (改过, 2026-11-27: decision_request / cowork_ask `edit`): what the person had filled in stays
+ * where a question is still asked in the same words — picks that are no option any more dropped — and the others start
+ * empty (「对不上的题清掉」).
+ */
+export function carryFlow(flow: Flow, before: readonly string[], questions: readonly QuestionPrompt[]): Flow {
+  const used = new Set<number>();
+  // One question in place of one: the same question put differently — what they wrote stays.
+  const one = before.length === 1 && questions.length === 1;
+  const drafts = questions.map((q): Draft => {
+    const i = one ? 0 : before.findIndex((t, k) => t === q.question && !used.has(k));
+    const d = i >= 0 ? flow.drafts[i] : undefined;
+    if (!d) return { selected: [], other: "", skipped: false };
+    used.add(i);
+    const labels = new Set(q.options.map((o) => o.label));
+    return { selected: d.selected.filter((l) => labels.has(l)), other: d.other, skipped: false };
+  });
+  return { index: Math.min(flow.index, Math.max(0, questions.length - 1)), drafts };
+}
+
 export function toAnswers(questions: readonly QuestionPrompt[], drafts: readonly Draft[]): QuestionAnswer[] {
   return questions.map((q, i) => {
     const d = drafts[i]!;

@@ -66,7 +66,7 @@ async function team() {
 describe("协作：成员和权限", () => {
   it("is made with its people; only they see it or change anything in it", async () => {
     const { wang, li, out } = await service();
-    expect((await wang.health()).cowork).toBe(4);
+    expect((await wang.health()).cowork).toBe(5);
     const cw = await wang.createCowork({ title: "射速改版", goal: "射速 10 → 12", repo: "game", branch: "feat/rate", members: ["程序老李"] });
     expect(cw).toMatchObject({ title: "射速改版", goal: "射速 10 → 12", repo: "game", branch: "feat/rate", members: ["策划小王", "程序老李"], options: { aiInitiate: false }, endedAt: null });
     expect((await li.coworks()).map((c) => c.id)).toEqual([cw.id]);

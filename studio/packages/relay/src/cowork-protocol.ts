@@ -31,7 +31,7 @@ import type { Message, NewMessage, NewQuestion, Question, Thread, Via } from "./
 export * from "@amo-studio/protocol/matters";
 
 /** /api/health's `cowork`: this set of calls' version (missing on a service from before it). */
-export const COWORK_VERSION = 4;
+export const COWORK_VERSION = 5;
 /** A service whose `cowork` is at least this has 事项, receipts, roles and 待我处理 (the section 「事项」 below). */
 export const COWORK_MATTERS_VERSION = 2;
 /**
@@ -48,6 +48,22 @@ export const COWORK_GATES_VERSION = 3;
  * question's text and does not say whom the 事项 waits on.
  */
 export const COWORK_ASK_VERSION = 4;
+/**
+ * At least this (2026-11-27, plans/cowork.md「11-27 用下来要改的」1): a person can 不答了 a question (CoworkPost.declined, with
+ * a reason); the AI that asked can take back (POST …/matters/:id/withdraw) or change (POST …/matters/:id/ask) its question
+ * while it is not answered, and take back what it asked its own person in Studio (MatterPatch.unasking). An older service:
+ * the Studio says it cannot, and the AI says so in the 事项 instead.
+ */
+export const COWORK_RETRACT_VERSION = 5;
+
+/** POST /api/cowork/:id/matters/:matter/ask — change the question still waiting for its answer (the round's; 改过). */
+export interface CoworkReask {
+  title?: string;
+  body?: string;
+  /** The new round: a question with the same text as before keeps its id (what the person filled in stays). */
+  questions?: NewQuestion[];
+  via?: Via;
+}
 
 /** The owner's Studio reports its agents' state at least this often (and whenever it changes). */
 export const AGENT_REPORT_MS = 30_000;
@@ -285,6 +301,9 @@ export interface CoworkPost extends NewMessage {
   /** 处理了 with this message (the user 11-24: AI 随回复标), besides what `replyTo` names (that one always is): these seqs,
    * or true for everything to me in this thread so far. */
   handled?: true | number[];
+  // declined (NewMessage, COWORK_RETRACT_VERSION, 2026-11-27, the user: 「给人家个按钮点击拒绝并且说出缘由」): a person's reply
+  // to what an AI (or a person) asked them, answering none of it; `body` is the reason (may be empty). An AI's question
+  // closes as an answered one would; the asker gets 「X 没答：原因」.
 }
 
 /** A message went out (with the deliveries it made), or an agent's message was kept as a draft for its owner. */

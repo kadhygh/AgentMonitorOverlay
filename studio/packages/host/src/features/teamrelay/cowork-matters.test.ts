@@ -413,6 +413,56 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect((await coderClient.messages(q.id)).messages[0]!.questions![0]).toMatchObject({ text: "特效挂在哪个骨骼", recommend: "胸口" });
   }, 30_000);
 
+  it("问题卡片收得掉 (2026-11-27): my person 不答了 — recorded in the 事项, the wait off; the AI takes back or changes its card (dec-…) and its question in 中转 (「事项 N」); answered, it cannot", async () => {
+    const { service, session, coderClient, tool, told } = await setup();
+    const c = await coderClient.createCowork({ title: "受击", members: ["策划小王"] });
+    const lead = session("受击口径");
+    await service.teamRelay.cowork.join(lead.id, c.id, undefined, { role: "lead" });
+    await tool(lead.id, "cowork_matter", { action: "open", title: "受击特效", body: "特效怎么播" });
+    const m1 = () => coderClient.cowork(c.id).then((r) => r.cowork.matters!.find((x) => x.no === 1)!);
+    const ask = (title: string) => tool(lead.id, "cowork_ask", { to: "策划小王", matter: "事项 1", title, questions: [{ text: "叠不叠", options: ["叠", "只播一次"] }, { text: "颜色", options: ["红", "白"] }] });
+
+    // 不答了 with a reason: the AI is told 「我没答：原因」, the 事项 gets 「没答」 as his word, and stops waiting on him.
+    await ask("受击特效两件事");
+    const d = service.collab.decisions({ state: "open" })[0]!;
+    const declined = service.collab.declineDecision(d.id, "过时了，已经换方案");
+    expect(declined).toMatchObject({ state: "declined", declineReason: "过时了，已经换方案" });
+    await until(() => told.filter((t) => t.sessionId === lead.id && t.text.includes("我没答：过时了，已经换方案")), (x) => x.length === 1, "the decline in the conversation");
+    const rec = await until(async () => (await coderClient.messages(d.cowork!.matterId!)).messages.find((x) => x.body.includes("没答")), (x) => !!x, "the decline in the 事项");
+    expect(rec!.body).toMatch(/^策划小王 在 Studio 会话里没答：受击特效两件事（提问，\d\d-\d\d \d\d:\d\d）\n原因：过时了，已经换方案$/);
+    await until(m1, (m) => !m.waitingOn.includes("person:策划小王"), "the wait off");
+    // Declined: neither taken back nor changed — ask again.
+    expect((await tool(lead.id, "cowork_ask", { withdraw: d.id })).text).toContain("再问一张");
+
+    // 改: in place, 改过, the gate and the 事项 kept.
+    await ask("受击特效");
+    const d2 = service.collab.decisions({ state: "open" })[0]!;
+    const edited = await tool(lead.id, "cowork_ask", { edit: d2.id, title: "受击特效只剩一件", questions: [{ text: "叠不叠", options: ["叠", "最多 3 层"] }] });
+    expect(edited.error).toBe(false);
+    expect(edited.text).toContain("显示「改过」");
+    const after = service.collab.decisions({ state: "open" })[0]!;
+    expect(after).toMatchObject({ id: d2.id, editedAt: expect.any(String), questions: [{ text: "叠不叠", options: ["叠", "最多 3 层"] }], cowork: { title: "受击特效只剩一件", matterNo: 1 } });
+    // 撤回: off his screen, the 事项 stops waiting on him with a line.
+    await until(m1, (m) => m.waitingOn.includes("person:策划小王"), "the wait on him again");
+    const back = await tool(lead.id, "cowork_ask", { withdraw: d2.id });
+    expect(back.text).toContain("撤回了给 策划小王 的卡片");
+    expect(service.collab.decisions({ state: "open" })).toEqual([]);
+    await until(m1, (m) => !m.waitingOn.includes("person:策划小王"), "the wait off after 撤回");
+    expect((await coderClient.messages(d2.cowork!.matterId!)).messages.at(-1)!.body).toBe("撤回了在 Studio 里问 策划小王 的问题「受击特效只剩一件」");
+
+    // The other side's person in 中转: changed (「事项 N」), then taken back; once answered it cannot be.
+    const asked = await tool(lead.id, "cowork_ask", { to: "程序老李", matter: "事项 1", questions: [{ text: "挂哪个骨骼", options: ["胸口", "头顶"] }] });
+    expect(asked.error).toBe(false);
+    const q = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 2)!;
+    expect((await tool(lead.id, "cowork_ask", { edit: "事项 2", questions: [{ text: "挂哪个骨骼", options: ["胸口", "头顶", "脚下"] }] })).text).toContain("改好了事项 2");
+    expect((await coderClient.messages(q.id)).messages[0]).toMatchObject({ editedAt: expect.any(Number), questions: [{ id: "q1", options: ["胸口", "头顶", "脚下"] }] });
+    expect((await tool(lead.id, "cowork_ask", { withdraw: "事项 2" })).text).toContain("撤回了事项 2");
+    expect((await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 2)).toMatchObject({ status: "closed" });
+    const again = await tool(lead.id, "cowork_ask", { withdraw: "事项 2" });
+    expect(again).toMatchObject({ error: true });
+    expect(again.text).toContain("再问一次");
+  }, 30_000);
+
   it("the patrol wakes a 主控 with only what changed, after its turn when it is in one; 让主控现在看一遍 wakes with all; 待我处理 has the person's and the 主控's groups", async () => {
     const { service, session, coderClient, told, setStatus } = await setup();
     const c = await coderClient.createCowork({ title: "背包", members: ["策划小王"] });

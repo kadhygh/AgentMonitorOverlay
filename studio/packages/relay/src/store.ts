@@ -117,7 +117,7 @@ export function checkVia(value: unknown): Via {
   return via;
 }
 
-function checkQuestions(value: NewRequest["questions"]): Question[] {
+export function checkQuestions(value: NewRequest["questions"]): Question[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) throw new RelayError("bad_request", "questions 必须是列表");
   if (value.length > LIMITS.questions) throw new RelayError("bad_request", `问题太多（最多 ${LIMITS.questions} 个）`);
@@ -703,6 +703,7 @@ export class RelayStore {
     if (extra.commits) m.commits = extra.commits;
     if (extra.verify) m.verify = extra.verify;
     if (extra.gate) m.gate = extra.gate;
+    if (extra.declined) m.declined = true;
     this.messageHook?.(m);
     return m;
   }

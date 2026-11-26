@@ -34,7 +34,10 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
   const [dialog, setDialog] = useState<null | "close">(null);
   const ended = !!cowork.endedAt;
   const first = messages?.find((x) => x.kind === "request") ?? messages?.[0];
-  const round = useMemo<Question[]>(() => [...(messages ?? [])].reverse().find((x) => x.kind !== "reply" && x.questions?.length)?.questions ?? [], [messages]);
+  const roundMsg = useMemo(() => [...(messages ?? [])].reverse().find((x) => x.kind !== "reply" && x.questions?.length), [messages]);
+  const round = useMemo<Question[]>(() => roundMsg?.questions ?? [], [roundMsg]);
+  // 改过 (2026-11-27): the asker changed the question after it went out — the card says so.
+  const edited = !!(roundMsg ?? first)?.editedAt;
   const request = thread?.request;
   const askedMe = !!request && request.to === me && request.from !== me && request.state !== "done" && request.waitingOn === me;
   const inferred = inferredCount(messages ?? []);
@@ -167,7 +170,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
               </ol>
             </div>
           )}
-          {look && !ended && (askedMe && look.look !== "look" ? <ConfirmBox matter={m} first={first ?? null} questions={round} /> : <LookBox look={look} />)}
+          {look && !ended && (askedMe && look.look !== "look" ? <ConfirmBox matter={m} first={first ?? null} questions={round} edited={edited} /> : <LookBox look={look} />)}
           {hung.length > 0 && (
             <div className="cw-hung" aria-label="挂在这件上的小事项">
               <div className="muted tiny">挂在这件上的 · {hung.length}</div>
@@ -201,7 +204,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
  * 等你确认 (a 闸门 asked of me): its text in parts — 变化, 例子, 不确认会怎样, 来源 — then 「确认」 (a reply: back to the one
  * who asked, the 事项 goes on) or 「有问题，回一句」. A round with questions is answered one by one.
  */
-function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { body: string; via: { kind: string; conv?: string }; author: string; basis?: Message["basis"] } | null; questions: Question[] }) {
+function ConfirmBox({ matter: m, first, questions, edited }: { matter: Matter; first: { body: string; via: { kind: string; conv?: string }; author: string; basis?: Message["basis"] } | null; questions: Question[]; edited: boolean }) {
   const { session, cowork, toast, me } = useCowork();
   const show = useDisplayName();
   const [asking, setAsking] = useState<string | null>(null);
@@ -209,7 +212,22 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
   const parts = first ? confirmParts(first.body) : null;
   const asker = first ? (first.via.kind === "ai" ? (agentOf(cowork, first.via.conv) ? partyText(`agent:${first.via.conv}`, cowork.agents, show) : `${show(first.author)} 的 AI`) : show(first.author)) : "";
   const basis = first && first.via.kind === "ai" ? basisOf(first, show) : null;
-  const reply = async (body: string, answers?: Answer[]) => {
+  // 不答了 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「给人家个按钮点击拒绝并且说出缘由」): a reason or none;
+  // the card goes, the one who asked gets 「X 没答：原因」 (an AI's question closes by itself, the 事项 it is about gets a line).
+  const decline = async (reason: string) => {
+    setBusy(true);
+    try {
+      await session.client.send(m.id, { kind: "reply", body: reason, declined: true });
+      await session.client.markCowork(cowork.id, { mark: "handled", matter: m.id }).catch(() => undefined);
+      toast(`不答了，已告诉 ${asker || "问的人"}`);
+    } catch (err) {
+      toast(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const declineRow = <DeclineRow busy={busy} asker={asker} onDecline={(r) => void decline(r)} />;
+  const editedTag = edited && <span className="tag cw-edited" title="问的人在发出后改过这个问题">改过</span>;  const reply = async (body: string, answers?: Answer[]) => {
     setBusy(true);
     try {
       await session.client.send(m.id, { kind: "reply", body, answers });
@@ -238,9 +256,11 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
       <div className="cw-confirm" role="region" aria-label="等你回答">
         <div className="cw-confirm-head">
           {asker || "有人"} 问你{questions.length > 1 ? ` ${questions.length} 件事` : ""} · {m.title}
+          {editedTag}
         </div>
         {background && <Folded label="背景" text={background} />}
         <QuestionForm questions={questions} busy={busy} asker={asker} onSend={(answers, body) => void reply(body, answers)} />
+        {declineRow}
       </div>
     );
   }
@@ -249,6 +269,7 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
       <div className="cw-confirm-head">
         {asksAnswer(m) ? `${asker || "有人"} 问你` : `等你确认 · ${show(me)}`}
         {m.gate ? ` · 闸门：${GATE_LABEL[m.gate]}` : ""}
+        {editedTag}
       </div>
       {parts ? (
         <>
@@ -290,6 +311,43 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
           </div>
         </div>
       )}
+      {asking === null && declineRow}
+    </div>
+  );
+}
+
+/**
+ * 「不答了」 (2026-11-27): a quiet button under the card; opened, one line for why (过时了、不归我定…, may stay empty) and
+ * 「确定不答」. Nothing is sent until then.
+ */
+function DeclineRow({ busy, asker, onDecline }: { busy: boolean; asker: string; onDecline: (reason: string) => void }) {
+  const [reason, setReason] = useState<string | null>(null);
+  // Opened at the bottom of a card that scrolls in its window: its buttons come into sight with it.
+  const row = useRef<HTMLDivElement>(null);
+  const opened = reason !== null;
+  useEffect(() => {
+    if (opened) row.current?.scrollIntoView({ block: "nearest" });
+  }, [opened]);
+  if (reason === null)
+    return (
+      <div className="cw-decline">
+        <button type="button" className="link tiny" disabled={busy} onClick={() => setReason("")} title="不回答这个问题：卡片收起，告诉问的人你没答（可以写一句为什么）">
+          不答了…
+        </button>
+      </div>
+    );
+  return (
+    <div className="cw-decline open" ref={row}>
+      <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="为什么不答（可以不写）：过时了、不归我定…" aria-label="不答的原因" autoFocus onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && onDecline(reason.trim())} />
+      <div className="cw-edit-acts">
+        <span className="muted tiny">卡片收起，告诉 {asker || "问的人"} 你没答</span>
+        <button type="button" className="small" onClick={() => setReason(null)}>
+          取消
+        </button>
+        <button type="button" className="small primary" disabled={busy} onClick={() => onDecline(reason.trim())}>
+          确定不答
+        </button>
+      </div>
     </div>
   );
 }
@@ -333,7 +391,8 @@ function Folded({ label, text }: { label: string; text: string }) {
 function QuestionForm({ questions, busy, asker, onSend }: { questions: Question[]; busy: boolean; asker: string; onSend: (answers: Answer[], body: string) => void }) {
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
-  const answers: Answer[] = questions.map((q) => ({ questionId: q.id, choice: choice[q.id] || undefined, text: texts[q.id]?.trim() || undefined })).filter((a) => a.choice || a.text);
+  // A pick that is no option any more (the asker changed the question, 改过) does not go; what still fits stays.
+  const answers: Answer[] = questions.map((q) => ({ questionId: q.id, choice: (q.options?.includes(choice[q.id] ?? "") && choice[q.id]) || undefined, text: texts[q.id]?.trim() || undefined })).filter((a) => a.choice || a.text);
   const left = questions.length - answers.length;
   return (
     <div className="cw-qcard">

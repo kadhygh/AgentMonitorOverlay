@@ -96,6 +96,62 @@ test("agents ask for decisions; the person answers on the task page and in Focus
   expect(await open()).toEqual([]);
 });
 
+// 问题卡片收得掉 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「提问卡片允许 AI 撤回或者修改…或者给人家个按钮
+// 点击拒绝并且说出缘由」): the AI changes its card (改过, what was written stays), the person 不答了 with a reason (the AI gets
+// 「我没答：原因」), the AI takes another back (it goes from the screen).
+test("a decision card: the AI changes it (改过), the person 不答了 with a reason, the AI takes one back (2026-11-27)", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "收得掉的卡片", workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", text: '[[mcp: decision_request {"question":"掉落表按关卡拆还是按怪物拆？","options":["按关卡","按怪物"]}]]' },
+  });
+  const open = () => studio!.api<DecisionRequest[]>("GET", "/api/decisions?state=open");
+  const idle = () => expect.poll(async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === session.id)?.status, { timeout: 60_000 }).toBe("idle");
+  await page.getByTestId("task-card").filter({ hasText: "收得掉的卡片" }).click();
+  const card = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(card.getByRole("heading")).toHaveText("掉落表按关卡拆还是按怪物拆？", { timeout: 60_000 });
+  await expect(card.getByTestId("question-edited")).toHaveCount(0);
+  await card.getByPlaceholder("其他：写下你的答案").fill("先按关卡，怪物的下个版本再说");
+  const [d] = await open();
+
+  // The AI changes it while it is open: new question and options, 改过, what was written stays.
+  await idle();
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: decision_request ${JSON.stringify({ edit: d!.id, question: "掉落表先按关卡拆吗？（怪物表下个版本）", options: ["先按关卡", "两种一起拆"] })}]]` });
+  await expect(card.getByRole("heading")).toHaveText("掉落表先按关卡拆吗？（怪物表下个版本）", { timeout: 60_000 });
+  await expect(card.getByTestId("question-edited")).toHaveText("改过");
+  await expect(card.getByRole("radio", { name: /两种一起拆/ })).toBeVisible();
+  await expect(card.getByPlaceholder("其他：写下你的答案")).toHaveValue("先按关卡，怪物的下个版本再说");
+  expect((await open()).map((x) => [x.id, !!x.editedAt])).toEqual([[d!.id, true]]);
+  await screenshot(app, "studio", "decision-edited", page);
+
+  // 不答了 with a reason: the card goes, the AI gets 「我没答：原因」 once its turn is over.
+  await card.getByRole("button", { name: "不答了…" }).click();
+  await card.getByLabel("不答的原因").fill("过时了，已经在会话里说过");
+  await screenshot(app, "studio", "decision-decline", page);
+  const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "studio", "decision-decline-dark", page);
+  await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
+  await card.getByRole("button", { name: "确定不答" }).click();
+  await expect(page.getByTestId("question-popup")).toHaveCount(0);
+  expect(await open()).toEqual([]);
+  expect((await studio.api<DecisionRequest[]>("GET", "/api/decisions")).find((x) => x.id === d!.id)).toMatchObject({ state: "declined", declineReason: "过时了，已经在会话里说过" });
+  await expect(page.getByTestId("thread")).toContainText("你的问题「掉落表先按关卡拆吗？（怪物表下个版本）」我没答：过时了，已经在会话里说过", { timeout: 30_000 });
+
+  // The AI takes one back: it goes from the screen, no answer comes.
+  await idle();
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: '[[mcp: decision_request {"question":"要不要先备份旧表？","options":["要","不要"]}]]' });
+  await expect(card.getByRole("heading")).toHaveText("要不要先备份旧表？", { timeout: 60_000 });
+  const [d2] = await open();
+  await idle();
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: decision_request ${JSON.stringify({ withdraw: d2!.id })}]]` });
+  await expect(page.getByTestId("question-popup")).toHaveCount(0, { timeout: 60_000 });
+  expect(await open()).toEqual([]);
+  expect((await studio.api<DecisionRequest[]>("GET", "/api/decisions")).find((x) => x.id === d2!.id)).toMatchObject({ state: "withdrawn" });
+});
+
 for (const profileId of ["codex-mock", "claude-mock", "dsh-mock"]) {
   test(`${profileId} AMO decisions use the shared popup, retain drafts and return the answer as mail`, async () => {
     studio = await launchStudio({ dsh: profileId === "dsh-mock" });

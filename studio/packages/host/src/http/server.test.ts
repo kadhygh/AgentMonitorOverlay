@@ -397,13 +397,26 @@ describe("Host API", () => {
     const d = service.collab.requestDecisionFromSession(session.id, "掉落表按关卡拆还是按怪物拆？", ["按关卡", "按怪物", " "]);
     expect(d).toMatchObject({ state: "open", options: ["按关卡", "按怪物"] });
     expect((await ok<Array<{ id: string }>>("GET", "/api/decisions?state=open")).map((x) => x.id)).toEqual([d.id]);
+    // 改 / 不答了 / 撤回 (2026-11-27): the asking session's own open card only; answered or declined, ask again.
+    const { session: other } = await createTask("other");
+    expect(() => service.collab.ownOpenDecision(other.id, d.id)).toThrow(/没有问过/);
+    const edited = service.collab.editDecision(service.collab.ownOpenDecision(d.sessionId, d.id).id, "按关卡还是按怪物？（改）", ["按关卡", "按怪物"]);
+    expect(edited).toMatchObject({ id: d.id, question: "按关卡还是按怪物？（改）", editedAt: expect.any(String), state: "open" });
+    const spare = service.collab.requestDecisionFromSession(d.sessionId, "先备份吗？", ["要", "不要"]);
+    expect(await ok("POST", `/api/decisions/${spare.id}/decline`, { reason: "不归我定" })).toMatchObject({ state: "declined", declineReason: "不归我定" });
+    expect(service.store.getMail(service.collab.decisions().find((x) => x.id === spare.id)!.mailId!)!.text).toBe("你的问题「先备份吗？」我没答：不归我定");
+    expect(() => service.collab.ownOpenDecision(d.sessionId, spare.id)).toThrow(/再问一张/);
+    expect((await api("POST", `/api/decisions/${spare.id}/decline`, {})).status).toBe(409);
+    const gone = service.collab.requestDecisionFromSession(d.sessionId, "要不要删旧表？", []);
+    expect(service.collab.withdrawDecision(gone.id)).toMatchObject({ state: "withdrawn", withdrawnAt: expect.any(String) });
     const answered = await ok<{ state: string; answer: string }>("POST", `/api/decisions/${d.id}/answer`, { answer: "按关卡" });
     expect(answered).toMatchObject({ state: "answered", answer: "按关卡" });
     expect((await api("POST", `/api/decisions/${d.id}/answer`, { answer: "x" })).status).toBe(409);
     expect(await ok("GET", "/api/decisions?state=open")).toEqual([]);
+    // The answer, and the decline of the spare one above.
     const mail = service.collab.mail({ sessionId: session.id });
-    expect(mail).toHaveLength(1);
-    expect(mail[0]).toMatchObject({ fromSessionId: null, text: "针对你的问题「掉落表按关卡拆还是按怪物拆？」，我的决定：按关卡" });
+    expect(mail).toHaveLength(2);
+    expect(mail.find((m) => m.text.startsWith("针对"))).toMatchObject({ fromSessionId: null, text: "针对你的问题「按关卡还是按怪物？（改）」，我的决定：按关卡" });
   });
 
   it("an answer that comes after the asking turn ended goes into the session as a message (2026-11-05)", async () => {

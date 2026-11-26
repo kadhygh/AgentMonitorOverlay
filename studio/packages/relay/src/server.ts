@@ -895,7 +895,7 @@ export async function startRelayServer(opts: RelayServerOptions): Promise<RelayS
         }
         return send(res, 200, { lists, version: total(lists) });
       }
-      const cm = /^\/api\/cowork\/(t_[0-9a-f]{16})((?:\/[a-z]+)*?)(?:\/(t_[0-9a-f]{16}|dr_[0-9a-f]{16}|\d{1,15})(\/conclude|\/withdraw|\/events|\/lock)?)?$/.exec(path);
+      const cm = /^\/api\/cowork\/(t_[0-9a-f]{16})((?:\/[a-z]+)*?)(?:\/(t_[0-9a-f]{16}|dr_[0-9a-f]{16}|\d{1,15})(\/conclude|\/withdraw|\/events|\/lock|\/ask)?)?$/.exec(path);
       if (!cm) throw new RelayError("not_found", `没有这个接口：${method} ${path}`);
       const id = cm[1]!;
       const sub = cm[2] ?? "";
@@ -1014,6 +1014,13 @@ export async function startRelayServer(opts: RelayServerOptions): Promise<RelayS
         const out = cowork.lockMatter(id, me, target, (await readJson(req)) as never);
         lockPushed(id, out.key);
         return send(res, 200, { lock: out.lock });
+      } else if (method === "POST" && sub === "/matters" && (cm[4] === "/withdraw" || cm[4] === "/ask")) {
+        // 撤回 / 改问题 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1): the asker's question nobody answered yet.
+        const body = (await readJson(req)) as Record<string, unknown>;
+        const out = cm[4] === "/withdraw" ? cowork.withdrawAsk(id, target, me, body) : cowork.editAsk(id, target, me, body as never);
+        announce(out.thread, out.message);
+        coworkChanged(id);
+        return send(res, 200, { matter: out.matter });
       } else if (method === "PATCH" && sub === "/matters" && !cm[4]) {
         const body = (await readJson(req)) as Record<string, unknown>;
         const out = cowork.patchMatter(id, target, me, body as never);

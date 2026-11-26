@@ -58,6 +58,7 @@ import {
   type CoworkOptions,
   type CoworkPatch,
   type CoworkPost,
+  type CoworkReask,
   type CoworkPostResult,
   type CoworkSession,
   type DeliveryReason,
@@ -66,8 +67,8 @@ import {
   type NewCoworkEvent,
   type NewCoworkSession,
 } from "./cowork-protocol.js";
-import type { Message, Thread, Via } from "./protocol.js";
-import { RelayError, checkName, checkText as cleanText, checkVia, type RelayStore } from "./store.js";
+import type { Message, Question, Thread, Via } from "./protocol.js";
+import { RelayError, checkName, checkQuestions, checkText as cleanText, checkVia, type RelayStore } from "./store.js";
 
 // 协作's records (2026-11-23, cowork-protocol.ts, plans/cowork.md), in the relay's database beside the threads and
 // messages they reuse: the cowork (its 群聊 is a thread of kind "cowork", same id), its goal's versions, the agents brought
@@ -911,6 +912,16 @@ export class CoworkStore {
       more.approvedBy = me;
       if (approved.edited) more.edited = true;
     }
+    // 不答了 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1): the person asked answers none of it, with a reason or not;
+    // the body says so (an older Studio reads it as any reply), the question closes below as an answered one would.
+    if (p.declined) {
+      const req = thread.request;
+      if (agent || p.kind !== "reply" || !req || req.to !== me) throw new RelayError("bad_request", "「不答了」是被问的人自己回的：只在问你的事项里，由你本人");
+      if (req.state === "done") throw new RelayError("conflict", "这个问题已经收起了");
+      const reason = cleanText(p.body, "原因", 500, false);
+      p = { ...p, body: reason ? `没答：${reason}` : "没答", answers: [] };
+      more.declined = true;
+    }
     const stateBefore = threadId === coworkId ? null : (this.store.threadById(threadId).request?.state ?? null);
     const out = this.store.addMessage(threadId, me, { ...p, mentions, via }, more);
     const party = partyOf(me, via);
@@ -985,6 +996,7 @@ export class CoworkStore {
    * gets a line: who answered what, when (答案记进相关事项). Answered in part, or only in words: it goes on as any 事项.
    */
   private answeredQuestion(coworkId: string, thread: Thread, message: Message): void {
+    if (message.declined) return this.declinedQuestion(thread, message);
     if (message.kind !== "reply" || !message.answers?.length || message.via.kind !== "person") return;
     const m = this.matters.get(thread.id);
     if (!m || m.status === "closed" || m.kind !== "work" || m.gate || !m.owner.startsWith("agent:")) return;
@@ -1006,6 +1018,130 @@ export class CoworkStore {
     const when = `${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}:${pad(stamp.getMinutes())}`;
     const line = this.store.insertMessage(m.about, message.author, { kind: "person" }, "event", [`${this.nicks().get(message.author) ?? message.author} 回答了事项 ${m.no}「${m.title}」（${when}，#${message.seq}）：`, ...said, ...(message.body ? [`补充：${message.body}`] : [])].join("\n"), null);
     this.matters.posted(line.seq);
+  }
+
+  /** 「MM-DD HH:mm」 of a time, for the lines written into the 事项 a question is about. */
+  private when(at: number): string {
+    const d = new Date(at);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  /** A line in the 事项 a small one hangs on (`about`): who answered, declined or took back what, when. */
+  private aboutLine(m: Matter, author: string, via: Via, line: string): void {
+    if (!m.about || !this.matters.get(m.about)) return;
+    const msg = this.store.insertMessage(m.about, author, via, "event", line, null);
+    this.matters.posted(msg.seq);
+  }
+
+  /**
+   * 不答了 (2026-11-27, the user: 「给人家个按钮点击拒绝并且说出缘由」): the person asked answered none of an AI's question (a
+   * plain one or a 闸门's): it closes quietly as an answered one does — the AI gets 「X 没答：原因」 as the reply it is, the
+   * 事项 it is about a line (who, when, why). Nobody else is called. A person's 「请人确认」 goes on as any reply: the one who
+   * asked decides what next.
+   */
+  private declinedQuestion(thread: Thread, message: Message): void {
+    const m = this.matters.get(thread.id);
+    if (!m || m.status === "closed" || !m.owner.startsWith("agent:")) return;
+    const who = this.nicks().get(message.author) ?? message.author;
+    const conclusion = cleanConclusion(`${who} ${message.body}`.slice(0, 3900));
+    this.db.prepare("UPDATE threads SET cw_conclusion = ?, s_state = 'done', s_waiting = NULL WHERE id = ?").run(conclusion, thread.id);
+    this.matters.apply(thread.id, { kind: "conclude", at: this.now(), by: personParty(message.author), seq: message.seq, conclusion, decided: false, note: "没答" }, { quiet: true });
+    this.aboutLine(m, message.author, { kind: "person" }, `${who} 没答事项 ${m.no}「${m.title}」（${this.when(message.createdAt)}，#${message.seq}）${message.body.replace(/^没答/, "")}`);
+  }
+
+  /**
+   * The question an AI (or a person) asked in 中转 and nobody has answered yet: the 事项, with its request, the round that
+   * waits, and the asker's name — or why it cannot be taken back or changed (answered: ask again).
+   */
+  private openAsk(coworkId: string, matterRef: string, me: string, via: Via, what: string): { m: Matter; thread: Thread; round: Message; asker: string } {
+    const m = this.matterRef(coworkId, matterRef);
+    const thread = this.store.threadById(m.id);
+    const req = thread.request;
+    if (!req || req.from === req.to) throw new RelayError("bad_request", `事项 ${m.no} 不是问人的问题`);
+    if (m.owner !== partyOf(me, via)) throw new RelayError("forbidden", `事项 ${m.no} 不是你问的：只能${what}自己问的问题`);
+    if (m.status === "closed" || req.state === "done") throw new RelayError("conflict", `事项 ${m.no} 已经关了（答过、没答或已收起）：${what}不了。情况变了就再问一次（cowork_ask），或在相关事项里说明`);
+    if (req.waitingOn !== req.to) throw new RelayError("conflict", `${this.nicks().get(req.to) ?? req.to} 已经回过事项 ${m.no}：${what}不了。要换问题就再问一次（cowork_ask）`);
+    const round = this.store.messageBySeq(req.askSeq ?? req.requestSeq);
+    if (!round) throw new RelayError("not_found", `事项 ${m.no} 的问题找不到了`);
+    const nick = this.nicks().get(me) ?? me;
+    return { m, thread, round, asker: via.kind === "ai" ? `${nick} 的 AI` : nick };
+  }
+
+  /**
+   * 撤回问题 (POST …/matters/:id/withdraw, 2026-11-27, the user: 「中转的 cowork 主控会给我提问，但是很多时候里面内容已经变了，
+   * 我没来得及回」): the asker takes back its question while nobody answered — it closes quietly, off the person's 要你看 (what
+   * was to them in it counts as 处理了), with a line in it and in the 事项 it is about: 「X 的 AI 撤回了问题」.
+   */
+  withdrawAsk(coworkId: string, matterRef: string, me: string, b: { via?: unknown; reason?: unknown }): { matter: Matter; thread: Thread; message: Message } {
+    this.writable(this.rowFor(coworkId, me));
+    const via = checkVia(b?.via);
+    this.actor(coworkId, me, via);
+    const { m, thread, asker } = this.openAsk(coworkId, matterRef, me, via, "撤回");
+    const reason = cleanText(b?.reason, "原因", 300, false);
+    const to = thread.request!.to;
+    return this.store.tx(() => {
+      const at = this.now();
+      const conclusion = cleanConclusion(`${asker} 撤回了问题${reason ? `：${reason}` : ""}`);
+      this.db.prepare("UPDATE threads SET cw_conclusion = ?, s_state = 'done', s_waiting = NULL WHERE id = ?").run(conclusion, m.id);
+      this.matters.apply(m.id, { kind: "conclude", at, by: partyOf(me, via), conclusion, decided: false, note: "撤回" }, { quiet: true });
+      this.matters.handledInThread(m.id, personParty(to), Number.MAX_SAFE_INTEGER);
+      // The line names no one: the client shows who wrote it (as 「发起子会话…」).
+      const message = this.store.insertMessage(m.id, me, via, "event", `撤回了问题${reason ? `：${reason}` : ""}`, null);
+      this.matters.posted(message.seq);
+      this.aboutLine(m, me, via, `${asker} 撤回了事项 ${m.no}「${m.title}」的问题（${this.when(at)}）${reason ? `：${reason}` : ""}`);
+      this.matters.touch(coworkId);
+      return { matter: this.matters.get(m.id)!, thread: this.store.threadById(m.id), message };
+    });
+  }
+
+  /**
+   * 改问题 (POST …/matters/:id/ask, 2026-11-27): the asker changes the round still waiting — its title, text and questions —
+   * marked 改过 (editedAt). A question with the same text as before keeps its id, so what the person had filled in for it
+   * stays; the others are new. Answered already: refused (ask again).
+   */
+  editAsk(coworkId: string, matterRef: string, me: string, b: CoworkReask): { matter: Matter; thread: Thread; message: Message } {
+    this.writable(this.rowFor(coworkId, me));
+    const via = checkVia(b?.via);
+    this.actor(coworkId, me, via);
+    const { m, round } = this.openAsk(coworkId, matterRef, me, via, "改");
+    const title = b.title === undefined || b.title === null || b.title === "" ? undefined : cleanTitle(b.title);
+    const body = b.body === undefined || b.body === null ? undefined : cleanText(b.body, "正文", 200_000, false);
+    let questions: Question[] | undefined;
+    if (b.questions !== undefined && b.questions !== null) {
+      if (!Array.isArray(b.questions)) throw new RelayError("bad_request", "questions 必须是列表");
+      const before = round.questions ?? [];
+      const used = new Set<string>();
+      const kept = b.questions.map((q) => {
+        const same = before.find((o) => !used.has(o.id) && typeof q?.text === "string" && o.text === q.text.trim());
+        if (same) used.add(same.id);
+        return { ...q, id: same?.id };
+      });
+      // New ones get ids none of the kept has.
+      const taken = new Set(kept.map((q) => q.id).filter(Boolean));
+      let n = 0;
+      const named = kept.map((q) => {
+        if (q.id) return q;
+        do n++;
+        while (taken.has(`r${n}`));
+        return { ...q, id: `r${n}` };
+      });
+      questions = checkQuestions(named);
+      if (!questions.length) throw new RelayError("bad_request", "questions 不能是空的：不问了就撤回（withdraw）");
+    }
+    if (title === undefined && !body && questions === undefined) throw new RelayError("bad_request", "要改什么：title、body 或 questions");
+    return this.store.tx(() => {
+      const at = this.now();
+      if (title !== undefined && title !== m.title) {
+        this.db.prepare("UPDATE threads SET title = ? WHERE id = ?").run(title, m.id);
+        this.matters.bump(m.id);
+      }
+      this.matters.setMessage(round.seq, { editedAt: at, ...(questions ? { questions } : {}) }, body || undefined);
+      const message = this.store.insertMessage(m.id, me, via, "event", `改了问题（#${round.seq}，${this.when(at)}）`, null);
+      this.matters.posted(message.seq);
+      this.matters.touch(coworkId);
+      return { matter: this.matters.get(m.id)!, thread: this.store.threadById(m.id), message };
+    });
   }
 
   /** A new 子会话 in the cowork, asked of a person in it; its card goes into the 群聊. From an agent while 「AI 发起 @ 和提问」
@@ -1165,6 +1301,9 @@ export class CoworkStore {
     const asking = b.asking === undefined || b.asking === null ? null : this.personRef(coworkId, b.asking);
     if (asking !== null && (!agent || asking !== me)) throw new RelayError("bad_request", "asking 是 AI 在 Studio 里问它自己的人：只有 AI 能写，写的是它的人");
     if (asking !== null && m.status === "closed") throw new RelayError("conflict", `事项 ${m.no} 已经关了`, { matter: m });
+    // 撤回在 Studio 里问自己的人的 (2026-11-27): the same AI, the same person; the 事项 stops waiting on them, a line says so.
+    const unasking = b.unasking === undefined || b.unasking === null ? null : this.personRef(coworkId, b.unasking);
+    if (unasking !== null && (!agent || unasking !== me)) throw new RelayError("bad_request", "unasking 是 AI 撤回在 Studio 里问它自己的人的问题：只有 AI 能写，写的是它的人");
     const conclusion = b.conclusion === undefined ? undefined : cleanConclusion(b.conclusion);
     const add = cleanBindings(b.bind);
     const drop = cleanBindings(b.unbind);
@@ -1188,6 +1327,11 @@ export class CoworkStore {
       if (asking !== null) this.matters.apply(matterId, { kind: "ask", at, by, to: [personParty(asking)], studio: true, ...(note ? { note } : {}) });
       const events: CoworkEvent[] = [];
       let message: Message | null = null;
+      if (unasking !== null && m.status !== "closed") {
+        this.matters.apply(matterId, { kind: "ask", at, by, to: [personParty(unasking)], studio: true, withdrawn: true });
+        message = this.store.insertMessage(matterId, me, via, "event", `撤回了在 Studio 里问 ${nick(me)} 的问题${note ? `「${note}」` : ""}`, null);
+        this.matters.posted(message.seq);
+      }
       const concluding = conclusion !== undefined && conclusion !== null && conclusion !== m.conclusion;
       if ((status !== undefined && !(status === "closed" && concluding)) || waitingOn !== undefined) {
         const was = this.matters.get(matterId)!.status;

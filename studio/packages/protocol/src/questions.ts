@@ -94,6 +94,8 @@ export interface QuestionFields {
   values?: Record<string, unknown>;
   /** plan-review: the changes asked for. */
   feedback?: string;
+  /** dismissed with 「不答了」's reason (2026-11-27). */
+  reason?: string;
 }
 
 /** The person's reply to a question item. */
@@ -109,8 +111,8 @@ export type QuestionReply =
    * (composeAnnotationRefs; the plan window, 2026-11-09); then the text may be empty.
    */
   | { action: "revise"; feedback: string; annotations?: string[] }
-  /** Any: close without answering. */
-  | { action: "dismiss" };
+  /** Any: close without answering. `reason` (2026-11-27, 「不答了」): why, for the agent (Claude's AskUserQuestion gets it). */
+  | { action: "dismiss"; reason?: string };
 
 // ---- answers --------------------------------------------------------------------------------------------------------
 

@@ -328,6 +328,11 @@ export interface MatterPatch {
    * Any 事项 of the 协作 (asking does not change another side's 事项, it only says who it waits on); agents only.
    */
   asking?: string;
+  /**
+   * 撤回 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「提问卡片允许 AI 撤回或者修改」): the AI took back the
+   * card it had put to its own person (this account) in Studio — the 事项 no longer waits on them; a line says so. AI only.
+   */
+  unasking?: string;
   gate?: GateKind | null;
   conclusion?: string | null;
   /** With the conclusion that closes it: the conclusion is a 口径 and goes into 已定的事 (matterDecided; a 「等人确认」
@@ -388,6 +393,8 @@ export interface MatterEvent {
   decided?: boolean;
   /** ask: asked in the person's Studio session (MatterPatch.asking), not in 中转 — reason "studio". */
   studio?: true;
+  /** ask with studio: taken back by the AI (MatterPatch.unasking) — what it asked `to` there is gone, nothing new is asked. */
+  withdrawn?: true;
   /** say / address / answer: an AI recording its own person's answer (basis confirmed by them): it answers what was asked
    * of that person in Studio too. */
   for?: Party;
@@ -484,6 +491,10 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       if (prev.status === "closed") break;
       // Asked again in Studio: the latest ask, not a second one beside it.
       if (e.studio) next.asks = next.asks.filter((a) => !(a.reason === "studio" && (e.to ?? []).some((p) => a.to.includes(p))));
+      if (e.withdrawn) {
+        if (WORKING.has(prev.status)) status = working();
+        break;
+      }
       ask(e.studio ? "studio" : "ask", e.to ?? [], "confirm");
       status = working();
       break;

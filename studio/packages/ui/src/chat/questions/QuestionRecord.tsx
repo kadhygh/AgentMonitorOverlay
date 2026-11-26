@@ -50,7 +50,7 @@ function SettledRecord({ item }: { item: QuestionItem }) {
   const elsewhere = item.state === "answered" && !item.answers && !item.values;
   // Codex's async questions are also answered by whatever the person writes next.
   const label = elsewhere ? (item.source === "codex-async" ? "已用你的下一条消息回答" : "已在别处回答") : SETTLED_LABEL[item.state as Exclude<QuestionItem["state"], "pending">];
-  const summary = item.state === "answered" ? answersSummary(item) : item.state === "dismissed" ? "你关闭了提问，agent 已接着做" : "这一轮结束时还没有回答";
+  const summary = item.state === "answered" ? answersSummary(item) : item.state === "dismissed" ? (item.reason ? `你没答：${item.reason}` : "你关闭了提问，agent 已接着做") : "这一轮结束时还没有回答";
   return (
     <div className="q-reply-row" data-testid="question-record" data-state={item.state}>
       <div className={`q-reply${item.state === "answered" ? "" : " muted"}`}>

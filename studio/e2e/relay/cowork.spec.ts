@@ -893,3 +893,84 @@ test("协作: a person without an AI answers a card of questions in 中转; it g
   await theme(P, "light");
   expect(pageErrors).toEqual([]);
 });
+
+// 2026-11-27 (plans/cowork.md「11-27 用下来要改的」1, the user: 「中转的 cowork 主控会给我提问，但是很多时候里面内容已经变了，我没
+// 来得及回」「给人家个按钮点击拒绝并且说出缘由」): the asking AI changes its card (改过; what he wrote for a question still
+// asked stays), he 不答了 with a reason (closed, a line in the 事项 it is about, the AI gets 「没答：原因」), the AI takes another
+// back (gone from his screen), and the old 等你确认 box can be declined too.
+test("协作: a question card in 中转 — the AI changes it (改过), the person 不答了 with a reason, the AI takes one back (2026-11-27)", async () => {
+  test.setTimeout(180_000);
+  store.register("程序小钱", "pw-1234", "程序");
+  store.register("美术小冯", "pw-1234", "美术 · 特效");
+  const qian = new relay.RelayClient(server.url, store.login("程序小钱", "pw-1234").key);
+  const qianAi = "studio:d_qian:s-1";
+  const viaQian = { kind: "ai", client: "AMO Studio", conv: qianAi } as const;
+  const cw = await qian.createCowork({ title: "冰冻反馈", goal: "冰冻时有特效。", members: ["美术小冯"] });
+  await qian.joinCoworkAgent(cw.id, qianAi, "冰冻代码", { role: "lead" });
+  const fx = (await qian.openMatter(cw.id, { title: "冰冻特效", body: "冰冻时播什么", via: viaQian })).matter;
+  const asked = await qian.askCowork(cw.id, { to: "美术小冯", title: "冰冻特效的两件事", body: "背景", about: fx.id, question: true, questions: [{ text: "冰块碎不碎", options: ["碎", "不碎"] }, { text: "冰块什么颜色", options: ["白", "蓝"] }], via: viaQian });
+  const qid = asked.thread!.id;
+
+  const feng = await launch("美术小冯", "FENG-PC");
+  const P = feng.page;
+  await size(feng.app, 1280, 800);
+  await theme(P, "light");
+  await P.locator(".rail-item", { hasText: "协作" }).click();
+  await P.locator(".cowork-row", { hasText: "冰冻反馈" }).click();
+  const strip = P.locator(".cw-askstrip");
+  await strip.getByRole("button", { name: "回答" }).click();
+  // By its number: the AI changes its title below.
+  const w = P.locator('.float-win[aria-label^="事项 2："]');
+  await expect(w).toHaveAttribute("aria-label", /冰冻特效的两件事$/);
+  const box = w.getByRole("region", { name: "等你回答" });
+  await box.locator('.cw-q[data-question="q2"]').getByLabel("回答：冰块什么颜色").fill("淡蓝，和水区分开");
+  await expect(box.locator(".cw-edited")).toHaveCount(0);
+
+  // The AI changes the first question; the second, still asked the same, keeps what he wrote.
+  await qian.editAsk(cw.id, qid, { title: "冰冻特效的两件事（改）", questions: [{ text: "冰块被打时碎成几块", options: ["2 块", "4 块"] }, { text: "冰块什么颜色", options: ["白", "蓝"] }], via: viaQian });
+  await expect(box.locator(".cw-edited")).toHaveText("改过", { timeout: 15_000 });
+  await expect(box).toContainText("冰块被打时碎成几块");
+  await expect(box).not.toContainText("冰块碎不碎");
+  await expect(box.locator('.cw-q[data-question="q2"]').getByLabel("回答：冰块什么颜色")).toHaveValue("淡蓝，和水区分开");
+  await box.locator(".cw-confirm-head").scrollIntoViewIfNeeded();
+  await shot(feng.app, "C23-question-edited");
+
+  // 不答了 with a reason.
+  await box.getByRole("button", { name: "不答了…" }).click();
+  await box.getByLabel("不答的原因").fill("特效这周不做，先放着");
+  await shot(feng.app, "C23-question-decline");
+  await theme(P, "dark");
+  await shot(feng.app, "C23-question-decline-dark");
+  await theme(P, "light");
+  await box.getByRole("button", { name: "确定不答" }).click();
+  await expect(P.locator(".toast")).toContainText("不答了");
+  await expect(strip).toHaveCount(0);
+  await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
+  const after = (await qian.cowork(cw.id)).cowork.matters!.find((m) => m.id === qid)!;
+  expect(after).toMatchObject({ status: "closed", conclusion: "美术小冯 没答：特效这周不做，先放着" });
+  expect((await qian.messages(fx.id)).messages.filter((m) => m.kind === "event").at(-1)!.body).toMatch(/^美术小冯 没答事项 2「冰冻特效的两件事（改）」（.+）：特效这周不做，先放着$/);
+  const inbox = await qian.coworkInbox("studio:d_qian:", { waitMs: 0 });
+  expect(inbox.items.find((i) => i.delivery.reason === "reply" && i.thread.id === qid)?.message).toMatchObject({ declined: true, body: "没答：特效这周不做，先放着" });
+  await w.getByRole("button", { name: "关闭", exact: true }).click();
+
+  // Another, taken back by the AI before he answers: gone from his screen.
+  const again = await qian.askCowork(cw.id, { to: "美术小冯", title: "冰冻要不要音效", body: "b", about: fx.id, question: true, questions: [{ text: "冰冻要不要音效", options: ["要", "不要"] }], via: viaQian });
+  await expect(strip.locator(".cw-askrow")).toContainText("冰冻要不要音效", { timeout: 15_000 });
+  await qian.withdrawAsk(cw.id, again.thread!.id, { reason: "音效另开一件", via: viaQian });
+  await expect(strip).toHaveCount(0, { timeout: 15_000 });
+  await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
+  expect((await qian.messages(fx.id)).messages.at(-1)!.body).toMatch(/^程序小钱 的 AI 撤回了事项 3「冰冻要不要音效」的问题（.+）：音效另开一件$/);
+
+  // The old 等你确认 box (a 闸门 with no questions) has 不答了 too, without a reason.
+  const gate = await qian.askCowork(cw.id, { to: "美术小冯", title: "等小冯确认：冰冻改成蓝色", body: "变化：冰冻从白改成蓝\n不确认会怎样：先用白", gate: "rules", via: viaQian });
+  await strip.getByRole("button", { name: "去确认" }).click();
+  const gw = mwin(P, "等小冯确认：冰冻改成蓝色");
+  const gbox = gw.getByRole("region", { name: "等你确认" });
+  await gbox.getByRole("button", { name: "不答了…" }).click();
+  await shot(feng.app, "C23-confirm-decline");
+  await gbox.getByRole("button", { name: "确定不答" }).click();
+  await expect(strip).toHaveCount(0);
+  expect((await qian.cowork(cw.id)).cowork.matters!.find((m) => m.id === gate.thread!.id)).toMatchObject({ status: "closed", conclusion: "美术小冯 没答" });
+  expect((await qian.coworkEvents(cw.id)).filter((e) => e.kind === "decision")).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

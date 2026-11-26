@@ -78,12 +78,26 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       name: "decision_request",
       title: "请求决策",
       description:
-        "Ask the person to decide something you should not decide alone (offer short options when you can). It is shown in the workbench's question popup and the Focus window; it does not block your turn. The answer comes into this conversation as a message once your turn is over. A subagent of yours (Claude's Task / Agent) does not ask: it writes what needs the person's word into what it hands back, and you ask.",
-      inputSchema: { question: z.string(), options: z.array(z.string()).optional() },
+        "Ask the person to decide something you should not decide alone (offer short options when you can). It is shown in the workbench's question popup and the Focus window; it does not block your turn. The answer comes into this conversation as a message once your turn is over. A subagent of yours (Claude's Task / Agent) does not ask: it writes what needs the person's word into what it hands back, and you ask. Things changed before they answered: withdraw (the id) takes the card back, edit (the id, with question and options) replaces it — do not leave them a stale question.",
+      inputSchema: { question: z.string().optional(), options: z.array(z.string()).optional(), withdraw: z.string().optional(), edit: z.string().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         write(caller, (c) => {
+          // 撤回 / 改 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「提问卡片允许 AI 撤回或者修改，今天遇到了收不掉
+          // 的情况」): only an open card of this session; answered or declined, the error says to ask again.
+          if (args.withdraw) {
+            const d = service.collab.ownOpenDecision(c.sessionId, args.withdraw);
+            if (d.cowork) throw new HostError("bad_request", `${d.id} 是协作里的卡片：用 cowork_ask 的 withdraw 撤回`);
+            service.collab.withdrawDecision(d.id);
+            return { id: d.id, state: "withdrawn", note: "Taken off the person's screen; no answer will come." };
+          }
+          if (args.edit) {
+            const d = service.collab.ownOpenDecision(c.sessionId, args.edit);
+            if (d.cowork) throw new HostError("bad_request", `${d.id} 是协作里的卡片：用 cowork_ask 的 edit 改`);
+            const next = service.collab.editDecision(d.id, args.question, args.options ?? []);
+            return { id: next.id, state: next.state, note: "Changed in place (the card says 改过); the answer comes as before." };
+          }
           const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, args.options);
           return { id: d.id, state: d.state, note: "The answer comes into this conversation as a message once your turn is over." };
         }),

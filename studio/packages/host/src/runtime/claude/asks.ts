@@ -119,8 +119,9 @@ export class ClaudeAsks {
         settle({ state: "answered", answers: storedAnswers(pending.questions, reply.answers) });
       } else if (reply.action === "dismiss") {
         live.questions.delete(itemId);
-        pending.resolve({ behavior: "deny", message: QUESTIONS_DISMISSED });
-        settle({ state: "dismissed" });
+        // 不答了 with a reason (2026-11-27, the user: 「点击拒绝并且说出缘由」): the model reads why.
+        pending.resolve({ behavior: "deny", message: reply.reason ? `${QUESTIONS_DISMISSED} Their reason: ${reply.reason}` : QUESTIONS_DISMISSED });
+        settle({ state: "dismissed", ...(reply.reason ? { reason: reply.reason } : {}) });
       } else throw new Error(`questions take an answer, not ${reply.action}`);
     } else if (reply.action === "approve") {
       live.questions.delete(itemId);

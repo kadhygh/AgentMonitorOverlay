@@ -2,12 +2,13 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { fieldDefault, formContent, type FormField, type QuestionReply } from "@amo-studio/protocol";
 import { call, type HostLink } from "../../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconChevronUp, IconEdit, IconX } from "../icons.js";
-import { advance, choose, goTo, isDraftAnswered, skipAndMaybeSubmit, startFlow, typeOther, type Flow, type QuestionItem } from "./flow.js";
+import { advance, carryFlow, choose, goTo, isDraftAnswered, skipAndMaybeSubmit, startFlow, typeOther, type Flow, type QuestionItem } from "./flow.js";
 
 // The card that takes the composer's seat while the agent waits for an answer (after DSH ui-user-questions, MIT):
 // a pager over the questions, options with their descriptions, single choices that move on, multi-select ticks,
-// "其他" free text, skipping, and submit. Closing only hides it (the transcript row opens it again); "不回答" tells
-// the agent the person will not answer. MCP forms use the same frame with fields from the server's schema.
+// "其他" free text, skipping, and submit. Closing only hides it (the transcript row opens it again); "不答了" tells
+// the agent the person will not answer, with a reason if they write one (2026-11-27). MCP forms use the same frame with
+// fields from the server's schema.
 
 interface CardProps {
   link: HostLink;
@@ -35,6 +36,8 @@ const SOURCE_LABEL: Record<QuestionItem["source"], string> = { "claude-ask": "Cl
 
 /** Drafts survive closing the card (it opens again from the conversation) and are dropped once sent. */
 const savedFlows = new Map<string, Flow>();
+/** The questions a saved draft was for: the AI changed the card (改过) → carryFlow keeps what still fits. */
+const savedAsked = new Map<string, string[]>();
 const savedValues = new Map<string, Record<string, unknown>>();
 
 function useSender(link: HostLink, sessionId: string, itemId: string, onReply?: (body: QuestionReply) => Promise<string | null>) {
@@ -50,6 +53,7 @@ function useSender(link: HostLink, sessionId: string, itemId: string, onReply?: 
       setError(failed);
     } else {
       savedFlows.delete(itemId);
+      savedAsked.delete(itemId);
       savedValues.delete(itemId);
     }
   };
@@ -64,12 +68,13 @@ const INTERACTION = {
   message: { label: "非阻断 · 下一条消息返回", hint: "提问不会阻断当前回合；答案作为你的下一条消息发回会话。" },
 } as const;
 
-function CardHead({ eyebrow, title, minimized, onMinimize, onClose, busy, interaction = "blocking", origin }: { eyebrow: string; title: string; minimized: boolean; onMinimize(): void; onClose(): void; busy: boolean; interaction?: Interaction; origin?: string }) {
+function CardHead({ eyebrow, title, minimized, onMinimize, onClose, busy, interaction = "blocking", origin, edited }: { eyebrow: string; title: string; minimized: boolean; onMinimize(): void; onClose(): void; busy: boolean; interaction?: Interaction; origin?: string; edited?: boolean }) {
   return (
     <header className="qc-head">
       <div className="qc-heading">
         <div className="qc-eyebrow">{eyebrow}</div>
         <div className="qc-tags" aria-label="提问类型">
+          {edited && <span className="qc-kind qc-edited" data-testid="question-edited" title="AI 在你回答前改过这张卡片（问题或选项换了；你填过、还对得上的留着）">改过</span>}
           {origin && <span className="qc-kind" data-testid="question-origin">{origin}</span>}
           <span className="qc-kind" data-testid="question-kind" data-kind={interaction} title={INTERACTION[interaction].hint}>{INTERACTION[interaction].label}</span>
         </div>
@@ -90,19 +95,33 @@ function CardHead({ eyebrow, title, minimized, onMinimize, onClose, busy, intera
 // ---- questions --------------------------------------------------------------------------------------------------
 
 /** Shared question UI: runtime questions and AMO decisions keep their own answer transport. */
-export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, allowSkip = true, interaction = "blocking", origin }: Omit<CardProps, "item"> & {
+export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, onDecline, allowSkip = true, interaction = "blocking", origin, edited }: Omit<CardProps, "item"> & {
   item: Pick<QuestionItem, "id" | "questions">;
   eyebrow: string;
   onReply?: (body: QuestionReply) => Promise<string | null>;
+  /** 不答了 for a card that has no dismiss of its own (an AMO decision, 2026-11-27): the reason, maybe empty. */
+  onDecline?: (reason: string) => Promise<string | null>;
   allowSkip?: boolean;
   interaction?: Interaction;
   origin?: string;
+  /** 改过: the AI changed the card while it was open. */
+  edited?: boolean;
 }) {
   const questions = item.questions ?? [];
-  const [flow, setFlow] = useState<Flow>(() => savedFlows.get(item.id) ?? startFlow(questions));
+  const asked = questions.map((q) => q.question);
+  const [flow, setFlow] = useState<Flow>(() => {
+    const saved = savedFlows.get(item.id);
+    if (!saved) return startFlow(questions);
+    const before = savedAsked.get(item.id);
+    return before && before.join("\u0000") !== asked.join("\u0000") ? carryFlow(saved, before, questions) : saved;
+  });
   useEffect(() => {
     savedFlows.set(item.id, flow);
-  }, [item.id, flow]);
+    savedAsked.set(item.id, asked);
+  }, [item.id, flow]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 不答了 (2026-11-27, plans/cowork.md「11-27 用下来要改的」1, the user: 「给人家个按钮点击拒绝并且说出缘由」): one line for why,
+  // then it goes back as the answer would. null: not opened.
+  const [declining, setDeclining] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
   const { busy, error, setError, send } = useSender(link, sessionId, item.id, onReply);
   const card = useRef<HTMLElement>(null);
@@ -127,9 +146,31 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
     setError(result.error ?? null);
     if (result.submit) void send({ action: "answer", answers: result.submit });
   };
+  const decline = async (reason: string) => {
+    if (onDecline) {
+      setError(null);
+      const failed = await onDecline(reason);
+      if (failed) setError(failed);
+      else {
+        savedFlows.delete(item.id);
+        savedAsked.delete(item.id);
+      }
+    } else void send({ action: "dismiss", ...(reason ? { reason } : {}) });
+  };
   const onKey = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
     const inText = (e.target as HTMLElement).matches("textarea, input");
+    if (declining !== null) {
+      // The reason's own line: Enter sends it, Escape goes back to the card.
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setDeclining(null);
+      } else if (e.key === "Enter" && !busy) {
+        e.preventDefault();
+        void decline(declining.trim());
+      }
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -164,6 +205,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
         onMinimize={() => setMinimized((v) => !v)}
         onClose={onClose}
         busy={busy}
+        edited={edited}
       />
       {!minimized && (
         <>
@@ -245,6 +287,28 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
               )}
             </div>
           </div>
+          {declining !== null ? (
+          <footer className="qc-foot qc-decline" data-testid="question-decline">
+            <input
+              className="qc-decline-reason"
+              value={declining}
+              autoFocus
+              disabled={busy}
+              aria-label="不答的原因"
+              placeholder="为什么不答（可以不写）：过时了、不归我定…"
+              onChange={(e) => setDeclining(e.target.value)}
+            />
+            <span className="qc-error" role="status">
+              {error}
+            </span>
+            <button type="button" className="btn-ghost small" disabled={busy} onClick={() => setDeclining(null)}>
+              取消
+            </button>
+            <button type="button" className="btn-primary small" disabled={busy} onClick={() => void decline(declining.trim())}>
+              确定不答
+            </button>
+          </footer>
+          ) : (
           <footer className="qc-foot">
             {questions.length > 1 && (
               <div className="qc-pager">
@@ -262,8 +326,8 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
             <span className="qc-error" role="status">
               {error}
             </span>
-            {allowSkip && <button type="button" className="btn-ghost small dim" disabled={busy} title="告诉 agent 你不回答，它会接着做" onClick={() => void send({ action: "dismiss" })}>
-              不回答
+            {(allowSkip || onDecline) && <button type="button" className="btn-ghost small dim" disabled={busy} title="不回答：卡片收起，告诉 AI 你没答（可以写一句为什么），它会接着做" onClick={() => setDeclining("")}>
+              不答了…
             </button>}
             {allowSkip && <button type="button" className="btn-ghost small" disabled={busy} onClick={() => run(skipAndMaybeSubmit(flow, questions))}>
               跳过
@@ -272,6 +336,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
               {busy ? "提交中…" : last ? "提交" : "下一题"}
             </button>
           </footer>
+          )}
         </>
       )}
     </section>
