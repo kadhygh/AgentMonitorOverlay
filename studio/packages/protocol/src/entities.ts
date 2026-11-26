@@ -1041,6 +1041,14 @@ export interface DecisionRequest {
   /** The mail the answer went back as (2026-11-05): still unread once the turn is over, it goes in as a message. */
   mailId?: Id;
   /**
+   * A card of several questions (2026-11-26, plans/cowork.md「给人的问题卡片」: what is asked of one person at one time is
+   * one card, answered at once), each as the card shows it. `question` is then the whole as text (a Focus row, an old
+   * client) and `options` the first one's. Missing: one question, `question` with `options`.
+   */
+  questions?: DecisionQuestion[];
+  /** With `questions`: the answer to each, in order (`answer` is them as text). */
+  answers?: string[];
+  /**
    * A 协作 主控 asking its own person at a 闸门 (cowork_ask to them, 2026-11-26, plans/cowork.md「11-26 定」a): the card is
    * this question in the session, not a 「等人确认」 事项 in 中转; the answer is also recorded in the 协作 (a message with
    * `gate` in the 事项 it is about, or the 群聊). Withdrawn when the AI records the same gate itself (the person said it
@@ -1049,13 +1057,27 @@ export interface DecisionRequest {
   cowork?: DecisionCowork;
 }
 
+/** One question of a card (the 中转 question card's parts, relay Question): its first line, what to pick, the asker's pick. */
+export interface DecisionQuestion {
+  /** What they are to decide, in one sentence. */
+  text: string;
+  options?: string[];
+  /** One of the options. */
+  recommend?: string;
+  /** 不答会怎样. */
+  ifNoAnswer?: string;
+  /** Background, folded away until opened. */
+  detail?: string;
+}
+
 export interface DecisionCowork {
   coworkId: string;
   coworkTitle: string;
   /** The asking agent's mark in the 协作 (it records the answer as that agent). */
   mark: string;
-  /** GateKind (relay's cowork-protocol), with its label as shown. */
-  gate: string;
+  /** GateKind (relay's cowork-protocol), with its label as shown; null (2026-11-26): a plain question, not a 闸门 — gateLabel
+   * is then 「提问」. */
+  gate: string | null;
   gateLabel: string;
   /** What is to be confirmed, one line (the AI's title). */
   title: string;

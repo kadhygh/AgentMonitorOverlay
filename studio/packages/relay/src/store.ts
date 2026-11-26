@@ -133,6 +133,14 @@ function checkQuestions(value: NewRequest["questions"]): Question[] {
       const options = q.options.map((o) => text(o, "选项", LIMITS.option));
       if (options.length) out.options = options;
     }
+    // The question card's parts (2026-11-26): the recommendation is one of the options (else dropped, not refused: the
+    // card still reads), 不答会怎样 and the background.
+    const recommend = text(q.recommend, "推荐", LIMITS.option, false);
+    if (recommend && out.options?.includes(recommend)) out.recommend = recommend;
+    const ifNoAnswer = text(q.ifNoAnswer, "不答会怎样", LIMITS.question, false);
+    if (ifNoAnswer) out.ifNoAnswer = ifNoAnswer;
+    const detail = text(q.detail, "背景", LIMITS.question * 2, false);
+    if (detail) out.detail = detail;
     return out;
   });
 }

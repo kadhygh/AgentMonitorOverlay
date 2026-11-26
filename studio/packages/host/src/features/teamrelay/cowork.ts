@@ -1,5 +1,5 @@
-import { inTurn, nameLine, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
-import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
+import { inTurn, nameLine, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
+import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_ASK_VERSION, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { noteCoworkKnown } from "../../core/role.js";
 import { HostError, isRemoteCopy, MAX_QUESTION_CHARS } from "../../core/shared.js";
@@ -772,7 +772,8 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const wake: WakeItem[] = items.map((item) => ({ item, matter: item.matter ? (c.matters?.find((m) => m.id === item.matter) ?? null) : null }));
     const role = roleLabel(a?.role ?? null, c.matters?.find((m) => m.id === a?.matter));
     const duty = a?.role === "worker" ? "（只在你的事项里贴技术事实；状态、结论、群聊、@ 人是主控的事）" : a?.role === "lead" ? "（理流程、派活、和人沟通、补判断：待核对的核对后标已验、卡在哪、结论）" : "（未分角色：权限照旧，人可以在 Studio 里给你选主控或执行）";
-    return { role: `${role}${duty}`, members: membersSection(c, mark, (x) => `${AGENT_STATE_LABEL[x.state]}${x.queued ? `，排队 ${x.queued} 条` : ""}`), sections: [mattersSection(c, mark, own), pendingSection(wake, c, mark)] };
+    const roles = new Map((await client.members().catch(() => [])).filter((m) => m.role).map((m) => [m.name, m.role] as const));
+    return { role: `${role}${duty}`, members: membersSection(c, mark, (x) => `${AGENT_STATE_LABEL[x.state]}${x.queued ? `，排队 ${x.queued} 条` : ""}`, roles), sections: [mattersSection(c, mark, own), pendingSection(wake, c, mark)] };
   }
 
   /**
@@ -1005,7 +1006,9 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     );
     if (out.draft) this.draftMade(join);
     // The person said it here rather than on the card: the card for this gate goes away.
-    const withdrawn = gate ? this.f.collab.decisions({ state: "open" }).filter((d) => d.sessionId === sessionId && d.cowork?.coworkId === coworkId && d.cowork.gate === gate).map((d) => this.f.collab.withdrawDecision(d.id)).filter(Boolean).length : 0;
+    // A plain question's card (2026-11-26) the same, once his answer is recorded in the 事项 it was about.
+    const answeredHere = (d: DecisionRequest) => (gate ? d.cowork!.gate === gate : basis?.kind === "confirmed" && !!matter && !d.cowork!.gate && d.cowork!.matterId === matter.id);
+    const withdrawn = gate || (basis?.kind === "confirmed" && matter) ? this.f.collab.decisions({ state: "open" }).filter((d) => d.sessionId === sessionId && d.cowork?.coworkId === coworkId && answeredHere(d)).map((d) => this.f.collab.withdrawDecision(d.id)).filter(Boolean).length : 0;
     const said = postResultText(out, me, "post");
     if (!matters || out.draft) return said;
     const where = matter ? `事项 ${matter.no}` : threadId === coworkId ? "群聊" : "子会话";
@@ -1016,6 +1019,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       commits.length && matter ? `事项 ${matter.no} 记下了提交 ${commits.join("、")}。` : "",
       verify && matter ? `事项 ${matter.no} 记下了验证${verify.passed ? "通过（待核对）" : "没通过（回到在做）"}。` : "",
       gate ? `记下了 ${me} 对「${GATE_LABEL[gate]}」的确认${gate === "rules" && gates ? "（第一行进了已定的事）" : ""}${withdrawn ? "，会话里的确认卡片收起了" : ""}。` : "",
+      !gate && withdrawn ? `会话里问 ${me} 的卡片收起了（他的回答记在这里）。` : "",
       out.superseded ? `#${out.superseded.seq} 标成了「被 #${out.superseded.supersededBy} 取代」${out.superseded.seenByAgents.length ? `，看过它的 AI 收到了新的这条` : ""}。` : "",
       !matter && threadId === coworkId && !mentioned.agentMentions.length && !mentioned.mentions.length ? "群聊只发进度和 @：具体问题进事项（cowork_matter open，或带 threadId 写在已有的事项里）。" : "",
     ].filter(Boolean);
@@ -1233,34 +1237,53 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const { coworkId, mark, join } = this.mine(sessionId, input.coworkId);
     const { client, me } = this.relay();
     const to = text(input.to, "to");
-    // Which gate (2026-11-25): only the 口径 gate's conclusion goes into 已定的事.
-    const gate = gateRef(input.gate);
+    // Which gate (2026-11-25): only the 口径 gate's conclusion goes into 已定的事. None (2026-11-26, plans/cowork.md「给人的
+    // 问题卡片」): a plain question — cowork_ask asks anyone anything, not only at a gate.
+    const given = input.gate !== undefined && input.gate !== null && input.gate !== "" && input.gate !== "none";
+    const gate = given ? gateRef(input.gate) : null;
+    if (given && !gate) throw new HostError("bad_request", `不认识的闸门「${String(input.gate)}」：rules 口径 / red 判红 / master 合 master / others 别人的东西 / release 对外发布；不是闸门就不写 gate。`);
     // 关于哪件 (2026-11-26, c): a 「等人确认」 事项 hangs on the one matter names (about is the same, kept for callers that
     // say it so); the service reads 「事项 3」 itself.
     const about = [input.matter, input.about].map((v) => (typeof v === "string" ? v.trim() : "")).find(Boolean) || undefined;
-    const questions = Array.isArray(input.questions) ? (input.questions as Array<{ text?: unknown; options?: unknown }>).filter((q) => typeof q?.text === "string" && q.text.trim()).map((q) => ({ text: String(q.text).trim(), ...(Array.isArray(q.options) ? { options: q.options.filter((o): o is string => typeof o === "string" && !!o.trim()) } : {}) })) : [];
-    const own = to === me || (await this.call(() => client.cowork(coworkId)).then(({ cowork }) => personRef(cowork, to) === me, () => false));
+    const questions = askQuestions(input.questions);
+    // The card's first line (2026-11-26): the one thing to decide; several questions, the count.
+    const title = (typeof input.title === "string" && input.title.trim()) || (questions.length === 1 ? questions[0]!.text : questions.length ? `${questions.length} 件事要你定` : "");
+    if (!title) throw new HostError("bad_request", "写 title（要他定的事，一句话），或 questions（几件一起问）。");
+    const bodyIn = typeof input.body === "string" ? input.body.trim() : "";
+    const { cowork: c0 } = await this.call(() => client.cowork(coworkId));
+    const person = to === me ? me : personRef(c0, to);
+    const own = person === me;
     if (own) {
       // A 闸门 asks the AI's own person (plans/collab-agent-spec.md §5). The service's 子会话 are only for asking someone
       // else (store.createRequest refuses one to yourself).
       if (!(await this.hasMatters())) throw new HostError("bad_request", `你用的就是 ${me} 的身份：要问 ${me} 本人，直接在这个对话里问。`);
-      const { cowork: c } = await this.call(() => client.cowork(coworkId));
+      const c = c0;
       if (c.agents.find((x) => x.mark === mark)?.role === "worker") throw new HostError("bad_request", "你是执行会话：不向人提问（这是主控的事）。要人拍板的，写进这一轮最后的回复，交回给主控。");
-      if ((await this.version()) >= COWORK_GATES_VERSION) return this.askOwn(sessionId, c, mark, { gate, title: text(input.title, "title"), body: text(input.body, "body"), questions, matter: input.matter });
+      if ((await this.version()) >= COWORK_GATES_VERSION) return this.askOwn(sessionId, c, mark, { gate, title, body: bodyIn, questions, matter: input.matter });
+      if (!gate) throw new HostError("bad_request", `团队服务器上的 AMO 中转还是旧版：问 ${me} 不是闸门的事，直接在这个对话里问他（他答了照做）。`);
       // The AIs' answers that were their own judgement and that the person has not looked at yet go along (2026-11-25, 「推断
       // 的回答要让人看到」: the merge gate lists them) — what they would confirm with it.
       const judged = await client
         .coworkPending({ coworkId, party: personParty(me) })
         .then((r) => (r.lists[0]?.items ?? []).filter((i) => i.kind === "notice" && i.why.text.startsWith("!")), () => []);
       const unseen = judged.length ? [`还没看过的 AI 推断回答（替 ${me} 答的，${me} 没确认过；确认这件也就认了它们，不认的说哪条）：`, ...judged.slice(0, 20).map((i) => `- #${i.seq}${i.matterNo ? `（事项 ${i.matterNo}）` : ""} ${(i.body ?? i.text).replace(/\s+/g, " ").slice(0, 160)}`)] : [];
-      const body = [text(input.body, "body"), ...questions.map((q, i) => `${i + 1}. ${q.text}${q.options?.length ? `（${q.options.join(" / ")}）` : ""}`), ...(unseen.length ? ["", ...unseen] : [])].join("\n");
-      const out = await this.call(() => client.openMatter(coworkId, { title: text(input.title, "title").slice(0, 200), body, kind: "confirm", ...(gate ? { gate } : {}), ...(about ? { about } : {}), waitingOn: [personParty(me)], via: this.via(mark) }));
+      const body = [bodyIn, ...questions.map((q, i) => `${i + 1}. ${questionLine(q)}`), ...(unseen.length ? ["", ...unseen] : [])].filter((x, i) => i > 0 || x).join("\n") || title;
+      const out = await this.call(() => client.openMatter(coworkId, { title: title.slice(0, 200), body, kind: "confirm", gate, ...(about ? { about } : {}), waitingOn: [personParty(me)], via: this.via(mark) }));
       const m = out.matter;
-      return `开了事项 ${m.no}「${m.title}」（等人确认${gate ? `，${GATE_LABEL[gate]}` : ""}，在等 ${me}；threadId ${m.id}）。${gate && gate !== "rules" ? "这道闸门的结论关的时候留在事项里，不进已定的事。" : ""}${me} 在要你看里会看到它；回复后你会被叫醒。现在结束这一轮，不要在等的方向上接着做。`;
+      return `开了事项 ${m.no}「${m.title}」（等人确认，${GATE_LABEL[gate]}，在等 ${me}；threadId ${m.id}）。${gate !== "rules" ? "这道闸门的结论关的时候留在事项里，不进已定的事。" : ""}${me} 在要你看里会看到它；回复后你会被叫醒。现在结束这一轮，不要在等的方向上接着做。`;
     }
-    const out = await this.call(() => client.askCowork(coworkId, { to, title: text(input.title, "title").slice(0, 200), body: text(input.body, "body"), ...(questions.length ? { questions } : {}), ...(gate ? { gate } : {}), ...(about ? { about } : {}), via: this.via(mark) }));
+    if (!person) throw new HostError("bad_request", `${to} 不在协作「${c0.title}」里（cowork_read 列着里面的人）。`);
+    // The other side's person, asked in 中转 (2026-11-26): the card's parts go as the question's fields; an older service
+    // keeps only text and options, so there they go into the text (and the background into the body).
+    const parts = (await this.version()) >= COWORK_ASK_VERSION;
+    const qs = parts ? questions : questions.map((q) => ({ text: questionLine(q, true), ...(q.options?.length ? { options: q.options } : {}) }));
+    const body = (parts ? bodyIn : [bodyIn, ...questions.filter((q) => q.detail).map((q) => `${q.text}：${q.detail}`)].filter(Boolean).join("\n\n")) || title;
+    const out = await this.call(() => client.askCowork(coworkId, { to: person, title: title.slice(0, 200), body, ...(qs.length ? { questions: qs } : {}), ...(gate ? { gate } : parts ? { question: true } : {}), ...(about ? { about } : {}), via: this.via(mark) }));
     if (out.draft) this.draftMade(join);
-    return postResultText(out, me, "ask");
+    // He has his own AI here: that is who should have been asked (it knows how to put it to him); this one still goes.
+    const lead = c0.agents.find((a) => a.owner === person && a.role === "lead");
+    const closes = parts && !gate && qs.length ? `他答完这几个问题，这件会自己关上，答案也记进${about ? "它关于的那件事项" : "这件"}。` : "";
+    return `${postResultText(out, me, "ask")}${closes}${lead ? `（${person} 在这个协作里有自己的主控「${lead.name}」：下次先在事项里 @ 它问，由它判断要不要问 ${person}、用他熟悉的话问。）` : ""}`;
   }
 
   /**
@@ -1270,27 +1293,41 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
    * lists this side's AI answers of its own judgement on this branch (b: they are no 知会 any more; the person sees them
    * all at once here, at the one moment that needs it).
    */
-  private async askOwn(sessionId: Id, c: Cowork, mark: string, q: { gate: GateKind | null; title: string; body: string; questions: Array<{ text: string; options?: string[] }>; matter: unknown }): Promise<string> {
+  private async askOwn(sessionId: Id, c: Cowork, mark: string, q: { gate: GateKind | null; title: string; body: string; questions: DecisionQuestion[]; matter: unknown }): Promise<string> {
     const { client, me } = this.relay();
-    if (!q.gate) throw new HostError("bad_request", `问 ${me} 要写是哪道闸门（gate）：rules 口径 / red 判红 / master 合 master / others 别人的东西 / release 对外发布。`);
     const gate = q.gate;
+    const label = gate ? GATE_LABEL[gate] : "提问";
     const matter = q.matter === undefined || q.matter === null || q.matter === "" ? null : matterRef(c, q.matter);
     if (q.matter !== undefined && q.matter !== null && q.matter !== "" && !matter) throw new HostError("bad_request", `协作「${c.title}」里没有「${String(q.matter)}」这件事项（matter 写它关于的那件：「事项 3」）。`);
     const title = q.title.slice(0, 200);
-    const asked = this.f.collab.decisions({ state: "open" }).find((d) => d.sessionId === sessionId && d.cowork?.coworkId === c.id && d.cowork.gate === gate && d.cowork.title === title);
-    if (asked) return `这件已经在等 ${me} 在会话里的卡片上回答（${GATE_LABEL[gate]}「${title}」），不用再问。现在结束这一轮。`;
+    const asked = this.f.collab.decisions({ state: "open" }).find((d) => d.sessionId === sessionId && d.cowork?.coworkId === c.id && (d.cowork.gate ?? null) === gate && d.cowork.title === title);
+    if (asked) return `这件已经在等 ${me} 在会话里的卡片上回答（${label}「${title}」），不用再问。现在结束这一轮。`;
     const judged = gate === "master" ? await this.inferredOnBranch(client, c, me) : [];
     const listed = judged.length
       ? [`这条分支上（${judged.since ? "上次合 master 之后" : "协作开始以来"}）我们这边的 AI 替你推断着回答对方的 ${judged.length} 条，你没确认过；确认合并也就认了它们，不认的说哪条：`, ...judged.slice(0, 20).map((m) => `- #${m.seq}${m.matterNo ? `（事项 ${m.matterNo}）` : ""} ${m.body.replace(/\s+/g, " ").slice(0, 140)}`), ...(judged.length > 20 ? [`- 还有 ${judged.length - 20} 条，在协作里看`] : [])].join("\n")
       : "";
-    const asks = q.questions.map((x, i) => `${i + 1}. ${x.text}${x.options?.length ? `（${x.options.join(" / ")}）` : ""}`).join("\n");
-    const tail = [asks, listed].filter(Boolean).join("\n\n");
-    const room = MAX_QUESTION_CHARS - title.length - tail.length - 8;
-    const body = q.body.length > room ? `${q.body.slice(0, Math.max(0, room - 1))}…` : q.body;
-    const question = [title, body, tail].filter(Boolean).join("\n\n").slice(0, MAX_QUESTION_CHARS);
-    const d = this.f.collab.requestDecisionFromSession(sessionId, question, ["确认", "不确认"], { coworkId: c.id, coworkTitle: c.title, mark, gate, gateLabel: GATE_LABEL[gate], title, matterId: matter?.id ?? null, matterNo: matter?.no ?? null });
+    // The card (2026-11-26, plans/cowork.md「给人的问题卡片」): what is asked of him at one time is one card — a gate's own
+    // question first (确认 / 不确认, with the branch's inferred answers folded in its background), then the ones asked with
+    // it; the body is the background of the first.
+    const room = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(0, n - 1))}…` : s);
+    // The branch's inferred answers stay in sight under the merge question (the person is to look at them there, b).
+    const cards: DecisionQuestion[] = [...(gate ? [{ text: listed ? room(`${title}\n\n${listed}`, MAX_QUESTION_CHARS) : title, options: ["确认", "不确认"] }] : []), ...q.questions].map((x) => ({ ...x }));
+    if (!cards.length) cards.push({ text: title });
+    const background = [q.body, cards[0]!.detail ?? ""].filter(Boolean).join("\n\n");
+    if (background) cards[0]!.detail = room(background, MAX_QUESTION_CHARS);
+    const asText = [title, ...(cards.length > 1 || cards[0]!.text !== title ? cards.map((x, i) => `${i + 1}. ${questionLine(x)}`) : []), room(q.body, 600), listed].filter(Boolean).join("\n\n");
+    const d = this.f.collab.requestDecisionFromSession(sessionId, room(asText, MAX_QUESTION_CHARS), cards[0]!.options ?? [], { coworkId: c.id, coworkTitle: c.title, mark, gate, gateLabel: label, title, matterId: matter?.id ?? null, matterNo: matter?.no ?? null }, cards);
     const where = matter ? `事项 ${matter.no}` : "群聊";
-    return `在这个 Studio 会话里给 ${me} 弹出了确认卡片（${GATE_LABEL[gate]}「${title}」，${d.id}）；协作里不开事项，也不叫 ${me}。他在卡片上答了，答案会作为消息进这个对话，Studio 会把它记回协作的${where}（带 gate 和 basis confirmed${gate === "rules" ? "，确认的进已定的事" : ""}），对方也看得到，你不用再发。${judged.length ? `卡片里列了这条分支上 ${judged.length} 条推断回答。` : ""}现在结束这一轮，不要在等的方向上接着做。他要是不点卡片、直接在对话里回你：照他说的做，并用 cowork_post 带 gate 和 basis confirmed 记一条（卡片会收起）。`;
+    // 在等谁 = him (2026-11-26): the 事项 says it waits on the person himself, not on the AI thinking; recording his answer
+    // (a message with basis confirmed by him) takes it off. An older service cannot say it.
+    let waits = false;
+    if (matter && (await this.version()) >= COWORK_ASK_VERSION) {
+      waits = await client.patchMatter(c.id, matter.id, { asking: me, via: this.via(mark) }).then(
+        () => true,
+        (err: unknown) => (this.log(`协作「${c.title}」事项 ${matter.no} 没能写成在等 ${me}：${err instanceof Error ? err.message : String(err)}`), false),
+      );
+    }
+    return `在这个 Studio 会话里给 ${me} 弹出了${gate ? "确认" : "问题"}卡片（${label}「${title}」${cards.length > 1 ? `，${cards.length} 个问题` : ""}，${d.id}）；协作里不开事项，中转里也不叫 ${me}${waits ? `，${where} 显示在等 ${me}` : ""}。他在卡片上答了，答案会作为消息进这个对话，Studio 会把它记回协作的${where}（带 basis confirmed${gate ? `，确认的带 gate${gate === "rules" ? "、进已定的事" : ""}` : ""}），对方也看得到，你不用再发。${judged.length ? `卡片里列了这条分支上 ${judged.length} 条推断回答。` : ""}现在结束这一轮，不要在等的方向上接着做。他要是不点卡片、直接在对话里回你：照他说的做，并用 cowork_post 带 basis confirmed${gate ? " 和 gate" : ""}记一条（卡片会收起）。`;
   }
 
   /**
@@ -1325,13 +1362,19 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     try {
       const { client, me } = this.relay();
       const answer = d.answer.trim();
-      const no = /^(不|否|别|先不|暂不|no\b)/i.test(answer);
-      const yes = !no && /^(确认|同意|可以|好|行|合|没问题|ok|yes)/i.test(answer);
+      // A card of several (2026-11-26): each answer after its question; a gate's own is the first.
+      const qs = d.questions ?? [];
+      const each = qs.length && d.answers?.length === qs.length ? d.answers : null;
+      const first = (each ? each[0]! : answer).trim();
+      const no = !!c.gate && /^(不|否|别|先不|暂不|no\b)/i.test(first);
+      const yes = !!c.gate && !no && /^(确认|同意|可以|好|行|合|没问题|ok|yes)/i.test(first);
       const at = Date.parse(d.answeredAt ?? d.createdAt);
       const head = `${me} 在 Studio 会话里${yes ? "确认了" : no ? "没确认" : "回答了"}：${c.title}（${c.gateLabel}，${stamp(at)}）`;
+      const line = (t: string) => t.split("\n")[0]!.trim();
+      const said = each && qs.length > 1 ? each.map((a, i) => `${i + 1}. ${line(qs[i]!.text)} → ${a}`).join("\n") : !c.gate && qs[0] && qs[0].text !== c.title ? `${line(qs[0].text)} → ${answer}` : `原话：${answer}`;
       const out = await client.postCowork(c.coworkId, {
         kind: "text",
-        body: `${head}\n原话：${answer}`,
+        body: `${head}\n${said}`,
         ...(c.matterId ? { threadId: c.matterId } : {}),
         basis: { kind: "confirmed", person: me, at },
         ...(yes ? { gate: c.gate as GateKind } : {}),
@@ -1620,6 +1663,31 @@ function text(value: unknown, name: string): string {
   const v = typeof value === "string" ? value.trim() : "";
   if (!v) throw new HostError("bad_request", `${name} is required`);
   return v;
+}
+
+/**
+ * cowork_ask's questions (2026-11-26, plans/cowork.md「给人的问题卡片」): each a card's parts — the line to decide, options,
+ * the asker's recommendation (one of them), 不答会怎样, the background. Up to 10 (more is more than one person takes at once).
+ */
+function askQuestions(value: unknown): DecisionQuestion[] {
+  if (!Array.isArray(value)) return [];
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  return value.slice(0, 10).flatMap((q): DecisionQuestion[] => {
+    const o = (q && typeof q === "object" ? q : {}) as Record<string, unknown>;
+    const t = str(o.text);
+    if (!t) return [];
+    const options = names(o.options);
+    const recommend = str(o.recommend);
+    const ifNoAnswer = str(o.ifNoAnswer);
+    const detail = str(o.detail);
+    return [{ text: t, ...(options.length ? { options } : {}), ...(recommend && options.includes(recommend) ? { recommend } : {}), ...(ifNoAnswer ? { ifNoAnswer } : {}), ...(detail ? { detail } : {}) }];
+  });
+}
+
+/** A question as one line of text (where only text goes): its options, and with `parts` the recommendation and 不答会怎样. */
+function questionLine(q: DecisionQuestion, parts = false): string {
+  const more = parts ? [q.recommend ? `推荐：${q.recommend}` : "", q.ifNoAnswer ? `不答：${q.ifNoAnswer}` : ""].filter(Boolean).join("；") : "";
+  return `${q.text}${q.options?.length ? `（${q.options.join(" / ")}）` : ""}${more ? `〔${more}〕` : ""}`;
 }
 
 function names(value: unknown): string[] {

@@ -28,6 +28,6 @@ export function collabRoutes(service: HostService): Route[] {
     route("PATCH /api/matters/:id", ({ params, body }) => service.collab.matters.patchByPerson(params.id!, obj(body))),
     route("POST /api/mail/:id/forward", ({ params, body }) => service.collab.forwardMail(params.id!, obj(body))),
     route("GET /api/decisions", ({ query }) => service.collab.decisions(query.get("state") ? { state: query.get("state") as never } : {})),
-    route("POST /api/decisions/:id/answer", ({ params, body }) => service.collab.answerDecision(params.id!, obj(body).answer)),
+    route("POST /api/decisions/:id/answer", ({ params, body }) => service.collab.answerDecision(params.id!, obj(body).answer, obj(body).answers)),
   ];
 }

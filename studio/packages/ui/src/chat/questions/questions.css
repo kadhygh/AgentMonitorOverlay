@@ -33,6 +33,12 @@
 
 .qc-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .qc-detail { margin: 6px 18px 0; font-size: 13.5px; line-height: 21px; color: var(--chat-label); white-space: pre-line; overflow-wrap: anywhere; }
+/* A 协作 question card's parts (2026-11-26): 不答会怎样, the folded background, the asker's pick. */
+.qc-ifnot { margin: 6px 18px 0; font-size: 13px; line-height: 20px; color: var(--chat-dim); overflow-wrap: anywhere; }
+.qc-ifnot-k { margin-right: 4px; color: var(--chat-caption); font-weight: 600; }
+.qc-bg { margin: 4px 0 0; }
+.qc-bg-toggle { margin: 0 12px; }
+.qc-recommend { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--chat-hairline); border-radius: var(--r-s); color: var(--primary); font-size: 11px; line-height: 16px; font-weight: 600; vertical-align: 1px; }
 .qc-options { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px 2px; }
 .qc-option, .qc-other {
   flex-shrink: 0; display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 40px; padding: 8px 12px 8px 8px;

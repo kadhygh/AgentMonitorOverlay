@@ -10,6 +10,8 @@ export const MATTER_WORD: Record<MatterStatus, string> = MATTER_STATUS_LABEL;
 /** The class a state is drawn with. */
 export const MATTER_CLS: Record<MatterStatus, string> = { todo: "todo", doing: "doing", waiting: "wait", confirm: "confirm", pushed: "pushed", review: "pushed", verified: "done", closed: "done" };
 export const matterChip = (s: MatterStatus) => `${MATTER_MARK[s]} ${MATTER_WORD[s]}`;
+/** A 事项's chip: an AI's plain question to a person waits for an answer, not a confirmation (2026-11-26). */
+export const matterState = (m: Pick<Matter, "status" | "kind" | "gate" | "owner" | "waitingWhy">) => (m.status === "confirm" && asksAnswer(m) ? `${MATTER_MARK.confirm} 等人回答` : matterChip(m.status));
 
 /**
  * A cowork's 事项. An older service has only 子会话: each is taken as the 事项 the new one would have made of it (open and
@@ -87,9 +89,22 @@ export const isQuiet = (m: Pick<Matter, "status" | "updatedAt"> & { lastEventAt?
 
 // ---- what is mine to look at (「要你看」)
 
-/** 等你确认: a 事项 waits on me as a 闸门 (等人确认); 叫你来看: it waits on me otherwise, or something in it is to me. */
-export type LookKind = "confirm" | "look";
-export const LOOK_WORD: Record<LookKind, string> = { confirm: "等你确认", look: "叫你来看" };
+/**
+ * 等你确认: a 事项 waits on me as a 闸门 (等人确认); 等你回答 (2026-11-26, plans/cowork.md「给人的问题卡片」): it asks me a
+ * question that is no 闸门 (an AI's cowork_ask with no gate); 叫你来看: it waits on me otherwise, or something in it is to
+ * me. A person's 「请人确认」 stays 等你确认, as it was.
+ */
+export type LookKind = "confirm" | "answer" | "look";
+export const LOOK_WORD: Record<LookKind, string> = { confirm: "等你确认", answer: "等你回答", look: "叫你来看" };
+/** A 闸门 (a 「等人确认」 on a gate), not a plain question. */
+export const isGateMatter = (m: Pick<Matter, "kind" | "gate">) => m.kind === "confirm" || !!m.gate;
+/** It waits on a person whose own AI asked them in their Studio session (2026-11-26): the person, not the AI, has it. */
+export const waitsInStudio = (m: Pick<Matter, "waitingWhy" | "status">) => m.status !== "closed" && m.waitingWhy?.reason === "studio";
+/**
+ * An AI's plain question to a person (2026-11-26): no 闸门, opened by an AI, or asked by one in its person's Studio session
+ * — 等你回答 / 等人回答, the question card.
+ */
+export const asksAnswer = (m: Pick<Matter, "kind" | "gate" | "owner" | "waitingWhy" | "status">) => !isGateMatter(m) && (m.owner.startsWith("agent:") || waitsInStudio(m));
 
 export type LookItem =
   /** `why`: the service's sentence for the latest of its items (「等你确认」「@ 了你」…). */
@@ -127,13 +142,14 @@ export function lookItems(items: readonly PendingItem[], matters: readonly Matte
     const m = byId.get(i.matter);
     if (!m || m.status === "closed") continue;
     const row = per.get(m.id) ?? { kind: "matter" as const, look: "look" as LookKind, matter: m, since: i.since, seqs: [], why };
-    if (i.kind === "waiting" && m.status === "confirm") row.look = "confirm";
+    if (i.kind === "waiting" && m.status === "confirm") row.look = asksAnswer(m) ? "answer" : "confirm";
     if (i.seq !== null && !row.seqs.includes(i.seq)) row.seqs.push(i.seq);
     if (i.since >= row.since) row.why = why ?? row.why;
     row.since = Math.max(row.since, i.since);
     per.set(m.id, row);
   }
-  const rows = [...per.values()].sort((a, b) => (a.look === b.look ? b.since - a.since : a.look === "confirm" ? -1 : 1));
+  const rank = (l: LookKind) => (l === "look" ? 1 : 0);
+  const rows = [...per.values()].sort((a, b) => rank(a.look) - rank(b.look) || b.since - a.since);
   return [...rows, ...notices.sort((a, b) => b.since - a.since)];
 }
 

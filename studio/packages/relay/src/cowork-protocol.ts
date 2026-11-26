@@ -25,13 +25,13 @@
 // mark in `via.conv`, and the mark must be one of that owner's agents in this cowork.
 
 import type { AgentRole, GateKind, MarkRequest, Matter, MatterEvent, MatterPatch, MessageBasis, MessageRewrite, NewMatter, PendingList, Receipt, SupersedeResult } from "@amo-studio/protocol/matters";
-import type { Message, NewMessage, Question, Thread, Via } from "./protocol.js";
+import type { Message, NewMessage, NewQuestion, Question, Thread, Via } from "./protocol.js";
 
 // 事项、回执、角色、待我处理 (2026-11-24): the shared fields and rules, the same as the Host's local 事项 table.
 export * from "@amo-studio/protocol/matters";
 
 /** /api/health's `cowork`: this set of calls' version (missing on a service from before it). */
-export const COWORK_VERSION = 3;
+export const COWORK_VERSION = 4;
 /** A service whose `cowork` is at least this has 事项, receipts, roles and 待我处理 (the section 「事项」 below). */
 export const COWORK_MATTERS_VERSION = 2;
 /**
@@ -40,6 +40,14 @@ export const COWORK_MATTERS_VERSION = 2;
  * service still asks its own person with a 「等人确认」 事项.
  */
 export const COWORK_GATES_VERSION = 3;
+/**
+ * At least this (2026-11-26, plans/cowork.md「给人的问题卡片」): cowork_ask asks anyone, not only at a gate — an AI's question
+ * with no gate is a plain question (not into 已定的事) whose card has a recommendation, 不答会怎样 and a folded background
+ * (Question); answered whole, it closes by itself and its answer goes into the 事项 it is about. A 事项 takes `asking` (the
+ * AI asked its own person in Studio: it waits on them). A Studio meeting an older service writes those parts into the
+ * question's text and does not say whom the 事项 waits on.
+ */
+export const COWORK_ASK_VERSION = 4;
 
 /** The owner's Studio reports its agents' state at least this often (and whenever it changes). */
 export const AGENT_REPORT_MS = 30_000;
@@ -287,13 +295,18 @@ export interface NewCoworkSession {
   to: string;
   title: string;
   body: string;
-  questions?: Array<{ id?: string; text: string; options?: string[] }>;
+  questions?: NewQuestion[];
   /** Files it takes along (ids of the asker's files). */
   files?: string[];
   /** The gate an AI asks for (2026-11-25): only the 口径 gate's (rules) conclusion goes into 已定的事. */
   gate?: GateKind;
   /** 关于哪件 (Matter.about, 2026-11-26): the 事项 it is about (id or 「事项 3」); its card shows this one as a line. */
   about?: string;
+  /**
+   * An AI's plain question, no 闸门 (COWORK_ASK_VERSION, 2026-11-26): not a 「等人确认」 whose answer is a 口径; answered in
+   * full it closes by itself. Without it (and without `gate`) an AI's ask is a 闸门 as from older clients, a 口径.
+   */
+  question?: boolean;
   via?: Via;
 }
 
@@ -373,7 +386,7 @@ export interface CoworkDraft {
 /** 发出 / 改一下再发 (send with `edit`) / 不发. */
 export interface DraftDecision {
   action: "send" | "drop";
-  edit?: { body?: string; mentions?: string[]; agentMentions?: string[]; title?: string; to?: string; questions?: Question[] | Array<{ id?: string; text: string; options?: string[] }> };
+  edit?: { body?: string; mentions?: string[]; agentMentions?: string[]; title?: string; to?: string; questions?: Question[] | NewQuestion[] };
 }
 
 // ---- the board (白板)

@@ -3,7 +3,7 @@ import { agentChip, agentRoute, agentWhat, atQuery, deliverySteps, matchTargets,
 import { AgentAvatar, Avatar, timeText, useDisplayName, useListed, usePeople, Who } from "./bits.js";
 import { Markdown } from "./Markdown.js";
 import { errorText, messageMenu } from "./Messages.js";
-import { basisOf, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, noticeOf, partyText, sideText, sinceState, type LookItem, type LookKind } from "./matterView.js";
+import { basisOf, LOOK_WORD, MATTER_CLS, matterLabel, matterState, noticeOf, partyText, sideText, sinceState, waitsInStudio, type LookItem, type LookKind } from "./matterView.js";
 import { copyRef, openMenu, openStudio, RefsContext, studioWhere, type MenuItem } from "./RefChips.js";
 import { matterRef, messageRef } from "./refs.js";
 import type { CoworkData, Session } from "./session.js";
@@ -546,6 +546,8 @@ export function matterWhy(m: Matter, agents: CoworkAgent[], show: (n: string) =>
   const since = sinceState(m);
   if (m.conclusion) return `结论：${m.conclusion}`;
   if (m.blocker) return `卡在：${m.blocker}`;
+  // Asked in their Studio (2026-11-26): it is the person who has it now, not their AI.
+  if (waitsInStudio(m)) return `在等 ${m.waitingOn.map((p) => (p === `person:${me}` ? "你" : `${partyText(p, agents, show)} 本人`)).join("、")}回答（${m.waitingOn.includes(`person:${me}`) ? "你的 AI 在 Studio 里问你" : "他的 AI 在 Studio 里问他"}）· ${timeText(since.at)} 起`;
   if (m.waitingOn.length) return `在等 ${m.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, agents, show))).join("、")} · ${timeText(since.at)} 起${since.note ? ` · ${since.note}` : ""}`;
   return since.note ? `${since.note} · ${timeText(since.at)}` : `${timeText(since.at)} 起`;
 }
@@ -572,7 +574,7 @@ export function MatterCard({ threadId, at, by }: { threadId: string; at: number;
         <span className="tag">{matterLabel(m)}</span>
         <span className="cw-subcard-title">{m.title}</span>
         {look && <span className={`cw-look ${look}`}>{LOOK_WORD[look]}</span>}
-        <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
+        <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
         {!!t?.unread && <span className="badge">{t.unread}</span>}
       </span>
       <span className="cw-subcard-sub">

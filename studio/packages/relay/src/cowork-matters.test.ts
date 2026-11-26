@@ -752,3 +752,74 @@ describe("事项归做的那一方、闸门、执行的收件", () => {
     expect((await li.coworkFeed(id, 0, LI_W)).messages.map((x) => x.seq)).toEqual(expect.arrayContaining([ask!.seq, answer!.seq]));
   });
 });
+
+describe("问人（11-26：问题卡片、在 Studio 里问自己的人）", () => {
+  // plans/cowork.md「给人的问题卡片」: cowork_ask asks anyone; one without an AI gets a card in 中转, answers it there, the
+  // answer goes into the 事项 it is about and back to the asking AI; an AI asking its own person in Studio says so.
+  it("a plain question card keeps its parts, closes by itself once answered in full — quietly — and its answers go into the 事项 it is about", async () => {
+    const { wang, li, zhou, id } = await team();
+    await wang.addCoworkMembers(id, ["美术小周"]);
+    const base = (await li.openMatter(id, { title: "受击特效", body: "特效怎么播", via: ai(LI_AI) })).matter;
+    const asked = await li.askCowork(id, {
+      to: "美术小周",
+      title: "受击特效两件事",
+      body: "背景：现在每帧都播",
+      question: true,
+      about: "事项 1",
+      questions: [
+        { text: "连续受击时特效叠不叠", options: ["叠", "只播一次"], recommend: "只播一次", ifNoAnswer: "按只播一次做", detail: "叠的话 10 个敌人会很花" },
+        { text: "颜色用哪套", options: ["红", "白"], recommend: "紫" },
+      ],
+      via: ai(LI_AI),
+    });
+    const q = asked.message!.questions!;
+    expect(q[0]).toMatchObject({ id: "q1", text: "连续受击时特效叠不叠", recommend: "只播一次", ifNoAnswer: "按只播一次做", detail: "叠的话 10 个敌人会很花" });
+    // A recommendation that is none of the options is dropped, not refused.
+    expect(q[1]!.recommend).toBeUndefined();
+    const sub = asked.thread!.id;
+    const now = async () => (await li.cowork(id)).cowork.matters!;
+    expect((await now()).find((m) => m.id === sub)).toMatchObject({ kind: "work", gate: null, about: base.id, status: "confirm", waitingOn: [personParty("美术小周")] });
+    // In his 要你看 as a 「waiting」 on him.
+    expect((await zhou.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => [i.kind, i.matter])).toContainEqual(["waiting", sub]);
+    // Answered in part: it goes on.
+    await zhou.send(sub, { kind: "reply", body: "", answers: [{ questionId: "q1", choice: "只播一次" }] });
+    expect((await now()).find((m) => m.id === sub)!.status).not.toBe("closed");
+    // Asked again and answered in full: closed with the answers, the 事项 it is about gets the line, nobody gets 「关了」.
+    await li.postCowork(id, { threadId: sub, body: "颜色也定一下", via: ai(LI_AI) });
+    await zhou.send(sub, { kind: "reply", body: "红色偏暗一点", answers: [{ questionId: "q1", choice: "只播一次" }, { questionId: "q2", choice: "红" }] });
+    const closed = (await now()).find((m) => m.id === sub)!;
+    expect(closed).toMatchObject({ status: "closed", decided: false });
+    expect(closed.conclusion).toContain("连续受击时特效叠不叠 → 只播一次");
+    expect(closed.conclusion).toContain("颜色用哪套 → 红");
+    const line = (await li.messages(base.id)).messages.filter((m) => m.kind === "event").at(-1)!;
+    expect(line).toMatchObject({ author: "美术小周" });
+    expect(line.body).toContain("回答了事项 2「受击特效两件事」");
+    expect(line.body).toContain("2. 颜色用哪套 → 红");
+    expect(line.body).toContain("补充：红色偏暗一点");
+    const decisions = (await wang.coworkEvents(id)).filter((e) => e.kind === "decision");
+    expect(decisions).toEqual([]);
+    for (const c of [wang, li, zhou]) expect((await c.coworkPending({ coworkId: id })).lists[0]!.items.filter((i) => i.kind === "closed")).toEqual([]);
+    // The asking AI gets the answer as a reply (its Studio takes it from the inbox).
+    const inbox = await li.coworkInbox("studio:d_li00000000000000000000000:", { waitMs: 0 });
+    expect(inbox.items.filter((i) => i.delivery.reason === "reply").map((i) => i.message.answers?.length)).toContain(2);
+  });
+
+  it("asking: an AI asking its own person in Studio — the 事项 waits on that person (studio), not in their 要你看; their recorded answer takes it off", async () => {
+    const { wang, li, id } = await team();
+    const m = (await li.openMatter(id, { title: "穿透上限", body: "要定上限", side: "策划小王", via: ai(LI_AI) })).matter;
+    expect(m.waitingOn).toEqual([agentParty(WANG_AI)]);
+    // Only an AI, only its own person; any side's 事项.
+    await expect(wang.patchMatter(id, m.id, { asking: "策划小王" })).rejects.toMatchObject({ status: 400 });
+    await expect(wang.patchMatter(id, m.id, { asking: "程序老李", via: ai(WANG_AI) })).rejects.toMatchObject({ status: 400 });
+    await expect(li.patchMatter(id, m.id, { asking: "程序老李", via: ai(LI_AI) })).resolves.toMatchObject({ status: "confirm" });
+    const asked = await wang.patchMatter(id, m.id, { asking: "策划小王", via: ai(WANG_AI) });
+    expect(asked).toMatchObject({ status: "confirm", waitingOn: [personParty("策划小王")], waitingWhy: { reason: "studio", by: agentParty(WANG_AI) } });
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items.filter((i) => i.matter === m.id && i.kind === "waiting")).toEqual([]);
+    // His answer recorded by his AI (basis confirmed by him): the wait goes.
+    await wang.postCowork(id, { threadId: m.id, body: "策划小王 在 Studio 会话里回答了：上限\n原话：最多 3 个", basis: { kind: "confirmed", person: "策划小王", at: Date.now() }, via: ai(WANG_AI) });
+    const after = (await li.cowork(id)).cowork.matters!.find((x) => x.id === m.id)!;
+    // What 老李's AI asked him in Studio is still his; 小王's went with the answer.
+    expect(after.waitingOn).toEqual([personParty("程序老李")]);
+    expect(after.waitingWhy).toMatchObject({ reason: "studio", by: agentParty(LI_AI) });
+  });
+});

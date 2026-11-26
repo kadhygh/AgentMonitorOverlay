@@ -321,14 +321,17 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(asked.error).toBe(false);
     expect(asked.text).toContain("在这个 Studio 会话里给 策划小王 弹出了确认卡片");
     expect(asked.text).toContain("记回协作的事项 1");
-    // Nothing in the 协作 waits on the person: no new 事项, nothing in their 要你看.
-    expect((await coderClient.cowork(c.id)).cowork.matters!.map((x) => [x.no, x.kind, x.status])).toEqual([[1, "work", "todo"]]);
+    // No new 事项, nothing in their 要你看; the 事项 it is about says it waits on the person himself (2026-11-26).
+    expect((await coderClient.cowork(c.id)).cowork.matters!.map((x) => [x.no, x.kind, x.status, x.waitingWhy?.reason])).toEqual([[1, "work", "confirm", "studio"]]);
     const me = service.teamRelay.cowork.relayLogin().client;
     expect((await me.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
     const open = service.collab.decisions({ state: "open" });
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ sessionId: lead.id, options: ["确认", "不确认"], cowork: { coworkId: c.id, coworkTitle: "射速", gate: "rules", gateLabel: "改已定的玩法口径", title: "等策划小王确认：上限从 60 改成 120", matterNo: 1 } });
-    expect(open[0]!.question).toContain("1. 改不改？（改 / 不改）");
+    // One card (2026-11-26): the gate's own question first, the one asked with it after.
+    expect(open[0]!.question).toContain("2. 改不改？（改 / 不改）");
+    expect(open[0]!.questions!.map((q) => [q.text, q.options])).toEqual([["等策划小王确认：上限从 60 改成 120", ["确认", "不确认"]], ["改不改？", ["改", "不改"]]]);
+    expect(open[0]!.questions![0]!.detail).toBe("程序那边提议把 maxRate 上限从 60 改成 120。");
     // Asked again while it waits: not a second card.
     expect((await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "rules", matter: "事项 1", title: "等策划小王确认：上限从 60 改成 120", body: "再问一次" })).text).toContain("已经在等");
     expect(service.collab.decisions({ state: "open" })).toHaveLength(1);
@@ -355,6 +358,59 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     const m1 = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 1)!;
     expect((await tool(lead.id, "cowork_ask", { to: "程序老李", gate: "others", matter: "事项 1", title: "等程序老李确认：动背包的存档格式", body: "可以动吗？" })).error).toBe(false);
     expect((await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 3)).toMatchObject({ status: "confirm", about: m1.id });
+  }, 30_000);
+
+  it("cowork_ask asks anyone (2026-11-26): my person, no gate, several questions — one card, the 事项 waits on them, each answer recorded; the other side's — a card in 中转", async () => {
+    const { service, session, coderClient, tool } = await setup();
+    const c = await coderClient.createCowork({ title: "受击", members: ["策划小王"] });
+    const lead = session("受击口径");
+    await service.teamRelay.cowork.join(lead.id, c.id, undefined, { role: "lead" });
+    await tool(lead.id, "cowork_matter", { action: "open", title: "受击特效", body: "特效怎么播" });
+    // A gate that is not one is refused with why; no title and no questions too.
+    expect((await tool(lead.id, "cowork_ask", { to: "策划小王", gate: "随便", title: "x" })).error).toBe(true);
+    expect((await tool(lead.id, "cowork_ask", { to: "策划小王" })).error).toBe(true);
+    const asked = await tool(lead.id, "cowork_ask", {
+      to: "策划小王",
+      matter: "事项 1",
+      title: "受击特效两件事",
+      body: "现在每帧都播",
+      questions: [
+        { text: "连续受击时特效叠不叠", options: ["叠", "只播一次"], recommend: "只播一次", ifNoAnswer: "按只播一次做", detail: "叠的话很花" },
+        { text: "颜色用哪套", options: ["红", "白"] },
+      ],
+    });
+    expect(asked.error).toBe(false);
+    expect(asked.text).toContain("弹出了问题卡片（提问「受击特效两件事」，2 个问题");
+    expect(asked.text).toContain("事项 1 显示在等 策划小王");
+    const d = service.collab.decisions({ state: "open" })[0]!;
+    expect(d.cowork).toMatchObject({ gate: null, gateLabel: "提问", title: "受击特效两件事", matterNo: 1 });
+    expect(d.questions).toEqual([
+      { text: "连续受击时特效叠不叠", options: ["叠", "只播一次"], recommend: "只播一次", ifNoAnswer: "按只播一次做", detail: "现在每帧都播\n\n叠的话很花" },
+      { text: "颜色用哪套", options: ["红", "白"] },
+    ]);
+    // The 事项 says it waits on the person himself (asked in Studio), and nothing is in his 要你看 in 中转.
+    const m1 = () => coderClient.cowork(c.id).then((r) => r.cowork.matters!.find((x) => x.no === 1)!);
+    expect(await m1()).toMatchObject({ status: "confirm", waitingOn: ["person:策划小王"], waitingWhy: { reason: "studio" } });
+    const me = service.teamRelay.cowork.relayLogin().client;
+    expect((await me.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
+    // Every question must be answered; then each answer is recorded after its question, confirmed, no gate, and the wait goes.
+    expect(() => service.collab.answerDecision(d.id, undefined, ["只播一次", ""])).toThrow(/第 2 个/);
+    const answered = service.collab.answerDecision(d.id, undefined, ["只播一次", "红"]);
+    expect(answered).toMatchObject({ answers: ["只播一次", "红"], answer: "1. 连续受击时特效叠不叠：只播一次\n2. 颜色用哪套：红" });
+    const record = await until(async () => (await coderClient.messages(d.cowork!.matterId!)).messages.find((x) => x.basis?.kind === "confirmed"), (x) => !!x, "the answers in the 事项");
+    expect(record!.gate).toBeUndefined();
+    expect(record!.body).toMatch(/^策划小王 在 Studio 会话里回答了：受击特效两件事（提问，\d\d-\d\d \d\d:\d\d）\n1\. 连续受击时特效叠不叠 → 只播一次\n2\. 颜色用哪套 → 红$/);
+    await until(m1, (m) => !m.waitingOn.includes("person:策划小王"), "the wait off");
+    // The other side's person, no gate: a plain question card in 中转 (closes by itself once answered); he has a 主控 here,
+    // so the AI is told that is whom to ask next time.
+    await coderClient.joinCoworkAgent(c.id, "studio:d_li00000000000000000000000:s-lead", "战斗代码", { role: "lead" });
+    const other = await tool(lead.id, "cowork_ask", { to: "程序老李", matter: "事项 1", questions: [{ text: "特效挂在哪个骨骼", options: ["胸口", "头顶"], recommend: "胸口" }] });
+    expect(other.error).toBe(false);
+    expect(other.text).toContain("他答完这几个问题，这件会自己关上");
+    expect(other.text).toContain("程序老李 在这个协作里有自己的主控");
+    const q = (await coderClient.cowork(c.id)).cowork.matters!.find((x) => x.no === 2)!;
+    expect(q).toMatchObject({ kind: "work", gate: null, title: "特效挂在哪个骨骼", status: "confirm", waitingOn: ["person:程序老李"] });
+    expect((await coderClient.messages(q.id)).messages[0]!.questions![0]).toMatchObject({ text: "特效挂在哪个骨骼", recommend: "胸口" });
   }, 30_000);
 
   it("the patrol wakes a 主控 with only what changed, after its turn when it is in one; 让主控现在看一遍 wakes with all; 待我处理 has the person's and the 主控's groups", async () => {

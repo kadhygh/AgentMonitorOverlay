@@ -59,7 +59,8 @@ export function DecisionCard({
         <span className="decision-hint">{decision.cowork ? `回答会发回，也记回协作的${decision.cowork.matterNo ? `事项 ${decision.cowork.matterNo}` : "群聊"}` : "回答会作为留言发回"}</span>
       </div>
       <div className="decision-question">{decision.question}</div>
-      {decision.options.length > 0 && (
+      {/* Several questions (2026-11-26): answered on the card of pages, not with one tap here. */}
+      {(decision.questions?.length ?? 0) <= 1 && decision.options.length > 0 && (
         <div className="decision-options" role="group" aria-label="选项">
           {decision.options.map((o, i) => (
             <button key={o} type="button" className="decision-option" aria-label={o} title={o} disabled={busy} onClick={() => void answer(o)}>
@@ -71,10 +72,12 @@ export function DecisionCard({
           ))}
         </div>
       )}
-      {onWriteElsewhere ? (
+      {onWriteElsewhere || (decision.questions?.length ?? 0) > 1 ? (
+        onWriteElsewhere && (
         <button type="button" className="focus-btn" onClick={onWriteElsewhere}>
-          在工作台回答
+          {(decision.questions?.length ?? 0) > 1 ? `${decision.questions!.length} 个问题，在工作台回答` : "在工作台回答"}
         </button>
+        )
       ) : (
       <form
         className="decision-answer"
@@ -100,25 +103,29 @@ export function DecisionCard({
 
 /** AMO's nonblocking decision uses the same popup as runtime questions, sending its answer as mail (or a message after the turn). */
 export function DecisionPrompt({ link, decision, onClose }: { link: HostLink; decision: DecisionRequest; onClose(): void }) {
+  // A card of several (2026-11-26, plans/cowork.md「给人的问题卡片」): one page each — the line to decide, options with the
+  // asker's pick marked 推荐, 不答会怎样, the background folded — answered at once.
   const item = useMemo(() => ({
     id: decision.id,
-    questions: [{ id: decision.id, question: decision.question, options: decision.options.map((label) => ({ label })), other: true }],
+    questions: decision.questions?.length
+      ? decision.questions.map((q, i) => ({ id: `${decision.id}:${i}`, question: q.text, options: (q.options ?? []).map((label) => ({ label, ...(label === q.recommend ? { recommended: true } : {}) })), other: true, ...(q.ifNoAnswer ? { ifNoAnswer: q.ifNoAnswer } : {}), ...(q.detail ? { detail: q.detail } : {}) }))
+      : [{ id: decision.id, question: decision.question, options: decision.options.map((label) => ({ label })), other: true }],
   }), [decision]);
   const answer = async (body: QuestionReply): Promise<string | null> => {
     if (body.action !== "answer") return "请选择选项或填写你的决定";
-    const value = answerValues(body.answers[0]).join("、").trim();
-    if (!value) return "请选择选项或填写你的决定";
+    const values = item.questions.map((q) => answerValues(body.answers.find((a) => a.id === q.id)).join("、").trim());
+    if (values.some((v) => !v)) return values.length > 1 ? "每个问题都要回答（选一个，或写下你的答案）" : "请选择选项或填写你的决定";
     try {
-      await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, { answer: value });
+      await call(link, "POST /api/decisions/:id/answer", { id: decision.id }, decision.questions?.length ? { answers: values } : { answer: values[0]! });
       return null;
     } catch (err) {
       return err instanceof Error ? err.message : String(err);
     }
   };
-  // A 协作 主控 asking at a 闸门 (2026-11-26, plans/cowork.md「11-26 定」a): the card says which 协作 and gate, and that the
-  // answer is also recorded there (nothing waits for the person in 中转 meanwhile).
+  // A 协作 主控 asking (2026-11-26, plans/cowork.md「11-26 定」a): the card says which 协作 and gate (or what it is about,
+  // a plain question), and that the answer is also recorded there (nothing waits for the person in 中转 meanwhile).
   const c = decision.cowork;
-  const eyebrow = c ? `协作「${c.coworkTitle}」· ${c.gateLabel}` : "等你决定";
+  const eyebrow = c ? `协作「${c.coworkTitle}」· ${c.gate ? c.gateLabel : (decision.questions?.length ?? 0) > 1 ? c.title : "问你"}` : "等你决定";
   const origin = c ? `答了会记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}` : "跨工具请求 · AMO MCP";
   return <PromptCard key={decision.id} link={link} sessionId={decision.sessionId} item={item} eyebrow={eyebrow} origin={origin} interaction="mail" onClose={onClose} onReply={answer} allowSkip={false} />;
 }

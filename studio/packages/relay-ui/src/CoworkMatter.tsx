@@ -3,7 +3,7 @@ import { canHandToStudio, toMySession } from "./coworkHandoff.js";
 import { agentOf, CoworkComposer, CoworkMessages, markMine, matterWhy, useCowork } from "./CoworkChat.js";
 import { timeText, useDisplayName, useListed } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
-import { basisOf, confirmParts, inferredCount, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, partyText, sideText, type LookItem } from "./matterView.js";
+import { asksAnswer, basisOf, confirmParts, inferredCount, LOOK_WORD, MATTER_CLS, matterLabel, matterState, partyText, sideText, type LookItem } from "./matterView.js";
 import { copyRef } from "./RefChips.js";
 import { matterRef } from "./refs.js";
 import { errorText, useMessages } from "./Messages.js";
@@ -96,7 +96,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
         </div>
         {onClose && <h2 className="cw-matter-title">{m.title}</h2>}
         <div className="cw-sub-meta cw-matter-line">
-          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
+          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
           <span>负责 {sideText(m, cowork.agents, show)}</span>
           <span className="muted">{matterWhy(m, cowork.agents, show, me)}</span>
           {binds.map((b) => (
@@ -167,7 +167,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
               </ol>
             </div>
           )}
-          {look && !ended && (askedMe && look.look === "confirm" ? <ConfirmBox matter={m} first={first ?? null} questions={round} /> : <LookBox look={look} />)}
+          {look && !ended && (askedMe && look.look !== "look" ? <ConfirmBox matter={m} first={first ?? null} questions={round} /> : <LookBox look={look} />)}
           {hung.length > 0 && (
             <div className="cw-hung" aria-label="挂在这件上的小事项">
               <div className="muted tiny">挂在这件上的 · {hung.length}</div>
@@ -180,7 +180,7 @@ export function MatterBody({ matter: m, onBoard, onClose }: { matter: Matter; on
                       {hl ? `${LOOK_WORD[hl]} · ` : ""}
                       {h.title}
                     </span>
-                    <span className={`cw-state ${MATTER_CLS[h.status]}`}>{matterChip(h.status)}</span>
+                    <span className={`cw-state ${MATTER_CLS[h.status]}`}>{matterState(h)}</span>
                   </button>
                 );
               })}
@@ -229,10 +229,25 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
       <div className="cw-confirm-v">{v}</div>
     </div>
   );
+  // An AI's plain question (2026-11-26, plans/cowork.md「给人的问题卡片」: cowork_ask with no gate): the card — what to
+  // decide, the options with the asker's pick, 不答会怎样, the background folded — answered here, back to the AI. A person's
+  // 「请人确认」 keeps its 等你确认 box below (its questions get the same form).
+  if (asksAnswer(m) && questions.length > 0) {
+    const background = first && first.body.trim() !== m.title.trim() && !(questions.length === 1 && first.body.trim() === questions[0]!.text.trim()) ? first.body : "";
+    return (
+      <div className="cw-confirm" role="region" aria-label="等你回答">
+        <div className="cw-confirm-head">
+          {asker || "有人"} 问你{questions.length > 1 ? ` ${questions.length} 件事` : ""} · {m.title}
+        </div>
+        {background && <Folded label="背景" text={background} />}
+        <QuestionForm questions={questions} busy={busy} asker={asker} onSend={(answers, body) => void reply(body, answers)} />
+      </div>
+    );
+  }
   return (
-    <div className="cw-confirm" role="region" aria-label="等你确认">
+    <div className="cw-confirm" role="region" aria-label={asksAnswer(m) ? "等你回答" : "等你确认"}>
       <div className="cw-confirm-head">
-        等你确认 · {show(me)}
+        {asksAnswer(m) ? `${asker || "有人"} 问你` : `等你确认 · ${show(me)}`}
         {m.gate ? ` · 闸门：${GATE_LABEL[m.gate]}` : ""}
       </div>
       {parts ? (
@@ -252,7 +267,7 @@ function ConfirmBox({ matter: m, first, questions }: { matter: Matter; first: { 
         first && <div className="cw-confirm-text">{first.body}</div>
       )}
       {questions.length > 0 ? (
-        <AnswerForm questions={questions} busy={busy} onSend={(answers, body) => void reply(body, answers)} />
+        <QuestionForm questions={questions} busy={busy} asker={asker} onSend={(answers, body) => void reply(body, answers)} />
       ) : asking === null ? (
         <div className="cw-confirm-acts">
           <button type="button" className="primary" disabled={busy} onClick={() => void reply("确认。")}>
@@ -297,34 +312,59 @@ function LookBox({ look }: { look: Extract<LookItem, { kind: "matter" }> }) {
   );
 }
 
-function AnswerForm({ questions, busy, onSend }: { questions: Question[]; busy: boolean; onSend: (answers: Answer[], body: string) => void }) {
+/** Text folded away behind 「背景 ▾」 (the card's first line is what to decide; this is for whoever wants more). */
+function Folded({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="cw-q-fold">
+      <button type="button" className="link tiny" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? `收起${label} ▴` : `${label} ▾`}
+      </button>
+      {open && <div className="cw-q-detail">{text}</div>}
+    </div>
+  );
+}
+
+/**
+ * The question card (2026-11-26, plans/cowork.md「给人的问题卡片」, the same parts as Studio's): per question the line to
+ * decide, its options with the asker's pick marked 推荐, 不答会怎样, the background folded, and room to write one's own.
+ * Answered all at once; what is left blank is not sent (the asker sees which were answered).
+ */
+function QuestionForm({ questions, busy, asker, onSend }: { questions: Question[]; busy: boolean; asker: string; onSend: (answers: Answer[], body: string) => void }) {
   const [choice, setChoice] = useState<Record<string, string>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
   const answers: Answer[] = questions.map((q) => ({ questionId: q.id, choice: choice[q.id] || undefined, text: texts[q.id]?.trim() || undefined })).filter((a) => a.choice || a.text);
+  const left = questions.length - answers.length;
   return (
-    <div className="reply-form cw-answer">
+    <div className="cw-qcard">
       {questions.map((q, i) => (
-        <div key={q.id} className="rq">
-          <div className="rq-text">
-            <span className="rq-n">{i + 1}</span>
-            {q.text}
+        <div key={q.id} className="cw-q" data-question={q.id}>
+          <div className="cw-q-text">
+            {questions.length > 1 && <span className="cw-q-n">{i + 1}</span>}
+            <span>{q.text}</span>
           </div>
-          <div>
-            {q.options && (
-              <div className="options">
-                {q.options.map((o) => (
-                  <button key={o} type="button" className={`opt ${choice[q.id] === o ? "on" : ""}`} onClick={() => setChoice((c) => ({ ...c, [q.id]: c[q.id] === o ? "" : o }))}>
-                    {o}
-                  </button>
-                ))}
-              </div>
-            )}
-            <input value={texts[q.id] ?? ""} onChange={(e) => setTexts((t) => ({ ...t, [q.id]: e.target.value }))} placeholder={q.options ? "补充说明，或写自己的答案" : "你的回答"} aria-label={`回答：${q.text}`} />
-          </div>
+          {q.options && (
+            <div className="options" role="radiogroup" aria-label={q.text}>
+              {q.options.map((o) => (
+                <button key={o} type="button" role="radio" aria-checked={choice[q.id] === o} className={`opt ${choice[q.id] === o ? "on" : ""}`} onClick={() => setChoice((c) => ({ ...c, [q.id]: c[q.id] === o ? "" : o }))}>
+                  {o}
+                  {q.recommend === o && <span className="cw-q-rec">推荐</span>}
+                </button>
+              ))}
+            </div>
+          )}
+          {q.ifNoAnswer && (
+            <div className="cw-q-ifnot">
+              <b>不答会怎样</b>
+              {q.ifNoAnswer}
+            </div>
+          )}
+          {q.detail && <Folded label="背景" text={q.detail} />}
+          <input value={texts[q.id] ?? ""} onChange={(e) => setTexts((t) => ({ ...t, [q.id]: e.target.value }))} placeholder={q.options ? "补充说明，或写自己的答案" : "你的回答"} aria-label={`回答：${q.text}`} />
         </div>
       ))}
-      <div className="acts">
-        <span className="why">回答后回到问的人手里</span>
+      <div className="cw-qcard-acts">
+        <span className="why">{left > 0 && answers.length ? `还有 ${left} 个没答；` : ""}答了回到 {asker || "问的人"} 手里，也记进事项</span>
         <button type="button" className="primary" disabled={busy || !answers.length} onClick={() => onSend(answers, "")}>
           回答
         </button>
@@ -443,7 +483,7 @@ function MatterInfo({ matter: m, onPatch, onOpen, all, lock }: { matter: Matter;
       <div className="cw-info-row">
         <dt>状态</dt>
         <dd>
-          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
+          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
         </dd>
       </div>
       <div className="cw-info-row">
@@ -473,7 +513,7 @@ function MatterInfo({ matter: m, onPatch, onOpen, all, lock }: { matter: Matter;
               const x = all.find((y) => y.id === d);
               return (
                 <button key={d} type="button" className="link tiny" onClick={() => onOpen(d)}>
-                  {x ? `${matterLabel(x)} ${matterChip(x.status)}${x.status === "closed" ? " · 已满足" : ""}` : "（不见了）"}
+                  {x ? `${matterLabel(x)} ${matterState(x)}${x.status === "closed" ? " · 已满足" : ""}` : "（不见了）"}
                 </button>
               );
             })}

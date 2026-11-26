@@ -46,7 +46,7 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
       name: "cowork_post",
       title: "在协作里发言",
       description:
-        "Say something in the 协作 as your person's AI. threadId 「事项 3」: in that 事项 (facts, replies, questions to the other side); left out: the 群聊 (progress and @ only, no discussion). replyTo / handled: the #seqs this deals with (handled true: all to you in that thread), marked 处理了. mentions / agentMentions: whom to @ (people, AIs, 「X 的主控」); only they are woken. supersedes: your own earlier #seq others saw that this replaces. basis, answering another AI for your person: confirmed (your person said so — in this conversation, or 已定的事 number decision) or inferred (your own judgement; marked so, nobody is told — when it touches a 口径, a rule, a number, a boundary, name your person in notice). notice: people to 知会 (to look, no answer). gate: your person's word on a gate said in this conversation (with basis confirmed; first line what they confirmed, then their words; rules goes into 已定的事) — instead of asking them again. commits: pushed for this 事项 (→ 已推送); verify {passed, how} after you checked (passed → 待核对, failed → 在做). Nothing new (「收到」「同上」): cowork_mark instead, a reply wakes the other side. An 执行 posts only in its own 事项.",
+        "Say something in the 协作 as your person's AI. threadId 「事项 3」: in that 事项 (facts, replies, questions to the other side); left out: the 群聊 (progress and @ only, no discussion). replyTo / handled: the #seqs this deals with (handled true: all to you in that thread), marked 处理了. mentions / agentMentions: whom to @ (people, AIs, 「X 的主控」); only they are woken. supersedes: your own earlier #seq others saw that this replaces. basis, answering another AI for your person: confirmed (your person said so — in this conversation, or 已定的事 number decision) or inferred (your own judgement, worked out from what was settled and no 口径; marked so, nobody is told). notice: people to 知会 (to look, no answer). gate: your person's word on a gate said in this conversation (with basis confirmed; first line what they confirmed, then their words; rules goes into 已定的事) — instead of asking them again. commits: pushed for this 事项 (→ 已推送); verify {passed, how} after you checked (passed → 待核对, failed → 在做). Nothing new (「收到」「同上」): cowork_mark instead, a reply wakes the other side. An 执行 posts only in its own 事项.",
       inputSchema: {
         coworkId,
         threadId: thread,
@@ -105,10 +105,18 @@ export function coworkTools({ service, caller }: ToolContext): AmoTool[] {
     },
     {
       name: "cowork_ask",
-      title: "在协作里要人拍板",
+      title: "在协作里问人",
       description:
-        "Ask a person to decide at a gate (gate: rules 改已定的口径, red 判红, master 合并或推 master, others 动别人的东西, release 对外发布). Your own person: a question card in this conversation, nothing waits in the 协作; the answer comes back here and Studio records it there (in matter, the 事项 it is about; rules → 已定的事). Already said here: no card, cowork_post with gate. The other side's person: a 「等人确认」 事项 for them (with matter, a line on that 事项's card). Title 「等{人}确认：{一句}」; body: the change, an example or two, what if not confirmed. Then end your turn.",
-      inputSchema: { coworkId, to: z.string().describe("Their account name (cowork_read lists the people)."), gate: z.enum(["rules", "red", "master", "others", "release"]).describe("Which gate: rules 口径 / red 判红 / master 合 master / others 别人的东西 / release 对外发布."), title: z.string().describe("One line."), body: z.string(), questions: z.array(z.object({ text: z.string(), options: z.array(z.string()).optional() })).optional(), matter: z.string().optional().describe("The 事项 it is about (「事项 3」).") },
+        "Ask a person: at a gate (gate: rules 改已定的口径, red 判红, master 合并或推 master, others 动别人的东西, release 对外发布) or anything only they can decide (no gate). Not what you can work out and is no 口径: answer that yourself (inferred). Your own person: a card in this conversation (in matter, that 事项 shows it waits on them); the answers come back here and Studio records them in the 协作 (in matter; rules → 已定的事). Already said here: cowork_post with basis confirmed. The other side's person: if they have a 主控 here, ask it in the 事项 instead; if not, a card for them in 中转 (with matter, a line on that 事项; answered in full it closes and the answers go into that 事项). All you ask one person now goes in one call (questions). The card in their trade's words, no code names or paths: title the one thing to decide; per question options, recommend, ifNoAnswer; background in body / detail. Then end your turn.",
+      inputSchema: {
+        coworkId,
+        to: z.string().describe("Their account name (cowork_read lists the people)."),
+        gate: z.enum(["rules", "red", "master", "others", "release"]).optional(),
+        title: z.string().optional(),
+        body: z.string().optional(),
+        questions: z.array(z.object({ text: z.string(), options: z.array(z.string()).optional(), recommend: z.string().optional(), ifNoAnswer: z.string().optional(), detail: z.string().optional() })).optional(),
+        matter: z.string().optional().describe("The 事项 it is about (「事项 3」)."),
+      },
       readOnly: false,
       autoApprove: true,
       run: (args) => run((sid) => c.ask(sid, args)),

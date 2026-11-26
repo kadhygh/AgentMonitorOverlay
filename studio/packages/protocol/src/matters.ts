@@ -321,6 +321,13 @@ export interface MatterPatch {
   dependsOn?: string[];
   /** 关于哪件 (Matter.about); null: a 事项 of its own again. */
   about?: string | null;
+  /**
+   * 在 Studio 里问自己的人 (2026-11-26, plans/cowork.md「给人的问题卡片」): an AI asked its own person (this account) about
+   * this 事项 in its Studio session — it waits on that person (MatterWaitReason "studio": the other side sees it waits on the
+   * person, not on the AI thinking) until the AI records the answer (a message with basis confirmed by them). Not 手改.
+   * Any 事项 of the 协作 (asking does not change another side's 事项, it only says who it waits on); agents only.
+   */
+  asking?: string;
   gate?: GateKind | null;
   conclusion?: string | null;
   /** With the conclusion that closes it: the conclusion is a 口径 and goes into 已定的事 (matterDecided; a 「等人确认」
@@ -379,12 +386,18 @@ export interface MatterEvent {
   conclusion?: string | null;
   /** conclude: whether the conclusion is a 口径 that goes into 已定的事 (MatterPatch.decided; missing: from before). */
   decided?: boolean;
+  /** ask: asked in the person's Studio session (MatterPatch.asking), not in 中转 — reason "studio". */
+  studio?: true;
+  /** say / address / answer: an AI recording its own person's answer (basis confirmed by them): it answers what was asked
+   * of that person in Studio too. */
+  for?: Party;
   note?: string;
 }
 
 /** Why a 事项 waits on someone: address (they were @-ed or replied to and have not answered), ask (asked to confirm),
- * limit (its AIs went back and forth too long), manual (set by hand). */
-export type MatterWaitReason = "address" | "ask" | "limit" | "manual";
+ * limit (its AIs went back and forth too long), manual (set by hand), studio (their own AI asked them in their Studio
+ * session, 2026-11-26: they answer there, so it is not in their 待我处理 in 中转). */
+export type MatterWaitReason = "address" | "ask" | "limit" | "manual" | "studio";
 export interface MatterWaitingWhy {
   reason: MatterWaitReason;
   by: Party;
@@ -434,7 +447,7 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
   const person = e.by.startsWith("person:");
   // Whoever says something in it has answered what was asked of them there.
   const answered = () => {
-    next.asks = next.asks.map((a) => ({ ...a, to: a.to.filter((p) => p !== e.by) })).filter((a) => a.to.length > 0);
+    next.asks = next.asks.map((a) => ({ ...a, to: a.to.filter((p) => p !== e.by && !(a.reason === "studio" && p === e.for)) })).filter((a) => a.to.length > 0);
   };
   const ask = (reason: MatterWaitReason, to: Party[], st: "waiting" | "confirm") => {
     const who = to.filter((p) => p !== e.by);
@@ -469,7 +482,9 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
       break;
     case "ask":
       if (prev.status === "closed") break;
-      ask("ask", e.to ?? [], "confirm");
+      // Asked again in Studio: the latest ask, not a second one beside it.
+      if (e.studio) next.asks = next.asks.filter((a) => !(a.reason === "studio" && (e.to ?? []).some((p) => a.to.includes(p))));
+      ask(e.studio ? "studio" : "ask", e.to ?? [], "confirm");
       status = working();
       break;
     case "limit":
@@ -540,14 +555,16 @@ export function deriveMatter(events: readonly MatterEvent[]): MatterState | null
  * that reply answers something that author asked of me there (then it only answers: otherwise every answer would set the
  * 事项 waiting on the one who asked). A person answering what they were asked to confirm is an "answer".
  */
-export function matterMessageEvent(s: Pick<MatterState, "asks"> | null, m: { by: Party; seq: number; at: number; mentions?: readonly Party[]; replyToAuthor?: Party | null }): MatterEvent {
+export function matterMessageEvent(s: Pick<MatterState, "asks"> | null, m: { by: Party; seq: number; at: number; mentions?: readonly Party[]; replyToAuthor?: Party | null; for?: Party | null }): MatterEvent {
   const asks = s?.asks ?? [];
   const to = new Set<Party>(m.mentions ?? []);
   if (m.replyToAuthor && !asks.some((a) => a.by === m.replyToAuthor && a.to.includes(m.by))) to.add(m.replyToAuthor);
   to.delete(m.by);
-  if (to.size) return { kind: "address", at: m.at, by: m.by, seq: m.seq, to: [...to] };
-  const answers = m.by.startsWith("person:") && asks.some((a) => (a.reason === "ask" || a.reason === "limit") && a.to.includes(m.by));
-  return { kind: answers ? "answer" : "say", at: m.at, by: m.by, seq: m.seq };
+  // An AI recording its person's answer (2026-11-26): that person's Studio ask is answered with it.
+  const forP = m.for && asks.some((a) => a.reason === "studio" && a.to.includes(m.for!)) ? { for: m.for } : {};
+  if (to.size) return { kind: "address", at: m.at, by: m.by, seq: m.seq, to: [...to], ...forP };
+  const answers = (m.by.startsWith("person:") && asks.some((a) => (a.reason === "ask" || a.reason === "limit") && a.to.includes(m.by))) || !!forP.for;
+  return { kind: answers ? "answer" : "say", at: m.at, by: m.by, seq: m.seq, ...forP };
 }
 
 // ---- messages: receipts and marks
@@ -848,6 +865,7 @@ const WAIT_TEXT: Record<MatterWaitReason, (seq: number | null) => string> = {
   ask: () => "请你确认",
   limit: () => `这件事项里 AI 之间来回到了 ${AGENT_ROUNDS_MAX} 条，没有人说话，停下来等人`,
   manual: () => "手改成在等你",
+  studio: () => "你的 AI 在 Studio 里问你",
 };
 
 /** A participant's 待我处理, newest first: what pendingFor's rules (PendingKind) find in these 事项 and messages. */
@@ -858,7 +876,10 @@ export function pendingFor(party: Party, scope: MatterScope, scopeId: string, ma
   const of = (m: Matter | undefined) => ({ matter: m?.id ?? null, matterNo: m?.no ?? null, matterTitle: m?.title ?? null, matterStatus: m?.status ?? null });
   for (const m of matters) {
     if (m.status === "closed" || (agent && m.limited)) continue;
-    if (m.waitingOn.includes(party)) {
+    // Asked in their Studio session (2026-11-26): the card is there; 中转 does not call them for it too.
+    if (m.waitingOn.includes(party) && m.waitingWhy?.reason === "studio") {
+      // nothing: their AI asked them in Studio
+    } else if (m.waitingOn.includes(party)) {
       const w = m.waitingWhy;
       const since = w?.at ?? [...m.history].reverse().find((h) => h.to === m.status)?.at ?? m.updatedAt;
       const reason = w?.reason ?? "manual";

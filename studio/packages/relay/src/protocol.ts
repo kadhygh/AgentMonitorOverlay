@@ -89,10 +89,20 @@ export const VERDICT_LABEL: Record<Verdict, string> = { agree: "同意", change:
 
 export interface Question {
   id: string;
+  /** The question card's first line (2026-11-26, plans/cowork.md「给人的问题卡片」): what they are to decide, in one sentence. */
   text: string;
   /** Choices to pick from; the person can still write their own answer. */
   options?: string[];
+  /** The asker's recommendation: one of the options (a card shows it marked 「推荐」). */
+  recommend?: string;
+  /** 不答会怎样: what happens if they leave it (what the asker goes on with). */
+  ifNoAnswer?: string;
+  /** Background and evidence, folded away on the card until they open it. */
+  detail?: string;
 }
+
+/** A question as asked (its id given by the service when left out). */
+export type NewQuestion = Omit<Question, "id"> & { id?: string };
 
 export interface Answer {
   questionId: string;
@@ -247,7 +257,7 @@ export interface NewRequest {
   taskId?: string;
   /** Files it takes along (ids of the task's or the asker's files). */
   files?: string[];
-  questions?: Array<{ id?: string; text: string; options?: string[] }>;
+  questions?: NewQuestion[];
   via?: Via;
 }
 
@@ -257,7 +267,7 @@ export interface NewMessage {
    * returns it without a form reply. A reply always hands it back. */
   pass?: boolean;
   /** With the asker's pass: a new round of questions to answer one by one (the earlier ones are done). */
-  questions?: Array<{ id?: string; text: string; options?: string[] }>;
+  questions?: NewQuestion[];
   body?: string;
   answers?: Answer[];
   verdict?: Verdict;

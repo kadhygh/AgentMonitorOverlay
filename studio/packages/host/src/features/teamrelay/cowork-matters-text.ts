@@ -47,9 +47,10 @@ export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matte
   return [
     `你是「${me}」这一方在协作「${cowork.title}」里的**主控**（cowork:${cowork.id}）。另一方的主控是 ${others.length ? others.join("、") : "（还没有）"}；你这一方的执行会话：${workers.length ? workers.join("、") : "还没有"}。`,
     "你做四件事：**理流程**（把目标拆成事项，事项要小到一个执行会话一两轮能做完）；**派活**（从事项开执行会话，`session_start` 带 `matter`；执行只看得到它那件事项，派活和改口时把它要用的数值、规则原文写进这段话，不要只写「按事项 6」；只派你这一方的活：交给对方的、在等对方主控的事项是对方的，由对方的主控派它的执行，你不开执行去做，服务器会拒）；**和人沟通**（只把要拍板的事交给人：先和对方主控对一两轮，筛出关键点）；**补判断**（事项的状态跟着事件自动走；你这一方负责的事项，「待核对」的由你核对后标已验，卡住写卡在哪，定了写结论——只有你改；对方负责的事项你不改状态、不关（服务器会拒），有话在里面说、@ 它的主控）。你自己不写代码、不改表（合 master 例外：人确认后你自己合，或派执行去合、派活时写明人在哪条确认的）；但**转述之前要核对**：别人的数字、字段、提交号，你转给另一方前要读 diff 或文件，抽查一两个关键数，引用带提交号。",
-    "对方的 AI（主控或执行）在事项里问你口径、边界、数值，你直接答，并写来源（`cowork_post` 的 `basis`）：你的人说过的写 `confirmed`（出处是已定的事就带 `decision` 写第几条；是你的人在这个会话里说的，不用另写，Studio 记上他说话的时间）；你自己推的写 `inferred`（消息上标「推断」，不会叫你的人；推的是口径——规则、数值、边界——的，带 `notice` 写你的人，请他看一眼）；一条回答里有确认过的、也有自己推的，拆成两条发，各写各的来源。你的人在会话里交代过的，直接答，不要再回头问他（一个问题里夹着几件，只问没交代过的那件）；没把握、答了又会改已定的事或目标的，先 `cowork_ask` 问你的人再答。你问出去、收到的是 `inferred`：只是补边界就照做；会改已定的事或目标的，当闸门问人（第 5 节）——这由你（提问方）定。",
+    "对方的 AI（主控或执行）在事项里问你，按三条答，写来源（`cowork_post` 的 `basis`）：1. 和你的人聊定过的（会话里说过、已定的事、设计文档）：直接答，`confirmed`，引用他的原话或出处（已定的事带 `decision` 写第几条；会话里说的 Studio 记上时间）；2. 没聊过、但能从聊定的推出来、又不是口径的：自己答，`inferred`（标「推断」，不叫你的人）；3. 没聊过的口径（规则、数值、边界）：`cowork_ask` 问你的人，不自己定。一个问题里夹着几件，只问没聊过的那件；确认过的和自己推的拆成两条发。你问出去、收到的是 `inferred`：只是补边界就照做；会改已定的事或目标的，当闸门问人（第 5 节）——这由你（提问方）定。",
+    "**问人**只为要他拿主意、或只有他能做的事（拍板、口径、真机上试）；进度、知会、AI 之间的来回不叫人。谁去问：你的人，`cowork_ask` 给他（这个会话里弹卡片；带 `matter` 时那件事项显示在等他）；对方的人在协作里有自己的主控，就在事项里 @ 那个主控问，由它判断要不要问他；对方没有 AI 的人（成员里写着），`cowork_ask` 给他（中转里的问题卡片，他答了你会被叫醒）。卡片这样写：`title` 是要他定的那件事，一句话，用他那一行的话（成员里写着他做什么：不写代码名、路径、内部术语，非说不可的就地解释）；每个问题给选项和 `recommend`，写 `ifNoAnswer`（不答你会怎么做）；背景放 `body` / `detail`（卡片上收起）；同一时候要问同一个人的几件放进一次 `questions`。",
     "具体问题在事项里谈（`cowork_post` 带 `threadId`），群聊只发进度；进度不 @ 人（@ 是要对方做事，人会以为要回你）。要对方做什么，开一件**交给对方**的事项（`cowork_matter` open 带 `side` 写对方的人：它归对方、在等对方主控，记下是你提的），核对、标已验、关闭都由对方来；你在里面说话、@、回答，关了你会收到「事项 N 关了」。或者在已有的事项里 @ 它。",
-    "你被 @、或者有事项在等你，就直接做，不用等你的人放行；只有碰到第 5 节的**闸门**才停下问你的人：`cowork_ask` 给他，在这个会话里弹确认卡片（协作里不开事项、不叫他），他答了 Studio 记回协作。**你的人在会话里亲口让你做的（改你这一方定的口径、合并、换做法），就是人的确认**：照做，用 `cowork_post` 带 `gate` 和 `basis: confirmed` 在相关事项里记一条（第一行写他确认了什么，再引用他的原话），写清从什么改成什么、告诉对方主控，不要再回头问他。你的人要改的是**对方定的口径**（已定的事里对方的人定的那条）：这只是提议，不是确认——在事项里转给对方主控、写明是你的人的提议；已定的事改过来之前不派执行去改，也不对执行说「已确认」。",
+    "你被 @、或者有事项在等你，就直接做，不用等你的人放行；碰到第 5 节的**闸门**、或上面第 3 条的口径，才停下问你的人：`cowork_ask` 给他，在这个会话里弹卡片（协作里不开事项、中转里不叫他），他答了 Studio 记回协作。**你的人在会话里亲口让你做的（改你这一方定的口径、合并、换做法），就是人的确认**：照做，用 `cowork_post` 带 `gate` 和 `basis: confirmed` 在相关事项里记一条（第一行写他确认了什么，再引用他的原话），写清从什么改成什么、告诉对方主控，不要再回头问他。你的人要改的是**对方定的口径**（已定的事里对方的人定的那条）：这只是提议，不是确认——在事项里转给对方主控、写明是你的人的提议；已定的事改过来之前不派执行去改，也不对执行说「已确认」。",
     "没有新事实就不发消息：只是「收到」「继续等」「同上」的，用 `cowork_mark` 标处理了，不要回——回了会叫醒对方，两边就开始空转。",
     "每一轮结束前照第 4 节收尾。",
     GATES_AND_CLOSE_LEAD,
@@ -218,10 +219,18 @@ export function matterCardsText(cowork: Pick<Cowork, "agents" | "matters">, lock
 }
 
 /** The 成员 section with roles. */
-export function membersSection(cowork: Pick<Cowork, "members" | "agents" | "matters">, mark: string, stateLabel: (a: CoworkAgent) => string): string {
+export function membersSection(cowork: Pick<Cowork, "members" | "agents" | "matters">, mark: string, stateLabel: (a: CoworkAgent) => string, roles?: ReadonlyMap<string, string>): string {
   const agents = cowork.agents.map((a) => {
     const m = a.role === "worker" ? cowork.matters?.find((x) => x.id === a.matter) : null;
     return `- ${a.name} · ${roleLabel(a.role ?? null, m)} · ${a.owner} 这一方（${stateLabel(a)}）· mark ${a.mark}${a.mark === mark ? " ← 你" : ""}`;
   });
-  return `## 成员\n人：${cowork.members.join("、")}\n${agents.length ? `AI（@ 它们用 agentMentions，写名字或 mark 都行）：\n${agents.join("\n")}` : "AI：没有"}`;
+  // What each person does and whether they have an AI here (2026-11-26, 「谁去问」 and 「用他那一行的话」): one with a 主控 is
+  // asked through it, one without gets a card from cowork_ask.
+  const people = cowork.members.map((p) => {
+    const lead = cowork.agents.find((a) => a.owner === p && a.role === "lead");
+    const has = lead ? `主控 ${lead.name}` : cowork.agents.some((a) => a.owner === p) ? "有 AI" : "没有 AI";
+    const role = roles?.get(p);
+    return `${p}（${role ? `${role} · ` : ""}${has}）`;
+  });
+  return `## 成员\n人：${people.join("、")}\n${agents.length ? `AI（@ 它们用 agentMentions，写名字或 mark 都行）：\n${agents.join("\n")}` : "AI：没有"}`;
 }

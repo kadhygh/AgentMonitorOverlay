@@ -108,6 +108,7 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
   const card = useRef<HTMLElement>(null);
   const q = questions[flow.index];
   const draft = flow.drafts[flow.index];
+  const [openDetail, setOpenDetail] = useState<Record<number, boolean>>({});
 
   // The card holds the keys while it is open: focus it so Enter / Escape / 1-9 work at once.
   useEffect(() => {
@@ -148,6 +149,9 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
   // its first paragraph as the bold title and shows the rest as plain text with its line breaks, scrolling with the options.
   const [qTitle = "", ...qRest] = q.question.split(/\n\s*\n/);
   const qDetail = qRest.join("\n\n").trim();
+  // A 协作 question card's parts (2026-11-26, plans/cowork.md「给人的问题卡片」): 不答会怎样 under the question, the background
+  // folded away (the first line is what to decide; the rest is there for whoever wants it).
+  const open = !!openDetail[flow.index];
 
   return (
     <section className="qc" ref={card} data-testid="question-card" data-minimized={minimized || undefined} aria-label="回答问题" onKeyDown={onKey}>
@@ -165,6 +169,19 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
         <>
           <div className="qc-body">
             {qDetail && <div className="qc-detail" data-testid="question-detail">{qDetail}</div>}
+            {q.ifNoAnswer && (
+              <div className="qc-ifnot" data-testid="question-ifnot">
+                <span className="qc-ifnot-k">不答会怎样</span> {q.ifNoAnswer}
+              </div>
+            )}
+            {q.detail && (
+              <div className="qc-bg">
+                <button type="button" className="btn-ghost small qc-bg-toggle" aria-expanded={open} onClick={() => setOpenDetail((d) => ({ ...d, [flow.index]: !open }))}>
+                  {open ? "收起背景 ▴" : "背景 ▾"}
+                </button>
+                {open && <div className="qc-detail" data-testid="question-background">{q.detail}</div>}
+              </div>
+            )}
             <div className="qc-options" role={q.multiSelect ? "group" : "radiogroup"} aria-label={q.question}>
               {q.options.map((o, i) => {
                 const on = draft.selected.includes(o.label);
@@ -188,7 +205,10 @@ export function PromptCard({ link, sessionId, item, onClose, eyebrow, onReply, a
                       </span>
                     )}
                     <span className="qc-option-copy">
-                      <span className="qc-option-label">{o.label}</span>
+                      <span className="qc-option-label">
+                        {o.label}
+                        {o.recommended && <span className="qc-recommend">推荐</span>}
+                      </span>
                       {o.description && <span className="qc-option-desc">{o.description}</span>}
                       {o.preview && on && <pre className="qc-preview">{o.preview}</pre>}
                     </span>

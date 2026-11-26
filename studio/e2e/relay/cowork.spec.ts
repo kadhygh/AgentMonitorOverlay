@@ -243,7 +243,9 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await A.locator(".list-body .cw-wait.confirm", { hasText: "过热后射速怎么回落？" }).click();
   const first = mwin(A, "过热后射速怎么回落？");
   await expect(first).toBeVisible();
-  await expect(first.locator(".cw-confirm")).toContainText("等你确认");
+  // A person's ask stays 等你确认 (11-26: 等你回答 is an AI's plain question); its questions get the card's form.
+  await expect(first.getByRole("region", { name: "等你确认" })).toContainText("等你确认");
+  await expect(first.locator('.cw-q[data-question="q1"]').getByRole("radio", { name: "0.8 秒" })).toBeVisible();
   await A.locator(".cowork-view .page-head").getByRole("button", { name: "＋ 事项" }).click();
   await A.getByRole("radio", { name: "请人确认" }).click();
   await A.getByLabel("请谁确认").selectOption("策划小王");
@@ -298,7 +300,7 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   expect(Math.round((await first.boundingBox())!.x)).toBe(Math.round(moved.x));
   // Answer the questions one by one: back to 小王's side (在做); the answer is in its conversation (open since 11-26, d);
   // then closed with a conclusion.
-  await first.locator(".cw-answer button.opt", { hasText: "1.2 秒" }).click();
+  await first.getByRole("radio", { name: "1.2 秒" }).click();
   await first.getByLabel("回答：回落期间能开火吗").fill("不能，回落完才能开火");
   await first.getByRole("button", { name: "回答", exact: true }).click();
   await expect(first.locator(".cw-sub-meta .cw-state")).toHaveText("◐ 在做");
@@ -778,6 +780,116 @@ test("协作: an AI's inferred answer pings nobody; a 主控 records its person'
   await shot(qian.app, "C19-gate-record");
   await theme(P, "dark");
   await shot(qian.app, "C19-gate-record-dark");
+  await theme(P, "light");
+  expect(pageErrors).toEqual([]);
+});
+
+// 2026-11-26 (plans/cowork.md「给人的问题卡片」): not everyone brings an AI in, and an AI may ask several people. One without an
+// AI gets a question card in 中转 — 在问你 over the 群聊, 要你看 — answered there in one go (options with the asker's pick
+// marked, 不答会怎样, the background folded, room to write); the answer goes into the 事项 it is about and back to the asking
+// AI. A 事项 whose AI asked its own person in Studio says it waits on that person, not on the AI.
+test("协作: a person without an AI answers a card of questions in 中转; it goes into the 事项 and back to the AI; 在等 the person himself (2026-11-26)", async () => {
+  test.setTimeout(180_000);
+  store.register("程序小孙", "pw-1234", "程序");
+  store.register("美术小吴", "pw-1234", "美术 · 特效");
+  store.register("策划小郑", "pw-1234", "策划");
+  const sun = new relay.RelayClient(server.url, store.login("程序小孙", "pw-1234").key);
+  const zheng = new relay.RelayClient(server.url, store.login("策划小郑", "pw-1234").key);
+  const sunAi = "studio:d_sun:s-1";
+  const zhengAi = "studio:d_zheng:s-2";
+  const viaSun = { kind: "ai", client: "AMO Studio", conv: sunAi } as const;
+  const viaZheng = { kind: "ai", client: "AMO Studio", conv: zhengAi } as const;
+  const cw = await sun.createCowork({ title: "受击反馈", goal: "受击时有特效和数值反馈。", members: ["美术小吴", "策划小郑"] });
+  await sun.joinCoworkAgent(cw.id, sunAi, "受击代码", { role: "lead" });
+  await zheng.joinCoworkAgent(cw.id, zhengAi, "受击文档", { role: "lead" });
+  const fx = (await sun.openMatter(cw.id, { title: "受击特效", body: "受击时播什么特效", via: viaSun })).matter;
+  const cd = (await sun.openMatter(cw.id, { title: "受击硬直时长", body: "硬直多久", side: "策划小郑", via: viaSun })).matter;
+  // 小孙's AI asks 小吴 (no AI here) two things at once, about 事项 1.
+  const asked = await sun.askCowork(cw.id, {
+    to: "美术小吴",
+    title: "受击特效的两件事",
+    body: "现在每次受击都从头播一遍特效。",
+    about: fx.id,
+    question: true,
+    questions: [
+      { text: "连着挨打时特效叠着播，还是只播一次", options: ["叠着播", "只播一次"], recommend: "只播一次", ifNoAnswer: "先按只播一次做", detail: "叠着播的话 10 个敌人同时挨打会很花，帧数也会掉。" },
+      { text: "特效用哪个颜色", options: ["红", "白"], recommend: "白", ifNoAnswer: "先用白色" },
+    ],
+    via: viaSun,
+  });
+  const qid = asked.thread!.id;
+  // 小郑's AI asks him in his Studio about 事项 2: it waits on 小郑 himself.
+  await zheng.patchMatter(cw.id, cd.id, { asking: "策划小郑", via: viaZheng });
+
+  const wu = await launch("美术小吴", "WU-PC");
+  const P = wu.page;
+  await size(wu.app, 1280, 800);
+  await theme(P, "light");
+  await P.locator(".rail-item", { hasText: "协作" }).click();
+  await P.locator(".cowork-row", { hasText: "受击反馈" }).click();
+  await expect(P.locator(".cowork-view .head-title")).toHaveText("受击反馈");
+  // Over the 群聊: 在问你, before anything else; 要你看 has it (and not what 小郑 is asked in his Studio).
+  const strip = P.locator(".cw-askstrip");
+  await expect(strip.locator(".cw-askrow")).toHaveCount(1);
+  await expect(strip.locator(".cw-askrow")).toContainText("等你回答");
+  await expect(strip.locator(".cw-askrow")).toContainText("程序小孙的主控 问你");
+  await expect(strip.locator(".cw-askrow")).toContainText("受击特效的两件事");
+  await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 1");
+  // 事项 2 waits on 小郑 himself, not on his AI.
+  await expect(P.locator(".cw-openline .cw-openchip", { hasText: "事项 2" })).toContainText("等策划小郑回答");
+  await noSideOverflow(P);
+  await shot(wu.app, "C20-ask-strip");
+
+  // The card: what to decide first, the pick marked 推荐, 不答会怎样, the background folded.
+  await strip.getByRole("button", { name: "回答" }).click();
+  const w = mwin(P, "受击特效的两件事");
+  await expect(w).toBeVisible();
+  const box = w.getByRole("region", { name: "等你回答" });
+  await expect(box.locator(".cw-confirm-head")).toContainText("程序小孙的主控 问你 2 件事");
+  const q1 = box.locator('.cw-q[data-question="q1"]');
+  await expect(q1.locator(".cw-q-text > span").last()).toHaveText("连着挨打时特效叠着播，还是只播一次");
+  await expect(q1.getByRole("radio", { name: /只播一次/ }).locator(".cw-q-rec")).toHaveText("推荐");
+  await expect(q1.locator(".cw-q-ifnot")).toHaveText("不答会怎样先按只播一次做");
+  await expect(q1.locator(".cw-q-detail")).toHaveCount(0);
+  await q1.getByRole("button", { name: "背景 ▾" }).click();
+  await expect(q1.locator(".cw-q-detail")).toContainText("帧数也会掉");
+  await shot(wu.app, "C20-question-card");
+  await theme(P, "dark");
+  await shot(wu.app, "C20-question-card-dark");
+  await theme(P, "light");
+  // Answered in one go: a pick, and one's own words for the other.
+  await q1.getByRole("radio", { name: /只播一次/ }).click();
+  await box.locator('.cw-q[data-question="q2"]').getByLabel("回答：特效用哪个颜色").fill("用淡蓝，和冰冻区分开");
+  await box.getByRole("button", { name: "回答", exact: true }).click();
+  await expect(P.locator(".toast")).toContainText("回到");
+  await expect(strip).toHaveCount(0);
+  await expect(P.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
+  // It closed by itself with the answers; 事项 1 has who answered what, when; the AI gets them as a reply.
+  const after = (await sun.cowork(cw.id)).cowork.matters!.find((m) => m.id === qid)!;
+  expect(after).toMatchObject({ status: "closed", about: fx.id });
+  expect(after.conclusion).toContain("特效用哪个颜色 → 用淡蓝，和冰冻区分开");
+  const line = (await sun.messages(fx.id)).messages.filter((m) => m.kind === "event").at(-1)!;
+  expect(line.body).toContain("美术小吴 回答了事项 3「受击特效的两件事」");
+  expect(line.body).toContain("1. 连着挨打时特效叠着播，还是只播一次 → 只播一次");
+  const inbox = await sun.coworkInbox("studio:d_sun:", { waitMs: 0 });
+  expect(inbox.items.find((i) => i.delivery.reason === "reply" && i.thread.id === qid)?.message.answers).toEqual([
+    { questionId: "q1", choice: "只播一次" },
+    { questionId: "q2", text: "用淡蓝，和冰冻区分开" },
+  ]);
+  // In 事项 1 (opened from the 群聊): the line on its card, and the answer in its talk. (Its window over the 群聊 shut first.)
+  await w.getByRole("button", { name: "关闭", exact: true }).click();
+  await P.locator(".cw-openline .cw-openchip", { hasText: "事项 1" }).click();
+  const w1 = mwin(P, "受击特效");
+  await expect(w1.locator(".cw-hung-row", { hasText: "受击特效的两件事" })).toBeVisible();
+  await expect(w1.locator(".cw-matter-talk")).toContainText("美术小吴 回答了事项 3「受击特效的两件事」");
+  // 事项 2: 在等 小郑 本人回答 (his AI asked him in Studio).
+  await w1.getByRole("button", { name: "关闭", exact: true }).click();
+  await P.locator(".cw-openline .cw-openchip", { hasText: "事项 2" }).click();
+  const w2 = mwin(P, "受击硬直时长");
+  await expect(w2.locator(".cw-matter-line")).toContainText("在等 策划小郑 本人回答（他的 AI 在 Studio 里问他）");
+  await shot(wu.app, "C20-waits-person");
+  await theme(P, "dark");
+  await shot(wu.app, "C20-waits-person-dark");
   await theme(P, "light");
   expect(pageErrors).toEqual([]);
 });

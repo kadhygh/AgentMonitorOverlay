@@ -1,4 +1,4 @@
-import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type DecisionCowork, type ChecklistItem, type Session } from "@amo-studio/protocol";
+import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type DecisionCowork, type DecisionQuestion, type ChecklistItem, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { LocalMatters } from "./matters.js";
 import { LocalPendingSource } from "./pending-source.js";
@@ -163,12 +163,26 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     return this.store.listDecisions(filter);
   }
 
-  /** `cowork`: a 协作 主控's gate question to its own person (teamrelay/cowork.ts ask, 2026-11-26). */
-  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork): DecisionRequest {
+  /**
+   * `cowork`: a 协作 主控's question to its own person (teamrelay/cowork.ts ask, 2026-11-26). `questions`: a card of several
+   * (DecisionRequest.questions; at most 10, the rest is the AI's to ask later).
+   */
+  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[]): DecisionRequest {
     const s = this.requireSession(sessionId);
     const question = boundedText(questionIn, "question", MAX_QUESTION_CHARS);
-    const options = Array.isArray(optionsIn) ? optionsIn.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, 6) : [];
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}) };
+    const cut = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+    const optionsOf = (v: unknown) => (Array.isArray(v) ? v.filter((o): o is string => typeof o === "string" && !!o.trim()).map((o) => o.trim().slice(0, MAX_OPTION_CHARS)).slice(0, 6) : []);
+    const options = optionsOf(optionsIn);
+    const questions = (questionsIn ?? []).slice(0, 10).flatMap((q): DecisionQuestion[] => {
+      const t = cut(q?.text, MAX_QUESTION_CHARS);
+      if (!t) return [];
+      const opts = optionsOf(q.options);
+      const recommend = cut(q.recommend, MAX_OPTION_CHARS);
+      const ifNoAnswer = cut(q.ifNoAnswer, 500);
+      const detail = cut(q.detail, MAX_QUESTION_CHARS);
+      return [{ text: t, ...(opts.length ? { options: opts } : {}), ...(recommend && opts.includes(recommend) ? { recommend } : {}), ...(ifNoAnswer ? { ifNoAnswer } : {}), ...(detail ? { detail } : {}) }];
+    });
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, question, options, state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}), ...(questions.length ? { questions } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;
@@ -190,17 +204,21 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (d?.cowork) this.store.putDecision({ ...d, cowork: { ...d.cowork, recordedSeq: seq } });
   }
 
-  answerDecision(id: Id, answerIn: unknown): DecisionRequest {
+  answerDecision(id: Id, answerIn: unknown, answersIn?: unknown): DecisionRequest {
     const d = this.store.getDecision(id);
     if (!d) throw new HostError("not_found", `decision ${id} not found`);
     if (d.state !== "open") throw new HostError("conflict", d.state === "withdrawn" ? "这个问题已经收起了（AI 已经按你在对话里说的记下）" : "this decision was already answered");
-    const answer = boundedText(answerIn, "answer", MAX_QUESTION_CHARS);
+    // A card of several (2026-11-26): an answer each, in order; the text answer is them numbered after their questions.
+    const qs = d.questions ?? [];
+    const answers = qs.length && Array.isArray(answersIn) ? qs.map((_, i) => (typeof answersIn[i] === "string" ? String(answersIn[i]).trim().slice(0, MAX_QUESTION_CHARS) : "")) : null;
+    if (answers && answers.some((a) => !a)) throw new HostError("bad_request", `每个问题都要回答（${answers.map((a, i) => (a ? "" : `第 ${i + 1} 个`)).filter(Boolean).join("、")}还没答）`);
+    const answer = answers ? (qs.length === 1 ? answers[0]! : answers.map((a, i) => `${i + 1}. ${qs[i]!.text.split("\n")[0]}：${a}`).join("\n")).slice(0, MAX_QUESTION_CHARS) : boundedText(answerIn, "answer", MAX_QUESTION_CHARS);
     // A 协作 gate's card repeats the whole question (the 推断回答 listed too): the answer names it by its title, and says Studio
     // records it in the 协作 itself (cowork.ts recordDecision) so the AI does not post it again.
     const c = d.cowork;
-    const said = c ? `针对协作「${c.coworkTitle}」的确认「${c.title}」（${c.gateLabel}），我的回答：${answer}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发一遍；是确认就照做，不是就按我说的改。）` : `针对你的问题「${d.question}」，我的决定：${answer}`;
+    const said = c ? `针对协作「${c.coworkTitle}」的${c.gate ? "确认" : "提问"}「${c.title}」（${c.gateLabel}），我的回答：${answers && answers.length > 1 ? "\n" : ""}${answer}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发一遍；是确认就照做，不是就按我说的改。）` : `针对你的问题「${d.question}」，我的决定：${answer}`;
     const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, said, { via: "answer", hold: true });
-    const next: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id };
+    const next: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id, ...(answers ? { answers } : {}) };
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });
     this.deliverAnswer(next);

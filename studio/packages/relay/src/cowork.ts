@@ -917,6 +917,7 @@ export class CoworkStore {
     const after = this.store.tx(() => {
       const res = this.afterMessage(out.thread, out.message);
       this.matters.receive(coworkId, out.message, this.people(coworkId));
+      this.answeredQuestion(coworkId, out.thread, out.message);
       // The 口径 gate's word goes into 已定的事 (its first line). Not tied to the 事项 it was said in (no threadId): that one
       // closing as a piece of work (decided false) must not take the rule out with it (decisionStands).
       if (gate === "rules") res.events.push(this.event(coworkId, me, via, "decision", firstLine(out.message.body), { seq: out.message.seq }));
@@ -977,6 +978,36 @@ export class CoworkStore {
     this.matters.posted(line.seq);
   }
 
+  /**
+   * A person answered an AI's plain question (cowork_ask with no gate, 2026-11-26, plans/cowork.md「给人的问题卡片」) in full:
+   * it closes by itself — quietly, nobody gets 「事项 N 关了」 (the person answering would be called again for it, the user:
+   * 人少被叫); the asking AI gets the answer as the reply it is — with the answers as its conclusion, and the 事项 it is about
+   * gets a line: who answered what, when (答案记进相关事项). Answered in part, or only in words: it goes on as any 事项.
+   */
+  private answeredQuestion(coworkId: string, thread: Thread, message: Message): void {
+    if (message.kind !== "reply" || !message.answers?.length || message.via.kind !== "person") return;
+    const m = this.matters.get(thread.id);
+    if (!m || m.status === "closed" || m.kind !== "work" || m.gate || !m.owner.startsWith("agent:")) return;
+    const msgs = this.store.messagesIn([thread.id]);
+    const round = [...msgs].reverse().find((x) => x.kind !== "reply" && x.questions?.length)?.questions ?? [];
+    const byId = new Map(message.answers.map((a) => [a.questionId, a]));
+    if (!round.length || round.some((q) => !byId.has(q.id))) return;
+    const said = round.map((q, i) => {
+      const a = byId.get(q.id)!;
+      return `${round.length > 1 ? `${i + 1}. ` : ""}${q.text} → ${[a.choice, a.text].filter(Boolean).join("，")}`;
+    });
+    const conclusion = cleanConclusion(`${this.nicks().get(message.author) ?? message.author} 答了：${said.join("；")}${message.body ? `（补充：${message.body}）` : ""}`.slice(0, 3900));
+    const at = this.now();
+    this.db.prepare("UPDATE threads SET cw_conclusion = ?, s_state = 'done', s_waiting = NULL WHERE id = ?").run(conclusion, thread.id);
+    this.matters.apply(thread.id, { kind: "conclude", at, by: personParty(message.author), seq: message.seq, conclusion, decided: false, note: "答完了" }, { quiet: true });
+    if (!m.about || !this.matters.get(m.about)) return;
+    const stamp = new Date(message.createdAt);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const when = `${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}:${pad(stamp.getMinutes())}`;
+    const line = this.store.insertMessage(m.about, message.author, { kind: "person" }, "event", [`${this.nicks().get(message.author) ?? message.author} 回答了事项 ${m.no}「${m.title}」（${when}，#${message.seq}）：`, ...said, ...(message.body ? [`补充：${message.body}`] : [])].join("\n"), null);
+    this.matters.posted(line.seq);
+  }
+
   /** A new 子会话 in the cowork, asked of a person in it; its card goes into the 群聊. From an agent while 「AI 发起 @ 和提问」
    * is off: a draft for its owner. */
   ask(coworkId: string, me: string, n: NewCoworkSession, approved?: { edited: boolean }): CoworkAskResult & { card?: { thread: Thread; message: Message } } {
@@ -994,7 +1025,11 @@ export class CoworkStore {
     const owner = partyOf(me, via);
     const card = this.store.tx(() => {
       const at = this.now();
-      this.matters.insert({ id: out.thread.id, coworkId, kind: agent ? "confirm" : "work", owner, side: me, gate: cleanGate(n.gate), blocker: null, dependsOn: [], about, at }, { kind: "open", at, by: owner, status: "confirm", to: [personParty(to)], seq: out.message.seq });
+      // An AI's plain question (2026-11-26, plans/cowork.md「给人的问题卡片」: cowork_ask asks anyone, `question`) is no 闸门:
+      // its answer is no 口径 for 已定的事. One with no gate from an older client still is (gateDecides: a 「confirm」 with no
+      // gate, from before gates).
+      const gate = cleanGate(n.gate);
+      this.matters.insert({ id: out.thread.id, coworkId, kind: agent && (gate || n.question !== true) ? "confirm" : "work", owner, side: me, gate, blocker: null, dependsOn: [], about, at }, { kind: "open", at, by: owner, status: "confirm", to: [personParty(to)], seq: out.message.seq });
       this.matters.receive(coworkId, out.message, people);
       const extra: Partial<Message> = { session: out.thread.id };
       if (approved) {
@@ -1125,6 +1160,11 @@ export class CoworkStore {
     const dependsOn = b.dependsOn === undefined ? undefined : this.checkDepends(coworkId, b.dependsOn, matterId);
     const about = this.checkAbout(coworkId, b.about, matterId);
     const gate = b.gate === undefined ? undefined : cleanGate(b.gate);
+    // 在 Studio 里问自己的人 (2026-11-26): only an AI, only its own person; any 事项 of the 协作 (it says whom it waits on and
+    // changes nothing of another side's).
+    const asking = b.asking === undefined || b.asking === null ? null : this.personRef(coworkId, b.asking);
+    if (asking !== null && (!agent || asking !== me)) throw new RelayError("bad_request", "asking 是 AI 在 Studio 里问它自己的人：只有 AI 能写，写的是它的人");
+    if (asking !== null && m.status === "closed") throw new RelayError("conflict", `事项 ${m.no} 已经关了`, { matter: m });
     const conclusion = b.conclusion === undefined ? undefined : cleanConclusion(b.conclusion);
     const add = cleanBindings(b.bind);
     const drop = cleanBindings(b.unbind);
@@ -1145,6 +1185,7 @@ export class CoworkStore {
       this.matters.fields(matterId, { side, blocker, dependsOn, gate, bindings, about });
       for (const s of add.sessions ?? []) if (!m.bindings.sessions.includes(s)) this.matters.apply(matterId, { kind: "bind", at, by, note: s });
       if (add.commits?.length) this.matters.apply(matterId, { kind: "push", at, by, commits: add.commits });
+      if (asking !== null) this.matters.apply(matterId, { kind: "ask", at, by, to: [personParty(asking)], studio: true, ...(note ? { note } : {}) });
       const events: CoworkEvent[] = [];
       let message: Message | null = null;
       const concluding = conclusion !== undefined && conclusion !== null && conclusion !== m.conclusion;

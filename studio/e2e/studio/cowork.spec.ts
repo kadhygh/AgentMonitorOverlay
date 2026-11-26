@@ -362,3 +362,90 @@ test("协作: a 闸门 to my own person is the question card in the session; its
   expect(record.via).toMatchObject({ kind: "ai", conv: joined.mark });
   await screenshot(app, "cowork", "C15-gate-answered", page);
 });
+
+// 2026-11-26 (plans/cowork.md「这一批怎么做」2 问人): a 主控 asks its own person without a 闸门 — several things on one
+// card, each with its options, the one it recommends, 不答会怎样 and the background folded away; while the card is open the
+// 事项 it is about shows 在等 the person himself (not pinged in 中转: he is asked here), and the answers, one per question,
+// are recorded there as his word, which clears the wait.
+test("协作: cowork_ask without a gate is a card of several questions for my own person; 在等 him until answered", async () => {
+  test.setTimeout(240_000);
+  root = mkdtempSync(join(tmpdir(), "amo-cowork-e2e-"));
+  store = new relay.RelayStore(join(root, "relay", "relay.db"));
+  server = await relay.startRelayServer({ store, filesDir: join(root, "relay", "files"), host: "127.0.0.1", port: 0, name: "测试组" });
+  const plannerKey = store.register("策划小王", "pw-aaaa").key;
+  const coderKey = store.register("程序老李", "pw-bbbb").key;
+  const coder = new relay.RelayClient(server.url, coderKey);
+  const planner = new relay.RelayClient(server.url, plannerKey);
+  const home = join(root, "home");
+  await account.saveAccount({ server: server.url, name: "策划小王", key: plannerKey }, { env: { AMO_HOME: home } });
+  const c = await coder.createCowork({ title: "射速调整", goal: "把射速上限做成可配。", repo: "game", branch: "feat/rate", members: ["策划小王"] });
+  studio = await launchStudio({ env: { AMO_HOME: home } });
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "射速文档", workspaceId: ws.id, firstSession: { profileId: "claude-mock", title: "射速文档", text: "先读一下设计文档。" } });
+  await page.getByTestId("task-card").filter({ hasText: "射速文档" }).click();
+  const transcript = page.getByTestId("thread");
+  await expect(transcript).toContainText("先读一下设计文档。", { timeout: 60_000 });
+  const joined = await studio.api<CoworkJoin>("POST", "/api/cowork/join", { sessionId: session.id, coworkId: c.id, role: "lead" });
+  await expect(page.getByTestId("cowork-line").getByTestId("cowork-role")).toHaveText("主控", { timeout: 30_000 });
+  const m = (await coder.openMatter(c.id, { title: "冰冻效果", body: "冰冻的敌人挡不挡子弹、冻几秒？", waitingOn: [`agent:${joined.mark}`] })).matter;
+  const mcp = async (tool: string, args: Record<string, unknown>, done: string) => {
+    await expect(page.getByTestId("cowork-line").getByTestId("cowork-state")).toHaveText("✓ 待命", { timeout: 60_000 });
+    await studio!.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: ${tool} ${JSON.stringify(args)}]]` });
+    await expect(transcript).toContainText(done, { timeout: 60_000 });
+  };
+  const matter = async () => (await coder.cowork(c.id)).cowork.matters!.find((x) => x.id === m.id)!;
+
+  await mcp(
+    "cowork_ask",
+    {
+      to: "策划小王",
+      matter: "事项 1",
+      title: "冰冻的两件事",
+      questions: [
+        { text: "冰冻的敌人挡不挡子弹？", options: ["挡", "不挡"], recommend: "挡", ifNoAnswer: "先按挡做，以后改要动碰撞层", detail: "冰冻现在算实体，子弹打上去会停；不挡的话要给冰冻单开一层。" },
+        { text: "冰冻持续几秒？", options: ["2 秒", "3 秒"] },
+      ],
+    },
+    "弹出了问题卡片",
+  );
+  const card = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(card).toContainText("冰冻的敌人挡不挡子弹？", { timeout: 30_000 });
+  await expect(card.locator(".qc-eyebrow")).toHaveText("协作「射速调整」· 冰冻的两件事");
+  await expect(card.getByTestId("question-origin")).toHaveText("答了会记回协作的事项 1");
+  await expect(card.locator(".qc-progress")).toHaveText("1 / 2");
+  await expect(card.getByRole("radio", { name: /^挡\s*推荐$/ })).toBeVisible();
+  await expect(card.getByTestId("question-ifnot")).toHaveText("不答会怎样 先按挡做，以后改要动碰撞层");
+  await expect(card.getByTestId("question-background")).toHaveCount(0);
+  await card.getByRole("button", { name: "背景 ▾" }).click();
+  await expect(card.getByTestId("question-background")).toHaveText("冰冻现在算实体，子弹打上去会停；不挡的话要给冰冻单开一层。");
+
+  // While it is open: the 事项 waits on the planner himself, asked here, so 中转 does not list it for him.
+  await expect.poll(async () => (await matter()).waitingWhy?.reason, { timeout: 30_000 }).toBe("studio");
+  expect((await matter()).waitingOn).toContain("person:策划小王");
+  expect((await planner.coworkPending({ coworkId: c.id })).lists.flatMap((l) => l.items)).toEqual([]);
+  await screenshot(app, "cowork", "C21-ask-card", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "cowork", "C21-ask-card-dark", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+
+  // One by an option (moves on by itself), the other in his own words.
+  await card.getByRole("radio", { name: /^挡/ }).click();
+  await expect(card.locator(".qc-progress")).toHaveText("2 / 2");
+  await expect(card.getByTestId("question-ifnot")).toHaveCount(0);
+  await card.getByPlaceholder("其他：写下你的答案").fill("2.5 秒，Boss 减半");
+  await card.getByRole("button", { name: "提交", exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(transcript).toContainText("针对协作「射速调整」的提问「冰冻的两件事」（提问），我的回答：", { timeout: 30_000 });
+  await expect(transcript).toContainText("冰冻持续几秒？：2.5 秒，Boss 减半");
+
+  // Recorded in 事项 1 as his word, one line per question; the wait on him is gone.
+  await expect.poll(async () => (await coder.messages(m.id)).messages.find((x) => x.body.startsWith("策划小王 在 Studio 会话里回答了"))?.body ?? "", { timeout: 30_000 }).toContain("1. 冰冻的敌人挡不挡子弹？ → 挡\n2. 冰冻持续几秒？ → 2.5 秒，Boss 减半");
+  const record = (await coder.messages(m.id)).messages.find((x) => x.body.startsWith("策划小王 在 Studio 会话里回答了"))!;
+  expect(record.body).toContain("冰冻的两件事（提问，");
+  expect(record.basis).toMatchObject({ kind: "confirmed", person: "策划小王" });
+  expect(record.gate).toBeUndefined();
+  await expect.poll(async () => (await matter()).waitingOn.includes("person:策划小王"), { timeout: 30_000 }).toBe(false);
+  expect((await matter()).waitingWhy?.reason).not.toBe("studio");
+  await screenshot(app, "cowork", "C21-ask-answered", page);
+});

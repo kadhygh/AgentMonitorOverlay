@@ -10,7 +10,7 @@ import { FilesList, FileViewer, PickFiles, useThreadFiles, useUpload } from "./F
 import { FloatTabs, FloatWindow, useFloats } from "./Floats.js";
 import { ListRow, ListSection, SideBlock, SidePanel, useSidePanel } from "./Layout.js";
 import { Markdown } from "./Markdown.js";
-import { lookItems, LOOK_WORD, MATTER_CLS, matterChip, matterLabel, mattersOf, openLine, partyText, pendingSeqs, type LookItem } from "./matterView.js";
+import { asksAnswer, lookItems, LOOK_WORD, MATTER_CLS, matterLabel, matterState, mattersOf, openLine, partyText, pendingSeqs, waitsInStudio, type LookItem } from "./matterView.js";
 import { errorText, useMessages } from "./Messages.js";
 import { EMPTY_COWORK_DATA, useSession, type Session } from "./session.js";
 import { copyRef, openMenu, openStudio, studioWhere, type MenuItem } from "./RefChips.js";
@@ -33,7 +33,7 @@ export function coworkWaiting(s: { coworks: CoworkListItem[]; pending: Session["
     return { rows, count: rows.length };
   }
   const rows: Array<{ cowork: CoworkListItem; item: LookItem }> = [
-    ...open.flatMap((c) => mattersOf(c).filter((m) => m.status === "confirm" && m.waitingOn.includes(personParty(me))).map((m) => ({ cowork: c, item: { kind: "matter", look: "confirm", matter: m, since: m.updatedAt, seqs: [], why: null } as LookItem }))),
+    ...open.flatMap((c) => mattersOf(c).filter((m) => m.status === "confirm" && m.waitingOn.includes(personParty(me))).map((m) => ({ cowork: c, item: { kind: "matter", look: asksAnswer(m) ? "answer" : "confirm", matter: m, since: m.updatedAt, seqs: [], why: null } as LookItem }))),
     ...s.mentions.flatMap((m) => {
       const c = s.coworks.find((x) => x.id === m.threadId);
       return c ? [{ cowork: c, item: { kind: "notice", seq: m.seq, since: m.createdAt, text: m.body.replace(/\s+/g, " ").slice(0, 80), mark: "handled", why: null, word: "@ 你" } as LookItem }] : [];
@@ -170,7 +170,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
     if (!st.pending[cowork.id]) void session.loadPending(cowork.id);
   }, [cowork.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const winTitle = (m: Matter) => ({ title: `${matterLabel(m)}：${m.title}`, status: matterChip(m.status).replace(/^[✓!◐○] /, "") });
+  const winTitle = (m: Matter) => ({ title: `${matterLabel(m)}：${m.title}`, status: matterState(m).replace(/^[✓!◐○] /, "") });
   // (One just opened may not be in the list yet: its window opens with its title and fills in once it comes.)
   const openMatter = (id: string, title?: string) => {
     if (view === "board") return setBoardMatter((f) => ({ id, n: (f?.n ?? 0) + 1 }));
@@ -217,6 +217,7 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
 
   const chat = (
     <>
+      <AskStrip />
       <OpenStrip />
       <CoworkMessages threadId={cowork.id} messages={messages} error={error} typing={typing} withEvents empty="群里还没有消息。群聊只发进度和 @；具体的事开成事项。" after={leftover.map((d) => <LeftoverDraft key={d.id} draft={d} />)} />
       <div className="cw-dock">
@@ -316,6 +317,32 @@ export function CoworkView({ session, cowork, toast, focus, onOpenFile }: { sess
   );
 }
 
+/**
+ * Over the 群聊, before anything else (2026-11-26, plans/cowork.md「给人的问题卡片」: 他打开中转就看到，在协作里明显提示):
+ * what is asked of me and waits for my answer — an AI's question card or a 闸门 to confirm — a row each, 「回答」 opens it
+ * with the card on top.
+ */
+function AskStrip() {
+  const { looks, openMatter, cowork } = useCowork();
+  const show = useDisplayName();
+  const asks = looks.filter((l): l is Extract<LookItem, { kind: "matter" }> => l.kind === "matter" && l.look !== "look");
+  if (!asks.length || cowork.endedAt) return null;
+  return (
+    <div className="cw-askstrip" role="region" aria-label="在问你">
+      {asks.map((l) => (
+        <div key={l.matter.id} className={`cw-askrow ${l.look}`} data-matter={l.matter.id}>
+          <span className={`cw-look ${l.look}`}>{LOOK_WORD[l.look]}</span>
+          <span className="cw-askrow-who">{partyText(l.matter.owner, cowork.agents, show)} 问你</span>
+          <b className="cw-askrow-title">{l.matter.title}</b>
+          <button type="button" className="small primary" onClick={() => openMatter(l.matter.id)}>
+            {l.look === "confirm" ? "去确认" : "回答"}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Over the 群聊: the 事项 still open and whom they wait on (the user 2026-11-24: 群聊顶部列开着的事和等谁确认). */
 function OpenStrip() {
   const { matters, cowork, me, openMatter, looks } = useCowork();
@@ -329,7 +356,7 @@ function OpenStrip() {
       <span className="cw-openline-k">开着的事 {list.length}</span>
       {list.slice(0, MAX).map((m) => (
         <button key={m.id} type="button" className={`cw-openchip st-${MATTER_CLS[m.status]} ${mine.has(m.id) ? "mine" : ""}`} onClick={() => openMatter(m.id)} title={`${matterLabel(m)}「${m.title}」 · ${matterWhy(m, cowork.agents, show, me)}`}>
-          <b>{matterLabel(m)}</b> {m.waitingOn.length ? `等${m.waitingOn.map((p) => (p === personParty(me) ? "你" : partyText(p, cowork.agents, show))).join("、")}${m.status === "confirm" ? "确认" : ""}` : matterChip(m.status)}
+          <b>{matterLabel(m)}</b> {m.waitingOn.length ? `等${m.waitingOn.map((p) => (p === personParty(me) ? "你" : partyText(p, cowork.agents, show))).join("、")}${m.status === "confirm" ? (!asksAnswer(m) && !waitsInStudio(m) ? "确认" : "回答") : ""}` : matterState(m)}
         </button>
       ))}
       {list.length > MAX && <span className="muted tiny">还有 {list.length - MAX} 件</span>}
@@ -770,7 +797,7 @@ function InfoPanel(props:{ files: ReturnType<typeof useThreadFiles>; onFiles: (f
               {m.about ? `↳ 关于事项 ${matters.find((x) => x.id === m.about)?.no ?? "?"} · ` : ""}
               {m.title}
             </span>
-            <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
+            <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
           </button>
         ))}
       </SideBlock>

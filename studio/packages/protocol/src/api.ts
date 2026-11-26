@@ -1026,7 +1026,8 @@ export interface HostRoutes
   /** Decision requests, `?state=open` for the pending ones. */
   "GET /api/decisions": { req: void; res: DecisionRequest[] };
   /** Answers a decision; the answer goes back to the asking session as mail. */
-  "POST /api/decisions/:id/answer": { req: { answer: string }; res: DecisionRequest };
+  /** answers: one per question of a card of several (DecisionRequest.questions); answer is then left out or their text. */
+  "POST /api/decisions/:id/answer": { req: { answer?: string; answers?: string[] }; res: DecisionRequest };
   /** Checklist items, `?taskId=` for one task; ordered by task, then position. */
   "GET /api/checklist": { req: void; res: ChecklistItem[] };
   "PATCH /api/checklist/:id": { req: { done: boolean }; res: ChecklistItem };

@@ -5,7 +5,7 @@ import { LookPanel } from "./Cowork.js";
 import { agentOf, matterWhy, useCowork } from "./CoworkChat.js";
 import { MatterBody } from "./CoworkMatter.js";
 import { boundsOf, cardFor, edgeArrow, HUNG_MAX, layoutMatters, MATTER_CARD, splitBoard, type Rect } from "./matterBoard.js";
-import { isQuiet, LOOK_WORD, MATTER_CLS, MATTER_MARK, matterChip, matterLabel, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
+import { isQuiet, LOOK_WORD, MATTER_CLS, MATTER_MARK, matterLabel, matterState, myLooks, partyText, sideText, waitsOnOthers } from "./matterView.js";
 import { Avatar, timeText, useAvatarColor, useDisplayName } from "./bits.js";
 import { Dialog, Field } from "./Dialog.js";
 import { errorText } from "./Messages.js";
@@ -806,7 +806,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
     const hungLook = hung.map((h) => lookOf.get(h.id)).filter(Boolean);
     // Mine to look at: the card itself, or a small 事项 on it (「等你确认」 wins).
     const own = lookOf.get(m.id);
-    const look = own ?? (hungLook.includes("confirm") ? "confirm" : hungLook[0]);
+    const look = own ?? (hungLook.includes("confirm") ? "confirm" : hungLook.includes("answer") ? "answer" : hungLook[0]);
     // The tag says which small one it is when the card is outlined for it, not for itself.
     const lookFrom = own ? null : hung.find((h) => lookOf.get(h.id) === look);
     const settled = matterSettled(m);
@@ -834,7 +834,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
         <span className="bd-head">
           {matterLabel(m)}
           {m.kind === "confirm" || m.gate ? " · 闸门" : ""}
-          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterChip(m.status)}</span>
+          <span className={`cw-state ${MATTER_CLS[m.status]}`}>{matterState(m)}</span>
         </span>
         <b className="bd-title">{m.title}</b>
         <span className="bd-meta">负责 {sideText(m, cowork.agents, show)}</span>
@@ -886,7 +886,7 @@ export function BoardBody(props: { focus: { id: string; n: number } | null; chat
                 >
                   <span className="bd-hung-no">{matterLabel(h)}</span>
                   <span className="bd-hung-title">{hl ? `${LOOK_WORD[hl]} · ` : ""}{h.title}</span>
-                  <span className={`cw-state ${MATTER_CLS[h.status]}`}>{h.status !== "closed" && h.waitingOn.length ? `${MATTER_MARK[h.status]} 等${h.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, cowork.agents, show))).join("、")}` : matterChip(h.status)}</span>
+                  <span className={`cw-state ${MATTER_CLS[h.status]}`}>{h.status !== "closed" && h.waitingOn.length ? `${MATTER_MARK[h.status]} 等${h.waitingOn.map((p) => (p === `person:${me}` ? "你" : partyText(p, cowork.agents, show))).join("、")}` : matterState(h)}</span>
                 </button>
               );
             })}

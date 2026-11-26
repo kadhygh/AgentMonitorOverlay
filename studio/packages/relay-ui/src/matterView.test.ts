@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boundsOf, cardFor, edgeArrow, HUNG_LINE_H, layoutMatters, MATTER_CARD, splitBoard } from "./matterBoard.js";
-import { basisOf, confirmParts, isQuiet, lookItems, mattersOf, myLooks, noticeOf, openLine, partyText, sideText, sinceState, waitsOnOthers } from "./matterView.js";
+import { asksAnswer, basisOf, confirmParts, isQuiet, lookItems, matterState, mattersOf, myLooks, noticeOf, openLine, partyText, sideText, sinceState, waitsInStudio, waitsOnOthers } from "./matterView.js";
 import { matterHosts, type BoardItem, type CoworkAgent, type CoworkSession, type Matter, type Message, type PendingItem } from "./shared.js";
 
 const matter = (no: number, f: Partial<Matter> = {}): Matter => ({ id: `t_${no}`, scope: "cowork", scopeId: "c", no, kind: "work", title: `事 ${no}`, owner: "person:小王", side: "小王", lead: null, status: "doing", waitingOn: [], bindings: { sessions: [], tasks: [], commits: [] }, blocker: null, dependsOn: [], gate: null, conclusion: null, history: [{ at: 1, by: "person:小王", from: null, to: "doing" }], waitingWhy: null, lastEventAt: 1, limited: false, place: null, placeVersion: 0, createdAt: 1, updatedAt: 1, version: 1, ...f });
@@ -80,6 +80,20 @@ describe("事项 as the 中转 client reads them", () => {
       ["事项 7", "! 我的判断", 31, "seen", "t_7", "默认 10"],
       ["事项 3", "关了", 30, "seen", "t_3", "事项 3「事 3」关了：图标 128"],
     ]);
+  });
+
+  it("an AI's plain question is 等你回答 / 等人回答; a 闸门 and a person's 请人确认 stay 确认; asked in Studio is the person's (2026-11-26)", () => {
+    const ms = [
+      matter(1, { status: "confirm", owner: "agent:d_sun:", waitingOn: ["person:小王"] }),
+      matter(2, { status: "confirm", owner: "agent:d_sun:", kind: "confirm", gate: "master", waitingOn: ["person:小王"] }),
+      matter(3, { status: "confirm", owner: "person:老李", waitingOn: ["person:小王"] }),
+    ];
+    const rows = lookItems([1, 2, 3].map((no) => item({ kind: "waiting", matter: `t_${no}`, since: no })), ms);
+    expect(rows.map((r) => (r.kind === "matter" ? [r.matter.no, r.look] : null))).toEqual([[3, "confirm"], [2, "confirm"], [1, "answer"]]);
+    expect(ms.map((m) => [asksAnswer(m), matterState(m)])).toEqual([[true, "! 等人回答"], [false, "! 等人确认"], [false, "! 等人确认"]]);
+    const studio = matter(4, { status: "confirm", owner: "person:老李", waitingWhy: { reason: "studio", by: "agent:d_wang:" } });
+    expect([waitsInStudio(studio), matterState(studio)]).toEqual([true, "! 等人回答"]);
+    expect(waitsInStudio(matter(5, { status: "closed", waitingWhy: { reason: "studio", by: "agent:d_wang:" } }))).toBe(false);
   });
 
   it("tells what waits on others, and lists the open ones with 等人确认 first", () => {

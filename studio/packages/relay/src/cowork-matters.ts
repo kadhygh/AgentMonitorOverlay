@@ -384,7 +384,7 @@ export class CoworkMatters {
    * Something happened in it: kept, and folded into its state (applyMatterEvent). Its version goes up when its status or
    * who it waits on changed; closed by this, everything in it is 处理了. Returns the 事项 now and what moved.
    */
-  apply(id: string, e: MatterEvent, opts: { migrating?: boolean } = {}): { matter: Matter; closed: boolean; changed: boolean; before: MatterStatus } {
+  apply(id: string, e: MatterEvent, opts: { migrating?: boolean; quiet?: boolean } = {}): { matter: Matter; closed: boolean; changed: boolean; before: MatterStatus } {
     const r = this.row(id);
     if (!r) throw new RelayError("not_found", `没有这件事项：${id}`);
     const prev = this.state(r);
@@ -403,7 +403,11 @@ export class CoworkMatters {
       if (commits.length !== b.commits.length) this.db.prepare("UPDATE cowork_matters SET bindings = ? WHERE id = ?").run(JSON.stringify({ ...b, commits }), id);
     }
     const closed = s.status === "closed" && prev.status !== "closed";
-    if (closed && opts.migrating) this.closeReceipts(id, e.at, null);
+    // quiet (2026-11-26): a question closing by being answered tells nobody and marks nothing — the asking AI still gets
+    // the answer as a reply.
+    if (closed && opts.quiet) {
+      // nothing
+    } else if (closed && opts.migrating) this.closeReceipts(id, e.at, null);
     else if (closed) this.closedBy(String(r.cowork_id), id, e);
     return { matter: this.get(id)!, closed, changed, before: prev.status };
   }
@@ -554,7 +558,10 @@ export class CoworkMatters {
     this.seenInThread(message.threadId, author, message.seq - 1);
     if (matter && message.kind !== "request") {
       const r = this.row(matter.id)!;
-      this.apply(matter.id, matterMessageEvent(this.state(r), { by: author, seq: message.seq, at, mentions, replyToAuthor: replied ? authorParty(replied) : null }));
+      // An AI writing down its own person's answer (basis confirmed by them, 2026-11-26): what it asked them in Studio is
+      // answered.
+      const own = message.via.kind === "ai" && message.basis?.kind === "confirmed" && message.basis.person === message.author ? personParty(message.author) : null;
+      this.apply(matter.id, matterMessageEvent(this.state(r), { by: author, seq: message.seq, at, mentions, replyToAuthor: replied ? authorParty(replied) : null, for: own }));
       if (message.commits?.length) this.apply(matter.id, { kind: "push", at, by: author, seq: message.seq, commits: message.commits });
       if (message.verify) this.apply(matter.id, { kind: "verify", at, by: author, seq: message.seq, passed: message.verify.passed, ...(message.verify.how ? { note: message.verify.how } : {}) });
     }
