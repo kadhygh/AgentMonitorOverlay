@@ -12,6 +12,8 @@ export default defineConfig({
   ],
   timeout: 90_000,
   workers: 1,
-  reporter: [["list"]],
+  // The JSON report (2026-12-01, the user: 全量越跑越慢): every run leaves each test's time there, and
+  // scripts/e2e-timings.mjs lists the slowest. In test-results/, which a run clears first, so it is the last run's.
+  reporter: [["list"], ["json", { outputFile: "../test-results/e2e-report.json" }]],
   outputDir: "../test-results",
 });
