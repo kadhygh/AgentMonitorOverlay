@@ -147,6 +147,26 @@
       "next": ["studio/plans/done/stage-16.md"]
     },
     {
+      "id": "studio.taskList",
+      "label": "任务列表、筛选框、快捷标签、归档助手、自动命名",
+      "aliases": ["任务列表", "列表", "list", "TaskList", "筛选", "filter", "快捷标签", "quickFilters", "钉住", "pinnedTasks", "归档助手", "整理", "showBoard", "显示看板", "自动命名", "auto-title", "autoTitle", "起名"],
+      "category": "ui",
+      "purpose": "首页的任务列表（2026-12-01 起代替看板做首页）：按最近活动分今天 / 3 天内 / 更早，钉住单独一档；Everything 式筛选框（写法、标签、下拉提示）和左栏联动；快捷标签、钉住存在 Host 设置里；归档助手按多久没动静批量归档任务；自动命名用渠道里的弱模型在第一轮后给会话和任务起名，会话 ⋯ 里可手动按最近 3 轮起名。",
+      "anchors": [
+        { "label": "列表页", "path": "studio/packages/ui/src/board/TaskList.tsx", "anchor": "export function TaskList" },
+        { "label": "筛选的写法和匹配（纯函数）", "path": "studio/packages/ui/src/shell/filter.ts", "anchor": "export function filterTasks" },
+        { "label": "筛选框和快捷标签", "path": "studio/packages/ui/src/board/FilterBox.tsx", "anchor": "export function FilterBox" },
+        { "label": "筛选状态（标签每台机器记）", "path": "studio/packages/ui/src/board/listPrefs.ts", "anchor": "export function setListFilter" },
+        { "label": "归档助手", "path": "studio/packages/ui/src/board/ArchiveHelper.tsx", "anchor": "export function ArchiveHelper" },
+        { "label": "设置 → 任务", "path": "studio/packages/ui/src/settings/TasksPage.tsx", "anchor": "export function TasksPage" },
+        { "label": "自动命名（Host）", "path": "studio/packages/host/src/features/titles/service.ts", "anchor": "export class TitlesFeature" },
+        { "label": "调模型起名", "path": "studio/packages/host/src/features/titles/namer.ts", "anchor": "export async function askTitle" },
+        { "label": "渠道直接调用", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "directCall(" }
+      ],
+      "related": ["studio.tasks", "studio.sessions"],
+      "next": ["studio/plans/done/task-list.md"]
+    },
+    {
       "id": "studio.topics",
       "label": "专题、主控、传话和拆任务",
       "aliases": ["topic", "专题", "主控", "lead", "topic_doc", "专题文档", "task_plan_propose", "TaskPlansFeature", "TopicDocsFeature"],

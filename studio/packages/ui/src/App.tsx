@@ -18,7 +18,9 @@ import { useSettings } from "./settings/useSettings.js";
 import { DevUiBar } from "./settings/DevUi.js";
 import { setQuickModels } from "./lib/recents.js";
 import { TopBar, useFocusToggle, ViewBar } from "./shell/TopBar.js";
-import { withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { HOME, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
+import { setListFilter, useListFilter } from "./board/listPrefs.js";
+import { scopeOfChips } from "./shell/filter.js";
 import { readPlace, savePlace } from "./shell/lastPlace.js";
 import { SearchBox } from "./shell/SearchBox.js";
 import type { SearchHit } from "./shell/search.js";
@@ -95,6 +97,21 @@ export function App() {
   }, []);
   // A task or new-task page remembers where it was opened from (stage 14), whoever opens it: its "←" goes back there.
   const setView = (next: View) => setShownView((current) => withOrigin(next, current));
+  // 任务列表 (2026-12-01): the left column lights the project or topic the list's filter is down to (a single chip);
+  // a click there sets the filter to that chip (onScope below). Not on the first render: the place left comes back as it was.
+  const listFilter = useListFilter();
+  // The home page last used (list or board): the left column and a page that is gone go back there.
+  const lastHome = useRef<"list" | "board">(view.kind === "board" || ("back" in view && view.back?.kind === "board") ? "board" : "list");
+  if (view.kind === "list" || view.kind === "board") lastHome.current = view.kind;
+  const filterSeen = useRef(false);
+  useEffect(() => {
+    if (!filterSeen.current) {
+      filterSeen.current = true;
+      return;
+    }
+    const next = scopeOfChips(listFilter.chips, listFilter.text);
+    setScope((cur) => (cur.kind === next.kind && (cur.kind === "all" || (next.kind !== "all" && cur.id === next.id)) ? cur : next));
+  }, [listFilter]);
   const focus = useFocusToggle();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
   const openDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
@@ -220,7 +237,7 @@ export function App() {
           setView({ kind: "canvas", ...(calloutId ? { callout: calloutId } : {}), nav: Date.now() });
           return;
         }
-        setView(taskId ? { kind: "task", taskId, ...(sessionId ? { sessionId } : {}), ...(sessionId && passage ? { passage } : {}), nav: Date.now() } : { kind: "board" });
+        setView(taskId ? { kind: "task", taskId, ...(sessionId ? { sessionId } : {}), ...(sessionId && passage ? { passage } : {}), nav: Date.now() } : HOME);
       }),
     [],
   );
@@ -234,7 +251,7 @@ export function App() {
   useEffect(() => window.amo?.setAppIcon?.(mascot?.file ?? null), [mascot?.file]);
   useEffect(() => {
     if (!ready) return;
-    if (view.kind === "task" && !ready.tasks.some((t) => t.id === view.taskId)) setShownView({ kind: "board" });
+    if (view.kind === "task" && !ready.tasks.some((t) => t.id === view.taskId)) setShownView(HOME);
     const gone =
       (scope.kind === "topic" && !ready.topics.some((t) => t.id === scope.id && !t.archivedAt)) ||
       (scope.kind === "workspace" && !ready.workspaces.some((w) => w.id === scope.id && !w.archivedAt));
@@ -259,7 +276,8 @@ export function App() {
   setQuickModels(settings?.quickModels);
   // 测试功能 (2026-11-01): their tabs and pages are there only while turned on; until the settings arrive, none are.
   const experimental = settings?.experimentalFeatures ?? [];
-  const views = VIEWS.filter((d) => featureOn(disabled, d.feature) && experimentalOn(experimental, d.experimental));
+  // 设置 → 任务 → 显示看板 (2026-12-01): the board's tab and page go while it is off.
+  const views = VIEWS.filter((d) => featureOn(disabled, d.feature) && experimentalOn(experimental, d.experimental) && (d.kind !== "board" || settings?.showBoard !== false));
   const planning = featureOn(disabled, "planning");
   const decisionsByTask = new Map<string, number>();
   for (const d of liveDecisions(openDecisions, state.sessions)) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
@@ -279,8 +297,8 @@ export function App() {
     experimental,
     setView,
   };
-  // A page of a feature that was just turned off falls back to the board.
-  const shown: View = views.some((d) => d.kind === view.kind) ? view : { kind: "board" };
+  // A page of a feature that was just turned off falls back to the list.
+  const shown: View = views.some((d) => d.kind === view.kind) ? view : HOME;
   const def = views.find((d) => d.kind === shown.kind) as ViewDef<typeof shown.kind> | undefined;
   // "+ 新任务" over a canvas works as the canvas's own: the task goes into that topic and "←" returns to the canvas.
   const liveTopics = state.topics.filter((t) => !t.archivedAt);
@@ -321,7 +339,9 @@ export function App() {
           live={live}
           onScope={(s) => {
             setScope(s);
-            setView({ kind: "board" });
+            // 任务列表 (2026-12-01): the filter becomes that one chip (全部任务 clears it); the board keeps the scope too.
+            setListFilter(s.kind === "all" ? { chips: [], text: "" } : { chips: [{ kind: s.kind, value: s.id }], text: "" });
+            setView(lastHome.current === "board" && views.some((d) => d.kind === "board") ? { kind: "board" } : HOME);
           }}
           onSettings={() => setSettingsOpen({ at: Date.now() })}
           // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.
@@ -334,7 +354,8 @@ export function App() {
             scope={scope}
             onView={setView}
             onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
-            search={<SearchBox state={state} onOpen={openHit} />}
+            // On the list its own box filters; the jump search folds to 「Ctrl K 跳转」 (2026-12-01).
+            search={<SearchBox state={state} onOpen={openHit} compact={shown.kind === "list"} />}
             data={ctx.data}
           />
           {/* A page that fails to render says so; the title bar, the left column and the sessions carry on. */}

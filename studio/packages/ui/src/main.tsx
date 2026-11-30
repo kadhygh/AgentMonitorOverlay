@@ -18,6 +18,7 @@ import "./styles/code.css";
 import "./shell/shell.css";
 import "./board/board.css";
 import "./board/nav.css";
+import "./board/list.css";
 import "./newtask/newtask.css";
 import "./task/task.css";
 import "./chat/chat.css";

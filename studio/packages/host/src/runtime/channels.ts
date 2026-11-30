@@ -288,6 +288,21 @@ export class ChannelRegistry {
     return { ...b, key, accessToken: null };
   }
 
+  /**
+   * 自动命名 (2026-12-01): how to ask the channel one question directly — its API (Anthropic Messages for DeepSeek and
+   * Claude channels, Responses for Codex ones), address, key and model (`model`, else the channel's own: DeepSeek its
+   * first model, Claude its 快速模型, Codex its model). Null when the channel is gone, has no key or no model.
+   */
+  directCall(id: string, model: string | null): { api: "messages" | "responses"; baseUrl: string; key: string; model: string; auth: "bearer" | "x-api-key" | "both" } | null {
+    const c = this.stored().find((x) => x.id === id);
+    if (!c) return null;
+    const key = this.keyOf(c);
+    const chosen = model ?? (c.kind === "dsh" ? (c.model ?? c.models?.[0] ?? null) : c.kind === "claude" ? (c.smallModel ?? c.model) : c.model);
+    if (!key || !chosen) return null;
+    if (c.kind === "codex") return { api: "responses", baseUrl: c.baseUrl, key, model: chosen, auth: "bearer" };
+    return { api: "messages", baseUrl: c.baseUrl, key, model: chosen, auth: c.kind === "claude" ? (c.claudeAuth ?? "bearer") : "both" };
+  }
+
   /** The key and New API token a draft (the dialog's 测试) would use, falling back to what `id` has stored. */
   draftSecrets(id: string | undefined, input: { key?: string; keyFrom?: string | null; accessToken?: string }): { key: string | null; accessToken: string | null } {
     const stored = id ? this.require(id) : null;

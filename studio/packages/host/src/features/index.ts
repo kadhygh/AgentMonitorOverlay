@@ -61,6 +61,7 @@ import { reviewProgressRoutes } from "./reviewprogress/routes.js";
 import { whiteboardRoutes } from "./whiteboard/routes.js";
 import { whiteboardTools } from "./whiteboard/mcp.js";
 import { pendingRoutes } from "./pending/routes.js";
+import { titlesRoutes } from "./titles/routes.js";
 
 /**
  * Every Host feature (features/<name>/): its service class lives on HostService, its routes and MCP tools are listed
@@ -115,4 +116,5 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "reviewprogress", routes: reviewProgressRoutes },
   { name: "whiteboard", routes: whiteboardRoutes, tools: whiteboardTools },
   { name: "pending", routes: pendingRoutes },
+  { name: "titles", routes: titlesRoutes },
 ];

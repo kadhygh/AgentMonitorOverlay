@@ -77,7 +77,7 @@ export function TopBar({
       )}
       <div className="spacer" />
       {needs > 0 && (
-        <button type="button" className="needs" onClick={() => onView({ kind: "board" })} data-testid="needs-you">
+        <button type="button" className="needs" onClick={() => onView({ kind: "list" })} data-testid="needs-you">
           <span className="dot" style={{ background: "var(--attention)", width: 7, height: 7 }} />
           需要你 {needs}
         </button>

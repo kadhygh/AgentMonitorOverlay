@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { DATA_KIND_LABEL, type ArchivedEntry, type DataKind, type PurgeSummary } from "@amo-studio/protocol";
+import { DATA_KIND_LABEL, type ArchivedEntry, type DataKind, type PurgeSummary, type StateSnapshot, type StudioSettings } from "@amo-studio/protocol";
+import { ArchiveHelper } from "../board/ArchiveHelper.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { ConfirmDialog } from "../lib/ConfirmDialog.js";
@@ -38,7 +39,9 @@ function takes(s: PurgeSummary): string {
   return parts.length ? parts.join("、") : "没有别的内容";
 }
 
-export function DataPage({ link }: { link: HostLink }) {
+export function DataPage({ link, state, settings }: { link: HostLink; state: StateSnapshot; settings: StudioSettings | null }) {
+  // 归档助手 (2026-12-01): old tasks archived in one go.
+  const [helper, setHelper] = useState(false);
   const [entries, setEntries] = useState<ArchivedEntry[] | null>(null);
   const [filter, setFilter] = useState<DataKind | "all">("all");
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
@@ -113,7 +116,12 @@ export function DataPage({ link }: { link: HostLink }) {
 
   return (
     <section className="settings-section" aria-label="数据管理">
-      <span className="settings-heading">数据管理</span>
+      <span className="settings-heading data-heading">
+        数据管理
+        <button type="button" className="btn-ghost small" onClick={() => setHelper(true)} title="按「多久没动静」挑出旧任务，一次归档" data-testid="open-archive-helper">
+          归档助手…
+        </button>
+      </span>
       <span className="settings-hint">
         已归档的项目、专题、任务和会话。恢复后回到原处；彻底删除后找不回来。项目文件夹里的文件，以及 Codex、Claude Code 自己保存的对话记录，都不会被删除。
       </span>
@@ -156,6 +164,7 @@ export function DataPage({ link }: { link: HostLink }) {
           ))}
         </ul>
       )}
+      {helper && <ArchiveHelper link={link} state={state} settings={settings} onClose={() => setHelper(false)} />}
       {confirm && (
         <ConfirmDialog
           title={`彻底删除${DATA_KIND_LABEL[confirm.entry.kind]}「${confirm.entry.title}」？`}

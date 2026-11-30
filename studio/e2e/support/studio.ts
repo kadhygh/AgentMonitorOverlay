@@ -49,6 +49,11 @@ export async function launchStudio(
     agy?: boolean;
     /** Focus starts folded to its tile, as for people (2026-11-10); the specs that work in its panel start it open. */
     focusCollapsed?: boolean;
+    /**
+     * The page to start on (2026-12-01): the task list is the home page now; the specs written for the board before it
+     * start there ("board", the default), task-list.spec.ts on the list.
+     */
+    home?: "list" | "board";
   } = {},
 ): Promise<Studio> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
@@ -102,6 +107,20 @@ export async function launchStudio(
     },
     { view: options.transcriptView ?? "verbose", sidebar: options.taskSidebar ?? true, focusCollapsed: options.focusCollapsed ?? false },
   );
+  // Only from the list: a relaunch that comes back to a task or the canvas stays there.
+  if ((options.home ?? "board") === "board") {
+    const tabs = page.locator(".view-tabs");
+    await expect(tabs.getByRole("button", { name: "看板", exact: true })).toBeEnabled();
+    // Saved as the place left and reloaded rather than clicked: a click would be a step that 后退 goes back over.
+    if ((await tabs.getByRole("button", { name: "列表", exact: true }).getAttribute("aria-current")) === "page") {
+      await page.evaluate(() => {
+        const saved = JSON.parse(localStorage.getItem("amo.lastPlace") ?? "{}") as { scope?: unknown };
+        localStorage.setItem("amo.lastPlace", JSON.stringify({ view: { kind: "board" }, scope: saved.scope ?? { kind: "all" } }));
+      });
+      await page.reload();
+      await expect(tabs.getByRole("button", { name: "看板", exact: true })).toHaveAttribute("aria-current", "page");
+    }
+  }
 
   async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
     const info = JSON.parse(readFileSync(join(dataDir, "host.json"), "utf8")) as { url: string };

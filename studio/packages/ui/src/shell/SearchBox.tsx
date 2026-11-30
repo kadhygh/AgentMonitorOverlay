@@ -7,7 +7,11 @@ import { markParts, searchAll, searchTokens, type SearchHit } from "./search.js"
  * 搜索 (stage 14), left of "+ 新任务": finds a task or a session by name, project or topic and opens it. Ctrl K from
  * anywhere puts the cursor here; ↑ ↓ choose, Enter opens, Esc clears and leaves.
  */
-export function SearchBox({ state, onOpen, disabled = false }: { state: StateSnapshot | null; onOpen(hit: SearchHit): void; disabled?: boolean }) {
+/**
+ * `compact` (2026-12-01, the task list has its own filter box): folded to a small 「Ctrl K 跳转」 until clicked or Ctrl K,
+ * then the box as usual; it folds again when it closes.
+ */
+export function SearchBox({ state, onOpen, disabled = false, compact = false }: { state: StateSnapshot | null; onOpen(hit: SearchHit): void; disabled?: boolean; compact?: boolean }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -21,9 +25,12 @@ export function SearchBox({ state, onOpen, disabled = false }: { state: StateSna
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
       e.preventDefault();
-      input.current?.focus();
-      input.current?.select();
       setOpen(true);
+      // Folded, the input is there only after this render.
+      requestAnimationFrame(() => {
+        input.current?.focus();
+        input.current?.select();
+      });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -49,8 +56,26 @@ export function SearchBox({ state, onOpen, disabled = false }: { state: StateSna
     input.current?.blur();
   };
 
+  if (compact && !open) {
+    return (
+      <button
+        type="button"
+        className="search-hint"
+        disabled={disabled}
+        title="跳到一个任务或会话（Ctrl K）"
+        onClick={() => {
+          setOpen(true);
+          requestAnimationFrame(() => input.current?.focus());
+        }}
+        data-testid="search-hint"
+      >
+        <kbd>Ctrl K</kbd> 跳转
+      </button>
+    );
+  }
+
   return (
-    <div className="search-box" ref={box}>
+    <div className={compact ? "search-box compact-open" : "search-box"} ref={box}>
       <svg className="search-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="7" cy="7" r="4.5" />
         <path d="M10.5 10.5 14 14" />

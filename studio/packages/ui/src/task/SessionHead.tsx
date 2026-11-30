@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Session } from "@amo-studio/protocol";
-import { HostApiError, type HostLink } from "../host/client.js";
+import { call, HostApiError, type HostLink } from "../host/client.js";
+import { useSettings } from "../settings/useSettings.js";
+import { showToast } from "../lib/toast.js";
 import { openMarks } from "../marks/open.js";
 import { CopyId } from "../lib/CopyId.js";
 import { openInEditor, revealInExplorer } from "../lib/openin.js";
@@ -90,6 +92,16 @@ export function SessionHead({
   const remote = session.runtime === "remote";
   const vscode = useVsCode(link);
   const fail = (err: unknown) => onError(err instanceof HostApiError ? err.message : String(err));
+  // 自动命名 (2026-12-01, plans/done/task-list.md): the weak model of 设置 → 任务 names this session from its last 3 rounds.
+  const namer = useSettings(link)?.autoTitle.channelId ?? null;
+  const [naming, setNaming] = useState(false);
+  const autoName = () => {
+    setNaming(true);
+    void call(link, "POST /api/sessions/:id/auto-title", { id: session.id })
+      .then((s) => showToast({ text: `会话改名为「${s.title}」`, key: "auto-title" }))
+      .catch(fail)
+      .finally(() => setNaming(false));
+  };
   const dir = remote ? undefined : workdir;
   // DSH shows it greyed (2026-11-10, the user: 灰掉就行); a Claude subagent has no conversation of its own.
   // A copy's (2026-11-12) is made on the computer it runs on; its subagents and delegated sessions follow their parent there.
@@ -255,6 +267,25 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
             >
               {taskLead.is ? "✓ 任务主控" : "设为任务主控"}
             </button>
+          )}
+          {!session.archivedAt && !remote && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                title={namer ? "让设置里选的模型按最近 3 轮对话给这个会话起个新名字（任务名不动）" : "还没选起名用的模型：在 设置 → 任务 → 自动命名 里选一个渠道"}
+                disabled={!namer || naming}
+                onClick={pick(autoName)}
+                data-testid="session-auto-title"
+              >
+                {naming ? "起名中…" : "自动命名"}
+              </button>
+              {!namer && (
+                <span className="menu-note" data-testid="session-auto-title-off">
+                  在 设置 → 任务 → 自动命名 里选一个渠道后可用
+                </span>
+              )}
+            </>
           )}
           {onCopyRef && (
             <button type="button" role="menuitem" title="复制一行「Studio 会话「名」 studio:设备号:会话id（任务 …）」，贴给 AI 或别人，让对方知道说的是哪个会话" onClick={pick(onCopyRef)} data-testid="session-copy-ref">

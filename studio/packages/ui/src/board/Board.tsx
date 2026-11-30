@@ -162,7 +162,7 @@ export function Board({ tasks, sessions, workspaces, topics, scope, onOpen, onMo
               : cards.map(card)}
             {cards.length === 0 && <div className="empty-col">空</div>}
             {/* Archived tasks leave the board; the last column offers them. */}
-            {col === TASK_COLUMNS[TASK_COLUMNS.length - 1] && <ArchivedTasks tasks={tasks} workspaces={workspaces} topics={topics} scope={scope} onOpen={onOpen} />}
+            {col === TASK_COLUMNS[TASK_COLUMNS.length - 1] && <ArchivedTasks tasks={tasks} sessions={sessions} workspaces={workspaces} topics={topics} scope={scope} onOpen={onOpen} />}
           </div>
         );
       })}

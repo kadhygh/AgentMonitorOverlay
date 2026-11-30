@@ -41,6 +41,8 @@ const GRAPH: Record<string, string[]> = {
   // 2026-11-26: a 主控 asks its own person at a 闸门 with the session's question card (collab's decisions).
   teamrelay: ["attachments", "collab", "config", "pending", "sessions", "tasks"],
   topics: ["tasks"],
+  // 自动命名 (2026-12-01): its setting is config's; it renames sessions and tasks.
+  titles: ["config", "sessions", "tasks"],
   reviewprogress: ["config"],
   tracks: ["remote", "teamrelay"],
   viewpacks: ["remote"],

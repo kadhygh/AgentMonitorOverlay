@@ -16,8 +16,8 @@ describe("last place", () => {
     delete (globalThis as { localStorage?: unknown }).localStorage;
   });
 
-  it("starts on the board, everything in scope", () => {
-    expect(readPlace()).toEqual({ view: { kind: "board" }, scope: { kind: "all" } });
+  it("starts on the task list (2026-12-01), everything in scope", () => {
+    expect(readPlace()).toEqual({ view: { kind: "list" }, scope: { kind: "all" } });
   });
 
   it("comes back to a task on the session last looked at, and where its ← goes", () => {
@@ -27,13 +27,15 @@ describe("last place", () => {
     expect(readPlace()).toEqual({ view: { kind: "task", taskId: "t1", sessionId: "s2", back: { kind: "canvas" } }, scope: { kind: "topic", id: "p1" } });
   });
 
-  it("comes back to the canvas; other pages come back as the board", () => {
+  it("comes back to the canvas or the board; other pages come back as the list", () => {
     savePlace({ kind: "canvas" }, { kind: "workspace", id: "w1" });
     expect(readPlace().view).toEqual({ kind: "canvas" });
     savePlace({ kind: "new" }, { kind: "all" });
     expect(readPlace().view).toEqual({ kind: "new" });
-    savePlace({ kind: "review" } as never, { kind: "all" });
+    savePlace({ kind: "board" }, { kind: "all" });
     expect(readPlace().view).toEqual({ kind: "board" });
+    savePlace({ kind: "review" } as never, { kind: "all" });
+    expect(readPlace().view).toEqual({ kind: "list" });
   });
 
   it("keeps the most recent hundred tasks' sessions", () => {

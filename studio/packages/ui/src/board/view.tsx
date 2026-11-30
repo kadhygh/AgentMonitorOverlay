@@ -10,7 +10,8 @@ import type { BoardPanel, ViewDef } from "../shell/views.js";
 export function boardView(panels: readonly BoardPanel[]): ViewDef<"board"> {
   return {
     kind: "board",
-    tab: { label: "看板", open: () => ({ kind: "board" }), alsoFor: ["task"] },
+    // 2026-12-01: a task opened from nowhere counts as the list's (listView), not the board's.
+    tab: { label: "看板", open: () => ({ kind: "board" }) },
     render: (_view, ctx) => {
       const { link, state, scope, data, setView } = ctx;
       return (

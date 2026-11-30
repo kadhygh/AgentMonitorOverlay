@@ -286,3 +286,7 @@
 .dev-ui-bar { display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--attention-bg); border-bottom: 1px solid var(--attention-border); color: var(--text); font-size: var(--fs-sm); flex: none; }
 .dev-ui-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dev-ui-bar code { font-family: var(--font-code); }
+/* 数据管理: 归档助手… at the right of the heading (2026-12-01). */
+.settings-heading.data-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.settings-heading.data-heading .btn-ghost { font-family: var(--font-ui); font-weight: 400; }
+.auto-title-extra textarea { flex: 1; min-height: 52px; padding: 6px 10px; height: auto; resize: vertical; font: inherit; font-size: var(--fs-sm); }

@@ -1,5 +1,7 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { AUTO_TITLE_DEFAULTS, MAX_PINNED_TASKS, MAX_QUICK_FILTERS, QUICK_FILTER_NAME_MAX, QUICK_FILTER_TEXT_MAX, type AutoTitleSettings, type FilterChip, type QuickFilter } from "@amo-studio/protocol";
+import { mergeAutoTitle } from "../../core/auto-title-settings.js";
 import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { autoCompactUnset, readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
@@ -7,7 +9,17 @@ import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
 import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/model-prefs.js";
 import { newId } from "../../store/store.js";
 import type { CredentialStore } from "../../runtime/credentials.js";
-import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY } from "../../core/shared.js";
+import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, QUICK_FILTERS_KEY, PINNED_TASKS_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
+
+/** JSON from the key-value store, or `fallback` when absent or unreadable. */
+function readJson(raw: string | undefined, fallback: unknown): unknown {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return fallback;
+  }
+}
 import { Feature } from "../../core/feature.js";
 
 /** Studio settings, 常用预设, model credentials, model choices and subscription usage. */
@@ -44,7 +56,63 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       projectGroups: this.projectGroups(),
       topicGroups: this.topicGroups(),
       subsessionNotes: this.subsessionNotes(),
+      showBoard: this.store.getKv(SHOW_BOARD_KEY)?.value !== "0",
+      quickFilters: this.quickFilters(),
+      pinnedTasks: this.pinnedTasks(),
+      autoTitle: this.autoTitle(),
     };
+  }
+
+  /** 快捷标签 (任务列表, 2026-12-01), as saved. */
+  private quickFilters(): QuickFilter[] {
+    const v = readJson(this.store.getKv(QUICK_FILTERS_KEY)?.value, []);
+    return Array.isArray(v) ? (v as QuickFilter[]) : [];
+  }
+
+  /** 钉住的任务 that still exist and are not archived, in pin order. */
+  private pinnedTasks(): Id[] {
+    const v = readJson(this.store.getKv(PINNED_TASKS_KEY)?.value, []);
+    return Array.isArray(v) ? (v as unknown[]).filter((id): id is Id => typeof id === "string" && !!this.store.getTask(id) && !this.store.getTask(id)!.archivedAt) : [];
+  }
+
+  /** 自动命名 (设置 → 任务, 2026-12-01): the defaults under what was saved; a channel that is gone turns it off. */
+  autoTitle(): AutoTitleSettings {
+    const v = readJson(this.store.getKv(AUTO_TITLE_KEY)?.value, {});
+    const saved = v && typeof v === "object" && !Array.isArray(v) ? (v as Partial<AutoTitleSettings>) : {};
+    const out = { ...AUTO_TITLE_DEFAULTS, ...saved };
+    if (out.channelId && !this.options.channels?.isChannel(out.channelId)) out.channelId = null;
+    return out;
+  }
+
+  /** A new list of 快捷标签: a name each (a repeated name replaces the earlier one), chips of known kinds, the text. */
+  private checkQuickFilters(list: unknown): QuickFilter[] {
+    if (!Array.isArray(list) || list.length > MAX_QUICK_FILTERS) throw new HostError("bad_request", `quickFilters must be a list of at most ${MAX_QUICK_FILTERS}`);
+    const out: QuickFilter[] = [];
+    for (const item of list as unknown[]) {
+      const o = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+      const name = boundedText(o.name, "name", QUICK_FILTER_NAME_MAX);
+      const text = o.text === undefined || o.text === null ? "" : typeof o.text === "string" && o.text.length <= QUICK_FILTER_TEXT_MAX ? o.text.trim() : undefined;
+      if (text === undefined) throw new HostError("bad_request", `a quick filter's text is limited to ${QUICK_FILTER_TEXT_MAX} characters`);
+      if (o.chips !== undefined && (!Array.isArray(o.chips) || o.chips.length > 20)) throw new HostError("bad_request", "chips must be a list of at most 20");
+      const chips: FilterChip[] = ((o.chips as unknown[] | undefined) ?? []).map((c) => {
+        const x = c && typeof c === "object" ? (c as Record<string, unknown>) : {};
+        if (!["workspace", "group", "topic", "status"].includes(x.kind as string) || typeof x.value !== "string" || !x.value || x.value.length > 80) throw new HostError("bad_request", "chips are { kind: workspace | group | topic | status, value, neg? }");
+        return { kind: x.kind as FilterChip["kind"], value: x.value, ...(x.neg === true ? { neg: true } : {}) };
+      });
+      if (!chips.length && !text) throw new HostError("bad_request", "a quick filter needs chips or text");
+      const id = typeof o.id === "string" && o.id ? o.id.slice(0, 64) : newId("qf");
+      const at = out.findIndex((q) => q.name === name);
+      const next = { id, name, chips, text };
+      if (at >= 0) out[at] = next;
+      else out.push(next);
+    }
+    return out;
+  }
+
+  /** A new 自动命名 setting, over the saved one. */
+  private checkAutoTitle(patch: unknown): AutoTitleSettings {
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new HostError("bad_request", "autoTitle must be an object");
+    return mergeAutoTitle(this.autoTitle(), patch as Record<string, unknown>, (id) => !!this.options.channels?.isChannel(id));
   }
 
   /**
@@ -290,7 +358,18 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown }): StudioSettings {
+  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown; showBoard?: unknown; quickFilters?: unknown; pinnedTasks?: unknown; autoTitle?: unknown }): StudioSettings {
+    if (input.showBoard !== undefined) {
+      if (typeof input.showBoard !== "boolean") throw new HostError("bad_request", "showBoard must be true or false");
+      this.store.setKv(SHOW_BOARD_KEY, input.showBoard ? "1" : "0");
+    }
+    if (input.quickFilters !== undefined) this.store.setKv(QUICK_FILTERS_KEY, JSON.stringify(this.checkQuickFilters(input.quickFilters)));
+    if (input.pinnedTasks !== undefined) {
+      const ids = input.pinnedTasks;
+      if (!Array.isArray(ids) || ids.length > MAX_PINNED_TASKS || ids.some((id) => typeof id !== "string")) throw new HostError("bad_request", `pinnedTasks must be a list of at most ${MAX_PINNED_TASKS} task ids`);
+      this.store.setKv(PINNED_TASKS_KEY, JSON.stringify([...new Set(ids as string[])].filter((id) => this.store.getTask(id))));
+    }
+    if (input.autoTitle !== undefined) this.store.setKv(AUTO_TITLE_KEY, JSON.stringify(this.checkAutoTitle(input.autoTitle)));
     if (input.subsessionNotes !== undefined) this.store.setKv(SUBSESSION_NOTES_KEY, JSON.stringify(this.checkSubsessionNotes(input.subsessionNotes)));
     if (input.projectGroups !== undefined) this.store.setKv(PROJECT_GROUPS_KEY, JSON.stringify(this.checkProjectGroups(input.projectGroups)));
     if (input.topicGroups !== undefined) this.store.setKv(TOPIC_GROUPS_KEY, JSON.stringify(this.checkTopicGroups(input.topicGroups)));

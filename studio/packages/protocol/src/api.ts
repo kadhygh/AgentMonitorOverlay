@@ -418,6 +418,14 @@ export interface StudioSettings {
   topicGroups: TopicGroup[];
   /** 设置 → 子会话 (2026-10-26): notes on models as sub-sessions, for the main model. */
   subsessionNotes: SubsessionNote[];
+  /** 任务列表 (2026-12-01): the 看板 tab is shown (设置 → 任务); the list is always there. */
+  showBoard: boolean;
+  /** 快捷标签 under the task list's filter box, in order. */
+  quickFilters: QuickFilter[];
+  /** 钉住的任务, in the order they were pinned (kept here, not on the task: pinning is no activity). */
+  pinnedTasks: Id[];
+  /** 自动命名 (设置 → 任务). */
+  autoTitle: AutoTitleSettings;
 }
 
 /**
@@ -442,6 +450,54 @@ export interface TopicGroup {
   description: string;
   topicIds: Id[];
 }
+
+/**
+ * 任务列表的筛选框 (2026-12-01, plans/done/task-list.md): what a 标签 in the box (or in a 快捷标签) stands for. `value` is a
+ * workspace, project group or topic id ("none" for a task in no topic), or a TaskListStatus; `neg`: leave those out.
+ */
+export interface FilterChip {
+  kind: "workspace" | "group" | "topic" | "status";
+  value: string;
+  neg?: boolean;
+}
+
+/** A task's state in the list: a session running, one waiting for the person, stopped, or none started yet. */
+export type TaskListStatus = "running" | "waiting" | "idle" | "todo";
+
+/** 快捷标签 (2026-12-01): a filter the person saved under a name, shown under the box. */
+export interface QuickFilter {
+  id: Id;
+  name: string;
+  chips: FilterChip[];
+  text: string;
+}
+
+export const MAX_QUICK_FILTERS = 40;
+export const QUICK_FILTER_NAME_MAX = 24;
+export const QUICK_FILTER_TEXT_MAX = 400;
+export const MAX_PINNED_TASKS = 100;
+
+/**
+ * 自动命名 (设置 → 任务, 2026-12-01): a weak model of one of the person's channels names sessions and tasks — by itself
+ * after a task's first turn, or from a session's ⋯ on its last 3 rounds. `channelId` null: off.
+ */
+export interface AutoTitleSettings {
+  channelId: string | null;
+  /** The channel's model to ask; null: the channel's own (DeepSeek: its first model, Claude: 快速模型, Codex: its model). */
+  model: string | null;
+  /** 第一轮结束后自动命名会话和任务. */
+  afterFirstTurn: boolean;
+  /** 标题前加项目名: 「项目名 · 标题」 (not for the common space). */
+  projectPrefix: boolean;
+  /** The title's length at most, in characters. */
+  maxChars: number;
+  /** The person's own words added to what the model is asked. */
+  extra: string;
+}
+
+export const AUTO_TITLE_DEFAULTS: AutoTitleSettings = { channelId: null, model: null, afterFirstTurn: true, projectPrefix: false, maxChars: 20, extra: "" };
+export const AUTO_TITLE_MAX_CHARS = { min: 6, max: 40 } as const;
+export const AUTO_TITLE_EXTRA_MAX = 300;
 
 /** A channel's own 自动压缩点: tokens, or "cli" to leave it to the CLI. */
 export type AutoCompactChoice = number | "cli";
@@ -853,7 +909,9 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[] }; res: StudioSettings };
+  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
+  /** 自动命名 → 试一下 (2026-12-01): names a sample conversation with these settings (the saved ones for what is left out). */
+  "POST /api/auto-title/try": { req: Partial<AutoTitleSettings>; res: { title: string; ms: number } };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */
   "GET /api/profiles/:id/choices": { req: void; res: ProfileChoices };
   "GET /api/credentials": { req: void; res: CredentialStatus[] };
@@ -978,6 +1036,8 @@ export interface HostRoutes
   /** Renames the session in its runtime too (Codex thread name, Claude session title). */
   /** Its name, and/or 先问 (Session.askFirst, 2026-11-25). */
   "PATCH /api/sessions/:id": { req: { title?: string; askFirst?: boolean }; res: Session };
+  /** 自动命名 (session ⋯, 2026-12-01): the 自动命名 model names the session from its last 3 rounds. */
+  "POST /api/sessions/:id/auto-title": { req: void; res: Session };
   /** Switches the session's model, effort or permissions (null clears back to the default). Codex: from the next turn. */
   "PATCH /api/sessions/:id/options": { req: { model?: string | null; effort?: string | null; permission?: string | null; fast?: boolean | null }; res: Session };
   /** Archives the session together with its forks and subagents; returns every session changed. */

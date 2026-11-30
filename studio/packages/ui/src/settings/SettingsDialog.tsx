@@ -9,6 +9,7 @@ import { DevUiSection } from "./DevUi.js";
 import { ExperimentalSection } from "./ExperimentalSection.js";
 import { ScratchpadSettings } from "../scratchpad/ScratchpadSettings.js";
 import { DataPage } from "./DataPage.js";
+import { TasksPage } from "./TasksPage.js";
 import { QuotaPage } from "./QuotaPage.js";
 import { StatsPage } from "./StatsPage.js";
 import { useDialogSize } from "./dialogSize.js";
@@ -26,6 +27,8 @@ import { pickDirectory } from "../folders/FolderPicker.js";
 /** The pages of 设置, one per area, in the left column. */
 const PAGES = [
   { id: "ui", label: "界面" },
+  // 2026-12-01: 显示看板 and 自动命名 (plans/done/task-list.md).
+  { id: "tasks", label: "任务" },
   { id: "models", label: "模型" },
   { id: "subsession", label: "子会话" },
   { id: "quota", label: "额度" },
@@ -270,7 +273,8 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
               </>
             )}
             {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
-            {page === "data" && <DataPage link={link} />}
+            {page === "tasks" && <TasksPage link={link} settings={settings} />}
+            {page === "data" && <DataPage link={link} state={state} settings={settings} />}
             {page === "duty" && <DutyPage link={link} state={state} />}
             {page === "mcp" && <McpPage link={link} />}
             {page === "maintenance" && <MaintenancePage link={link} />}

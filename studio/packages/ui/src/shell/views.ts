@@ -10,6 +10,8 @@ import type { ReadPlace } from "../task/readPlace.js";
 // `nav` changes when Focus asks for a session, so an already open task page re-opens on that session.
 // `back`: the page the new-task or task page was opened from, where its "←" returns (the board when absent).
 export type View =
+  /** 任务列表 (2026-12-01): the home page. */
+  | { kind: "list" }
   | { kind: "board" }
   /** `callout`: a question on the canvas to open (from Focus, 画布审阅 2026-10-27); `nav` changes with each ask. */
   | { kind: "canvas"; callout?: string; nav?: number }
@@ -23,11 +25,14 @@ export type View =
    */
   | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; scroll?: ReadPlace };
 
-const BACK_LABEL: Partial<Record<View["kind"], string>> = { board: "看板", canvas: "画布", panorama: "全景" };
+const BACK_LABEL: Partial<Record<View["kind"], string>> = { list: "列表", board: "看板", canvas: "画布", panorama: "全景" };
 
-/** Where a page's "←" goes and what it says: the page it came from when that is the board, a canvas or 全景, else the board. */
+/** The home page (2026-12-01: the task list; the board before). */
+export const HOME: View = { kind: "list" };
+
+/** Where a page's "←" goes and what it says: the page it came from when that is the list, the board, a canvas or 全景, else the list. */
 export function backTo(back: View | undefined): { view: View; label: string } {
-  return back && BACK_LABEL[back.kind] ? { view: back, label: BACK_LABEL[back.kind]! } : { view: { kind: "board" }, label: "看板" };
+  return back && BACK_LABEL[back.kind] ? { view: back, label: BACK_LABEL[back.kind]! } : { view: HOME, label: "列表" };
 }
 
 /**
@@ -36,7 +41,7 @@ export function backTo(back: View | undefined): { view: View; label: string } {
  */
 export function withOrigin(next: View, current: View): View {
   if ((next.kind !== "task" && next.kind !== "new") || next.back) return next;
-  const origin = current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
+  const origin = current.kind === "list" || current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
   return origin ? { ...next, back: origin } : next;
 }
 
