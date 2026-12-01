@@ -62,15 +62,21 @@ test("Alt+← returns to the same words of a long conversation whose turns are n
   const b = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "刚完成", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "好了" } });
   await page.getByTestId("task-card").filter({ hasText: "读到一半" }).click();
   const replies = page.getByTestId("msg-agent");
+  // Each turn over before the next is sent (2026-12-01): a reply can be shown before its turn ends, and on a busy
+  // machine the next message then went into the running turn, which is drawn another way (its reply folded under
+  // 已完成) — and a turn drawn that way came back 2px off (98 for 100), 2 in 24 runs at 6 workers.
+  const turnOver = () =>
+    expect
+      .poll(async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === a.session.id)?.status, { timeout: 30_000 })
+      .toBe("idle");
   await expect(replies).toHaveCount(1, { timeout: 30_000 });
+  await turnOver();
   for (let n = 2; n <= 9; n++) {
     await studio.api("POST", `/api/sessions/${a.session.id}/messages`, { text: longTurn(n) });
     await expect(replies).toHaveCount(n, { timeout: 30_000 });
+    // (the last one: its end can still scroll a conversation that follows the bottom)
+    await turnOver();
   }
-  // The last turn over (its end can still scroll a conversation that follows the bottom).
-  await expect
-    .poll(async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === a.session.id)?.status, { timeout: 30_000 })
-    .toBe("idle");
   await page.waitForTimeout(300);
 
   // Reading the 4th reply's 10th paragraph, 100px below the top of the view.

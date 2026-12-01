@@ -27,7 +27,7 @@
     "verify": "npm run typecheck && npm run test && npm run build",
     "test:codex-mock": "tsc -b && node packages/testkit/scripts/verify-mock-codex.mjs",
     "host": "tsc -b && node packages/host/dist/bin.js",
-    "e2e": "npm run build && playwright test -c e2e/playwright.config.ts",
+    "e2e": "node scripts/e2e-full.mjs",
     "e2e:related": "node scripts/e2e-related.mjs",
     "e2e:timings": "node scripts/e2e-timings.mjs",
     "start": "npm run build && electron packages/app",

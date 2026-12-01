@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classesOf, relatedSpecs, routePatterns, specUsesId, testIdsOf, toolNamesOf } from "./e2e-related.mjs";
+import { relayMayRun } from "./e2e-full.mjs";
 import { testsOf, totals } from "./e2e-timings.mjs";
 
 // 平时只跑相关的 e2e (2026-12-01): which specs a change touches, and where a run's time goes.
@@ -83,5 +84,17 @@ describe("e2e-timings", () => {
       { file: "board.spec.ts", title: "group › b", project: "studio", ms: 500, attempts: 1, status: "expected" },
     ]);
     expect(totals(tests, (t) => t.file)).toEqual([{ key: "board.spec.ts", ms: 4500, count: 2 }]);
+  });
+});
+
+describe("e2e-full", () => {
+  it("builds the relay client only when a relay spec can run", () => {
+    expect(relayMayRun([])).toBe(true);
+    expect(relayMayRun(["--grep", "协作"])).toBe(true);
+    expect(relayMayRun(["--project=studio"])).toBe(false);
+    expect(relayMayRun(["--project", "studio", "--project", "relay"])).toBe(true);
+    expect(relayMayRun(["e2e/studio/nav-history.spec.ts", "--workers=2"])).toBe(false);
+    expect(relayMayRun(["e2e/relay/cowork.spec.ts"])).toBe(true);
+    expect(relayMayRun(["e2e\\relay\\refs.spec.ts:81"])).toBe(true);
   });
 });

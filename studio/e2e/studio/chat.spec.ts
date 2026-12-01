@@ -109,12 +109,15 @@ test("a message the Host does not answer: 正在发送… after a few seconds, i
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/api/sessions/*/messages", async (route) => (await held, route.continue()));
+  // The 30 s given to the Host is fast-forwarded, not waited for (2026-12-01: it made this the slowest Studio case).
+  await page.clock.install();
   await composer(page).fill("这条卡住了");
   await composer(page).press("Enter");
   await expect(composer(page)).toHaveValue("");
   await expect(page.locator(".composer-hint")).toHaveText("正在发送…", { timeout: 10_000 });
   await screenshot(studio.app, "studio", "send-slow", page);
-  await expect(composer(page)).toHaveValue("这条卡住了", { timeout: 40_000 });
+  await page.clock.fastForward(31_000);
+  await expect(composer(page)).toHaveValue("这条卡住了", { timeout: 10_000 });
   await expect(page.getByText(/Host 还没回应：文字放回了输入框/)).toBeVisible();
   await expect(page.locator(".composer-hint")).not.toContainText("正在发送");
   await screenshot(studio.app, "studio", "send-given-up", page);

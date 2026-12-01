@@ -29,7 +29,10 @@ test("Codex and Claude sessions read the canvas through the AMO MCP", async () =
       workspaceId: ws.id, topicId: topic.id,
       firstSession: { profileId, text: "[[mcp: canvas_read]]" },
     });
-    await page.getByRole("button", { name: "返回看板" }).click().catch(() => undefined);
+    // Back to the board from the task before; the first time there is none (2026-12-01: a click waiting for a button
+    // that never came, caught, cost 30 s a test).
+    const back = page.getByRole("button", { name: "返回看板" });
+    if (await back.isVisible()) await back.click();
     await page.getByTestId("task-card").filter({ hasText: title }).click();
     try {
       await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
@@ -85,7 +88,8 @@ test("canvas changes from Codex and Claude sessions wait for the person's approv
     const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).length;
     await expect.poll(replies, { timeout: 60_000 }).toBe(1);
     await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_group_create {"title":"${title}"}]]` });
-    await page.getByRole("button", { name: "返回看板" }).click().catch(() => undefined);
+    const back = page.getByRole("button", { name: "返回看板" });
+    if (await back.isVisible()) await back.click();
     await page.getByTestId("task-card").filter({ hasText: title }).click();
     // Codex asks through an MCP elicitation, Claude through canUseTool: both become the same approval card.
     const card = page.getByTestId("approval").last();

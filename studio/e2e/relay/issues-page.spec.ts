@@ -29,6 +29,12 @@ async function ai(key: string, method: string, path: string, body: unknown) {
   expect(res.ok).toBe(true);
 }
 
+/** The page looks again now, as when it comes back to the front, not at its next 5 s (2026-12-01: six waits for it
+ *  made this the slowest relay case, 32 s). The first change below is still left to the page's own look. */
+async function look(page: Page): Promise<void> {
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+}
+
 async function drop(page: Page, target: string) {
   await page.evaluate(
     ({ b64, sel }) => {
@@ -103,6 +109,7 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
 
   // Fixed by the AI, then 发布打包.
   await ai(me.key, "POST", "/api/issues/1/entries", { body: "修好了：新会话开好后草稿立刻按会话存下。", ai: true, status: "fixed" });
+  await look(page);
   await expect(page.getByTestId("issues-release")).toContainText("待发布 1 个", { timeout: 15_000 });
   await page.getByRole("button", { name: "发布打包" }).click();
   await expect(page.getByTestId("issues-release")).toContainText("已请求发布");
@@ -116,6 +123,7 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
   store!.db.prepare("INSERT INTO issue_meta (key, value) VALUES ('release.builds', ?)").run(JSON.stringify([past(t0 + 3600_000, true, [0.9 * min, 1.6 * min, 0.1 * min, 4.2 * min, 0.7 * min]), past(t0, false, [1 * min, 1.4 * min, 0.1 * min, 2 * min]), { ...past(t0 - 3600_000, true, [6 * min]), steps: ["测试", "提交版本", "打包", "发布"], step: 3, stepAt: [t0 - 3600_000] }]));
   await ai(me.key, "POST", "/api/issues/release/build", { start: { label: "AMO Studio 0.9.19", steps: ["类型检查", "单测", "提交版本", "打包", "发布"] } });
   await ai(me.key, "POST", "/api/issues/release/build", { step: 3 });
+  await look(page);
   await expect(page.getByTestId("issues-build")).toContainText("正在打包：AMO Studio 0.9.19 · 第 4/5 步「打包」", { timeout: 15_000 });
   await expect(page.getByTestId("issues-build")).toContainText("预计还要");
   await expect(page.locator("#stages .stage-name")).toHaveText(["✓ 类型检查", "✓ 单测", "✓ 提交版本", "◐ 打包", "○ 发布"]);
@@ -130,6 +138,7 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
   await expect(page.getByTestId("issues-build-row").nth(2)).toContainText("! 失败");
   await page.screenshot({ path: join(shots, "I5-building.png") });
   await ai(me.key, "POST", "/api/issues/release/build", { end: { ok: false, message: "npm run package:platform: exit 1" } });
+  await look(page);
   await expect(page.getByTestId("issues-build")).toContainText("上次打包停在「打包」", { timeout: 15_000 });
   await expect(page.locator("#stages .st-bad .stage-name")).toHaveText("! 打包");
   await page.locator("#history summary").click();
@@ -137,6 +146,7 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
   // A longer issue folds the entries between the report and the last few; 展开 shows them.
   await ai(me.key, "POST", "/api/issues/1/entries", { body: "补一句：只在 Studio 刚启动时这样", ai: false });
   await ai(me.key, "POST", "/api/issues/1/entries", { body: "好，我再看看启动时的草稿读取", ai: true, status: "working" });
+  await look(page);
   await expect(page.getByTestId("issue-unfold")).toHaveText("展开前面 3 条来往", { timeout: 15_000 });
   await page.screenshot({ path: join(shots, "I6-folded.png") });
   await page.getByTestId("issue-unfold").click();
@@ -150,6 +160,7 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
   // Studio: 前往讨论 hands it to them, 值守 leaves it alone, the session id shown to copy; 交回值守 gives it back.
   await ai(me.key, "POST", "/api/issues", { title: "便签想支持多窗口", body: "每条便签能单独拖出来" });
   await ai(me.key, "POST", "/api/issues/2/entries", { body: "这牵涉便签的窗口模型和存储，我想这样做：…… 你看行不行？", ai: true, status: "asking", session: "s-3a665306-3e14-425f-8bc4-e52ae057be8d" });
+  await look(page);
   await expect(page.getByTestId("issues-tab-you")).toHaveText("要你看1", { timeout: 15_000 });
   await page.getByTestId("issues-tab-you").click();
   await expect(page.getByTestId("issue-row")).toHaveCount(1);
@@ -232,6 +243,7 @@ test("问题页 维护者 (2026-11-03): another's report waits for review, 打�
   await expect(dai.getByTestId("issues-tab-you")).toHaveText("要你看");
 
   // 小吴 reads why (要你看), answers: handed in again.
+  await look(wu);
   await expect(wu.getByTestId("issues-tab-you")).toHaveText("要你看1", { timeout: 15_000 });
   await expect(wu.getByTestId("issue-review-note")).toContainText("维护者打回了这个问题", { timeout: 15_000 });
   await expect(wu.getByTestId("issues-detail")).toContainText("是哪个聊天？贴一张截图");
@@ -242,6 +254,7 @@ test("问题页 维护者 (2026-11-03): another's report waits for review, 打�
   await expect(wu.getByTestId("issue-row")).toContainText("待审核");
 
   // 确认制作: 新, for 值守; the page says who let it through.
+  await look(dai);
   await expect(dai.getByTestId("issues-tab-you")).toHaveText("要你看1", { timeout: 15_000 });
   await expect(dai.getByTestId("issue-approve")).toBeVisible({ timeout: 15_000 });
   await dai.getByTestId("issue-approve").click();
