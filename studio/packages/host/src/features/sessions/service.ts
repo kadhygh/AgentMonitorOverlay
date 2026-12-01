@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { experimentalEnabled, inTurn, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { experimentalEnabled, inTurn, LATEST_ITEMS, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
@@ -95,6 +95,17 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   }
 
   /** `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. */
+  /** 任务列表 · 会话在前 (2026-12-01): each session's row words from its last items (protocol latest.ts). */
+  latest(ids: unknown): Record<Id, SessionLatest> {
+    if (!Array.isArray(ids) || ids.length > 200 || ids.some((id) => typeof id !== "string")) throw new HostError("bad_request", "ids must be at most 200 session ids");
+    const out: Record<Id, SessionLatest> = {};
+    for (const id of ids as Id[]) {
+      const s = this.store.getSession(id);
+      if (s) out[id] = sessionLatest(s, this.store.listLastItems(id, LATEST_ITEMS));
+    }
+    return out;
+  }
+
   items(sessionId: Id, afterSeq = 0, tail = 0): SessionItem[] {
     this.requireSession(sessionId);
     if (tail <= 0) return this.store.listItems(sessionId, afterSeq);

@@ -52,3 +52,33 @@ export function askModels(profile: ModelProfile, env: Record<string, string | un
 export function askCommands(env: Record<string, string | undefined>, cwd: string): Promise<SdkSlashCommand[]> {
   return asking({ cwd, env, settingSources: CLI_SETTING_SOURCES, permissionMode: "default" }, (q) => withTimeout(q.supportedCommands(), 20_000));
 }
+
+/**
+ * 自动命名 on the local login (2026-12-01): one question to Claude Code with no tools, no settings files and nothing
+ * kept (persistSession off), in an empty folder; the answer's text. Throws a reason the person can read.
+ */
+export async function askOnce(env: Record<string, string | undefined>, cwd: string, req: { system: string; input: string; model: string | null; timeoutMs: number }): Promise<string> {
+  const q = query({
+    prompt: req.input,
+    options: { cwd, env, model: req.model ?? "haiku", systemPrompt: req.system, tools: [], maxTurns: 1, settingSources: [], persistSession: false, permissionMode: "default", pathToClaudeCodeExecutable: requireClaudeCode() },
+  });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    q.close();
+  }, req.timeoutMs);
+  try {
+    for await (const m of q) {
+      if (m.type !== "result") continue;
+      if (m.subtype === "success" && !m.is_error) return m.result;
+      throw new Error(m.subtype === "success" ? m.result.slice(0, 200) || "Claude Code 回答出错" : `Claude Code 没答完（${m.subtype}）`);
+    }
+    throw new Error(timedOut ? `${Math.round(req.timeoutMs / 1000)} 秒没有回答` : "Claude Code 没有回答就结束了");
+  } catch (err) {
+    if (timedOut) throw new Error(`${Math.round(req.timeoutMs / 1000)} 秒没有回答`);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    q.close();
+  }
+}

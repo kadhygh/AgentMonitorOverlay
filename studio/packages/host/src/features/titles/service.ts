@@ -1,8 +1,11 @@
-import { isCommon, titleFromText, type AutoTitleSettings, type Id, type Session, type SessionItem } from "@amo-studio/protocol";
+import { AUTO_TITLE_LOCAL, isAutoTitleLocal, isCommon, titleFromText, type AutoTitleSettings, type Id, type Session, type SessionItem } from "@amo-studio/protocol";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { mergeAutoTitle } from "../../core/auto-title-settings.js";
 import { Feature } from "../../core/feature.js";
-import { askTitle, namerInput, namerSystem, type NamerRound } from "./namer.js";
+import { askTitle, cleanTitle, namerInput, namerSystem, type NamerRound } from "./namer.js";
+
+/** This computer's Claude Code or Codex starts a process first: more time than a request over HTTP. */
+const LOCAL_TIMEOUT_MS = 60_000;
 
 /** A short conversation to try the settings on (自动命名 → 试一下). */
 const SAMPLE: NamerRound[] = [
@@ -95,12 +98,25 @@ export class TitlesFeature extends Feature<"config" | "sessions" | "tasks"> {
   }
 
   private async ask(cfg: AutoTitleSettings, workspaceId: Id | null, rounds: readonly NamerRound[], projectName?: string): Promise<string> {
-    const target = this.options.channels?.directCall(cfg.channelId!, cfg.model);
-    if (!target) throw new HostError("conflict", "这个渠道没有保存 Key 或没有模型：在 设置 → 模型 里看一下");
     const ws = workspaceId ? this.store.getWorkspace(workspaceId) : undefined;
     const project = projectName ?? (ws && !isCommon(ws) ? ws.name : null);
+    const system = namerSystem(cfg.maxChars, cfg.extra);
+    const input = namerInput(project, rounds);
+    if (isAutoTitleLocal(cfg.channelId)) {
+      const runtime = cfg.channelId === AUTO_TITLE_LOCAL.claude ? "claude" : "codex";
+      if (!this.runtime.askOnce) throw new HostError("conflict", "这个 Studio 不能用本机的 Claude Code / Codex 起名");
+      try {
+        const title = cleanTitle(await this.runtime.askOnce(runtime, { system, input, model: cfg.model, timeoutMs: LOCAL_TIMEOUT_MS }), cfg.maxChars);
+        if (!title) throw new Error("模型没有给出标题（回答里没有文字）");
+        return title;
+      } catch (err) {
+        throw new HostError("runtime_error", `自动命名没成功（本机 ${runtime === "claude" ? "Claude Code" : "Codex"}）：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const target = this.options.channels?.directCall(cfg.channelId!, cfg.model);
+    if (!target) throw new HostError("conflict", "这个渠道没有保存 Key 或没有模型：在 设置 → 模型 里看一下");
     try {
-      return await askTitle(target, namerSystem(cfg.maxChars, cfg.extra), namerInput(project, rounds), cfg.maxChars);
+      return await askTitle(target, system, input, cfg.maxChars);
     } catch (err) {
       throw new HostError("runtime_error", `自动命名没成功：${err instanceof Error ? err.message : String(err)}`);
     }

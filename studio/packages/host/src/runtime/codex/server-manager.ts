@@ -225,6 +225,12 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
     }
   }
 
+  /** A one-off `codex exec` (自动命名): the servers' command and environment, without a profile's channel. */
+  execSetup(): { cmd: CodexCommand; env: NodeJS.ProcessEnv } {
+    const cmd = this.options.codexCommand ?? resolveCodexCommand();
+    return { cmd, env: withoutWindowsApps({ ...(this.options.baseEnv?.() ?? {}), ...withoutHostEnv(process.env), ...cmd.env, ...this.options.env }) };
+  }
+
   private spawnServer(entry: Entry): void {
     const profile = this.options.profiles.find((p) => p.id === entry.profileId)!;
     const spec = codexServerSpec(profile, this.options.profiles, this.options.credentials, { providers: this.options.providers, mcp: this.options.mcp?.() ?? null, extraMcp: this.extraMcp() });

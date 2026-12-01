@@ -46,6 +46,11 @@ export interface SessionRuntimeApi {
   outsidePreview?(ref: string): Promise<OutsideSessionPreview | null>;
   /** Claude only: throws why a new session of the profile cannot go on from that outside session. */
   checkResume?(profileId: Id, ref: string): Promise<void>;
+  /**
+   * 自动命名 on this computer's login (2026-12-01): one question with no tools and nothing kept, the answer's text.
+   * Claude: the subscription's Claude Code login; Codex: `codex exec --ephemeral`. `runtime` picks one on the router.
+   */
+  askOnce?(runtime: "claude" | "codex", req: AskOnceRequest): Promise<string>;
   /** Models (with efforts) and permission settings the profile's CLI offers. */
   choices(profileId: Id): Promise<ProfileChoices>;
   /** Switches the session's model, effort or permissions (Claude: at once; Codex: from the next turn). */
@@ -120,7 +125,15 @@ export interface SessionRuntimeApi {
 }
 
 /** The optional operations: a router made `around` one runtime offers only those that runtime has. */
-const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume"] as const;
+/** One question asked outside any session (askOnce). `model` null: the runtime's light model. */
+export interface AskOnceRequest {
+  system: string;
+  input: string;
+  model: string | null;
+  timeoutMs: number;
+}
+
+const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume", "askOnce"] as const;
 
 /**
  * Routes calls to the runtime of the session, or of the profile for new sessions. The Host's own (host-process.ts) has
@@ -216,6 +229,11 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   outsidePreview(ref: string): Promise<OutsideSessionPreview | null> {
     const r = this.claude;
     return r?.outsidePreview ? r.outsidePreview(ref) : Promise.resolve(null);
+  }
+  askOnce(runtime: "claude" | "codex", req: AskOnceRequest): Promise<string> {
+    const r = this.runtimes[runtime] ?? this.fallback;
+    if (!r?.askOnce) return Promise.reject(Object.assign(new Error(`这个 Studio 没有 ${runtime === "claude" ? "Claude" : "Codex"}`), { code: "conflict" }));
+    return r.askOnce(runtime, req);
   }
   async checkResume(profileId: Id, ref: string): Promise<void> {
     const r = this.claude;

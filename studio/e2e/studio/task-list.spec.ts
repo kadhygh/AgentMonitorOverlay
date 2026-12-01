@@ -50,6 +50,10 @@ test("the task list: tiers, marks, the filter box, quick tags, pins, archiving w
   await expect(list.locator(`[data-task-id="${t.quiet.task.id}"]`)).toHaveAttribute("data-status", "idle", { timeout: 30_000 });
   await expect(list.locator(`[data-task-id="${t.todo.task.id}"]`)).toHaveAttribute("data-status", "todo");
   await expect(page.getByTestId("filter-waiting")).toHaveText("! 等你 1");
+  // Sessions first (plans/done/task-list-sessions.md): the session's title leads, its latest words follow.
+  const waitingRow = list.locator(`[data-task-id="${t.waiting.task.id}"]`);
+  await expect(waitingRow.getByTestId("list-session")).toHaveAttribute("data-session-id", t.waiting.session.id);
+  await expect(waitingRow.getByTestId("list-latest")).toContainText("等你批准：", { timeout: 30_000 });
   await screenshot(studio.app, "studio", "TL1-list", page);
 
   // Typing filters at once: words AND, | OR, ! NOT, a path matches the project's folder.
@@ -64,7 +68,7 @@ test("the task list: tiers, marks, the filter box, quick tags, pins, archiving w
   // A session name finds its task, and says which session.
   await input.fill("正式桶");
   await expect(rows).toHaveCount(1);
-  await expect(rows.first().getByTestId("list-session-hit")).toContainText("看一下正式桶");
+  await expect(rows.first().getByTestId("list-session")).toContainText("看一下正式桶");
 
   // A suggestion turns the word into a chip; the left column lights the project; Backspace takes the chip off.
   await input.fill("surv");
@@ -184,7 +188,13 @@ test("更早 folds, 整理… opens the 归档助手; 设置 hides the board and
   // 设置 → 任务: 显示看板 off takes the tab away; 自动命名 needs a channel.
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("dialog", { name: "设置" }).getByRole("tab", { name: "任务", exact: true }).click();
-  await expect(page.getByTestId("auto-title-settings")).toContainText("还没有能用的渠道");
+  // No channel with a key: this computer's Claude Code and Codex are still there.
+  const namer = page.getByTestId("auto-title-channel");
+  await expect(namer.locator("option")).toHaveText(["不用（不自动命名）", "本机 Claude Code", "本机 Codex"]);
+  await namer.selectOption({ label: "本机 Codex" });
+  await expect(page.getByTestId("auto-title-local-note")).toContainText("codex exec");
+  await namer.selectOption({ label: "不用（不自动命名）" });
+  await expect(page.getByTestId("auto-title-local-note")).toHaveCount(0);
   await page.getByTestId("settings-show-board").uncheck();
   await expect(page.locator(".view-tabs").getByRole("button")).toHaveText(["列表", "画布"]);
   await screenshot(studio.app, "studio", "TL9-settings-tasks", page);
@@ -195,4 +205,32 @@ test("更早 folds, 整理… opens the 归档助手; 设置 hides the board and
   await page.getByTestId("session-more").click();
   await expect(page.getByTestId("session-auto-title")).toBeDisabled();
   await expect(page.getByTestId("session-auto-title-off")).toContainText("设置 → 任务 → 自动命名");
+});
+
+test("a task with several sessions: a thin head, its sessions under it, past three folded", async () => {
+  studio = await launchStudio({ home: "list" });
+  const { page } = studio;
+  const t = await setup(studio);
+  for (const text of ["第二个", "第三个", "第四个", "第五个"]) await studio.api<Session>("POST", `/api/tasks/${t.quiet.task.id}/sessions`, { profileId: "codex-mock", text });
+  const group = page.getByTestId("task-list").locator(`[data-task-id="${t.quiet.task.id}"]`);
+  await expect(group.locator(".tl-ghead")).toContainText("热更排查");
+  await expect(group.locator(".tl-ghead")).toContainText("5 个会话");
+  await expect(group.getByTestId("list-session")).toHaveCount(3);
+  await expect(group.getByTestId("list-more-sessions")).toContainText("还有 2 个会话");
+  // Each session row says how its last reply begins.
+  await expect(group.getByTestId("list-latest").first()).toContainText("AI：", { timeout: 30_000 });
+  await screenshot(studio.app, "studio", "TL10-session-group", page);
+  // Dark, and a wide window: the list stops at 1480px and stands in the middle.
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(studio.app, "studio", "TL10-session-group-dark", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await studio.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.isVisible())!.setSize(2200, 900));
+  await expect.poll(async () => (await page.getByTestId("task-list").locator(".tl-body").boundingBox())?.width).toBeLessThanOrEqual(1480);
+  await screenshot(studio.app, "studio", "TL11-wide", page);
+  await group.getByTestId("list-more-sessions").click();
+  await expect(group.getByTestId("list-session")).toHaveCount(5);
+  // A session row opens that session.
+  await group.getByTestId("list-session").filter({ hasText: "看一下正式桶" }).click();
+  await expect(page.getByTestId("thread")).toContainText("看一下正式桶");
+  await expect(page.getByTestId("thread")).not.toContainText("第五个");
 });

@@ -5,9 +5,11 @@ import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js
 import { McpIdentities } from "../../mcp/identity.js";
 import { codexAutoCompactConfig } from "../compact.js";
 import { CODEX_DEFAULT_PERMISSION, codexPermission, codexPermissions } from "../choices.js";
-import { RuntimeBase, STOP_GRACE_MS, type ForkSpec, type RuntimeEvents, type SendOptions } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type RuntimeEvents, type SendOptions } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import type { CodexServerHandle } from "./server-manager.js";
+import type { CodexCommand } from "./command.js";
+import { codexAskOnce } from "./ask-once.js";
 import { codexUsage, isTokenExpired, reviewTarget, STANDARD_TIER, toModelOption, type CodexModel, type CodexSkill, type GetAccountRateLimitsResponse } from "./account.js";
 import { CodexAsks } from "./asks.js";
 import { CodexEvents } from "./events.js";
@@ -33,6 +35,8 @@ export interface CodexServers {
   on(event: "ready", listener: (handle: CodexServerHandle) => void): unknown;
   /** Studio's MCP servers that are on but Codex cannot take (server-manager.ts). */
   unsupportedMcp?(): Array<{ name: string; type: string }>;
+  /** The command and environment a one-off `codex exec` runs with on this computer's login (自动命名, askOnce). */
+  execSetup?(): { cmd: CodexCommand; env: NodeJS.ProcessEnv };
 }
 
 export interface CodexRuntimeOptions {
@@ -349,6 +353,25 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** Models (from the profile's app-server, `model/list`) and permission settings. */
+  /**
+   * 自动命名 on this computer's login (AUTO_TITLE_LOCAL.codex): one `codex exec` (ask-once.ts). No model given: the first
+   * mini one of the login's list (a name is a short answer; the default model takes far longer).
+   */
+  async askOnce(_runtime: "claude" | "codex", req: AskOnceRequest): Promise<string> {
+    const setup = this.options.servers.execSetup?.();
+    if (!setup) throw Object.assign(new Error("这个 Studio 的 Codex 不能单独提问"), { code: "conflict" });
+    let model = req.model;
+    const local = this.options.profiles.find((p) => p.runtime === "codex" && !p.provider);
+    if (!model && local) {
+      try {
+        model = (await this.choices(local.id)).models.find((m) => /mini/i.test(m.id))?.id ?? null;
+      } catch {
+        // its own default then
+      }
+    }
+    return codexAskOnce(setup.cmd, setup.env, { ...req, model });
+  }
+
   async choices(profileId: Id): Promise<ProfileChoices> {
     const profile = this.profile(profileId);
     // Keyed by the profile's own model too: a channel's model changed in 设置 → 模型 is the default at once.

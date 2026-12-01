@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve as resolvePath } from "node:path";
 import { createSdkMcpServer, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage, type SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
@@ -7,7 +8,7 @@ import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_PERMISSIONS, claudePermissionMode } from "../choices.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
-import { RuntimeBase, STOP_GRACE_MS, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { claudeEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env.js";
 import { claudeAutoCompactEnv } from "../compact.js";
@@ -33,7 +34,7 @@ import { BLOCKED_COMMANDS, claudeCommands } from "./commands.js";
 import type { ClaudeCore } from "./core.js";
 import { newLive, type Live, type LiveInput } from "./live.js";
 import { ClaudeMessages } from "./messages.js";
-import { askCommands, askModels, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
+import { askCommands, askModels, askOnce, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
 import { ClaudeSubagents } from "./subagents.js";
 import { firstLine } from "./tool-use.js";
 import { requireClaudeCode } from "./executable.js";
@@ -267,6 +268,19 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private outsideHome(): ClaudeHome | null {
     const profile = this.options.profiles.find((p) => p.runtime === "claude" && this.isSubscription(p));
     return profile && this.newHome(profile).login === "local" ? this.accountHome() : null;
+  }
+
+  /** 自动命名 on the local login (AUTO_TITLE_LOCAL.claude): the subscription's profile and current account, no session. */
+  async askOnce(_runtime: "claude" | "codex", req: AskOnceRequest): Promise<string> {
+    const profile = this.options.profiles.find((p) => p.runtime === "claude" && this.isSubscription(p));
+    if (!profile) throw Object.assign(new Error("这个 Studio 没有 Claude 订阅的模型"), { code: "conflict" });
+    const home = this.newHome(profile);
+    if (home.login !== "local") throw Object.assign(new Error("Claude 没有用本机 Claude Code 的登录：在 设置 → 模型 里打开"), { code: "conflict" });
+    const env = claudeEnv(profile, this.options.providers, this.options.credentials, home, this.options.baseEnv);
+    // An empty folder: no CLAUDE.md or project settings to read.
+    const cwd = resolvePath(tmpdir(), "amo-studio-ask-once");
+    mkdirSync(cwd, { recursive: true });
+    return askOnce(env, cwd, req);
   }
 
   /** Whether a new session of this profile can go on from that outside session; throws why not (before a task is made). */

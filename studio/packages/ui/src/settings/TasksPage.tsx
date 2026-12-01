@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AUTO_TITLE_DEFAULTS, AUTO_TITLE_EXTRA_MAX, AUTO_TITLE_MAX_CHARS, type AutoTitleSettings, type ModelChannel, type StudioSettings } from "@amo-studio/protocol";
+import { AUTO_TITLE_DEFAULTS, AUTO_TITLE_EXTRA_MAX, AUTO_TITLE_LOCAL, AUTO_TITLE_MAX_CHARS, isAutoTitleLocal, type AutoTitleSettings, type ModelChannel, type StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useChannels } from "./ChannelsSection.js";
 
@@ -12,6 +12,12 @@ export function channelDefaultModel(c: ModelChannel): string {
 }
 
 const KIND_NAMES: Record<ModelChannel["kind"], string> = { dsh: "DeepSeek", claude: "Claude", codex: "Codex" };
+
+/** This computer's own logins (2026-12-01, the user: 没看到本机的渠道): what they are called, ask with, and suggest. */
+const LOCAL_NAMERS = {
+  [AUTO_TITLE_LOCAL.claude]: { label: "本机 Claude Code", model: "haiku", models: ["haiku", "sonnet"], note: "每次起名启动一次本机的 Claude Code（不带工具、不留记录），用你 Claude 订阅的额度，大约 8 秒。" },
+  [AUTO_TITLE_LOCAL.codex]: { label: "本机 Codex", model: "列表里第一个 mini 模型", models: [] as string[], note: "每次起名跑一次 codex exec（不留记录、不读你的 config.toml），用你 Codex 登录的额度，大约 10 秒。" },
+} as const;
 
 export function TasksPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const [error, setError] = useState<string | null>(null);
@@ -65,6 +71,7 @@ function AutoTitleSection({ link, saved, onError }: { link: HostLink; saved: Aut
   useEffect(() => setDraft(saved), [savedKey]);
   const usable = channels.filter((c) => c.keySaved || c.keyFrom);
   const channel = channels.find((c) => c.id === draft.channelId) ?? null;
+  const local = isAutoTitleLocal(draft.channelId) ? LOCAL_NAMERS[draft.channelId] : null;
   const dirty = JSON.stringify(draft) !== savedKey;
 
   const put = async (patch: Partial<AutoTitleSettings>) => {
@@ -109,28 +116,40 @@ function AutoTitleSection({ link, saved, onError }: { link: HostLink; saved: Aut
           data-testid="auto-title-channel"
         >
           <option value="">不用（不自动命名）</option>
-          {usable.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}（{KIND_NAMES[c.kind]}）
-            </option>
-          ))}
+          <optgroup label="本机（用你已经登录的账号，不用 Key）">
+            {Object.entries(LOCAL_NAMERS).map(([id, l]) => (
+              <option key={id} value={id}>
+                {l.label}
+              </option>
+            ))}
+          </optgroup>
+          {usable.length > 0 && (
+            <optgroup label="设置 → 模型 里的渠道（直接调接口，更快）">
+              {usable.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}（{KIND_NAMES[c.kind]}）
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
       </label>
-      {!usable.length && <span className="settings-hint">还没有能用的渠道：在 设置 → 模型 里建一个（要保存 Key）。</span>}
-      {channel && (
+      {local && <span className="settings-hint" data-testid="auto-title-local-note">{local.note}</span>}
+      {!usable.length && !local && <span className="settings-hint">设置 → 模型 里存了 Key 的渠道也会列在这里，直接调接口，比本机的快。</span>}
+      {(channel || local) && (
         <>
           <label className="settings-row">
             <span className="settings-label">模型</span>
             <input
               className="field"
               value={draft.model ?? ""}
-              placeholder={`默认：${channelDefaultModel(channel) || "渠道自己的"}`}
+              placeholder={`默认：${local ? local.model : (channel && channelDefaultModel(channel)) || "渠道自己的"}`}
               list="auto-title-models"
               onChange={(e) => change({ model: e.target.value.trim() || null })}
               data-testid="auto-title-model"
             />
             <datalist id="auto-title-models">
-              {[...(channel.models ?? []), channel.model, channel.smallModel].filter((m): m is string => !!m).map((m) => (
+              {(local ? [...local.models] : [...(channel?.models ?? []), channel?.model, channel?.smallModel]).filter((m): m is string => !!m).map((m) => (
                 <option key={m} value={m} />
               ))}
             </datalist>

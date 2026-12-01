@@ -1,4 +1,4 @@
-import { AUTO_TITLE_EXTRA_MAX, AUTO_TITLE_MAX_CHARS, type AutoTitleSettings } from "@amo-studio/protocol";
+import { AUTO_TITLE_EXTRA_MAX, AUTO_TITLE_MAX_CHARS, isAutoTitleLocal, type AutoTitleSettings } from "@amo-studio/protocol";
 import { HostError } from "./shared.js";
 
 // 自动命名 (设置 → 任务, 2026-12-01, plans/done/task-list.md): a change of the setting checked over the saved one. Pure, so
@@ -8,7 +8,8 @@ export function mergeAutoTitle(saved: AutoTitleSettings, patch: Record<string, u
   const next: AutoTitleSettings = { ...saved };
   if (patch.channelId !== undefined) {
     const id = patch.channelId;
-    if (id !== null && (typeof id !== "string" || !isChannel(id))) throw new HostError("bad_request", "自动命名要选 设置 → 模型 里建的一个渠道");
+    // This computer's Claude Code or Codex login (AUTO_TITLE_LOCAL), or a channel of 设置 → 模型.
+    if (id !== null && (typeof id !== "string" || !(isAutoTitleLocal(id) || isChannel(id)))) throw new HostError("bad_request", "自动命名要选 设置 → 模型 里建的一个渠道，或者本机的 Claude Code / Codex");
     next.channelId = id;
   }
   if (patch.model !== undefined) {

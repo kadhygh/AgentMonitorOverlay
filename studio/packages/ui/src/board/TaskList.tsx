@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { isCommon, type Session, type StateSnapshot, type StudioSettings, type Task, type Workspace } from "@amo-studio/protocol";
+import { isCommon, type ModelProfile, type Session, type SessionLatest, type SessionStatus, type StateSnapshot, type StudioSettings, type Task, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { relativeTime } from "../lib/status.js";
@@ -11,6 +11,8 @@ import { ArchivedTasks } from "./ArchivedTasks.js";
 import { ArchiveHelper } from "./ArchiveHelper.js";
 import { KindIcon } from "./KindIcon.js";
 import { dutyOfTask, useDuty } from "../duty/duty.js";
+import { shortModel } from "../lib/profiles.js";
+import { useSessionLatest } from "./sessionLatest.js";
 
 // 任务列表 (2026-12-01, plans/done/task-list.md): the home page instead of the board — every live task by its latest
 // activity, in tiers 钉住 / 今天 / 3 天内 / 更早, filtered by one Everything-style box. Tasks are closed here: 归档 on a
@@ -110,7 +112,15 @@ export function TaskList({
     for (const id of ids) await call(link, "POST /api/tasks/:id/unarchive", { id }).catch(fail);
   };
 
-  const click = (e: MouseEvent, task: Task) => {
+  // The words after each shown session's title (sessionLatest.ts): only the sessions of tiers that are open.
+  const shownKey = order.join(",");
+  const shownSessions = useMemo(() => {
+    const shownTasks = new Set(order);
+    return state.sessions.filter((s) => s.taskId && shownTasks.has(s.taskId) && s.kind === "main" && !s.archivedAt);
+  }, [state.sessions, shownKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const latest = useSessionLatest(link, shownSessions);
+
+  const click = (e: MouseEvent, task: Task, sessionId?: string) => {
     if (e.shiftKey && anchor.current) {
       e.preventDefault();
       const a = order.indexOf(anchor.current);
@@ -127,7 +137,7 @@ export function TaskList({
       toggle(task.id);
       return;
     }
-    onOpen(task);
+    onOpen(task, sessionId);
   };
   const toggle = (id: string) => {
     const next = new Set(selected);
@@ -151,10 +161,12 @@ export function TaskList({
       showProject={!grouped && !oneProject}
       showTopic={!oneTopic}
       sessions={state.sessions}
+      profiles={state.profiles}
+      latest={latest}
       pinned={pinned.includes(r.task.id)}
       selected={selected.has(r.task.id)}
       selecting={selected.size > 0}
-      onClick={(e) => click(e, r.task)}
+      onClick={(e, sessionId) => click(e, r.task, sessionId)}
       onToggle={() => toggle(r.task.id)}
       onPin={() => setPins(pinned.includes(r.task.id) ? pinned.filter((id) => id !== r.task.id) : [...pinned, r.task.id])}
       onArchive={() => void archive([r.task.id])}
@@ -304,6 +316,45 @@ export function TaskList({
   );
 }
 
+/** A session's mark in the list: ● 在跑, ! 等你 (approval, answer, review) or 出错, ✓ 完成, ◌ 中断, ○ 停着. */
+const SESSION_MARK: Record<SessionStatus, { mark: string; cls: string; word: string }> = {
+  running: { mark: "●", cls: "running", word: "在跑" },
+  "awaiting-approval": { mark: "!", cls: "waiting", word: "等你批准" },
+  "awaiting-answer": { mark: "!", cls: "waiting", word: "等你回答" },
+  "awaiting-review": { mark: "!", cls: "waiting", word: "等你看" },
+  error: { mark: "!", cls: "error", word: "出错了" },
+  idle: { mark: "○", cls: "", word: "停着" },
+  completed: { mark: "✓", cls: "", word: "完成" },
+  interrupted: { mark: "◌", cls: "", word: "中断了" },
+};
+
+/** Shown sessions of a task with several before the rest fold into 「还有 N 个会话」. */
+const SHOWN_SESSIONS = 3;
+
+/** A task's main sessions in the list: those the filter found first, then by their latest activity. */
+export function listSessions(task: Task, sessions: readonly Session[], hits: readonly Session[] = []): Session[] {
+  const hit = new Set(hits.map((s) => s.id));
+  return sessions
+    .filter((s) => s.taskId === task.id && s.kind === "main" && !s.archivedAt)
+    .sort((a, b) => Number(hit.has(b.id)) - Number(hit.has(a.id)) || b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function LatestWords({ latest }: { latest: SessionLatest | undefined }) {
+  if (!latest || latest.kind === "none") return <span className="tl-latest" />;
+  const who = latest.kind === "approve" ? "等你批准：" : latest.kind === "ask" ? "等你回答：" : latest.kind === "reply" ? "AI：" : latest.kind === "user" ? "你：" : latest.kind === "error" ? "出错：" : "";
+  return (
+    <span className={`tl-latest k-${latest.kind}`} title={latest.text} data-testid="list-latest">
+      {who && <span className="tl-who">{who}</span>}
+      {latest.text}
+    </span>
+  );
+}
+
+/**
+ * A task in the list, its sessions first (2026-12-01, plans/done/task-list-sessions.md, C 任务分组): one main session → one
+ * row, the session's title and the task after it; several → a thin head (the task) and a row per session under it, past
+ * SHOWN_SESSIONS folded; none → the task's own row. 钉住 / 归档 / ticking are the task's.
+ */
 function TaskRow({
   row,
   workspaces,
@@ -311,6 +362,8 @@ function TaskRow({
   showProject,
   showTopic,
   sessions,
+  profiles,
+  latest,
   pinned,
   selected,
   selecting,
@@ -326,10 +379,12 @@ function TaskRow({
   showProject: boolean;
   showTopic: boolean;
   sessions: readonly Session[];
+  profiles: readonly ModelProfile[];
+  latest: ReadonlyMap<string, SessionLatest>;
   pinned: boolean;
   selected: boolean;
   selecting: boolean;
-  onClick(e: MouseEvent): void;
+  onClick(e: MouseEvent, sessionId?: string): void;
   onToggle(): void;
   onPin(): void;
   onArchive(): void;
@@ -337,52 +392,136 @@ function TaskRow({
 }) {
   const { task, status } = row;
   const duty = dutyOfTask(useDuty(), task.id);
+  const [unfolded, setUnfolded] = useState(false);
   const ws = workspaces.find((w) => w.id === task.workspaceId);
   const project = showProject && ws && !isCommon(ws) ? ws.name : null;
-  const own = sessions.filter((s) => s.taskId === task.id && !s.archivedAt && s.kind === "main").length;
   const where = task.remote ? `远程 · ${task.remote.name ?? ""}` : [project, showTopic && topicName ? `专题 ${topicName}` : ""].filter(Boolean).join(" · ");
-  const hits = row.sessions.slice(0, 2);
-  return (
-    <div className={["tl-row", selected ? "sel" : "", `st-${status}`].filter(Boolean).join(" ")} data-testid="list-row" data-task-id={task.id} data-status={status}>
-      <input type="checkbox" className={selecting ? "tl-check on" : "tl-check"} checked={selected} onChange={onToggle} aria-label={`选中「${task.title || "未命名任务"}」`} data-testid="list-check" />
-      <button type="button" className="tl-main" onClick={onClick} title="打开任务；Ctrl 点选，Shift 连选">
-        <span className={`tl-mark ${status}`} title={STATUS_WORDS[status]} aria-label={STATUS_WORDS[status]}>
-          {STATUS_MARKS[status]}
+  const own = listSessions(task, sessions, row.sessions);
+  const hitCount = row.sessions.filter((s) => own.some((o) => o.id === s.id)).length;
+  const shown = unfolded ? own : own.slice(0, Math.max(SHOWN_SESSIONS, hitCount));
+  const rest = own.length - shown.length;
+  // Archived sessions the filter found: named under the task, as before (they have no row of their own).
+  const archivedHits = row.sessions.filter((s) => s.archivedAt);
+  const taskName = task.title || "未命名任务";
+  const badges = (
+    <>
+      {task.lead && <span className="lead-badge">主控</span>}
+      {duty.length > 0 && <span className="duty-chip">值守</span>}
+    </>
+  );
+  const check = <input type="checkbox" className={selecting ? "tl-check on" : "tl-check"} checked={selected} onChange={onToggle} aria-label={`选中「${taskName}」`} data-testid="list-check" />;
+  const actions = (
+    <span className="tl-actions">
+      <button type="button" className={pinned ? "tl-act on" : "tl-act"} onClick={onPin} aria-pressed={pinned} data-testid="list-pin">
+        {pinned ? "取消钉住" : "钉住"}
+      </button>
+      {status !== "running" && (
+        <button type="button" className="tl-act danger" onClick={onArchive} title="任务和它的会话一起归档；在「已归档」里能打开、恢复" data-testid="list-archive">
+          归档
+        </button>
+      )}
+    </span>
+  );
+  const subsOf = (s: Session) => sessions.filter((c) => c.parentId === s.id && !c.archivedAt && c.kind !== "main").length;
+  const sessionMain = (s: Session, withTask: boolean) => {
+    const look = SESSION_MARK[s.status];
+    const subs = subsOf(s);
+    const profile = profiles.find((p) => p.id === s.profileId);
+    const name = nameLine(s.title, "新会话");
+    // The task after the session's title, unless it says the same.
+    const after = [name !== taskName ? taskName : "", where].filter(Boolean).join(" · ");
+    return (
+      <button type="button" className="tl-main" onClick={(e) => onClick(e, s.id)} title="打开这个会话；Ctrl 点选任务，Shift 连选" data-testid="list-session" data-session-id={s.id}>
+        <span className={`tl-mark ${look.cls}`} title={look.word} aria-label={look.word}>
+          {look.mark}
         </span>
         <span className="tl-title">
-          {task.lead && <span className="lead-badge">主控</span>}
-          {duty.length > 0 && <span className="duty-chip">值守</span>}
-          {task.title || "未命名任务"}
+          {withTask && badges}
+          <span className="tl-sname">{name}</span>
+          {subs > 0 && <span className="tl-subs">▸ {subs} 个子会话</span>}
+          {withTask && after && (
+            <span className="tl-task" title={after}>
+              {after}
+            </span>
+          )}
         </span>
-        <span className="tl-where" title={where}>
-          {where}
-        </span>
-        <span className="tl-meta">{own ? `${own} 个会话` : task.firstMessage ? "第一句话已写好" : "还没有会话"}</span>
-        <span className="tl-time" title={new Date(row.at).toLocaleString()}>
-          {relativeTime(row.at)}
+        <LatestWords latest={latest.get(s.id)} />
+        <span className="tl-model">{profile ? shortModel(profile) : ""}</span>
+        <span className="tl-time" title={new Date(s.updatedAt).toLocaleString()}>
+          {relativeTime(s.updatedAt)}
         </span>
       </button>
-      <span className="tl-actions">
-        <button type="button" className={pinned ? "tl-act on" : "tl-act"} onClick={onPin} aria-pressed={pinned} data-testid="list-pin">
-          {pinned ? "取消钉住" : "钉住"}
+    );
+  };
+  const hits = archivedHits.length > 0 && (
+    <span className="tl-hits">
+      {archivedHits.slice(0, 2).map((s) => (
+        <button key={s.id} type="button" className="tl-hit" onClick={() => onOpenSession(s)} data-testid="list-session-hit">
+          会话：{nameLine(s.title, "新会话")}（已归档）
         </button>
-        {status !== "running" && (
-          <button type="button" className="tl-act danger" onClick={onArchive} title="任务和它的会话一起归档；在「已归档」里能打开、恢复" data-testid="list-archive">
-            归档
+      ))}
+    </span>
+  );
+  const rowClass = ["tl-row", selected ? "sel" : "", `st-${status}`].filter(Boolean).join(" ");
+
+  if (own.length <= 1) {
+    const only = own[0];
+    return (
+      <div className={rowClass} data-testid="list-row" data-task-id={task.id} data-status={status}>
+        {check}
+        {only ? (
+          sessionMain(only, true)
+        ) : (
+          <button type="button" className="tl-main" onClick={(e) => onClick(e)} title="打开任务；Ctrl 点选，Shift 连选">
+            <span className={`tl-mark ${status}`} title={STATUS_WORDS[status]} aria-label={STATUS_WORDS[status]}>
+              {STATUS_MARKS[status]}
+            </span>
+            <span className="tl-title">
+              {badges}
+              <span className="tl-sname">{taskName}</span>
+              {where && <span className="tl-task">{where}</span>}
+            </span>
+            <span className="tl-latest k-none">{task.firstMessage ? "第一句话已写好，还没开始" : "还没有会话"}</span>
+            <span className="tl-model" />
+            <span className="tl-time" title={new Date(row.at).toLocaleString()}>
+              {relativeTime(row.at)}
+            </span>
           </button>
         )}
-      </span>
-      {hits.length > 0 && (
-        <span className="tl-hits">
-          {hits.map((s) => (
-            <button key={s.id} type="button" className="tl-hit" onClick={() => onOpenSession(s)} data-testid="list-session-hit">
-              会话：{nameLine(s.title, "新会话")}
-              {s.archivedAt ? "（已归档）" : ""}
-            </button>
-          ))}
-          {row.sessions.length > 2 && <span className="tl-hit-more">还有 {row.sessions.length - 2} 个</span>}
-        </span>
+        {actions}
+        {hits}
+      </div>
+    );
+  }
+  return (
+    <div className={["tl-group", selected ? "sel" : "", `st-${status}`].filter(Boolean).join(" ")} data-testid="list-row" data-task-id={task.id} data-status={status}>
+      <div className="tl-row tl-ghead">
+        {check}
+        <button type="button" className="tl-gmain" onClick={(e) => onClick(e)} title="打开任务；Ctrl 点选，Shift 连选">
+          {badges}
+          <span className="tl-gname">{taskName}</span>
+          {where && <span className="tl-gwhere">{where}</span>}
+          <span className="tl-gcount">· {own.length} 个会话</span>
+          <span className="tl-grule" />
+        </button>
+        {actions}
+      </div>
+      {shown.map((s) => (
+        <div className="tl-row tl-srow" key={s.id}>
+          {sessionMain(s, false)}
+        </div>
+      ))}
+      {rest > 0 && (
+        <button type="button" className="tl-more" onClick={() => setUnfolded(true)} data-testid="list-more-sessions">
+          ▸ 还有 {rest} 个会话（{own.slice(shown.length).map((s) => nameLine(s.title, "新会话")).join("、")}）
+        </button>
       )}
+      {unfolded && own.length > SHOWN_SESSIONS && (
+        <button type="button" className="tl-more" onClick={() => setUnfolded(false)}>
+          ▾ 收起
+        </button>
+      )}
+      {hits}
     </div>
   );
 }

@@ -28,6 +28,7 @@ export * from "./remote.js";
 export * from "./fileRefs.js";
 export * from "./duty.js";
 export * from "./todo.js";
+export * from "./latest.js";
 export * from "./mcp.js";
 export * from "./origin.js";
 export * from "./tower.js";

@@ -15,6 +15,7 @@ export function sessionsRoutes(service: HostService): Route[] {
       if (b.askFirst !== undefined) service.sessions.setAskFirst(params.id!, b.askFirst);
       return b.title !== undefined ? service.sessions.renameSession(params.id!, b.title) : service.store.getSession(params.id!)!;
     }, { remoteCopy: "forward" }),
+    route("POST /api/sessions/latest", ({ body }) => service.sessions.latest(obj(body).ids)),
     route("GET /api/sessions/:id/items", ({ params, query }) => service.sessions.items(params.id!, Number(query.get("after") ?? 0) || 0, Number(query.get("tail") ?? 0) || 0)),
     route("POST /api/sessions/:id/messages", ({ params, body }) => {
       const b = obj(body);

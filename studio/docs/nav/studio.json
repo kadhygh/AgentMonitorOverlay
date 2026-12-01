@@ -149,11 +149,14 @@
     {
       "id": "studio.taskList",
       "label": "任务列表、筛选框、快捷标签、归档助手、自动命名",
-      "aliases": ["任务列表", "列表", "list", "TaskList", "筛选", "filter", "快捷标签", "quickFilters", "钉住", "pinnedTasks", "归档助手", "整理", "showBoard", "显示看板", "自动命名", "auto-title", "autoTitle", "起名"],
+      "aliases": ["任务列表", "列表", "list", "TaskList", "筛选", "filter", "快捷标签", "quickFilters", "钉住", "pinnedTasks", "归档助手", "整理", "showBoard", "显示看板", "自动命名", "auto-title", "autoTitle", "起名", "会话行", "最新一句", "sessionLatest", "本机 Claude Code", "本机 Codex", "askOnce"],
       "category": "ui",
-      "purpose": "首页的任务列表（2026-12-01 起代替看板做首页）：按最近活动分今天 / 3 天内 / 更早，钉住单独一档；Everything 式筛选框（写法、标签、下拉提示）和左栏联动；快捷标签、钉住存在 Host 设置里；归档助手按多久没动静批量归档任务；自动命名用渠道里的弱模型在第一轮后给会话和任务起名，会话 ⋯ 里可手动按最近 3 轮起名。",
+      "purpose": "首页的任务列表（2026-12-01 起代替看板做首页）：按最近活动分今天 / 3 天内 / 更早，钉住单独一档；会话在前（12-01 方案 C）：一个会话的任务一行（会话名、任务名、最新一句、模型、时间），多个会话的任务一个细的任务头加缩进的会话行，超过 3 个折起来，最新一句由 Host 从会话最后 40 条算；Everything 式筛选框（写法、标签、下拉提示）和左栏联动；快捷标签、钉住存在 Host 设置里；归档助手按多久没动静批量归档任务；自动命名用渠道里的弱模型、或本机的 Claude Code / Codex（runtime 的 askOnce，不用 Key）在第一轮后给会话和任务起名，会话 ⋯ 里可手动按最近 3 轮起名。",
       "anchors": [
         { "label": "列表页", "path": "studio/packages/ui/src/board/TaskList.tsx", "anchor": "export function TaskList" },
+        { "label": "一个任务的行（会话行、任务头、折叠）", "path": "studio/packages/ui/src/board/TaskList.tsx", "anchor": "function TaskRow(" },
+        { "label": "会话行的最新一句（纯函数）", "path": "studio/packages/protocol/src/latest.ts", "anchor": "export function sessionLatest" },
+        { "label": "最新一句的取数", "path": "studio/packages/ui/src/board/sessionLatest.ts", "anchor": "export function useSessionLatest" },
         { "label": "筛选的写法和匹配（纯函数）", "path": "studio/packages/ui/src/shell/filter.ts", "anchor": "export function filterTasks" },
         { "label": "筛选框和快捷标签", "path": "studio/packages/ui/src/board/FilterBox.tsx", "anchor": "export function FilterBox" },
         { "label": "筛选状态（标签每台机器记）", "path": "studio/packages/ui/src/board/listPrefs.ts", "anchor": "export function setListFilter" },
@@ -161,10 +164,12 @@
         { "label": "设置 → 任务", "path": "studio/packages/ui/src/settings/TasksPage.tsx", "anchor": "export function TasksPage" },
         { "label": "自动命名（Host）", "path": "studio/packages/host/src/features/titles/service.ts", "anchor": "export class TitlesFeature" },
         { "label": "调模型起名", "path": "studio/packages/host/src/features/titles/namer.ts", "anchor": "export async function askTitle" },
-        { "label": "渠道直接调用", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "directCall(" }
+        { "label": "渠道直接调用", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "directCall(" },
+        { "label": "本机 Claude Code 起名", "path": "studio/packages/host/src/runtime/claude/probe.ts", "anchor": "export async function askOnce" },
+        { "label": "本机 Codex 起名", "path": "studio/packages/host/src/runtime/codex/ask-once.ts", "anchor": "export function codexAskOnce" }
       ],
       "related": ["studio.tasks", "studio.sessions"],
-      "next": ["studio/plans/done/task-list.md"]
+      "next": ["studio/plans/done/task-list-sessions.md", "studio/plans/done/task-list.md"]
     },
     {
       "id": "studio.topics",

@@ -1,8 +1,10 @@
 /* 任务列表 (2026-12-01, plans/done/task-list.md): the home page — the filter box and quick tags on top, then the tiers. */
 .tasklist { flex: 1 0 auto; display: flex; flex-direction: column; padding: 14px 24px 20px; gap: 10px; min-width: 0; }
-.tl-head { display: flex; flex-direction: column; gap: 8px; }
-.tl-body { display: flex; flex-direction: column; gap: 14px; max-width: 1100px; width: 100%; }
-.tl-tools { display: flex; align-items: center; gap: 10px; min-height: var(--ctl-s); font-size: var(--fs-cap); color: var(--text-dim); max-width: 1100px; }
+/* Rows fill the width up to 1480px, then the list stands in the middle (2026-12-01, plans/done/task-list-sessions.md): past
+   that the latest words run out, and the model and time would drift far off to the right. */
+.tl-head { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 1480px; margin: 0 auto; }
+.tl-body { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 1480px; margin: 0 auto; }
+.tl-tools { display: flex; align-items: center; gap: 10px; min-height: var(--ctl-s); font-size: var(--fs-cap); color: var(--text-dim); }
 .tl-total { color: var(--text-faint); }
 .tl-selbar { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; border: 1px solid var(--primary); border-radius: var(--r-btn); background: var(--tint); color: var(--text); }
 
@@ -71,23 +73,49 @@
 .tl-tier-rule { flex: 1; height: 1px; background: var(--border); }
 .tl-empty, .tl-none { padding: 8px 12px; color: var(--text-faint); font-size: var(--fs-cap); }
 .tl-none { padding: 24px 12px; font-size: var(--fs-sm); }
-.tl-row { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; column-gap: 4px; padding: 0 6px; border-radius: var(--r-l); border: 1px solid transparent; }
+.tl-row { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr) 112px; align-items: center; column-gap: 4px; padding: 0 6px; border-radius: var(--r-l); border: 1px solid transparent; }
 .tl-row:hover { background: var(--panel); border-color: var(--border); }
 .tl-row.sel { background: var(--tint); border-color: var(--tint-strong); }
 .tl-check { margin: 0; accent-color: var(--primary); opacity: 0; }
 .tl-row:hover .tl-check, .tl-check.on, .tl-check:focus-visible { opacity: 1; }
-.tl-main { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 240px) 96px 72px; align-items: center; gap: 10px; min-width: 0; height: 36px; padding: 0 4px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+/* A session's row: its mark, its title (and the task after it), the latest words (as wide as there is room), model, time. */
+.tl-main { display: grid; grid-template-columns: 18px minmax(160px, 360px) minmax(0, 1fr) 96px 72px; align-items: center; gap: 12px; min-width: 0; height: 34px; padding: 0 4px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .tl-mark { width: 18px; text-align: center; font-family: var(--font-code); font-weight: 700; font-size: 12px; color: var(--muted-dot); }
 .tl-mark.running { color: var(--running); }
 .tl-mark.waiting { color: var(--attention); }
 .tl-mark.todo { color: var(--text-faint); }
-.tl-title { min-width: 0; font-size: var(--fs-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-title .duty-chip { margin-right: 6px; }
-.tl-row.st-waiting .tl-title { font-weight: 600; }
-.tl-where { min-width: 0; color: var(--text-dim); font-size: var(--fs-cap); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-meta { color: var(--text-faint); font-size: var(--fs-cap); white-space: nowrap; }
+.tl-mark.error { color: var(--danger-soft-text); }
+.tl-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-body); white-space: nowrap; overflow: hidden; }
+.tl-title .duty-chip, .tl-title .lead-badge { flex: none; align-self: center; }
+.tl-sname { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.tl-subs { flex: none; color: var(--text-faint); font-size: 11.5px; font-family: var(--font-code); }
+.tl-task { flex: 0 1000 auto; min-width: 0; max-width: 55%; color: var(--text-faint); font-size: var(--fs-cap); overflow: hidden; text-overflow: ellipsis; }
+.tl-latest { min-width: 0; color: var(--text-dim); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-who { color: var(--text-faint); margin-right: 6px; }
+.tl-latest.k-approve, .tl-latest.k-ask, .tl-latest.k-approve .tl-who, .tl-latest.k-ask .tl-who { color: var(--attention); }
+.tl-latest.k-approve .tl-who, .tl-latest.k-ask .tl-who { font-weight: 600; }
+.tl-latest.k-running { color: var(--running-text); }
+.tl-latest.k-error { color: var(--danger-soft-text); }
+.tl-latest.k-none { color: var(--text-faint); font-size: var(--fs-cap); }
+.tl-model { min-width: 0; color: var(--text-faint); font-size: var(--fs-cap); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A task with several sessions: a thin head (the task), its sessions indented under it with a line on their left. */
+.tl-group { display: flex; flex-direction: column; border-radius: var(--r-l); }
+.tl-group.sel .tl-ghead { background: var(--tint); }
+.tl-ghead { height: 28px; }
+.tl-gmain { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px; border: none; background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); text-align: left; cursor: pointer; white-space: nowrap; }
+.tl-gname { min-width: 0; color: var(--text); font-weight: 600; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; }
+.tl-gwhere { min-width: 0; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; }
+.tl-gcount { flex: none; color: var(--text-faint); }
+.tl-grule { flex: 1; min-width: 20px; height: 1px; background: var(--border); }
+.tl-gmain .lead-badge, .tl-gmain .duty-chip { flex: none; }
+/* Indented inside the row, the title column as much narrower: the latest words, model and time stay in line with the
+   one-session rows (the actions column is a fixed width for the same reason). */
+.tl-srow::before { content: ""; position: absolute; left: 40px; top: -1px; bottom: -1px; width: 1px; background: var(--border-strong); opacity: 0.35; }
+.tl-srow .tl-main { grid-column: 2; grid-template-columns: 18px minmax(142px, 342px) minmax(0, 1fr) 96px 72px; padding-left: 22px; }
+.tl-more { align-self: flex-start; margin-left: 54px; height: 24px; padding: 0 6px; border: none; background: transparent; color: var(--text-faint); font: inherit; font-size: var(--fs-cap); cursor: pointer; text-align: left; max-width: calc(100% - 54px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-more:hover { color: var(--text); }
 .tl-time { color: var(--text-faint); font-size: var(--fs-cap); text-align: right; white-space: nowrap; }
-.tl-actions { display: inline-flex; gap: 2px; visibility: hidden; }
+.tl-actions { display: inline-flex; justify-content: flex-end; gap: 2px; visibility: hidden; }
 .tl-row:hover .tl-actions, .tl-actions:focus-within { visibility: visible; }
 .tl-act { height: 24px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--r-btn); background: var(--panel); color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
 .tl-act:hover { color: var(--text); }

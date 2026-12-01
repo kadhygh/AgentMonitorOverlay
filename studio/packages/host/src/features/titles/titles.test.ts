@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AUTO_TITLE_DEFAULTS, type ModelProfile, type Workspace } from "@amo-studio/protocol";
+import { AUTO_TITLE_DEFAULTS, AUTO_TITLE_LOCAL, type ModelProfile, type Workspace } from "@amo-studio/protocol";
 import { listenInStudioRange, removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -14,6 +14,7 @@ import { Store } from "../../store/store.js";
 import { mergeAutoTitle } from "../../core/auto-title-settings.js";
 import { apiUrl, askTitle, cleanTitle, namerInput, replyText } from "./namer.js";
 import { roundsOf } from "./service.js";
+import { askOnceArgs } from "../../runtime/codex/ask-once.js";
 
 // 自动命名 (2026-12-01, plans/done/task-list.md): a weak model of the person's channel names a task's session and the task
 // after the first turn, and a session from its ⋯ on its last 3 rounds. The channel is a local server here.
@@ -148,6 +149,25 @@ describe("自动命名 from the session's ⋯", () => {
     // Not saved.
     expect(service.config.settings().autoTitle.channelId).toBeNull();
   });
+
+  it("本机 Codex: one codex exec with the prompt on stdin, its last message the title; a Codex that cannot says so", async () => {
+    await expect(service.titles.tryOut({ channelId: AUTO_TITLE_LOCAL.codex })).rejects.toThrow(/本机 Codex.*不能单独提问/);
+    // A stand-in for codex: notes its arguments and stdin, writes the reply where -o says.
+    const fake = join(root, "fake-codex.mjs");
+    const seen = join(root, "seen.json");
+    writeFileSync(fake, `import { readFileSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const stdin = readFileSync(0, "utf8");
+writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args, stdin }));
+writeFileSync(args[args.indexOf("-o") + 1], "**热更正式桶清单 404**\\n");
+`);
+    Object.assign(servers, { execSetup: () => ({ cmd: { command: process.execPath, prefixArgs: [fake], env: {}, source: "env" }, env: process.env }) });
+    const out = await service.titles.tryOut({ channelId: AUTO_TITLE_LOCAL.codex, model: "gpt-mini" });
+    expect(out.title).toBe("热更正式桶清单 404");
+    const { args, stdin } = JSON.parse(readFileSync(seen, "utf8")) as { args: string[]; stdin: string };
+    expect(args).toEqual(expect.arrayContaining(["exec", "--ephemeral", "--ignore-user-config", "-s", "read-only", "-m", "gpt-mini"]));
+    expect(stdin).toMatch(/起一个标题[\s\S]*HotUpdateManager/);
+  });
 });
 
 describe("自动命名 parts", () => {
@@ -202,6 +222,9 @@ describe("自动命名 parts", () => {
     const yes = () => true;
     expect(mergeAutoTitle(AUTO_TITLE_DEFAULTS, { channelId: "ch-1", model: "  m ", maxChars: 12, extra: " 用英文 " }, yes)).toMatchObject({ channelId: "ch-1", model: "m", maxChars: 12, extra: "用英文" });
     expect(() => mergeAutoTitle(AUTO_TITLE_DEFAULTS, { channelId: "ch-x" }, () => false)).toThrow(/渠道/);
+    // This computer's logins need no channel.
+    expect(mergeAutoTitle(AUTO_TITLE_DEFAULTS, { channelId: AUTO_TITLE_LOCAL.claude }, () => false).channelId).toBe("local:claude");
+    expect(askOnceArgs({ command: "codex", prefixArgs: [], env: {}, source: "path" }, "D", "D/o.txt", null).at(-1)).toBe("-");
     expect(() => mergeAutoTitle(AUTO_TITLE_DEFAULTS, { maxChars: 2 }, yes)).toThrow(/最多几个字/);
     expect(() => mergeAutoTitle(AUTO_TITLE_DEFAULTS, { projectPrefix: "yes" }, yes)).toThrow(/projectPrefix/);
   });

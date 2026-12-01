@@ -1,5 +1,6 @@
 // Host API: REST requests/responses and the WS event stream. Host listens on 127.0.0.1 only.
 import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TurnState, TopicDoc, Workspace } from "./entities.js";
+import type { SessionLatest } from "./latest.js";
 import type { CanvasRoutes } from "./canvas.js";
 import type { ChannelRoutes } from "./channels.js";
 import type { ChatFileRoutes } from "./chatfiles.js";
@@ -482,8 +483,12 @@ export const MAX_PINNED_TASKS = 100;
  * after a task's first turn, or from a session's ⋯ on its last 3 rounds. `channelId` null: off.
  */
 export interface AutoTitleSettings {
+  /** A channel of 设置 → 模型, or this computer's own login (AUTO_TITLE_LOCAL). */
   channelId: string | null;
-  /** The channel's model to ask; null: the channel's own (DeepSeek: its first model, Claude: 快速模型, Codex: its model). */
+  /**
+   * The channel's model to ask; null: the channel's own (DeepSeek: its first model, Claude: 快速模型, Codex: its model;
+   * 本机 Claude Code: haiku; 本机 Codex: the first mini model of its list).
+   */
   model: string | null;
   /** 第一轮结束后自动命名会话和任务. */
   afterFirstTurn: boolean;
@@ -497,6 +502,13 @@ export interface AutoTitleSettings {
 
 export const AUTO_TITLE_DEFAULTS: AutoTitleSettings = { channelId: null, model: null, afterFirstTurn: true, projectPrefix: false, maxChars: 20, extra: "" };
 export const AUTO_TITLE_MAX_CHARS = { min: 6, max: 40 } as const;
+/**
+ * 自动命名 on this computer's login, no key (2026-12-01, the user: 没看到本机的渠道 → Claude 和 Codex 都加): one question
+ * to the local Claude Code (Claude Agent SDK, no tools, nothing kept) or `codex exec --ephemeral`.
+ */
+export const AUTO_TITLE_LOCAL = { claude: "local:claude", codex: "local:codex" } as const;
+export type AutoTitleLocal = (typeof AUTO_TITLE_LOCAL)[keyof typeof AUTO_TITLE_LOCAL];
+export const isAutoTitleLocal = (id: string | null | undefined): id is AutoTitleLocal => id === AUTO_TITLE_LOCAL.claude || id === AUTO_TITLE_LOCAL.codex;
 export const AUTO_TITLE_EXTRA_MAX = 300;
 
 /** A channel's own 自动压缩点: tokens, or "cli" to leave it to the CLI. */
@@ -972,6 +984,8 @@ export interface HostRoutes
   "PUT /api/tasks/:id/session-order": { req: { order: Id[] }; res: Session[] };
   /** `?after=<seq>`: only later ones. `?tail=<n>`: only the last n, and pending questions and approvals from before them (Focus shows a session's latest; 2026-10-24). */
   "GET /api/sessions/:id/items": { req: void; res: SessionItem[] };
+  /** 任务列表 · 会话在前 (2026-12-01): each session's row words (latest.ts); ids not found are left out. At most 200 ids. */
+  "POST /api/sessions/latest": { req: { ids: Id[] }; res: Record<Id, SessionLatest> };
   /** Starts a turn when idle, steers the running turn otherwise. */
   /** `queue`: a Claude session was mid-turn; the message runs as the next turn. Codex steers the running turn instead. */
   /**
