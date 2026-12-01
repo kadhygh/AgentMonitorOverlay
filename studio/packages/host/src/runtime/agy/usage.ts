@@ -23,10 +23,12 @@ const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v)
  * `cachedInput` the cache reads, `output` with the thinking in it ("其中推理" is a part of it), `reasoning` the
  * thinking. Null when agy gave no input and no output (then the turn shows no 「用量」 rather than 「用量 0」).
  *
- * 待真机确认（协作事项 5）: whether agy's `inputTokens` holds the cache reads and its `outputTokens` the thinking. Taken
- * as Gemini's API counts them — the prompt count holds the cached part, the thinking is counted apart from the output —
- * unless `totalTokens` says otherwise: when the total has no room for the thinking besides input and output, the
- * thinking is in the output already; when it has room for the cache reads too, they were not in the input.
+ * `totalTokens` tells which way agy counted, as the sum it is exactly. A real agy (1.5.20, 2026-12-01, a run_workflow
+ * turn): `{inputTokens: 14506, outputTokens: 577, cachedReadTokens: 15222, thoughtTokens: 459, totalTokens: 30305}` —
+ * 30305 = input + output + cache reads: the cache reads are not in the input, the thinking is in the output. Before,
+ * the thinking was taken first as apart, which left no room for the cache reads: every Gemini turn showed its output
+ * with the thinking twice and its input all cached. Gemini's API way (the prompt holds the cached part, the thinking
+ * apart from the output) is still tried, and is what holds without a total.
  */
 export function turnUsage(u: AcpTurnUsage | null | undefined): Pick<TurnUsage, "input" | "cachedInput" | "output" | "reasoning"> | null {
   if (!u || typeof u !== "object") return null;
@@ -36,6 +38,16 @@ export function turnUsage(u: AcpTurnUsage | null | undefined): Pick<TurnUsage, "
   const cached = num(u.cachedReadTokens);
   const total = num(u.totalTokens);
   if (!input && !output) return null;
+  if (total) {
+    // The exact sums, agy's own first: [cache reads apart from the input, thinking apart from the output].
+    const ways: Array<[boolean, boolean]> = [[true, false], [false, true], [true, true], [false, false]];
+    const way = ways.find(([c, t]) => input + output + (c ? cached : 0) + (t ? thought : 0) === total);
+    if (way) {
+      if (way[0]) input += cached;
+      if (way[1]) output += thought;
+      return { input, cachedInput: Math.min(cached, input), output, reasoning: Math.min(thought, output) };
+    }
+  }
   let room = total ? total - input - output : null;
   const thoughtApart = thought > 0 && (room === null || room >= thought);
   if (thoughtApart) {
@@ -56,12 +68,27 @@ export interface QuotaHit {
   model: string | null;
 }
 
-/** agy's words for a used-up quota (its binary: QUOTA_EXHAUSTED, RESOURCE_EXHAUSTED, "model %s is out of quota until %s"). */
-const QUOTA_WORDS = /QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED|out of quota|exhausted your capacity/i;
+/**
+ * agy's words for a used-up quota: its binary (1.5.20) has QUOTA_EXHAUSTED, RESOURCE_EXHAUSTED, "individual quota
+ * reached", "model %s is out of quota until %s", "Usage limit reached"; seen from real agys: "You have exhausted your
+ * capacity on this model" (ybf, 11-25), "Individual quota reached. Please upgrade your subscription to increase your
+ * limits. Resets in 3h53m40s." (this machine, 12-01).
+ */
+const QUOTA_WORDS = /QUOTA_EXHAUSTED|RESOURCE_EXHAUSTED|out of quota|exhausted your capacity|quota reached|usage limit reached/i;
 
 /**
- * Whether `text` says the quota ran out; with the reset time when it gives one. Only for the turn's own end (a refusal,
- * a failed prompt): a tool's result saying so (ybf, 11-25: the image tool's 429, which agy told its model, and the turn
+ * agy's own line saying the quota ran out, as it ends a turn (1.5.20, 2026-12-01, seen twice on this machine): not an
+ * error nor a refusal but one more agent_message_chunk, `"\n⚠ Individual quota reached. … Resets in 3h46m35s.\n"`, and
+ * then the prompt's answer `{stopReason: "end_turn"}` (no usage). The ⚠ and the quota words both; the model writing such
+ * a line itself, alone in a chunk, is not expected. 待真额度验证: the other wordings (QUOTA_WORDS) in this form.
+ */
+export function isQuotaWarning(text: string): boolean {
+  return /^\s*⚠/.test(text) && QUOTA_WORDS.test(text);
+}
+
+/**
+ * Whether `text` says the quota ran out; with the reset time when it gives one (a delay counts from `now`: when agy said
+ * it). Only for the turn's own end (a refusal, a failed prompt, agy's ⚠ line at the end: isQuotaWarning): a tool's result saying so (ybf, 11-25: the image tool's 429, which agy told its model, and the turn
  * went on) is not the session's quota running out — callers never hand tool output here.
  */
 export function quotaHit(text: string, now: Date): QuotaHit | null {
@@ -157,6 +184,15 @@ export interface AgyUsageRow {
   window: string;
   remaining: number;
   resetsAt: string | null;
+}
+
+/**
+ * When a used-up quota comes back by `/usage`'s last reading, for a turn whose words gave no reset time: the latest
+ * reset among `group`'s windows read at 0 % and still ahead. Null when none is.
+ */
+export function usedUpUntil(rows: readonly AgyUsageRow[] | null | undefined, group: string, now: Date): string | null {
+  const at = (rows ?? []).filter((r) => r.group === group && r.remaining <= 0 && r.resetsAt && Date.parse(r.resetsAt) > now.getTime()).map((r) => Date.parse(r.resetsAt!));
+  return at.length ? new Date(Math.max(...at)).toISOString() : null;
 }
 
 /** `/usage`'s lines as rows; lines of another shape are skipped (none at all: not a reading). */

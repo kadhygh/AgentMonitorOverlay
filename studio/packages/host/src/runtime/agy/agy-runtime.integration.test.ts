@@ -203,6 +203,31 @@ describe("agy runtime", () => {
     expect(await lastReply(host, s.id, 2)).toBe("MOCK-AGY: 第二句");
   });
 
+  // agy's run_workflow (1.5.20, this machine, 2026-12-01): its agents run in agy's own hidden conversations, nothing of
+  // them comes over ACP; the call is 「完成」 as soon as they started (方案 A: said as such, plans/agy.md).
+  describe("background workflows", () => {
+    const tools = (list: SessionItem[]) => list.flatMap((i) => (i.type === "tool" ? [i] : []));
+
+    it("shows run_workflow as 「后台工作流：<description>」 that only started, its script folded in the input", async () => {
+      const host = await boot();
+      const s = await start(host, "[[workflow]]");
+      await idle(host, s.id);
+      const list = await items(host, s.id);
+      const [tool] = tools(list);
+      expect(tool).toMatchObject({ name: "后台工作流", summary: "probe", status: "completed", kind: "other", progress: expect.stringContaining("「完成」只表示启动了") });
+      expect(tool?.input).toContain("parallel([\\\"alpha\\\", \\\"beta\\\"]");
+      expect(replies(list)).toEqual(["Started the `probe` workflow in the background; waiting for it to finish."]);
+    });
+
+    it("does not call a tool cut off at the turn's end 拒绝", async () => {
+      const host = await boot();
+      const s = await start(host, "[[workflow-cut]]");
+      await idle(host, s.id);
+      const [tool] = tools(await items(host, s.id));
+      expect(tool).toMatchObject({ name: "后台工作流", status: "failed", progress: expect.stringContaining("这一轮结束时它还没有结果") });
+    });
+  });
+
   it("refuses to fork", async () => {
     const host = await boot();
     const s = await start(host, "你好");
@@ -228,16 +253,22 @@ describe("agy runtime", () => {
     const agyUsage = async (host: RunningHost) => (await call<Array<{ profileId: string; windows: Array<{ label: string; usedPercent: number | null; resetsAt: string | null }> }>>(host, "GET", "/api/usage")).find((u) => u.profileId === AGY_PROFILE_ID);
     const settled = (host: RunningHost, id: string) => until(() => status(host, id), (x) => x === "idle" || x === "error");
 
-    it("writes the turn's tokens from the prompt's answer and estimates the speed from the streamed text", async () => {
+    it("writes the turn's tokens from the prompt's answer, and no speed (agy sends its text in a few big pieces)", async () => {
       const host = await boot();
       const s = await start(host, "[[usage]] [[chunks]]");
       await idle(host, s.id);
       const [turn] = turns(await items(host, s.id));
       expect(turn?.usage).toMatchObject({ input: 12000, cachedInput: 8000, output: 500, reasoning: 200, context: 1000, contextWindow: 1048576 });
-      // The thought and the 4 reply chunks are one run, 3 × 150 ms apart.
-      expect(turn?.decode).toMatchObject({ tokens: 500, basis: "chunks" });
-      expect(turn!.decode!.ms).toBeGreaterThanOrEqual(400);
-      expect(turn!.decode!.ms).toBeLessThan(5000);
+      // 2026-12-01: the estimate from the streamed pieces is gone (a real agy sent 577 tokens as one piece).
+      expect(turn?.decode).toBeUndefined();
+    });
+
+    it("reads a real agy 1.5.20 answer's tokens: cache reads apart from the input, the thinking inside the output", async () => {
+      const host = await boot();
+      const s = await start(host, "[[usage-agy]]");
+      await idle(host, s.id);
+      const [turn] = turns(await items(host, s.id));
+      expect(turn?.usage).toMatchObject({ input: 29728, cachedInput: 15222, output: 577, reasoning: 459 });
     });
 
     it("leaves input and output at 0 and gives no speed when agy gives no tokens", async () => {
@@ -308,6 +339,50 @@ describe("agy runtime", () => {
       expect(turns(list)[0]).toMatchObject({ state: "failed", error: errors[0] });
       const u = await agyUsage(host);
       expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + RESET_MS))).toBeLessThan(60_000);
+    });
+
+    // agy 1.5.20 (this machine, 2026-12-01): its own ⚠ line as one more reply chunk, then end_turn (testkit QUOTA_LINE).
+    const LINE_RESET_MS = (3 * 3600 + 46 * 60 + 35) * 1000;
+    const wakeOf = async (host: RunningHost, id: string) => (await state(host)).sessions.find((x) => x.id === id)?.wake;
+
+    it("takes agy's ⚠ quota line for a used-up quota: said once, not in the reply, and the session waits for the reset", async () => {
+      let host = await boot(noUsage);
+      const s = await start(host, "[[quota-line]]");
+      await idle(host, s.id);
+      const list = await items(host, s.id);
+      expect(replies(list)).toEqual(["MOCK-AGY: 开始"]);
+      const said = notices(list);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(/^Gemini 额度用完了，约 (\d\d-\d\d )?\d\d:\d\d 重置（agy：Individual quota reached\. .*Resets in 3h46m35s\.）$/);
+      const u = await agyUsage(host);
+      expect(Math.abs(Date.parse(u!.windows[0]!.resetsAt!) - (Date.now() + LINE_RESET_MS))).toBeLessThan(60_000);
+      // The same state as a Claude session at its limit: WakeBar, 「等额度」, 「恢复后自动继续」 on by default.
+      const limit = (await wakeOf(host, s.id))?.limit;
+      expect(limit).toMatchObject({ message: expect.stringMatching(/^Individual quota reached\. .*Resets in 3h46m35s\.$/), autoContinue: true });
+      expect(Math.abs(Date.parse(limit!.resetsAt!) - (Date.now() + LINE_RESET_MS))).toBeLessThan(60_000);
+      await call(host, "POST", `/api/sessions/${s.id}/wake`, { autoContinue: false });
+      expect((await wakeOf(host, s.id))?.limit?.autoContinue).toBe(false);
+      // A Host restart keeps the wait.
+      await host.shutdown();
+      running.splice(running.indexOf(host), 1);
+      host = await boot(noUsage);
+      expect((await wakeOf(host, s.id))?.limit).toMatchObject({ resetsAt: limit!.resetsAt, autoContinue: false });
+      // The person goes on first: the wait is over, and the turn that went through clears 左下角's mark.
+      await send(host, s.id, "你好");
+      expect(await lastReply(host, s.id, 2)).toBe("MOCK-AGY: 你好");
+      await idle(host, s.id);
+      expect(await wakeOf(host, s.id)).toBeUndefined();
+      expect(await agyUsage(host)).toBeUndefined();
+    });
+
+    it("waits for the reset after a refusal about the quota too, until the next turn", async () => {
+      const host = await boot(noUsage);
+      const s = await start(host, "[[quota]]");
+      await settled(host, s.id);
+      expect((await wakeOf(host, s.id))?.limit?.autoContinue).toBe(true);
+      await send(host, s.id, "[[chunks]]");
+      await until(() => items(host, s.id), (l) => turns(l).length === 2 && turns(l)[1]!.state === "completed");
+      expect(await wakeOf(host, s.id)).toBeUndefined();
     });
 
     it("keeps 「模型拒绝了这个请求」 for a refusal that is not about the quota", async () => {

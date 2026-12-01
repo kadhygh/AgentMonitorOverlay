@@ -113,7 +113,7 @@
 - `58c599cf` 把 3 个工具换成简短说明后，真机能不能看到它们（预算是共用的：要看 amo 的总量和用户别的服务器有多大）。
 - ACP `session/new` 条目里带 `tools.<名>.eager` 有没有用、eager 了是不是就不被挤（测法：在探测第 4 轮的配置上给 copy_task_get 加 eager，看它还缺不缺）。
 - 用量和额度：每一轮的 usage 在哪个消息里、两个口径对不对、流式块推送的粒度（决定速度估得准不准）、套餐名在哪个响应的 `_meta`、免费额度一周多少，以及一轮本身因为额度用完停下时 agy 怎么说、在哪个消息里（#414 那次是工具报的，这一轮没停）。事项 5 的 /usage 截图和 `out/agy-usage/turn-probe.mjs` 都还没跑。
-  - 已经先做了的（11-25，协作事项 6，调查见 `out/agy-usage/report.md`）：按 ACP 草案和 t3code 的记录做，都是「agy 给了才显示」，没调 Google 的接口。`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取，`outputTokens` 当作不含思考；`totalTokens` 对不上时按它改口径；`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）。refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时，说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉。重置时间按 #414 的相对时长算（绝对时刻的写法也认）；额度按模型算（左下角只在用完的那个模型正在用时标满，认不出是哪个模型就不标，文字里没写模型时取这一轮会话用的模型）；只看这一轮自己的结束（refusal、prompt 报错），工具结果里的不算；`_meta.antigravity` 里有套餐名时，设置页显示出来。
+  - 已经先做了的（11-25，协作事项 6，调查见 `out/agy-usage/report.md`）：按 ACP 草案和 t3code 的记录做，都是「agy 给了才显示」，没调 Google 的接口。`session/prompt` 返回的 `usage` 写进这一轮（`inputTokens` 当作含缓存读取，`outputTokens` 当作不含思考；`totalTokens` 对不上时按它改口径；`runtime/agy/usage.ts` turnUsage）；轮尾速度按流式块的时长估（`TurnDecode.basis: "chunks"`）。（用量口径、速度、撞额度的说法 12-01 按本机 1.5.20 改了，见下面「本机 agy 1.5.20 查到的」。）refusal 或 prompt 报错里带 `QUOTA_EXHAUSTED` / `RESOURCE_EXHAUSTED` / `out of quota` 时，说「Gemini 额度用完了」加重置时间，左下角被动标满、到点清掉。重置时间按 #414 的相对时长算（绝对时刻的写法也认）；额度按模型算（左下角只在用完的那个模型正在用时标满，认不出是哪个模型就不标，文字里没写模型时取这一轮会话用的模型）；只看这一轮自己的结束（refusal、prompt 报错），工具结果里的不算；`_meta.antigravity` 里有套餐名时，设置页显示出来。
 - 工具调用的 ACP 形态和审批选项（option 的 kind、id）；MCP 工具调用会不会经 request_permission 问。
 - 一轮在跑时再发消息（排队）、取消、进程退出后续接。
 - `AGY_CLI_DISABLE_AUTO_UPDATE` 真的关掉了自更新。
@@ -126,6 +126,33 @@
 - 做法（`runtime/agy/agy-runtime.ts` usage、`usage.ts` parseAgyUsage）：读数存 kv `agy:usage`；从没读过时等它读完；左下角「刷新」（打开着每 5 分钟一次）距上次满 1 分钟才再跑；普通读取满 5 分钟在后台跑、先给上次的；读失败也记下，免得每次都跑。在 `probe` 目录里跑，环境和会话一样（关自更新、去掉 Google 的变量）；Host 关闭时停掉还在跑的那次。
 - 显示：「Gemini 5 小时」「Gemini 每周」；「Claude/GPT …」只在设置里勾了这些型号时出现。一轮碰到额度用完、而且比上次读数新时，照旧标满那个模型（读数会滞后）；读不出时也退回到这个。
 - 没验证：agy 没登录时 `/usage` 实际输出什么（假 agy 按「失败退出」测的）；付费账号的行会不会多出别的窗口（认不出的窗口名原样显示）。
+
+## 本机 agy 1.5.20 查到的（12-01，会话 s-0ccbdfcd 的三个问题）
+
+用户 12-01 报：agy 自己的子 agent / 多线程在 AMO 里看不到；token 速度不显示；撞额度后没有像 Claude 那样到点自动继续。本机用真 agy 1.5.20 探了两轮（`out/agy-subagent/workflow-probe.mjs`、`quota-probe.mjs`，留下 agy 会话 `eb5d0f2e…`、`1b42ec19…`），结论：
+
+- **子 agent 看不到，是 agy 不经 ACP 说**：模型调 `run_workflow`（参数 `Description`、`Script` 或 `ScriptPath`），这个工具调用立刻「completed」、没有输出，里面的 agent 在 agy 自己另开的隐藏会话里跑，ACP 上一条消息都没有；跑完后 agy 再告诉模型。`manage_task`（`Action`、`TaskId`）停止或查看这种后台任务。和版本无关：Claude 的子 agent 是 Claude Code 自己报的，DSH 的是它的 ACP 扩展报的，agy 没有对应的东西。
+- **速度不显示 / 不准，是 agy 推得太粗**：一轮的回复只分一两块推过来（一次 577 token 是一整块），按块的时长估出 248～2830 tok/s，没意义。
+- **用量口径**：`totalTokens = inputTokens + outputTokens + cachedReadTokens`（30305 = 14506 + 577 + 15222）：缓存读取不在 input 里，思考（459）在 output 里。原来的猜法把思考多加了一次、input 全算成缓存。
+- **撞额度是一句多出来的回复**：最后一个 `agent_message_chunk` 是 `"\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h46m35s.\n"`，然后 `{stopReason: "end_turn"}`，没有 usage、不是 refusal、也不是报错，所以原来只认 refusal 和报错的代码没接上（两次探测原话一样，只有时长不同）。重置时长从收到这一句的时刻算。
+
+### 这次修了的（12-01 用户：「能修的先修，需要真模型额度验证的等额度恢复后再做」）
+
+- 用量按上面的口径算（`usage.ts` turnUsage：先找能凑出 total 的那种加法）。
+- agy 的轮尾不再显示速度（旧的 `basis: "chunks"` 记录界面也不显示）。
+- 方案 A：`run_workflow` 显示成「后台工作流 · <Description>」，脚本折在输入里，写明「完成」只表示启动了；它是最后一个工具时，运行行写「在等后台工作流」。`manage_task` 显示成「后台任务 · 停止 task-7」这样。一轮结束时还没结果的工具标「失败」加一句「这一轮结束时它还没有结果」，不再算「拒绝」（只改 agy 的会话行，Claude、DSH 不动）。
+- 撞额度：认出这句 ⚠（`usage.ts` isQuotaWarning：以 ⚠ 开头且带额度的词），不再当回复显示，改成一条提示「Gemini 额度用完了，约 HH:MM 重置（agy：原话）」，左下角照旧标满。会话进入和 Claude 一样的「等额度」（`session.wake.limit`：输入框上的条、会话树的「等额度」、「恢复后自动继续」默认开）。到重置时刻再过 1 分钟，Studio 发「额度已恢复…」那条消息（`runtime/agy/wake.ts`，和 Claude 共用文字和「两次至少隔 10 分钟」）；人先发了消息、会话在跑、归档了都不发；Host 重启后接着等。话里没有时长时，用 `/usage` 上次读到这一组为 0% 的那个窗口的重置时刻；都没有就不自动继续。
+
+### 待真额度验证（额度恢复后，本机）
+
+- 到点自动继续真的接得上：重置后 agy 立刻能用，还是要多等（现在宽限 1 分钟）；Studio 那条消息发出后模型能不能从中断处接着做。
+- 别的写法的 ⚠ 行（二进制里还有 `exhausted your capacity`、`usage limit reached` 等，只按「⚠ 开头 + 这些词」认，没见过真的）；每周额度用完时的原话、时长格式（会不会是几天）。
+- 真 run_workflow 时界面上的那一行和「在等后台工作流」；后台跑完后 agy 怎么接着说（新一轮，还是同一轮里）。
+
+### 以后做（12-01 定的先不做）
+
+- **方案 B**：把后台工作流里的 agent 列出来。要读 agy 自己的文件（隐藏会话的 `transcript.jsonl`、`task-N.log`，或会话存储的 protobuf），格式没文档、随版本变，等「Gemini 转正式」那一轮再定。
+- **速度方案 (a)**：从 agy 自己的会话记录里按时间戳算真实的生成速度，同样留给「Gemini 转正式」那一轮。
 
 ## 条款
 

@@ -363,8 +363,32 @@ export const segmentMembers = (seg: Segment): SessionItem[] => seg.rows.flatMap(
  */
 export function outputSpeed(turn: TurnItem | undefined): number | null {
   const d = turn?.decode;
-  if (!d || !d.tokens || !(d.ms >= 300)) return null;
+  // Gemini's estimate from agy's streamed text (basis "chunks", 11-25 to 12-01) was wrong by far — agy sends a reply in
+  // one or two chunks, so 248–2830 tok/s —: its turns show none (the user, 12-01: 错的不如不显示).
+  if (!d || !d.tokens || !(d.ms >= 300) || d.basis === "chunks") return null;
   return Math.round((d.tokens / d.ms) * 1000);
+}
+
+/**
+ * agy's background workflow (Host runtime/agy/transcript.ts BACKGROUND_WORKFLOW): the row's name, the same words.
+ * Its agents are agy's own conversations, which ACP does not show (2026-12-01).
+ */
+export const BACKGROUND_WORKFLOW = "后台工作流";
+
+/**
+ * A running turn waits for agy's background workflow: one was started (or is still starting) and since then the model
+ * only wrote — no tool, no approval: agy goes on when the workflow ends and tells its model.
+ */
+export function waitsForBackground(items: readonly SessionItem[]): boolean {
+  let i = items.length - 1;
+  for (; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.type === "tool" && it.name === BACKGROUND_WORKFLOW) break;
+    if (it.type === "tool" || it.type === "approval") return false;
+  }
+  if (i < 0) return false;
+  const wf = items[i]!;
+  return wf.type === "tool" && (wf.status === "running" || wf.status === "completed");
 }
 
 /**

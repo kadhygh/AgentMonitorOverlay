@@ -18,6 +18,13 @@
 //   [[quota-error]]     the quota ran out: the prompt fails with QUOTA's words
 //   [[tool-quota]]      a tool (generate_image) fails with QUOTA's words; the reply tells of it and the turn ends as usual
 //   [[refuse]]          a refusal that is not about the quota
+//   [[usage-agy]]       the answer carries the tokens a real agy 1.5.20 gave (USAGE_AGY: total = input + output + cache reads)
+//   [[quota-line]]      the quota ran out as agy 1.5.20 says it (QUOTA_LINE): one more reply chunk "\n⚠ Individual quota
+//                       reached. … Resets in 3h46m35s.\n", then end_turn without usage
+//   [[workflow]]        agy's run_workflow as 1.5.20 sends it (name, args, title "Run run_workflow", no output), completed
+//                       at once, then the reply "Started … in the background"
+//   [[workflow-wait]]   as [[workflow]], then the turn waits (for the workflow) until cancelled
+//   [[workflow-cut]]    run_workflow starts and gets no end before the turn's end_turn
 // initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
 // session/new and resume name the plan in _meta.antigravity.tier.
 // $FAKE_AGY_HOME (default the working folder) keeps the sessions (another process can resume them) and the sign-in;
@@ -65,6 +72,10 @@ const AVAILABLE = [
 ];
 /** [[usage]]'s tokens: total = input (with the cache reads) + output + thought, as Gemini's API counts them. */
 const USAGE = { totalTokens: 12500, inputTokens: 12000, outputTokens: 300, thoughtTokens: 200, cachedReadTokens: 8000 };
+/** [[usage-agy]]: what a real agy 1.5.20 answered (2026-12-01, a run_workflow turn): 30305 = 14506 + 577 + 15222. */
+const USAGE_AGY = { inputTokens: 14506, outputTokens: 577, cachedReadTokens: 15222, cachedWriteTokens: 0, thoughtTokens: 459, totalTokens: 30305 };
+/** [[quota-line]]: agy 1.5.20's own chunk when the quota ran out (this machine, 2026-12-01), word for word. */
+const QUOTA_LINE = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h46m35s.\n";
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** What a real agy said when a model's quota ran out (ybf, 11-25, 事项 5 #414); the delay counts down on each retry. */
 const QUOTA = "transport error (ResourceExhausted, HTTP 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.: RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will reset after 4h24m40s.";
@@ -191,6 +202,24 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     update(a.id, { sessionUpdate: "tool_call", ...call });
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: "failed", content: [{ type: "content", content: { type: "text", text: `error generating image: ${QUOTA}` } }] });
     reply("MOCK-AGY: generate_image failed: RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model.");
+  } else if (text.includes("[[quota-line]]")) {
+    reply("MOCK-AGY: 开始");
+    reply(QUOTA_LINE);
+    return { stopReason: "end_turn" };
+  } else if (text.includes("[[workflow")) {
+    // agy 1.5.20's tool_call / tool_call_update for run_workflow (probe 2026-12-01): its own name and args beside ACP's fields.
+    const args = { Description: "probe", Script: 'phase("Echo")\nr = await parallel(["alpha", "beta"], lambda w: agent(f"Echo {w}", schema={"type": "string"}))\nprint(r)' };
+    const call = { toolCallId: `call_${Date.now()}`, name: "run_workflow", args, kind: "other", title: "Run run_workflow", rawInput: args };
+    update(a.id, { sessionUpdate: "tool_call", ...call, status: "in_progress" });
+    if (!text.includes("[[workflow-cut]]")) update(a.id, { sessionUpdate: "tool_call_update", ...call, status: "completed" });
+    reply("Started the `probe` workflow in the background; waiting for it to finish.");
+    if (text.includes("[[workflow-wait]]")) {
+      await new Promise<void>((resolve) => {
+        a.cancel = resolve;
+      });
+      a.cancel = null;
+      return { stopReason: "cancelled" };
+    }
   } else if (text.includes("[[refuse]]")) {
     reply("MOCK-AGY: no");
     return { stopReason: "refusal" };
@@ -214,7 +243,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   }
   const ctx = /\[\[context: (\d+)\]\]/.exec(text);
   usage(ctx ? Number(ctx[1]) : 1000 * s.turns);
-  return { stopReason: "end_turn", ...(text.includes("[[usage]]") ? { usage: USAGE } : {}) };
+  return { stopReason: "end_turn", ...(text.includes("[[usage]]") ? { usage: USAGE } : text.includes("[[usage-agy]]") ? { usage: USAGE_AGY } : {}) };
 }
 
 async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {

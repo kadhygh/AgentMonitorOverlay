@@ -6,7 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconFork, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
-import { buildTranscript, clock, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, shownUsage, turnLabel, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
+import { buildTranscript, clock, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, shownUsage, turnLabel, waitsForBackground, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
@@ -199,6 +199,7 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
         <RunningStatus
           turn={runningTurn}
           compacting={!!last?.running && [...segmentMembers(last), ...last.tail].some((i) => i.type === "compaction" && i.state === "running")}
+          background={!!last?.running && waitsForBackground([...segmentMembers(last), ...last.tail])}
           awaiting={session?.status === "awaiting-answer" ? "等你回答" : session?.status === "awaiting-approval" ? "等待你的确认" : null}
         />
       )}
@@ -551,9 +552,8 @@ type SubsUsage = { count: number; input: number; cachedInput: number; output: nu
 /** The speed's explanation: generation only, or (a Claude subagent's, 2026-10-27) from each request on. */
 const SPEED_TITLE = "输出 token ÷ 生成用时：每次模型调用从第一个输出 token 到结束（不含等首个 token、命令、工具和等你确认的时间，和 DSH 一样）";
 const APPROX_SPEED_TITLE = "子 agent 的速度是估算：输出 token ÷ 每次调用从发出请求到写完的时间（含等第一个 token 的时间，Studio 拿不到子 agent 的逐字输出），所以比主会话的生成速度偏低，不能直接比";
-/** Gemini on agy (2026-11-25): tokens only for the whole turn, so the time is Studio's own of the text streaming in. */
-const CHUNKS_SPEED_TITLE = "Gemini 的速度是按整轮估的：这一轮的输出 token ÷ Studio 收到流式文字的时长（每段连续文字从第一块到最后一块，不含命令、工具和等你确认的时间）。agy 只在一轮结束给整轮的 token 数，文字推送得越整块，估出来越偏高，不能和别的模型直接比";
-const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX_SPEED_TITLE : basis === "chunks" ? CHUNKS_SPEED_TITLE : SPEED_TITLE);
+// Gemini's "chunks" estimate is not shown any more (turns.ts outputSpeed, 2026-12-01).
+const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX_SPEED_TITLE : SPEED_TITLE);
 
 function TurnFooter({ answer, turnId, forkable, usage, speed, basis, subs, endedAt, model, always }: { answer: AgentItem; turnId?: string; forkable: boolean; usage?: TurnUsage; speed: number | null; basis: TurnDecode["basis"]; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -643,7 +643,7 @@ function UsageButton({ usage, speed, basis, subs = null, model }: { usage: TurnU
             {speed !== null && (
               <>
                 <dt>输出速度</dt>
-                <dd title={speedTitle(basis)}>{basis === "request" ? `约 ${speed} tok/s（含等待，估算）` : basis === "chunks" ? `约 ${speed} tok/s（按整轮估算）` : `${speed} tok/s`}</dd>
+                <dd title={speedTitle(basis)}>{basis === "request" ? `约 ${speed} tok/s（含等待，估算）` : `${speed} tok/s`}</dd>
               </>
             )}
             {subs && (
@@ -679,7 +679,7 @@ function UsageButton({ usage, speed, basis, subs = null, model }: { usage: TurnU
  * `awaiting`: what the session waits for from the person ("等待你的确认", "等你回答"), or null while it works. While the
  * CLI retries a model request or compacts the context, the line says so instead (stage 12, S12-E).
  */
-function RunningStatus({ turn, awaiting, compacting }: { turn: TurnItem | null; awaiting: string | null; compacting: boolean }) {
+function RunningStatus({ turn, awaiting, compacting, background = false }: { turn: TurnItem | null; awaiting: string | null; compacting: boolean; background?: boolean }) {
   const startedAt = turn?.startedAt;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -695,6 +695,8 @@ function RunningStatus({ turn, awaiting, compacting }: { turn: TurnItem | null; 
       ? `正在重试 ${retry.attempt}${retry.max ? `/${retry.max}` : ""} · ${retry.reason}`
       : compacting
         ? "正在压缩上下文…"
+        : background && Number.isFinite(start)
+          ? `在等后台工作流（里面的 agent 由 agy 自己跑，这里看不到），用时 ${formatDuration(Math.max(1000, now - start))} ···`
         : Number.isFinite(start)
       ? `正在工作，用时 ${formatDuration(Math.max(1000, now - start))}${speed !== null ? ` · ${speed} tok/s` : ""} ···`
       : "正在工作";

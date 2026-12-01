@@ -72,7 +72,7 @@ export function WakeBar({ link, session }: { link: HostLink; session: Session })
         {error}
       </span>
       {limit && (
-        <label className="wake-bar-check" title="额度恢复几分钟后，Claude Code 自己没接着做时，Studio 发一条消息让它继续">
+        <label className="wake-bar-check" title="额度恢复后（Claude 等几分钟看它自己接不接着做，Gemini 约 1 分钟后），Studio 发一条消息让它继续">
           <input type="checkbox" checked={limit.autoContinue} disabled={busy} onChange={(e) => void send({ autoContinue: e.currentTarget.checked })} />
           恢复后自动继续
         </label>

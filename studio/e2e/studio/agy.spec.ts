@@ -61,22 +61,44 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
   await page.keyboard.press("Escape");
   await screenshot(studio.app, "studio", "agy-session", page);
 
-  // A turn agy gives no tokens for shows no 「用量 0」; one it gives them for shows them, with the estimated speed.
+  // A turn agy gives no tokens for shows no 「用量 0」; one it gives them for shows them (a real agy 1.5.20's), and no
+  // speed (2026-12-01: agy sends a reply in a few big pieces, the estimate was wrong by far).
   const foot = page.getByTestId("turn-foot").last();
   await expect(foot).toBeVisible();
   await expect(foot.getByRole("button", { name: /^用量/ })).toHaveCount(0);
   await expect(foot.getByTestId("turn-speed")).toHaveCount(0);
-  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[usage]] [[chunks]]" });
-  await expect(page.getByTestId("msg-agent").filter({ hasText: "MOCK-AGY: 分几段推送" })).toBeVisible({ timeout: 30_000 });
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[usage-agy]] 用量" });
+  await expect(page.getByTestId("msg-agent").filter({ hasText: "MOCK-AGY: [[usage-agy]] 用量" })).toBeVisible({ timeout: 30_000 });
   const usageFoot = page.getByTestId("turn-foot").last();
   await expect(usageFoot.getByRole("button", { name: /^用量 [0-9]/ })).toBeVisible({ timeout: 30_000 });
-  await expect(usageFoot.getByTestId("turn-speed")).toHaveText(/^约 \d+ tok\/s$/);
-  await expect(usageFoot.getByTestId("turn-speed")).toHaveAttribute("title", /按整轮估/);
+  await expect(usageFoot.getByTestId("turn-speed")).toHaveCount(0);
   await usageFoot.getByRole("button", { name: /^用量 [0-9]/ }).click();
   const panel = page.getByRole("dialog", { name: "本轮用量" });
-  await expect(panel).toContainText("其中推理 200");
-  await expect(panel).toContainText("按整轮估算");
+  await expect(panel).toContainText("其中推理 459");
   await screenshot(studio.app, "studio", "agy-turn-usage", page);
+  await page.keyboard.press("Escape");
+
+  // agy's run_workflow (方案 A, 2026-12-01): said as a background workflow that only started; while the turn waits for
+  // it, the running line says so (the agents inside run in agy, out of sight).
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[workflow-wait]]" });
+  await expect(page.getByTestId("run-status")).toContainText("在等后台工作流", { timeout: 30_000 });
+  const wf = page.getByTestId("tool").filter({ hasText: "后台工作流" }).last();
+  await expect(wf).toContainText("probe");
+  await expect(wf.getByTestId("tool-progress")).toContainText("「完成」只表示启动了");
+  await screenshot(studio.app, "studio", "agy-workflow-waiting", page);
+  await studio.api("POST", `/api/sessions/${session.id}/interrupt`);
+  await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
+
+  // agy's own ⚠ line when the quota ran out (1.5.20): a notice, and the session waits for the reset as a Claude one does.
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: "[[quota-line]]" });
+  await expect(page.getByTestId("msg-notice").last()).toContainText("Gemini 额度用完了", { timeout: 30_000 });
+  await expect(page.getByTestId("msg-notice").last()).toContainText("Resets in 3h46m35s");
+  const bar = page.getByTestId("wake-bar");
+  await expect(bar).toHaveAttribute("data-kind", "limit");
+  await expect(bar).toContainText("额度用完");
+  await expect(bar.getByRole("checkbox", { name: "恢复后自动继续" })).toBeChecked();
+  await expect(page.getByTestId("session-wake")).toContainText("等额度");
+  await screenshot(studio.app, "studio", "agy-quota-wait", page);
 });
 
 // 2026-11-26 (the user: 「gemini的额度追踪接上来吗」): 左下角 reads agy's own `agy -p /usage` (the stand-in prints what a

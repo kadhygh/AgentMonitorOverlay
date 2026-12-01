@@ -2,7 +2,7 @@ import type { ApprovalKind, FileDiff, Id, SessionItem, ToolFields, ToolKind, Too
 import { newId } from "../../store/store.js";
 import type { RuntimeCore } from "../runtime.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
-import { turnUsage, type AcpTurnUsage } from "./usage.js";
+import { isQuotaWarning, turnUsage, type AcpTurnUsage } from "./usage.js";
 
 // An agy session's ACP updates as Studio rows (plans/agy.md, 2026-11-24). Unlike DSH's (whole blocks per message), agy
 // is taken to stream text as deltas (t3code's driver merges them; not seen here yet — the account was not verified, so
@@ -12,6 +12,8 @@ import { turnUsage, type AcpTurnUsage } from "./usage.js";
 
 export interface AcpUpdate {
   sessionUpdate: string;
+  /** agy's own tool name on tool_call / tool_call_update (1.5.20: "run_workflow"), beside ACP's title. */
+  name?: string;
   messageId?: string;
   content?: unknown;
   toolCallId?: string;
@@ -31,15 +33,13 @@ export class AgyTranscript {
   /** The row being written: more text of the same kind (and message, when agy names one) joins it. */
   private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id } | null = null;
   private readonly tools = new Map<string, { itemId: Id; fields: Omit<ToolFields, "status">; rawInput: unknown }>();
-  /**
-   * For the turn's speed (2026-11-25, 事项 6): agy gives tokens only for the whole turn, so Studio times the text it
-   * streams — a run of message and thought chunks with nothing else between, from its first chunk to its last — and
-   * adds the runs up. `run` is the one going on.
-   */
-  private run: { from: number; to: number } | null = null;
-  private streamedMs = 0;
+  // No speed (2026-12-01, the user: 错的不如不显示): the turn's speed was timed from the streamed text, but agy 1.5.20
+  // sends a thought as one chunk and a reply in one or two, so the runs lasted about nothing and the turns showed
+  // 248–2830 tok/s (or none). Per model call from agy's own transcript is for later (plans/agy.md).
   /** The turn's reply text (cut), for telling a refusal that is a used-up quota. */
   private said = "";
+  /** agy's ⚠ line saying the quota ran out (usage.ts isQuotaWarning), held back: the turn's end says what it was. */
+  private warning: { text: string; at: Date } | null = null;
 
   constructor(
     private readonly core: RuntimeCore,
@@ -60,9 +60,8 @@ export class AgyTranscript {
     const item = this.core.appendItem(this.sessionId, { type: "turn", turnId, state: "running", startedAt: this.core.now().toISOString() }, { method: "session/prompt", turnId });
     this.turn = { turnId, itemId: item.id };
     this.last = null;
-    this.run = null;
-    this.streamedMs = 0;
     this.said = "";
+    this.warning = null;
   }
 
   /** What agy wrote in this turn so far (its first 4,000 characters). */
@@ -71,46 +70,59 @@ export class AgyTranscript {
   }
 
   /**
-   * The prompt settled: its stop reason (or the error) ends the turn; tools still running were cut off. `usage`: the
-   * turn's tokens agy gave with its answer (usage.ts turnUsage), with the speed estimated from the streamed text when
-   * there is output. `note`: what to say instead of the stop reason's usual words (a used-up quota's refusal).
+   * agy's ⚠ quota line, when it was the last thing of the turn (taken: the caller says it instead); null when there was
+   * none. Ask it before closeTurn; a line that turns out not to be a quota is given back with putBack.
+   */
+  takeWarning(): { text: string; at: Date } | null {
+    const w = this.warning;
+    this.warning = null;
+    return w;
+  }
+
+  /** A held-back ⚠ line as the reply text it was. */
+  putBack(text: string): void {
+    this.last = null;
+    this.core.appendItem(this.sessionId, { type: "agent", markdown: text.trim(), streaming: false }, { method: "agent_message_chunk", ...this.turnRef() });
+  }
+
+  /**
+   * The prompt settled: its stop reason (or the error) ends the turn. `usage`: the turn's tokens agy gave with its answer
+   * (usage.ts turnUsage). `note`: what to say instead of the stop reason's usual words (a used-up quota). A tool still
+   * running had no end from agy: it is shown as cut off with the turn, not as declined (2026-12-01: a run_workflow cut
+   * off by a used-up quota read 「未执行」). DSH's and Claude's own transcripts are not this one.
    */
   closeTurn(stopReason: string, error?: string, more: { usage?: AcpTurnUsage; note?: string } = {}): void {
     const turn = this.turn;
     this.turn = null;
     this.last = null;
-    this.endRun();
+    const held = this.warning;
+    this.warning = null;
+    if (held) this.putBack(held.text);
     if (!turn) return;
     const state = error ? "failed" : stopReason === "cancelled" ? "interrupted" : "completed";
     const endedAt = this.core.now().toISOString();
     const tokens = turnUsage(more.usage);
-    const decode = tokens?.output && this.streamedMs > 0 ? { decode: { ms: this.streamedMs, tokens: tokens.output, basis: "chunks" as const } } : {};
-    this.core.updateItem(turn.itemId, (it) =>
-      it.type === "turn" ? { ...it, state, endedAt, ...(error ? { error } : {}), ...(tokens ? { usage: { ...(it.usage ?? {}), ...tokens } } : {}), ...decode } : it,
-    );
+    this.core.updateItem(turn.itemId, (it) => (it.type === "turn" ? { ...it, state, endedAt, ...(error ? { error } : {}), ...(tokens ? { usage: { ...(it.usage ?? {}), ...tokens } } : {}) } : it));
     for (const [callId, t] of this.tools) {
-      this.core.updateItem(t.itemId, (it) => (it.type === "tool" && it.status === "running" ? { ...it, status: "declined" } : it));
+      this.core.updateItem(t.itemId, (it) => (it.type === "tool" && it.status === "running" ? { ...it, status: "failed", progress: CUT_OFF } : it));
       this.tools.delete(callId);
     }
     const note = more.note ?? STOP_NOTES[stopReason];
     if (note && !error) this.core.appendItem(this.sessionId, { type: "notice", level: "warning", message: note }, { method: "session/prompt", turnId: turn.turnId });
   }
 
-  private endRun(): void {
-    if (this.run) this.streamedMs += this.run.to - this.run.from;
-    this.run = null;
-  }
-
   update(u: AcpUpdate): void {
-    if (u.sessionUpdate !== "agent_message_chunk" && u.sessionUpdate !== "agent_thought_chunk") this.endRun();
+    // A ⚠ line held back and then more of the turn: it was not the turn's end, so it is shown as agy wrote it.
+    if (this.warning && SHOWN_UPDATES.has(u.sessionUpdate)) this.putBack(this.takeWarning()!.text);
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
         const text = blockText(u.content);
         if (!text) return;
-        const at = this.core.now().getTime();
-        if (this.run) this.run.to = at;
-        else this.run = { from: at, to: at };
+        if (u.sessionUpdate === "agent_message_chunk" && isQuotaWarning(text)) {
+          this.warning = { text, at: this.core.now() };
+          return;
+        }
         if (u.sessionUpdate === "agent_message_chunk" && this.said.length < 4000) this.said = (this.said + text).slice(0, 4000);
         const type = u.sessionUpdate === "agent_message_chunk" ? "agent" : "reasoning";
         const last = this.last;
@@ -139,10 +151,13 @@ export class AgyTranscript {
         const status = toolStatus(u.status);
         const output = toolOutput(u.content) || (u.rawOutput !== undefined ? (formatInput(u.rawOutput) ?? "") : "");
         // A fuller description (a diff, the command) when the update brings one; what it leaves out stays.
-        const more = u.kind !== undefined || u.title !== undefined || u.rawInput !== undefined || hasDiff(u.content) ? describeAcpTool({ ...u, kind: u.kind ?? t.fields.kind, title: u.title ?? t.fields.summary, rawInput: u.rawInput ?? t.rawInput }, this.cwd) : null;
+        // A background workflow's row stays one (its update without agy's name would read as a plain tool).
+        const more = !isBackground(t.fields) && (u.kind !== undefined || u.title !== undefined || u.rawInput !== undefined || hasDiff(u.content)) ? describeAcpTool({ ...u, kind: u.kind ?? t.fields.kind, title: u.title ?? t.fields.summary, rawInput: u.rawInput ?? t.rawInput }, this.cwd) : null;
         if (more) t.fields = { ...t.fields, ...more, ...(more.files || !t.fields.files ? {} : { files: t.fields.files }) };
         if (u.rawInput !== undefined) t.rawInput = u.rawInput;
-        this.core.updateItem(t.itemId, (it) => (it.type === "tool" ? { ...it, ...(more ? t.fields : {}), ...(status ? { status } : {}), ...(output ? { detail: tail(output) } : {}) } : it));
+        // A background workflow's call ends as soon as it started (agy 1.5.20): its 「完成」 says only that.
+        const started = status === "completed" && !output && isBackground(t.fields) ? { progress: BACKGROUND_STARTED } : {};
+        this.core.updateItem(t.itemId, (it) => (it.type === "tool" ? { ...it, ...(more ? t.fields : {}), ...(status ? { status } : {}), ...(output ? { detail: tail(output) } : {}), ...started } : it));
         if (status && status !== "running") this.tools.delete(u.toolCallId!);
         return;
       }
@@ -176,6 +191,35 @@ export class AgyTranscript {
     return { kind, summary };
   }
 }
+
+/** The updates that show something: a held-back ⚠ line followed by one of these was not the turn's end. */
+const SHOWN_UPDATES = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"]);
+
+/** A tool still running when the turn ended (agy said nothing more of it). */
+const CUT_OFF = "这一轮结束时它还没有结果（被打断，或 agy 没再说它）";
+
+/**
+ * agy's own orchestration tools (its builtin skill run-workflow, 1.5.20): `run_workflow` starts a Python script that
+ * runs many agents, each a hidden conversation of agy's own; ACP says nothing of them (probe 2026-12-01: only this
+ * call's tool_call and its tool_call_update, no output, then the parent's text once agy tells its model the workflow
+ * ended). `manage_task` stops or looks at such a background task. Shown as what they are; the agents inside are not
+ * listed (reading agy's own files for them is for later, plans/agy.md). The UI's running line knows the name
+ * (ui chat/turns.ts BACKGROUND_WORKFLOW).
+ */
+export const BACKGROUND_WORKFLOW = "后台工作流";
+const BACKGROUND_TASK = "后台任务";
+const BACKGROUND_STARTED = "已在后台启动（「完成」只表示启动了）；里面的 agent 由 agy 自己跑，Studio 看不到，跑完时 agy 会告诉模型";
+
+function isBackground(fields: Pick<ToolFields, "name">): boolean {
+  return fields.name === BACKGROUND_WORKFLOW;
+}
+
+/** agy's own name of the tool: its `name`, else from the title "Run <name>". */
+function agyTool(u: Pick<AcpUpdate, "name" | "title">): string {
+  return u.name || /^Run\s+(\w+)$/.exec(u.title ?? "")?.[1] || "";
+}
+
+const TASK_ACTIONS: Record<string, string> = { kill: "停止", status: "查看", list: "列出", wait: "等待" };
 
 const STOP_NOTES: Record<string, string> = {
   max_tokens: "回复达到了输出长度上限，没有写完",
@@ -228,7 +272,7 @@ function commandOf(input: Record<string, unknown>, title: string): string {
 }
 
 /** An ACP tool call as a row, from ACP's standard fields (kind, title, locations, content), whatever the tool's name. */
-export function describeAcpTool(u: Pick<AcpUpdate, "kind" | "title" | "locations" | "content" | "rawInput">, cwd: string | undefined): Omit<ToolFields, "status"> {
+export function describeAcpTool(u: Pick<AcpUpdate, "kind" | "title" | "locations" | "content" | "rawInput" | "name">, cwd: string | undefined): Omit<ToolFields, "status"> {
   const input = u.rawInput && typeof u.rawInput === "object" ? (u.rawInput as Record<string, unknown>) : {};
   const title = u.title ?? "";
   const path = u.locations?.find((l) => l?.path)?.path || str(input.path) || str(input.file_path) || str(input.filePath) || str(input.AbsolutePath) || str(input.TargetFile);
@@ -236,6 +280,14 @@ export function describeAcpTool(u: Pick<AcpUpdate, "kind" | "title" | "locations
   const asJson = formatInput(u.rawInput);
   const name = title || u.kind || "tool";
   const withInput = asJson ? { input: asJson } : {};
+  // agy's background work: what it is for in the row; its arguments (the script's Args, often long) folded inside.
+  const own = agyTool(u);
+  if (own === "run_workflow") return { name: BACKGROUND_WORKFLOW, kind: "other", summary: str(input.Description) || str(input.ScriptPath).split(/[\\/]/).pop() || "运行工作流脚本", ...withInput };
+  if (own === "manage_task") {
+    const action = str(input.Action);
+    const task = str(input.TaskId).split("/").pop() ?? "";
+    return { name: BACKGROUND_TASK, kind: "other", summary: [TASK_ACTIONS[action.toLowerCase()] ?? action, task].filter(Boolean).join(" ") || "管理后台任务", ...withInput };
+  }
   switch (u.kind) {
     case "execute": {
       const command = commandOf(input, title);

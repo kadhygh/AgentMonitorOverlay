@@ -16,7 +16,8 @@ import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, 
 import { rotateLog } from "../dsh/dsh-runtime.js";
 import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, resolveAgy } from "./install.js";
 import { AgyTranscript, type AcpUpdate } from "./transcript.js";
-import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
+import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usedUpUntil, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
+import { AgyWake } from "./wake.js";
 
 // Gemini sessions on Google's Antigravity CLI over ACP (plans/agy.md, 2026-11-24). Each session runs its own
 // `agy acp` in its workspace, as DSH's do; the sign-in is the person's own in agy (Studio never sees it). What was
@@ -121,14 +122,29 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** The `/usage` run going on (one at a time), and what stops it when the Host closes. */
   private usageRun: Promise<AgyUsageReading> | null = null;
   private readonly usageAbort = new AbortController();
+  /** A used-up quota's wait and Studio's going on after the reset (wake.ts). */
+  private readonly wake: AgyWake;
 
   constructor(private readonly options: AgyRuntimeOptions) {
     super(options.store, "agy", options.now, options.profiles);
-    // The last Host stopped mid-turn: the turn is over (its process went with the Host).
+    this.wake = new AgyWake({
+      store: this.store,
+      now: () => this.now(),
+      updateSession: (id, patch) => void this.updateSession(id, patch),
+      notice: (id, message) => void this.appendItem(id, { type: "notice", level: "warning", message }, { method: "agy/wake" }),
+      busy: (id) => !!this.live.get(id)?.inflight,
+      send: (id, text) => this.sendMessage(id, text),
+      log: (line) => this.emit("log", line),
+    });
     for (const s of this.store.listSessions()) {
-      if (s.runtime !== "agy" || !inTurn(s.status)) continue;
-      this.settleLeftovers(s.id, { approvals: true });
-      this.setStatus(s.id, "interrupted");
+      if (s.runtime !== "agy") continue;
+      // The last Host stopped mid-turn: the turn is over (its process went with the Host).
+      if (inTurn(s.status)) {
+        this.settleLeftovers(s.id, { approvals: true });
+        this.setStatus(s.id, "interrupted");
+      }
+      // A session waiting for its quota: Studio's timer again.
+      if (s.wake?.limit && !s.archivedAt) this.wake.arm(s.id);
     }
   }
 
@@ -393,6 +409,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.updateSession(sessionId, { title });
   }
 
+  /** The conversation's 「恢复后自动继续」 switch on a used-up quota's wait (agy has no /loop: 停止 drops the wait). */
+  async setWakeChoice(sessionId: Id, choice: { stopLoop?: boolean; autoContinue?: boolean }): Promise<Session> {
+    this.requireSession(sessionId);
+    return this.wake.setChoice(sessionId, choice);
+  }
+
   async interrupt(sessionId: Id): Promise<void> {
     const live = this.live.get(sessionId);
     if (!live?.inflight) return;
@@ -500,6 +522,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async closeAll(): Promise<void> {
     this.closing = true;
+    this.wake.shutdown();
     this.usageAbort.abort();
     await this.usageRun?.catch(() => undefined);
     await Promise.all([...this.live.keys()].map((id) => this.release(id)));
@@ -657,6 +680,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const id of sent) this.updateItem(id, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
     if (live.idleTimer) clearTimeout(live.idleTimer);
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `agy set options failed for ${sessionId}: ${String(err)}`));
+    this.wake.turnStarted(sessionId);
     live.transcript.openTurn();
     this.setStatus(sessionId, "running");
     live.conn
@@ -675,24 +699,43 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       error = undefined;
     }
     for (const w of live.waiting.values()) this.settleWaiting(sessionId, live, w, "cancelled");
-    // A used-up quota (事项 6): agy ends the turn as a refusal or the prompt fails, saying why in words (t3code's notes;
-    // ybf's agy, 11-25: "RESOURCE_EXHAUSTED (code 429): You have exhausted your capacity on this model. Your quota will
-    // reset after 4h24m40s."). Only the turn's own end is read — its answer, its reply text, the prompt's error — never a
-    // tool's result: a tool hitting a quota (ybf's was the image model's) is told to the model and the turn goes on. Said as such instead of 「模型拒绝了这个请求」 or agy's raw error, and
-    // kept for 左下角's 额度 until the reset time. A turn that went through clears it.
+    // A used-up quota (事项 6): said as such instead of 「模型拒绝了这个请求」 or agy's raw error, kept for 左下角's 额度
+    // until the reset time, and the session waits for the reset to go on by itself (wake.ts, 2026-12-01). How agy says it:
+    // - agy 1.5.20 (this machine, 12-01, twice): one more agent_message_chunk "\n⚠ Individual quota reached. Please
+    //   upgrade your subscription to increase your limits. Resets in 3h46m35s.\n", then {stopReason: "end_turn"}
+    //   (transcript.ts holds the line back; usage.ts isQuotaWarning). Its delay counts from when the line came.
+    // - a refusal or a failed prompt saying so (t3code's notes; ybf's agy, 11-25: "RESOURCE_EXHAUSTED (code 429): You
+    //   have exhausted your capacity on this model. Your quota will reset after 4h24m40s." — that one was a tool's).
+    // Only the turn's own end is read — never a tool's result: a tool hitting a quota is told to the model and the turn
+    // goes on. A turn that went through clears it.
     const now = this.now();
-    const quota = error ? quotaHit(failure ?? error, now) : stopReason === "refusal" ? quotaHit(`${JSON.stringify(answer ?? {})}\n${live.transcript.turnText()}`, now) : null;
+    const warned = live.transcript.takeWarning();
+    const quota = error
+      ? quotaHit(failure ?? error, now)
+      : stopReason === "refusal"
+        ? quotaHit(`${JSON.stringify(answer ?? {})}\n${live.transcript.turnText()}`, now)
+        : warned
+          ? quotaHit(warned.text, warned.at)
+          : null;
+    if (warned && !quota) live.transcript.putBack(warned.text);
     let note: string | undefined;
+    let resetsAt: string | null = null;
+    // agy's own words, for the log and the WakeBar's hover (before `error` becomes Studio's sentence).
+    const said = quota ? (warned?.text ?? failure ?? error ?? live.transcript.turnText()).replace(/^\s*⚠\s*/, "").trim().slice(0, 500) : "";
+    const model = quota ? (quota.model ?? this.modelOf(this.store.getSession(sessionId))) : null;
     if (quota) {
-      this.emit("log", `agy quota used up in ${sessionId}: ${(failure ?? error ?? live.transcript.turnText()).slice(0, 500)}`);
-      // Whose quota: the model the text names, else the one this turn ran on (the turn itself stopped on it).
-      const model = quota.model ?? this.modelOf(this.store.getSession(sessionId));
-      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt: quota.resetsAt, model }));
-      if (error) error = quotaText(quota, now);
-      else note = quotaText(quota, now);
+      this.emit("log", `agy quota used up in ${sessionId}: ${said}`);
+      // Whose quota: the model the text names, else the one this turn ran on (the turn itself stopped on it). No time in
+      // the words: when /usage last read that model's group at 0 %.
+      resetsAt = quota.resetsAt ?? usedUpUntil(this.usageReading()?.rows, model && !isGemini(model) ? "other" : "gemini", now);
+      const hit = { ...quota, resetsAt };
+      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt, model }));
+      if (error) error = quotaText(hit, now);
+      else note = warned ? `${quotaText(hit, now)}（agy：${warned.text.replace(/^\s*⚠\s*/, "").trim()}）` : quotaText(hit, now);
     } else if (!error && stopReason === "end_turn" && this.store.getKv(AGY_QUOTA_KEY)) this.store.deleteKv(AGY_QUOTA_KEY);
     live.transcript.closeTurn(stopReason, error, { ...(answer?.usage ? { usage: answer.usage } : {}), ...(note ? { note } : {}) });
     live.inflight = false;
+    if (quota) this.wake.limitHit(sessionId, resetsAt, said);
     if (error) {
       this.unsent(live);
       this.appendItem(sessionId, { type: "error", message: error }, { method: "session/prompt" });

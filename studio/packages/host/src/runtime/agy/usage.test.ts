@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationMs, parseAgyUsage, quotaHit, quotaText, resetTime, tierName, turnUsage, usageOrder, usageWindowLabel } from "./usage.js";
+import { durationMs, isQuotaWarning, parseAgyUsage, quotaHit, quotaText, resetTime, tierName, turnUsage, usageOrder, usedUpUntil, usageWindowLabel } from "./usage.js";
 
 // What agy tells of a turn's tokens, its quota and the plan (2026-11-25, 事项 6). The shapes are ACP's draft and
 // t3code's notes; a real agy is still to be checked (协作事项 5).
@@ -20,6 +20,12 @@ describe("turnUsage", () => {
 
   it("goes by Gemini's way without a total", () => {
     expect(turnUsage({ inputTokens: 100, outputTokens: 10, thoughtTokens: 5, cachedReadTokens: 40 })).toEqual({ input: 100, cachedInput: 40, output: 15, reasoning: 5 });
+  });
+
+  it("reads a real agy 1.5.20 turn: the cache reads apart from the input, the thinking in the output", () => {
+    // 2026-12-01, a run_workflow turn on this machine: 30305 = 14506 + 577 + 15222. Before, the thinking was added once
+    // more (output 1036) and the input was all cached (14506 of 14506).
+    expect(turnUsage({ inputTokens: 14506, outputTokens: 577, cachedReadTokens: 15222, cachedWriteTokens: 0, thoughtTokens: 459, totalTokens: 30305 })).toEqual({ input: 29728, cachedInput: 15222, output: 577, reasoning: 459 });
   });
 
   it("gives nothing when agy gave no input and no output", () => {
@@ -61,6 +67,32 @@ describe("a used-up quota", () => {
     expect(resetTime("reason:QUOTA_EXHAUSTED", now)).toBeNull();
     expect(durationMs("500ms")).toBe(500);
     expect(durationMs("soon")).toBeNull();
+  });
+
+  // agy 1.5.20 on this machine (2026-12-01, twice): one more reply chunk, then end_turn.
+  const LINE = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h46m35s.\n";
+
+  it("tells agy's own ⚠ line, and reads its delay from when it came", () => {
+    expect(isQuotaWarning(LINE)).toBe(true);
+    expect(quotaHit(LINE, now)).toEqual({ resetsAt: "2026-11-25T13:46:35.000Z", model: null });
+    expect(isQuotaWarning("\n⚠ Usage limit reached.\n")).toBe(true);
+    // A ⚠ about something else, and the words without agy's ⚠ (the model's own text): not this line.
+    expect(isQuotaWarning("\n⚠ Tool output was truncated.\n")).toBe(false);
+    expect(isQuotaWarning("The quota reached its limit yesterday, so I retried.")).toBe(false);
+  });
+
+  it("falls back to /usage's last reading of the model's group at 0 % when the words give no time", () => {
+    const rows = [
+      { group: "gemini", window: "5 小时", remaining: 0, resetsAt: "2026-11-25T13:51:43.000Z" },
+      { group: "gemini", window: "每周", remaining: 45, resetsAt: "2026-12-03T07:19:09.000Z" },
+      { group: "other", window: "5 小时", remaining: 0, resetsAt: "2026-11-25T15:00:00.000Z" },
+    ];
+    expect(usedUpUntil(rows, "gemini", now)).toBe("2026-11-25T13:51:43.000Z");
+    expect(usedUpUntil(rows, "other", now)).toBe("2026-11-25T15:00:00.000Z");
+    // Past already, or nothing at 0 %: none.
+    expect(usedUpUntil(rows, "gemini", new Date("2026-11-25T14:00:00Z"))).toBeNull();
+    expect(usedUpUntil([{ group: "gemini", window: "5 小时", remaining: 3, resetsAt: "2026-11-25T13:51:43.000Z" }], "gemini", now)).toBeNull();
+    expect(usedUpUntil(null, "gemini", now)).toBeNull();
   });
 
   it("is said with the reset time when there is one", () => {

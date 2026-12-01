@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionItem } from "@amo-studio/protocol";
-import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, segmentWeight, sessionStats, shownUsage, turnLabel, windowStart, type ProcessMember } from "./turns.js";
+import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, segmentWeight, sessionStats, shownUsage, turnLabel, waitsForBackground, windowStart, type ProcessMember } from "./turns.js";
 
 let seq = 0;
 const base = (turnId?: string) => ({ id: `i${++seq}`, sessionId: "s", seq, createdAt: "2026-10-13T00:00:00.000Z", ...(turnId ? { raw: { runtime: "codex" as const, method: "x", turnId } } : {}) });
@@ -212,11 +212,21 @@ describe("titles", () => {
     expect(outputSpeed(undefined)).toBeNull();
   });
 
-  it("estimates Gemini's speed from the streamed text (2026-11-25): the same sum, marked chunks", () => {
+  it("shows no speed for Gemini's old estimate from the streamed text (dropped 2026-12-01: agy sends a reply in a few big pieces)", () => {
     const t = { ...(turn("t") as Extract<SessionItem, { type: "turn" }>), decode: { ms: 2_500, tokens: 500, basis: "chunks" as const } };
-    expect(outputSpeed(t)).toBe(200);
-    // A reply that came in one chunk took no time to stream: no number.
-    expect(outputSpeed({ ...t, decode: { ms: 0, tokens: 500, basis: "chunks" } })).toBeNull();
+    expect(outputSpeed(t)).toBeNull();
+  });
+
+  it("tells when a turn waits for agy's background workflow (2026-12-01): its call is the last tool, started or running", () => {
+    const wf = (status: "running" | "completed" | "failed"): SessionItem => ({ ...(tool("command", "probe") as Extract<SessionItem, { type: "tool" }>), name: "后台工作流", kind: "other", status });
+    const said = agent("Started the workflow.");
+    expect(waitsForBackground([tool("read", "a.ts"), wf("completed"), said])).toBe(true);
+    expect(waitsForBackground([wf("running")])).toBe(true);
+    // A later tool (it went on), a failed or cut-off call, or none at all: not waiting.
+    expect(waitsForBackground([wf("completed"), tool("read", "a.ts")])).toBe(false);
+    expect(waitsForBackground([wf("failed"), said])).toBe(false);
+    expect(waitsForBackground([tool("read", "a.ts"), said])).toBe(false);
+    expect(waitsForBackground([])).toBe(false);
   });
 
   it("shows no 「用量」 for a turn that counted no tokens (agy's context-only usage, 2026-11-25)", () => {
