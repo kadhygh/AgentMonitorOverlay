@@ -219,7 +219,7 @@ agy 1.5.20 的文件（12-01 14:40 那次真跑，本机）：
 
 没验证：真 agy 下跑着的 agent 是不是这样被找到（假 agy 按上面的格式写；12-01 的真跑只留下了结束后的文件）、`task-N.log` 里失败 / 取消的写法（按常见的词猜的）、agent 里再开 agent 的样子（都按根会话挂在父会话下）。下次真跑工作流时顺便看一眼。速度（方案 a）12-01 用户定不做。
 
-### 待真登录验证（约 2 分钟；脚本在主工作区 `studio/out/agy-accounts/real-login.mjs`，不提交）
+### 待第二个 Google 账号时验证（真登录，约 2 分钟）
 
 12-01 用户（#782）：「暂时没有第二个号，这个回头再测」——先不约，有第二个 Google 账号时再跑。在那之前下面几点都是**未验证**：
 
@@ -227,6 +227,13 @@ agy 1.5.20 的文件（12-01 14:40 那次真跑，本机）：
 - 每个账号各读各的 `/usage`（打印模式改 `USERPROFILE` 后读的是那个目录的文件令牌）。
 - 切换账号后原来的会话能接着用（`conversations` / `brain` 链接回默认目录）。
 - 「重新登录」在同一个 ACP 进程里先 `logout` 再 `authenticate` 会真的开浏览器。
+
+怎么跑（脚本在主工作区 `studio/out/agy-accounts/`，不提交：`real-login.mjs` 和它用的 `cred-stamp.ps1`；不调模型，不动本机 agy 的登录和 `~/.gemini` 的设置）：
+
+1. 在 `studio/out/agy-accounts/` 下，PowerShell 里跑 `node real-login.mjs "<agy.exe 的路径>"`（winget 装的在 `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.AntigravityCLI_…\agy.exe`）；要同时验「重新登录」加 `--relogin`（浏览器会再开一次），想留下临时目录查看加 `--keep`。
+2. 它在临时目录里照 Studio 的样子摆一个添加的账号（`--gemini-dir` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`，`conversations` / `brain` 链接回 `~/.gemini`），然后浏览器打开一次：登录**第二个** Google 账号（选「使用其他账号」）。
+3. 输出每步一行 JSON（邮箱打码、令牌不打印），看这几行：`1 token files in --gemini-dir` 有文件、`1 token-ish files written in ~/.gemini during the run` 为空；`2 default sign-in` 的 `unchanged: true`（凭据管理器 `gemini:antigravity` 的写入时间没变）；`usage` 两行，added 和 default 各有额度行；`4 session/resume of a default session` 为 ok；`5 token files after logout` 为空、之后的 session/new 报 Authentication required。
+4. 最后它登出这个账号、先拆链接再删临时目录。结果记回这一节，对不上的改 `runtime/agy/accounts.ts`。
 
 ## 条款
 
