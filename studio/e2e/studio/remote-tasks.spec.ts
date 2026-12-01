@@ -141,8 +141,19 @@ test("A grants a task; B works in it, sees approvals A's Focus leaves to it, rid
   const card = b.page.getByTestId("task-card").filter({ hasText: "远程一起做的任务" });
   await expect(card).toHaveAttribute("data-remote", "online", { timeout: 30_000 });
   // 2026-11-09 (the user: 远程操控时要求能看到 task 属于哪个 project): and in which of its projects.
-  await expect(card.getByTestId("card-remote")).toHaveText("远程在 A 台式机 上· 游戏客户端");
+  // 任务标记 (2026-12-01): 远程 is the card's mark, beside the name; the line above says which computer.
+  await expect(card.getByTestId("mark-remote")).toHaveText("远程");
+  await expect(card.getByTestId("card-remote")).toHaveText("在 A 台式机 上· 游戏客户端");
   await screenshot(b.app, "studio", "remote-b-board", b.page);
+  // The same mark in the list, its computer on it; after the name only that computer's project (no 「远程 · …」).
+  await b.page.locator(".view-tabs").getByRole("button", { name: "列表", exact: true }).click();
+  const row = b.page.getByTestId("task-list").getByTestId("list-row").filter({ hasText: "远程一起做的任务" });
+  await expect(row.getByTestId("mark-remote")).toHaveText("远程A 台式机");
+  await expect(row.getByTestId("mark-remote")).toHaveAttribute("title", /在「A 台式机」上运行/);
+  await expect(row).not.toContainText("远程 ·");
+  await expect(row).toContainText("游戏客户端");
+  await screenshot(b.app, "studio", "remote-b-list", b.page);
+  await b.page.locator(".view-tabs").getByRole("button", { name: "看板", exact: true }).click();
   // 2026-11-04: the reply A's session ended with before the grant is not 完成待审核 in B's Focus (B never opened it).
   const bFocus = await turnOnFocus(b.page, b.app);
   await expect(bFocus.getByTestId("focus-needs")).toHaveText("没有待处理", { timeout: 30_000 });

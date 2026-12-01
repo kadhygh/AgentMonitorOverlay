@@ -3,6 +3,7 @@ import { viewItemDetail, viewItemLabel, type StateSnapshot, type ViewItemKind, t
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
 import { showToast } from "../lib/toast.js";
+import { MarkTag } from "../lib/MarkTag.js";
 import { pinViewer, viewerPinned } from "../viewer/open.js";
 import { useFitWidth } from "../lib/fitWidth.js";
 import { itemToShow } from "./logic.js";
@@ -95,7 +96,7 @@ export function PackViewer({ link, state, packId, focus, nonce, remote = null }:
             {pack.title}
           </span>
           <span className={remote ? "vw-dir vw-dir-remote" : "vw-dir"} data-testid="viewpack-where">
-            {remote && <span className="remote-badge">远程</span>} {workspace.name}
+            {remote && <MarkTag id="remote" label="远程" />} {workspace.name}
             {from ? ` · 来自「${from.title || "未命名会话"}」` : ""}
           </span>
         </div>

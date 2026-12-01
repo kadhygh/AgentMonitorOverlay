@@ -48,6 +48,8 @@ import { cardWindowOpen, composerInWindow, roundChatTarget, useRoundWindows } fr
 import { experimentalOn } from "../lib/features.js";
 import type { ReadPlace } from "./readPlace.js";
 import { copyStatus, grantsOf, useRemote } from "../remote/remote.js";
+import { MarkTag } from "../lib/MarkTag.js";
+import { TaskMarks } from "../lib/taskMarks.js";
 import { GrantDialog } from "./GrantDialog.js";
 import { RemoteBanner } from "./RemoteBanner.js";
 import { useStoredIds } from "../lib/storedIds.js";
@@ -408,12 +410,10 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
                 disabled={!!task.archivedAt || (!!copy && (copy.state === "revoked" || !!copy.blocked))}
                 onSave={(title) => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { title }))}
               />
-              {task.lead && (
-                <span className="lead-badge" title="主控：协调这个专题（或项目）的任务。在 ⋯ 里可以取消" data-testid="task-lead">
-                  主控
-                </span>
-              )}
             </h1>
+            {/* 任务标记 (2026-12-01): beside the name, outside it (the name's text stays the name); brief — the line under
+                it says which computer; 值守 is there too, with its items. */}
+            <TaskMarks task={task} copy={copy} brief skip={["duty"]} testId="task-head-marks" />
             {/* 复制编号 (2026-11-23): beside the name, outside it (the name's text stays the name). */}
             <button type="button" className="btn-ghost small dim task-copy-ref" title={`复制「${taskRefText(task.title, task.id)}」，贴给 AI 或别人`} onClick={() => void copyTaskRef(task.title, task.id)} data-testid="task-copy-ref">
               复制编号
@@ -607,7 +607,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       {copy && <RemoteBanner task={task} copy={copy} sessions={own} profiles={profiles} usage={remote?.usage?.find((u) => u.account === task.remote?.account && u.device === task.remote?.device)} />}
       {granted.length > 0 && (
         <div className="remote-banner granted" role="status" data-testid="granted-banner">
-          <span className="remote-badge">已授权</span>
+          <MarkTag id="remote" label="已授权" testId="mark-granted" />
           <span className="remote-banner-text">
             <span>
               {granted.map((g) => g.name).join("、")} 可以远程使用这个任务（会话还在这台电脑上跑）。{remoteHeld ? (alsoMine.has(task.id) ? "它在线，这台电脑的 Focus 也照常显示这个任务。" : "它在线，这个任务的提醒和进行中只在它那边的 Focus 出现。") : ""}

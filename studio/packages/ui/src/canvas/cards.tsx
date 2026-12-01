@@ -1,6 +1,7 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import { taskWhere, type CanvasNode, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { relativeTime, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
+import { TaskMarks } from "../lib/taskMarks.js";
 
 // The canvas's cards (stage 16 split out of CanvasPage.tsx): a task of the topic, a reference to another topic's task,
 // and a note. A task's description shows on its card (two lines); a colour mark is its outline (data-color).
@@ -72,11 +73,7 @@ export function TaskCard({ node, task, sessions, workspaces, selected, flag, lin
             已归档
           </span>
         )}
-        {task.lead && !archived && (
-          <span className="lead-badge" title="主控：协调这个专题的任务" data-testid="lead-badge">
-            主控
-          </span>
-        )}
+        {!archived && <TaskMarks task={task} />}
         {task.title || "未命名任务"}
       </span>
       <span className="canvas-card-meta">

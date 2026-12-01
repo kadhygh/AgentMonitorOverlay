@@ -5,6 +5,7 @@ import { SESSION_LOOK, relativeTime, taskStatus } from "../lib/status.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { balanceText, money } from "../lib/balance.js";
 import { UsageAccount, resetIn, useNow } from "../board/UsageFooter.js";
+import { MarkTag } from "../lib/MarkTag.js";
 
 // 远程 (step 2, 2026-10-29) under the head of a copy of another computer's task. 2026-10-30 (the user): one line by
 // default — the 远程 mark, where it runs and how its models are doing; the explanation folds out beneath, under the
@@ -96,7 +97,7 @@ export function RemoteBanner({ task, copy, sessions, profiles, usage }: { task: 
   return (
     <div className={`remote-banner ${copy.state}${open ? " open" : ""}`} role="status" data-testid="remote-banner" data-state={copy.state}>
       <button type="button" className="remote-banner-head" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="remote-banner-toggle">
-        <span className="remote-badge">远程</span>
+        <MarkTag id="remote" label="远程" off={copy.state === "offline" || copy.state === "revoked"} />
         <b className="remote-banner-title">{title}</b>
         {watch && watch.models.length > 0 && (
           <span className="remote-banner-watch" data-testid="remote-banner-watch">

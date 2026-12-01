@@ -258,9 +258,6 @@
 .duty-dialog { width: 760px; }
 .duty-dialog .spacer { flex: 1; }
 .duty-dialog .modal-head { gap: 12px; }
-.duty-chip { flex: none; display: inline-block; font-size: 11px; line-height: 16px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; color: var(--primary); white-space: nowrap; font-weight: 500; }
-.card-title .duty-chip { margin-right: 6px; vertical-align: 1px; }
-.meta-item .duty-chip { margin-right: 4px; }
 .tb-btn.duty-toggle-btn:not([data-on]) { color: var(--text-dim); }
 .duty-form .settings-row .field.duty-grow { flex: 1; min-width: 220px; }
 .settings-hint.error { color: var(--error); }

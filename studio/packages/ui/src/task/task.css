@@ -4,6 +4,8 @@
 /* 复制编号 (2026-11-23): small, beside the name. */
 .task-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .task-title-row .task-title { min-width: 0; }
+.task-title-row .amo-marks { flex: none; margin: 0; }
+.task-title-row .amo-mark { height: 20px; font-size: 12px; }
 .task-copy-ref { flex: none; }
 .task-body { flex: 1; display: flex; min-height: 0; }
 .session-list { flex: 0 0 236px; border-right: 1px solid var(--border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; background: var(--panel-raised); }
@@ -48,11 +50,9 @@
    revoked), and of a task of this computer granted to other devices. */
 .remote-banner { flex: none; display: flex; align-items: center; gap: 12px; margin: 10px 24px 8px; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); font-size: 13px; }
 .remote-banner.offline, .remote-banner.revoked { border-style: dashed; border-color: var(--border-strong); background: repeating-linear-gradient(135deg, var(--chip) 0 8px, var(--panel) 8px 16px); }
-.remote-banner.offline .remote-badge, .remote-banner.revoked .remote-badge { border-color: var(--text-faint); color: var(--text-faint); }
 .remote-banner-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .remote-banner-text b { font-weight: 700; }
 .remote-banner-text span { color: var(--text-dim); }
-.meta-item .remote-badge { margin-right: 5px; }
 /* 「我也关心」 (问题 #8) on a granted task's banner. */
 .granted-also-mine { flex: none; display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .granted-also-mine input { margin: 0; }
@@ -60,7 +60,7 @@
    out under the title (the mark has a fixed width, so the text below starts where the title does). */
 .remote-banner[data-state] { flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
 .remote-banner-head { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 7px 14px; border: none; border-radius: 10px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-.remote-banner-head .remote-badge { width: 36px; box-sizing: border-box; text-align: center; }
+.remote-banner-head .amo-mark { width: 36px; justify-content: center; }
 .remote-banner-title { flex: none; font-weight: 700; white-space: nowrap; }
 .remote-banner-watch { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text-dim); font-size: 12px; }
 .remote-banner-sync { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-dim); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -86,7 +86,7 @@
 .tl-mark.todo { color: var(--text-faint); }
 .tl-mark.error { color: var(--danger-soft-text); }
 .tl-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-body); white-space: nowrap; overflow: hidden; }
-.tl-title .duty-chip, .tl-title .lead-badge { flex: none; align-self: center; }
+.tl-title .amo-marks { flex: none; align-self: center; margin: 0; }
 .tl-sname { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .tl-subs { flex: none; color: var(--text-faint); font-size: 11.5px; font-family: var(--font-code); }
 .tl-task { flex: 0 1000 auto; min-width: 0; max-width: 55%; color: var(--text-faint); font-size: var(--fs-cap); overflow: hidden; text-overflow: ellipsis; }
@@ -107,7 +107,7 @@
 .tl-gwhere { min-width: 0; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; }
 .tl-gcount { flex: none; color: var(--text-faint); }
 .tl-grule { flex: 1; min-width: 20px; height: 1px; background: var(--border); }
-.tl-gmain .lead-badge, .tl-gmain .duty-chip { flex: none; }
+.tl-gmain .amo-marks { flex: none; margin: 0; }
 /* Indented inside the row, the title column as much narrower: the latest words, model and time stay in line with the
    one-session rows (the actions column is a fixed width for the same reason). */
 .tl-srow::before { content: ""; position: absolute; left: 40px; top: -1px; bottom: -1px; width: 1px; background: var(--border-strong); opacity: 0.35; }

@@ -95,7 +95,7 @@ test("值守: make a command item and a session item, run them now, edit and rem
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("topbar-duty")).toContainText("1 项开着");
-  await expect(page.getByTestId("card-duty")).toHaveCount(1);
+  await expect(page.getByTestId("task-marks").getByTestId("mark-duty")).toHaveCount(1);
   await page.getByTestId("topbar-duty").click();
   const panel = page.getByTestId("duty-dialog");
   await expect(panel.getByTestId("duty-dialog-item")).toContainText("早上看一眼");

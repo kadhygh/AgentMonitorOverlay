@@ -10,8 +10,9 @@ import { readFolds, readGroupProjects, setListFilter, useListFilter, writeFolds,
 import { ArchivedTasks } from "./ArchivedTasks.js";
 import { ArchiveHelper } from "./ArchiveHelper.js";
 import { KindIcon } from "./KindIcon.js";
-import { dutyOfTask, useDuty } from "../duty/duty.js";
 import { shortModel } from "../lib/profiles.js";
+import { TaskMarks } from "../lib/taskMarks.js";
+import { copyStatus, useRemote, type CopyStatus } from "../remote/remote.js";
 import { useSessionLatest } from "./sessionLatest.js";
 
 // 任务列表 (2026-12-01, plans/done/task-list.md): the home page instead of the board — every live task by its latest
@@ -40,6 +41,8 @@ export function TaskList({
   onOpen(task: Task, sessionId?: string): void;
 }) {
   const filter = useListFilter();
+  // A remote task's 远程 mark greys while its computer is away (as on the board's cards).
+  const remote = useRemote(link);
   const [folds, setFolds] = useState(readFolds);
   const [groupManual, setGroupManual] = useState(readGroupProjects);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -156,6 +159,7 @@ export function TaskList({
     <TaskRow
       key={r.task.id}
       row={r}
+      copy={copyStatus(r.task, remote)}
       workspaces={state.workspaces}
       topicName={r.task.topicId ? (state.topics.find((t) => t.id === r.task.topicId)?.title ?? null) : null}
       showProject={!grouped && !oneProject}
@@ -331,12 +335,29 @@ const SESSION_MARK: Record<SessionStatus, { mark: string; cls: string; word: str
 /** Shown sessions of a task with several before the rest fold into 「还有 N 个会话」. */
 const SHOWN_SESSIONS = 3;
 
-/** A task's main sessions in the list: those the filter found first, then by their latest activity. */
+/** A session in the middle of a turn: replying now (or waiting for the person before it can go on). */
+const IN_TURN: ReadonlySet<SessionStatus> = new Set(["running", "awaiting-approval", "awaiting-answer"]);
+
+/**
+ * When a session last replied, for the list (2026-12-02, the user: task 里列出的多个 session……按照回复的顺序走): in a
+ * turn, now — its updatedAt moves with the turn; otherwise when its last turn ended (endedAt: renaming, auto-naming,
+ * settings and reordering move updatedAt, not it); one whose turn never ended, when it was made; an older Host's,
+ * updatedAt.
+ */
+export function replyAt(s: Session): string {
+  if (IN_TURN.has(s.status)) return s.updatedAt;
+  return s.endedAt === undefined ? s.updatedAt : (s.endedAt ?? s.createdAt);
+}
+
+/**
+ * A task's main sessions in the list: those the filter found first, then those in a turn, then by their last reply,
+ * newest first — not the task page's order (its rank), which stays the task's own.
+ */
 export function listSessions(task: Task, sessions: readonly Session[], hits: readonly Session[] = []): Session[] {
   const hit = new Set(hits.map((s) => s.id));
   return sessions
     .filter((s) => s.taskId === task.id && s.kind === "main" && !s.archivedAt)
-    .sort((a, b) => Number(hit.has(b.id)) - Number(hit.has(a.id)) || b.updatedAt.localeCompare(a.updatedAt));
+    .sort((a, b) => Number(hit.has(b.id)) - Number(hit.has(a.id)) || Number(IN_TURN.has(b.status)) - Number(IN_TURN.has(a.status)) || replyAt(b).localeCompare(replyAt(a)));
 }
 
 function LatestWords({ latest }: { latest: SessionLatest | undefined }) {
@@ -357,6 +378,7 @@ function LatestWords({ latest }: { latest: SessionLatest | undefined }) {
  */
 function TaskRow({
   row,
+  copy,
   workspaces,
   topicName,
   showProject,
@@ -374,6 +396,7 @@ function TaskRow({
   onOpenSession,
 }: {
   row: Row;
+  copy: CopyStatus | null;
   workspaces: readonly Workspace[];
   topicName: string | null;
   showProject: boolean;
@@ -391,11 +414,11 @@ function TaskRow({
   onOpenSession(s: Session): void;
 }) {
   const { task, status } = row;
-  const duty = dutyOfTask(useDuty(), task.id);
   const [unfolded, setUnfolded] = useState(false);
   const ws = workspaces.find((w) => w.id === task.workspaceId);
   const project = showProject && ws && !isCommon(ws) ? ws.name : null;
-  const where = task.remote ? `远程 · ${task.remote.name ?? ""}` : [project, showTopic && topicName ? `专题 ${topicName}` : ""].filter(Boolean).join(" · ");
+  // A remote task's device is on its 远程 mark (2026-12-01); after the name only its project there, when that computer says it.
+  const where = task.remote ? task.remote.project ?? "" : [project, showTopic && topicName ? `专题 ${topicName}` : ""].filter(Boolean).join(" · ");
   const own = listSessions(task, sessions, row.sessions);
   const hitCount = row.sessions.filter((s) => own.some((o) => o.id === s.id)).length;
   const shown = unfolded ? own : own.slice(0, Math.max(SHOWN_SESSIONS, hitCount));
@@ -403,12 +426,7 @@ function TaskRow({
   // Archived sessions the filter found: named under the task, as before (they have no row of their own).
   const archivedHits = row.sessions.filter((s) => s.archivedAt);
   const taskName = task.title || "未命名任务";
-  const badges = (
-    <>
-      {task.lead && <span className="lead-badge">主控</span>}
-      {duty.length > 0 && <span className="duty-chip">值守</span>}
-    </>
-  );
+  const badges = <TaskMarks task={task} copy={copy} />;
   const check = <input type="checkbox" className={selecting ? "tl-check on" : "tl-check"} checked={selected} onChange={onToggle} aria-label={`选中「${taskName}」`} data-testid="list-check" />;
   const actions = (
     <span className="tl-actions">
@@ -447,8 +465,8 @@ function TaskRow({
         </span>
         <LatestWords latest={latest.get(s.id)} />
         <span className="tl-model">{profile ? shortModel(profile) : ""}</span>
-        <span className="tl-time" title={new Date(s.updatedAt).toLocaleString()}>
-          {relativeTime(s.updatedAt)}
+        <span className="tl-time" title={new Date(replyAt(s)).toLocaleString()}>
+          {relativeTime(replyAt(s))}
         </span>
       </button>
     );

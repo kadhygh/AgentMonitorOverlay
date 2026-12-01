@@ -11,6 +11,7 @@ import { ArchiveIcon, formatDay } from "./Archived.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { dutyOfSession, useDuty } from "../duty/duty.js";
 import { ASK_FIRST_ON } from "../collab/release.js";
+import { MarkTag } from "../lib/MarkTag.js";
 
 const KIND = { main: "会话", fork: "分支", sub: "子 agent" } as const;
 
@@ -431,14 +432,10 @@ function TreeLevel({
                   </span>
                 )}
                 {onDuty.started && (
-                  <span className="duty-chip" title={onDuty.startedBy ? `值守项「${onDuty.startedBy.title}」开的会话` : "值守开的会话（那一项已经删了）"} data-testid="session-duty">
-                    值守开的
-                  </span>
+                  <MarkTag id="duty" label="值守开的" title={onDuty.startedBy ? `值守项「${onDuty.startedBy.title}」开的会话` : "值守开的会话（那一项已经删了）"} testId="session-duty" />
                 )}
                 {onDuty.set.length > 0 && (
-                  <span className="duty-chip" title={`这个会话设了值守：${onDuty.set.map((i) => `${i.title}（${i.enabled ? "开着" : "关着"}）`).join("、")}`} data-testid="session-duty-set">
-                    设了值守
-                  </span>
+                  <MarkTag id="duty" label="设了值守" title={`这个会话设了值守：${onDuty.set.map((i) => `${i.title}（${i.enabled ? "开着" : "关着"}）`).join("、")}`} testId="session-duty-set" />
                 )}
                 {loud ? (
                   <span className="tree-badge" style={{ color: look.text }}>

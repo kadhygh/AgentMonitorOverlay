@@ -4,6 +4,7 @@ import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { useHostState } from "../host/useHostState.js";
 import { openInEditor, revealInExplorer, type FileRef } from "../lib/openin.js";
 import { showToast } from "../lib/toast.js";
+import { MarkTag } from "../lib/MarkTag.js";
 import { useFitWidth } from "../lib/fitWidth.js";
 import { FileContent, isHtmlText, isImage, isMarkdownText, RenderedToggle, useTextFile } from "../files/FilePreview.js";
 import { useVsCode } from "../files/FileLinks.js";
@@ -200,7 +201,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
           )}
           {remote ? (
             <span className="vw-dir vw-dir-remote" title={`从 ${remote.device} 取来的，存在这台电脑上：${absolute}`} data-testid="viewer-remote-where">
-              <span className="remote-badge">远程</span> {remote.device} · {folderOf(remotePath)}
+              <MarkTag id="remote" label="远程" /> {remote.device} · {folderOf(remotePath)}
             </span>
           ) : (
             <span className="vw-dir" title={absolute}>

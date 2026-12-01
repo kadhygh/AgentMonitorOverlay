@@ -82,7 +82,7 @@ button.vw-note-quote:hover { color: var(--text); }
 .vw-note-line code { font-family: var(--font-code); color: var(--text); }
 .vw-notes-empty { margin: 4px 14px; color: var(--text-faint); font-size: var(--fs-cap); line-height: 1.6; }
 /* 远程 step 3 (2026-10-29): a remote task's file — where it came from in the title; fetching it, as 正在启动 looks. */
-.vw-dir .remote-badge { display: inline-block; margin-right: 2px; font-family: var(--font-ui, inherit); }
+.vw-dir .amo-mark { margin-right: 2px; vertical-align: 1px; }
 .vw-dir-remote { direction: ltr; }
 .vw-stale { flex: none; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-sm); }
 .vw-remote { align-items: center; justify-content: center; }

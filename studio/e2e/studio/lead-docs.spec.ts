@@ -26,7 +26,7 @@ test("主控 from the new task page and the task's menu; a topic's documents on 
   await page.getByRole("group", { name: "模型" }).getByTestId("model-tile").filter({ hasText: "Mock Claude" }).click();
   await page.getByLabel("第一句话").fill("拆一下迁移的任务");
   await page.getByLabel("第一句话").press("Enter");
-  await expect(page.getByTestId("task-lead")).toHaveText("主控", { timeout: 60_000 });
+  await expect(page.getByTestId("task-head-marks").getByTestId("mark-lead")).toHaveText("主控", { timeout: 60_000 });
   const lead = (await studio.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.topicId === topic.id)!;
   expect(lead.lead).toBe(true);
   await screenshot(studio.app, "stage-16", "S16-C-lead", page);
@@ -35,17 +35,17 @@ test("主控 from the new task page and the task's menu; a topic's documents on 
   await page.getByTestId("task-more").click();
   await expect(page.getByTestId("task-lead-toggle")).toHaveText("取消主控");
   await page.getByTestId("task-lead-toggle").click();
-  await expect(page.getByTestId("task-lead")).toHaveCount(0);
+  await expect(page.getByTestId("task-head-marks").getByTestId("mark-lead")).toHaveCount(0);
   await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).tasks.find((t) => t.id === lead.id)?.lead).toBeFalsy();
   await page.getByTestId("task-more").click();
   await page.getByTestId("task-lead-toggle").click();
-  await expect(page.getByTestId("task-lead")).toBeVisible();
+  await expect(page.getByTestId("task-head-marks").getByTestId("mark-lead")).toBeVisible();
 
   // The topic's canvas: the card says 主控; 文档 holds the topic's documents.
   await studio.api("PUT", `/api/tasks/${lead.id}/canvas`, { onCanvas: true });
   await page.getByRole("button", { name: "返回画布" }).or(page.getByRole("button", { name: "返回看板" })).first().click();
   await page.getByRole("button", { name: "画布", exact: true }).click();
-  await expect(page.getByTestId("canvas-card").getByTestId("lead-badge")).toBeVisible();
+  await expect(page.getByTestId("canvas-card").getByTestId("mark-lead")).toBeVisible();
   await page.getByRole("tab", { name: "文档" }).click();
   await page.getByTestId("doc-new").click();
   await page.getByLabel("文档标题").fill("迁移计划");

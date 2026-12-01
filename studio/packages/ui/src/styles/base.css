@@ -234,8 +234,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .render-error-note { color: var(--text-dim); font-size: var(--fs-cap); }
 
 /* 主控 (stage 16): on the task's board card, canvas card and task page. */
-.lead-badge { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: var(--r-btn); background: var(--primary); color: var(--on-primary); font-family: var(--font-ui, inherit); font-weight: 600; font-size: 11px; line-height: 17px; vertical-align: 2px; letter-spacing: 0.05em; }
-h1 .lead-badge { margin: 0 0 0 10px; font-size: 12px; line-height: 20px; vertical-align: 4px; }
+/* 任务标记 (2026-12-01, lib/taskMarks.tsx): the marks before a task's name, side by side, the same everywhere. 方案 A:
+   each tells itself by its fill as well as its word — 主控 solid, 远程 outlined (its computer after a thin rule), 值守 a
+   neutral grey fill (12-02: the theme's tint was a dark blue beside 主控's light blue in the dark theme, too alike);
+   greyed while it cannot act (the remote's computer away). A new mark: one rule here. */
+.amo-marks { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; vertical-align: 2px; white-space: nowrap; }
+.amo-mark { flex: none; display: inline-flex; align-items: center; height: 18px; box-sizing: border-box; padding: 0 5px; border: 1px solid transparent; border-radius: var(--r-btn); font-family: var(--font-ui, inherit); font-weight: 600; font-size: 11px; line-height: 1; letter-spacing: 0.05em; white-space: nowrap; vertical-align: 2px; }
+.amo-mark-detail { min-width: 0; max-width: 9em; margin-left: 5px; padding-left: 5px; border-left: 1px solid color-mix(in srgb, currentColor 45%, transparent); color: var(--text-dim); font-weight: 500; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
+.amo-mark[data-mark="lead"] { background: var(--primary); color: var(--on-primary); }
+.amo-mark[data-mark="remote"] { border-color: var(--primary); color: var(--primary); }
+.amo-mark[data-mark="duty"] { background: color-mix(in srgb, var(--text) 17%, transparent); color: var(--text); }
+.amo-mark[data-off] { background: transparent; border-color: var(--text-faint); color: var(--text-faint); }
 
 /* 正在启动 (lib/StartingCover.tsx): over the part of the page a session starts in; clear at first, dimmed with a spinner
    after a moment. */

@@ -54,7 +54,17 @@ test("the task list: tiers, marks, the filter box, quick tags, pins, archiving w
   const waitingRow = list.locator(`[data-task-id="${t.waiting.task.id}"]`);
   await expect(waitingRow.getByTestId("list-session")).toHaveAttribute("data-session-id", t.waiting.session.id);
   await expect(waitingRow.getByTestId("list-latest")).toContainText("等你批准：", { timeout: 30_000 });
+  // 任务标记 (2026-12-01): several side by side before the name, in one order (主控, then 值守); none on an ordinary task.
+  await studio.api("PATCH", `/api/tasks/${t.quiet.task.id}`, { lead: true });
+  await studio.api("POST", "/api/duty/items", { title: "早上看正式桶", enabled: true, schedule: { every: 3600 }, action: { kind: "session", profileId: "codex-mock", prompt: "看一眼", taskId: t.quiet.task.id } });
+  const quietMarks = list.locator(`[data-task-id="${t.quiet.task.id}"]`).getByTestId("task-marks").getByTestId(/^mark-/);
+  await expect(quietMarks).toHaveText(["主控", "值守"]);
+  await expect(quietMarks.last()).toHaveAttribute("title", /早上看正式桶/);
+  await expect(list.locator(`[data-task-id="${t.todo.task.id}"]`).getByTestId("task-marks")).toHaveCount(0);
   await screenshot(studio.app, "studio", "TL1-list", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(studio.app, "studio", "TL1-list-dark", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
 
   // Typing filters at once: words AND, | OR, ! NOT, a path matches the project's folder.
   const input = page.getByTestId("task-filter-input");
@@ -227,6 +237,14 @@ test("a task with several sessions: a thin head, its sessions under it, past thr
   await studio.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.isVisible())!.setSize(2200, 900));
   await expect.poll(async () => (await page.getByTestId("task-list").locator(".tl-body").boundingBox())?.width).toBeLessThanOrEqual(1480);
   await screenshot(studio.app, "studio", "TL11-wide", page);
+  // By the last reply, newest first (2026-12-02, the user: 按照回复的顺序走), not the task page's order: once all five have
+  // answered, the task's first session answers again and comes to the top.
+  const quietSessions = async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.filter((s) => s.taskId === t.quiet.task.id);
+  await expect.poll(async () => (await quietSessions()).every((s) => s.endedAt), { timeout: 30_000 }).toBe(true);
+  const firstEnded = (await quietSessions()).find((s) => s.id === t.quiet.session.id)!.endedAt;
+  await studio.api("POST", `/api/sessions/${t.quiet.session.id}/messages`, { text: "再看一下" });
+  await expect.poll(async () => (await quietSessions()).find((s) => s.id === t.quiet.session.id)!.endedAt, { timeout: 30_000 }).not.toBe(firstEnded);
+  await expect(group.getByTestId("list-session").first()).toHaveAttribute("data-session-id", t.quiet.session.id);
   await group.getByTestId("list-more-sessions").click();
   await expect(group.getByTestId("list-session")).toHaveCount(5);
   // A session row opens that session.
