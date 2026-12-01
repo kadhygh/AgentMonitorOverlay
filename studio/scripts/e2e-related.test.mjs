@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { classesOf, relatedSpecs, routePatterns, specUsesId, testIdsOf, toolNamesOf } from "./e2e-related.mjs";
 import { relayMayRun } from "./e2e-full.mjs";
-import { testsOf, totals } from "./e2e-timings.mjs";
+import { LoadBook, parseSample } from "./e2e-load-reporter.mjs";
+import { testsOf, totals, withLoad } from "./e2e-timings.mjs";
 
 // 平时只跑相关的 e2e (2026-12-01): which specs a change touches, and where a run's time goes.
 
@@ -83,7 +84,7 @@ describe("e2e-timings", () => {
       { file: "board.spec.ts", title: "a", project: "studio", ms: 4000, attempts: 2, status: "flaky" },
       { file: "board.spec.ts", title: "group › b", project: "studio", ms: 500, attempts: 1, status: "expected" },
     ]);
-    expect(totals(tests, (t) => t.file)).toEqual([{ key: "board.spec.ts", ms: 4500, count: 2 }]);
+    expect(totals(tests, (t) => t.file)).toEqual([{ key: "board.spec.ts", ms: 4500, cpuMs: 0, count: 2 }]);
   });
 });
 
@@ -96,5 +97,37 @@ describe("e2e-full", () => {
     expect(relayMayRun(["e2e/studio/nav-history.spec.ts", "--workers=2"])).toBe(false);
     expect(relayMayRun(["e2e/relay/cowork.spec.ts"])).toBe(true);
     expect(relayMayRun(["e2e\\relay\\refs.spec.ts:81"])).toBe(true);
+  });
+});
+
+describe("e2e load", () => {
+  it("gives each sample's growth to the test its worker runs, children and orphans included", () => {
+    const book = new LoadBook();
+    book.setWorker(0, 100);
+    book.setWorker(1, 200);
+    // pid:ppid:cpu(100 ns):ws(bytes). 1 is the runner; 100 and 200 its workers.
+    const at = (busy, procs) => book.tick(parseSample(`${busy},${busy * 4}|${procs.join(";")};`));
+    at(1e7, ["100:1:5000000:1048576", "200:1:0:1048576"]);
+    book.begin(0, { file: "a.spec.ts", title: "a" });
+    // An Electron under worker 0 starts, with a child; worker 1 runs no test.
+    at(2e7, ["100:1:6000000:1048576", "300:100:20000000:104857600", "301:300:10000000:52428800", "200:1:10000000:1048576"]);
+    // Electron's main ends first: its child still counts for worker 0.
+    at(3e7, ["100:1:6000000:1048576", "301:300:30000000:10485760", "200:1:10000000:1048576"]);
+    const a = book.end(0);
+    // 0.1 s (worker) + 2 s + 1 s (new processes, all of it) + 2 s (the child's growth) = 5.1 s
+    expect(a).toEqual({ file: "a.spec.ts", title: "a", cpuMs: 5100, peakMB: 151, machine: 25, samples: 2 });
+    expect(book.outsideMs).toBe(1000);
+    expect(book.end(0)).toBe(null);
+  });
+
+  it("puts the load of every attempt on the report's tests", () => {
+    const tests = [{ project: "studio", file: "a.spec.ts", title: "a", ms: 4000 }, { project: "studio", file: "b.spec.ts", title: "b", ms: 1000 }];
+    const load = { tests: [
+      { project: "studio", file: "a.spec.ts", title: "a", ms: 1000, cpuMs: 1500, peakMB: 900, machine: 10 },
+      { project: "studio", file: "a.spec.ts", title: "a", ms: 3000, cpuMs: 4500, peakMB: 700, machine: 30 },
+    ] };
+    const [a, b] = withLoad(tests, load);
+    expect(a).toMatchObject({ cpuMs: 6000, cores: 1.5, peakMB: 900, machine: 20 });
+    expect(b.cpuMs).toBeUndefined();
   });
 });

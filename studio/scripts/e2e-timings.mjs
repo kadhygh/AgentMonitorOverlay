@@ -6,9 +6,12 @@
 //   node scripts/e2e-timings.mjs [report.json] [--top 20]
 //
 // A test's time is all its attempts (a retry runs it again); the run's time is the report's own (setup included).
+// With e2e-load.json beside the report (scripts/e2e-load-reporter.mjs) also each test's load: the CPU its processes
+// used (all attempts), how many cores that is on average, their memory at most, how busy the machine was.
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -38,6 +41,27 @@ export function testsOf(report) {
   return out;
 }
 
+const keyOf = (t) => `${t.project}|${t.file}|${t.title}`;
+
+/** Puts each test's load (e2e-load.json: one entry per attempt) on the tests: cpuMs summed, peakMB the most, machine the mean. */
+export function withLoad(tests, load) {
+  const by = new Map();
+  for (const a of load?.tests ?? []) {
+    const k = keyOf(a);
+    const cur = by.get(k) ?? { cpuMs: 0, peakMB: 0, machine: [], ms: 0 };
+    cur.cpuMs += a.cpuMs;
+    cur.ms += a.ms;
+    cur.peakMB = Math.max(cur.peakMB, a.peakMB);
+    if (a.machine !== null) cur.machine.push(a.machine);
+    by.set(k, cur);
+  }
+  return tests.map((t) => {
+    const l = by.get(keyOf(t));
+    if (!l) return t;
+    return { ...t, cpuMs: l.cpuMs, cores: l.ms ? l.cpuMs / l.ms : 0, peakMB: l.peakMB, machine: l.machine.length ? Math.round(l.machine.reduce((a, b) => a + b, 0) / l.machine.length) : null };
+  });
+}
+
 /** Sums by a key, largest first. */
 export function totals(tests, key) {
   const m = new Map();
@@ -45,6 +69,7 @@ export function totals(tests, key) {
     const k = key(t);
     const cur = m.get(k) ?? { key: k, ms: 0, count: 0 };
     cur.ms += t.ms;
+    cur.cpuMs = (cur.cpuMs ?? 0) + (t.cpuMs ?? 0);
     cur.count += 1;
     m.set(k, cur);
   }
@@ -60,7 +85,11 @@ function main(argv) {
   const top = topAt >= 0 ? Number(argv[topAt + 1]) || 20 : 20;
   const file = argv.find((a, i) => !a.startsWith("--") && argv[i - 1] !== "--top") ?? resolve(STUDIO, "test-results", "e2e-report.json");
   const report = JSON.parse(readFileSync(file, "utf8"));
-  const tests = testsOf(report);
+  const loadFile = join(dirname(file), "e2e-load.json");
+  const load = existsSync(loadFile) ? JSON.parse(readFileSync(loadFile, "utf8")) : null;
+  const tests = withLoad(testsOf(report), load);
+  const loaded = tests.some((t) => t.cpuMs !== undefined);
+  const loadText = (t) => (t.cpuMs === undefined ? "" : `  CPU ${sec(t.cpuMs)} · ${t.cores.toFixed(1)} 核 · ${t.peakMB} MB · 机器 ${t.machine ?? "?"}%`);
   const sum = tests.reduce((n, t) => n + t.ms, 0);
   const wall = report.stats?.duration ?? sum;
   const stats = report.stats ?? {};
@@ -80,18 +109,31 @@ function main(argv) {
     return n;
   })();
   console.log(`平均每条 ${sec(avg)}；最慢的 ${half} 条占了一半的时间。`);
+  if (loaded) {
+    const cpu = tests.reduce((n, t) => n + (t.cpuMs ?? 0), 0);
+    console.log(`负载（${loadFile}）：每 ${load.sampleMs} ms 采样一次，机器 ${load.cores} 核，${load.workers} 个 worker；用例合计用 CPU ${min(cpu)}，用例之外 ${sec(load.outsideCpuMs)}。「核」是这条用例的进程平均同时占几个核，「机器」是这段时间整台机器忙的比例（含别的程序）。`);
+  } else console.log(`没有负载数据（${loadFile}）：Windows 上跑一次 e2e 就有。`);
 
   console.log("\n按程序：");
-  for (const p of totals(tests, (t) => t.project)) console.log(`  ${p.key.padEnd(9)} ${String(p.count).padStart(4)} 条  ${min(p.ms).padStart(9)}  ${pct(p.ms, sum).padStart(4)}`);
+  for (const p of totals(tests, (t) => t.project)) console.log(`  ${p.key.padEnd(9)} ${String(p.count).padStart(4)} 条  ${min(p.ms).padStart(9)}  ${pct(p.ms, sum).padStart(4)}${loaded ? `  CPU ${min(p.cpuMs)}，平均 ${(p.cpuMs / p.ms).toFixed(1)} 核` : ""}`);
 
   console.log(`\n最慢的 ${Math.min(top, sorted.length)} 条：`);
   for (const t of sorted.slice(0, top)) {
     const retried = t.attempts > 1 ? `  (跑了 ${t.attempts} 次，${t.status})` : "";
-    console.log(`  ${sec(t.ms).padStart(8)}  ${t.file}  ${t.title}${retried}`);
+    console.log(`  ${sec(t.ms).padStart(8)}  ${t.file}  ${t.title}${retried}${loadText(t)}`);
+  }
+  if (loaded) {
+    const heavy = tests.filter((t) => t.cpuMs !== undefined);
+    console.log(`
+平均占核最多的 ${Math.min(top, heavy.length)} 条（并行时最挤别人的）：`);
+    for (const t of [...heavy].sort((a, b) => b.cores - a.cores).slice(0, top)) console.log(`  ${t.cores.toFixed(1).padStart(5)} 核  ${t.file}  ${t.title}${loadText(t)}`);
+    console.log(`
+内存最多的 ${Math.min(top, heavy.length)} 条：`);
+    for (const t of [...heavy].sort((a, b) => b.peakMB - a.peakMB).slice(0, top)) console.log(`  ${String(t.peakMB).padStart(6)} MB  ${t.file}  ${t.title}${loadText(t)}`);
   }
 
   console.log(`\n最慢的 ${Math.min(top, 20)} 个文件：`);
-  for (const f of totals(tests, (t) => `${t.project}/${t.file}`).slice(0, Math.min(top, 20))) console.log(`  ${min(f.ms).padStart(9)}  ${pct(f.ms, sum).padStart(4)}  ${String(f.count).padStart(3)} 条  ${f.key}`);
+  for (const f of totals(tests, (t) => t.file).slice(0, Math.min(top, 20))) console.log(`  ${min(f.ms).padStart(9)}  ${pct(f.ms, sum).padStart(4)}  ${String(f.count).padStart(3)} 条  ${f.key}`);
 
   const retried = tests.filter((t) => t.attempts > 1);
   if (retried.length) {
