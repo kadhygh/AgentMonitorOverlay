@@ -785,6 +785,7 @@
         { "label": "Gemini 账号（列表、目录、kv 键）", "path": "studio/packages/host/src/runtime/agy/accounts.ts", "anchor": "export class AgyAccounts" },
         { "label": "认 agy 的登录问题、不开浏览器", "path": "studio/packages/host/src/runtime/agy/signin.ts", "anchor": "export function signInTrouble" },
         { "label": "账号的 HTTP 接口", "path": "studio/packages/host/src/features/agy/service.ts", "anchor": "export class AgyFeature" },
+        { "label": "后台工作流的 agent → 子 agent（读 agy 的 brain/ 和会话库）", "path": "studio/packages/host/src/runtime/agy/workflow-agents.ts", "anchor": "export class AgyWorkflowAgents" },
         { "label": "权限映射", "path": "studio/packages/host/src/runtime/choices.ts", "anchor": "export function agyPermissionMode" },
         { "label": "测试功能开关隐藏渠道", "path": "studio/packages/host/src/host-process.ts", "anchor": "AGY_PROFILE_ID" },
         { "label": "设置 → Antigravity", "path": "studio/packages/ui/src/settings/AgySection.tsx", "anchor": "export function AgySection" },

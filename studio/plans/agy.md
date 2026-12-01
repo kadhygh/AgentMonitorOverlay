@@ -176,7 +176,7 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 
 ### 以后做（12-01 定的先不做）
 
-- **方案 B**：把后台工作流里的 agent 列出来（连同它们的用量，见上）。agy 自己的文件里有：每个 agent 是一个会话，`~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl` 每步有 `model`、`input_tokens`、`cache_read_tokens`、`output_tokens`、`created_at`；父子关系要从会话库的 protobuf 里找（或 `task-N.log`）。格式没文档、随版本变，等「Gemini 转正式」那一轮再定。（12-01 那一轮接着做了，见「多账号和登录（12-01）」的「子 agent」。）
+- **方案 B**：把后台工作流里的 agent 列出来（连同它们的用量，见上）。agy 自己的文件里有：每个 agent 是一个会话，`~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl` 每步有 `model`、`input_tokens`、`cache_read_tokens`、`output_tokens`、`created_at`；父子关系要从会话库的 protobuf 里找（或 `task-N.log`）。格式没文档、随版本变，等「Gemini 转正式」那一轮再定。（12-01 做了，见「多账号和登录（12-01）」的「子 agent」。）
 - **速度方案 (a)**：从 agy 自己的会话记录里按时间算真实的生成速度，同样留给「Gemini 转正式」那一轮。注意 transcript 里的 `created_at` 只到秒，一步几十到几百个 token，按它算误差很大，要另找时间来源。（12-01 用户定：不可靠就继续不显示，不再花时间；查到的见下。）
 
 ## 多账号和登录（12-01，事项 24）
@@ -206,6 +206,18 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 - 不开浏览器：自动跑的 agy（`/usage`、检查的探测）PATH 最前放 Studio 数据目录下 `no-browser/rundll32.bat`（什么都不做），同时盯 stdout / stderr，一出现上面的话就杀掉，记下状态。只有「已登录」的账号读额度；「未知」的先检查一次；没登录、用不了的左下角写原因、不读。读额度时说要登录、但检查（ACP）能用的，记成「用不了」（agy 存着登录却又要求登录）。
 - 会话：报错或 ⚠ 行里是上面的话时，不重试，换成「agy 没有登录 Google 账号（Gemini 账号「X」）…」或「这个 Google 账号现在用不了 Gemini（…agy：原话）。在浏览器里打开 <验证链接>…「重新登录」…「登出」」；之后这个账号成功的一轮把它标回已登录。
 - 设置 → 模型 → Antigravity：账号列表（✓ 正在使用、本机默认；状态 ✓ ○ ! ◐ 加文字；邮箱从 agy 日志「authenticated successfully as」读；套餐），每行 切换 / 登录或重新登录 / 登出 / 检查 / 改名 / 删除，用不了的账号显示原话、「打开 Google 的验证页」和换账号的做法；「添加账号」。左下角每个 Gemini 账号一张卡，「切换」也走 `PUT /api/agy/accounts/current`。
+
+### 子 agent（方案 B，12-01 用户定照 Claude 的子 agent 显示）
+
+agy 1.5.20 的文件（12-01 14:40 那次真跑，本机）：
+- 父会话的 `brain/<父>/.system_generated/logs/transcript.jsonl` 里，run_workflow 之后一步写着「Tool is running as a background task with task id: <父>/task-2」「Task Description: probe」；
+- 工作流日志 `brain/<父>/.system_generated/tasks/task-N.log`：`- [phase] Echo`、每个结束的 agent 一行 `- [agent:self] Echo beta: done (75f67192-…): "Beta"`、最后 `Output:`。跑着的 agent 在不在里面不知道（只见过结束后的）；
+- 每个 agent 的 `brain/<agent>/.system_generated/logs/transcript.jsonl`：USER_INPUT（提示词，包在 `<USER_REQUEST>` 里）、PLANNER_RESPONSE（model、input_tokens、cache_read_tokens、output_tokens、thinking、content、tool_calls，参数值是 JSON 文本）、GENERIC（工具输出），最后调 `finish`（参数 result）交回结果；
+- 每个 agent 的会话库 `conversations/<agent>.db` 的 `gen_metadata` 里有父会话 id（root_cascade_id），从它第一次调模型起就有；`parent_references` 表是空的。
+
+做法（`runtime/agy/workflow-agents.ts`）：会话里出现 run_workflow 就开始每 2 秒读一次。agent 从两处找：工作流日志列出的（带角色名和结束状态），和改动时间在工作流开始之后、`gen_metadata` 里含父会话 id 的会话库（只用 SQLite 的 `instr` 比字节，不解 protobuf；只读打开，马上关）——后者让跑着的 agent 一开始就出现，名字先用提示词第一行，日志列出后换成角色名。每个 agent 一个子会话（`kind: "sub"`、`runtimeRef = <父>/agent/<id>`，Host 重启后按它找回），步骤变成行（提示词、思考、回复、工具，`finish` 的结果当回复），用量 = 各步 input_tokens + cache_read_tokens（输入，含缓存）、output_tokens（输出），记在子会话的一个 turn 上，父会话里一行 `subagent` 带同样的用量——界面上的子 agent 行、会话列表的子行、Focus 的 ▸ N、轮尾「子 agent +N」都是现成的。一轮结束后还有 agent 在跑就接着读（30 分钟没有新东西才停），进程结束时再读一次，还在跑的标「已中断」。读不到（没有这些文件、库打不开、格式变了）只记一次日志，界面照旧只有「后台工作流」那一行。
+
+没验证：真 agy 下跑着的 agent 是不是这样被找到（假 agy 按上面的格式写；12-01 的真跑只留下了结束后的文件）、`task-N.log` 里失败 / 取消的写法（按常见的词猜的）、agent 里再开 agent 的样子（都按根会话挂在父会话下）。下次真跑工作流时顺便看一眼。速度（方案 a）12-01 用户定不做。
 
 ### 待真登录验证（约 2 分钟，用户说时间；脚本在主工作区 `studio/out/agy-accounts/real-login.mjs`，不提交）
 

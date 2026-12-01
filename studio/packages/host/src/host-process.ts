@@ -89,6 +89,8 @@ export interface StartHostOptions {
   /** Gemini 多账号: where added accounts' folders go (default ~/.gemini-accounts), and agy's own `.gemini` (default ~/.gemini). Tests: their own. */
   agyAccountsDir?: string;
   agyGeminiDir?: string;
+  /** Tests: how often agy's files are read for a background workflow's agents (runtime/agy/workflow-agents.ts). */
+  agyAgentsPollMs?: number;
   /**
    * 远程 (2026-10-29): connect to the team server as this computer's device with the AMO platform's login. Studio's
    * Host (bin.ts) turns it on; the Reviewer and tests that start a Host leave it off, so they never reach a server.
@@ -354,6 +356,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       ...(options.agyEnv ? { env: options.agyEnv } : {}),
       accounts: new AgyAccounts(store, { ...(options.agyAccountsDir ? { root: options.agyAccountsDir } : {}), ...(options.agyGeminiDir ? { defaultGeminiDir: options.agyGeminiDir } : {}) }),
       ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
+      ...(options.agyAgentsPollMs ? { agentsPollMs: options.agyAgentsPollMs } : {}),
     });
     const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, agy });
     const liveStore = store;

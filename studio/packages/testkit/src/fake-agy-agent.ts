@@ -25,6 +25,8 @@
 //                       at once, then the reply "Started … in the background"
 //   [[workflow-wait]]   as [[workflow]], then the turn waits (for the workflow) until cancelled
 //   [[workflow-cut]]    run_workflow starts and gets no end before the turn's end_turn
+//   [[workflow-agents]] as [[workflow]], and its two agents written where agy 1.5.20 keeps them (workflowAgents below):
+//                       running for a while (their conversations name the parent), then done; the reply gives the output
 //   [[verify]]          the prompt fails with agy's 403 "Verify your account to continue" (an account Google will not serve)
 //   [[verify-line]]     the same said as a ⚠ reply line, then end_turn
 // initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
@@ -44,6 +46,7 @@
 // is Studio's do-nothing .bat, else it writes `fake-agy-browser-opened` (what a real agy would have opened), then waits.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -243,6 +246,10 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     update(a.id, { sessionUpdate: "tool_call", ...call, status: "in_progress" });
     if (!text.includes("[[workflow-cut]]")) update(a.id, { sessionUpdate: "tool_call_update", ...call, status: "completed" });
     reply("Started the `probe` workflow in the background; waiting for it to finish.");
+    if (text.includes("[[workflow-agents]]")) {
+      await workflowAgents(a.id);
+      reply("`['Alpha', 'Beta']`");
+    }
     if (text.includes("[[workflow-wait]]")) {
       await new Promise<void>((resolve) => {
         a.cancel = resolve;
@@ -420,3 +427,46 @@ process.stdin.on("data", (chunk: string) => {
 });
 // Print mode waiting for a sign-in has no stdin of its own to end it.
 if (printAt < 0) process.stdin.on("end", () => process.exit(0));
+
+/**
+ * [[workflow-agents]]: a run_workflow's two agents as agy 1.5.20 keeps them (this machine, 2026-12-01, the real run of
+ * 14:40), under $FAKE_AGY_HOME/antigravity-cli: the parent's transcript names the task, each agent's conversation
+ * (conversations/<id>.db, gen_metadata naming the parent as root_cascade_id does) and its steps
+ * (brain/<id>/.system_generated/logs/transcript.jsonl); once they end, the workflow's log (tasks/task-2.log) lists them.
+ * FAKE_AGY_AGENTS_MS: how long they stay running (default 1500).
+ */
+async function workflowAgents(parent: string): Promise<void> {
+  const root = join(home, "antigravity-cli");
+  const brain = (id: string) => join(root, "brain", id, ".system_generated");
+  const at = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const line = (file: string, step: object) => {
+    mkdirSync(join(file, ".."), { recursive: true });
+    appendFileSync(file, `${JSON.stringify(step)}\n`);
+  };
+  line(join(brain(parent), "logs", "transcript.jsonl"), { step_index: 2, source: "MODEL", type: "GENERIC", status: "RUNNING", created_at: at(), content: `Created At: x\nTool is running as a background task with task id: ${parent}/task-2\nTask Description: probe` });
+  const log = join(brain(parent), "tasks", "task-2.log");
+  mkdirSync(join(log, ".."), { recursive: true });
+  writeFileSync(log, "- [phase] Echo\n");
+  mkdirSync(join(root, "conversations"), { recursive: true });
+  const agents = ["alpha", "beta"].map((w) => ({ w, id: randomUUID() }));
+  for (const { w, id } of agents) {
+    const db = new DatabaseSync(join(root, "conversations", `${id}.db`));
+    db.exec("CREATE TABLE gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))");
+    db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (0, ?)").run(Buffer.concat([Buffer.from([0x0a, 0x24]), Buffer.from(id), Buffer.from([0x92, 0x01, 0x24]), Buffer.from(parent)]));
+    db.close();
+    const file = join(brain(id), "logs", "transcript.jsonl");
+    line(file, { step_index: 0, source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", created_at: at(), content: `<USER_REQUEST>\nRead the file ${w}.txt in the working directory, then call finish with its first word.\n\nWhen you are done, call the finish tool with your result.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: x.\n</ADDITIONAL_METADATA>` });
+    line(file, { step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: at(), model: "gemini-3.5-flash-lite", input_tokens: 15061, cache_read_tokens: 0, output_tokens: 143, thinking: `Let's call read_file on ${w}.txt.`, tool_calls: [{ name: "read_file", args: { Path: JSON.stringify(join(process.cwd(), `${w}.txt`)) } }] });
+  }
+  await sleep(Number(process.env.FAKE_AGY_AGENTS_MS ?? 1500));
+  for (const { w, id } of agents) {
+    const word = w === "alpha" ? "Alpha" : "Beta";
+    const file = join(brain(id), "logs", "transcript.jsonl");
+    line(file, { step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", created_at: at(), content: `Created At: x\nCompleted At: x\nShowing lines 1-1 of 1\n1: ${word} is the first word here.` });
+    line(file, { step_index: 3, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", created_at: at(), model: "gemini-3.5-flash-lite", input_tokens: 3172, cache_read_tokens: 12124, output_tokens: 53, thinking: `The first word is ${word}.`, tool_calls: [{ name: "finish", args: { result: JSON.stringify(word) } }] });
+    line(file, { step_index: 4, source: "MODEL", type: "GENERIC", status: "DONE", created_at: at(), content: "Created At: x\nTask is complete. Summarize what you did and do not call any more tools." });
+    appendFileSync(log, `- [agent:self] Echo ${w}: done (${id}): "${word}"\n`);
+  }
+  appendFileSync(log, "Output:\n['Alpha', 'Beta']\n");
+  await sleep(300);
+}

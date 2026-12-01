@@ -17,9 +17,10 @@ import { rotateLog } from "../dsh/dsh-runtime.js";
 import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, readAgyTier, resolveAgy } from "./install.js";
 import { AGY_DEFAULT_ACCOUNT, AgyAccounts, accountKey, type AgyHome } from "./accounts.js";
 import { emailFromLogs, isSignInWarning, noBrowserDir, signInTrouble, withPathFirst, type AgySignInTrouble } from "./signin.js";
-import { AgyTranscript, type AcpUpdate } from "./transcript.js";
+import { AgyTranscript, isWorkflowCall, type AcpUpdate } from "./transcript.js";
 import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usedUpUntil, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
 import { AgyWake } from "./wake.js";
+import { AgyWorkflowAgents } from "./workflow-agents.js";
 
 // Gemini sessions on Google's Antigravity CLI over ACP (plans/agy.md, 2026-11-24). Each session runs its own
 // `agy acp` in its workspace, as DSH's do; the sign-in is the person's own in agy (Studio never sees it). What was
@@ -52,6 +53,8 @@ export interface AgyRuntimeOptions {
   accounts?: AgyAccounts;
   /** A session's process is closed after this long without a turn (it is resumed on the next message). */
   idleMs?: number;
+  /** How often agy's files are read for a background workflow's agents (workflow-agents.ts; tests: shorter). */
+  agentsPollMs?: number;
   now?: () => Date;
 }
 
@@ -133,6 +136,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly usageRuns = new Map<Id, Promise<AgyUsageReading>>();
   /** Per account: a 「检查」 going on (the passive one before a first /usage too). */
   private readonly checks = new Map<Id, Promise<AgyCheck>>();
+  /** Gemini 子 agent (2026-12-01): the agents of agy's background workflows, read from agy's own files. */
+  private readonly agents: AgyWorkflowAgents;
 
   constructor(private readonly options: AgyRuntimeOptions) {
     super(options.store, "agy", options.now, options.profiles);
@@ -145,6 +150,15 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       busy: (id) => !!this.live.get(id)?.inflight,
       send: (id, text) => this.sendMessage(id, text),
       log: (line) => this.emit("log", line),
+    });
+    // The sessions' records are in the default account's folder: an added account's are linked to it (accounts.ts).
+    this.agents = new AgyWorkflowAgents({
+      core: this.makeCore(),
+      geminiDir: () => this.accounts.defaultGeminiDir,
+      inTurn: (id) => !!this.live.get(id)?.inflight,
+      turnRef: (id) => this.live.get(id)?.transcript.turnRef() ?? {},
+      rowAdded: (id) => this.live.get(id)?.transcript.breakText(),
+      ...(options.agentsPollMs ? { pollMs: options.agentsPollMs } : {}),
     });
     for (const s of this.store.listSessions()) {
       if (s.runtime !== "agy") continue;
@@ -236,6 +250,13 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     item("start", live, undefined);
     await this.prompt(sessionId, live, text, blocks);
     return { mode: "start" };
+  }
+
+  /** An agent of a background workflow (kind "sub") runs inside agy's workflow: it takes no message of its own. */
+  protected override writable(id: Id): Session {
+    const s = super.writable(id);
+    if (s.kind === "sub") throw Object.assign(new Error("Gemini 后台工作流里的 agent 不能单独接收消息，请在父会话里继续"), { code: "read_only" });
+    return s;
   }
 
   /** 立即发送 on a waiting message: the turn is cancelled and the waiting messages go at once as the next turn. */
@@ -770,6 +791,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   async closeAll(): Promise<void> {
     this.closing = true;
     this.wake.shutdown();
+    this.agents.shutdown();
     this.usageAbort.abort();
     await Promise.all([...this.usageRuns.values(), ...this.checks.values()].map((p) => p.catch(() => undefined)));
     await Promise.all([...this.live.keys()].map((id) => this.release(id)));
@@ -894,9 +916,11 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       if (!live.inflight) return;
       if (p.update.sessionUpdate === "current_mode_update" && p.update.currentModeId) live.applied.mode = p.update.currentModeId;
       live.transcript.update(p.update);
+      if (p.update.sessionUpdate === "tool_call" && isWorkflowCall(p.update)) this.agents.watch(session.id, live.acpId);
     });
     conn.on("exit", (code) => {
       if (this.live.get(session.id) === live) this.live.delete(session.id);
+      if (!this.closing) this.agents.ended(session.id);
       if (live.idleTimer) clearTimeout(live.idleTimer);
       if (!this.closing && live.inflight) this.emit("log", `agy process of ${session.id} exited mid-turn (${code})`);
     });
@@ -910,6 +934,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!live) return;
     this.live.delete(sessionId);
     if (live.idleTimer) clearTimeout(live.idleTimer);
+    if (!this.closing) this.agents.ended(sessionId);
     for (const w of live.waiting.values()) this.settleWaiting(sessionId, live, w, "cancelled");
     this.unsent(live);
     if (live.conn.alive) {
@@ -1006,6 +1031,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     }
     live.transcript.closeTurn(stopReason, error, { ...(answer?.usage ? { usage: answer.usage } : {}), ...(note ? { note } : {}) });
     live.inflight = false;
+    // What the workflow's agents did up to the turn's end, before the turn's 「子 agent +N」 is read.
+    this.agents.poll(sessionId);
     if (quota) this.wake.limitHit(sessionId, resetsAt, said);
     if (error) {
       this.unsent(live);

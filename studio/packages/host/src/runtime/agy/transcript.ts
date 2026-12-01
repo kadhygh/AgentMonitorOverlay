@@ -65,6 +65,11 @@ export class AgyTranscript {
     this.warning = null;
   }
 
+  /** A row came between from outside ACP (a workflow's agent): agy's next text starts a row of its own. */
+  breakText(): void {
+    this.last = null;
+  }
+
   /** What agy wrote in this turn so far (its first 4,000 characters). */
   turnText(): string {
     return this.said;
@@ -203,16 +208,21 @@ const CUT_OFF = "这一轮结束时它还没有结果（被打断，或 agy 没�
  * agy's own orchestration tools (its builtin skill run-workflow, 1.5.20): `run_workflow` starts a Python script that
  * runs many agents, each a hidden conversation of agy's own; ACP says nothing of them (probe 2026-12-01: only this
  * call's tool_call and its tool_call_update, no output, then the parent's text once agy tells its model the workflow
- * ended). `manage_task` stops or looks at such a background task. Shown as what they are; the agents inside are not
- * listed (reading agy's own files for them is for later, plans/agy.md). The UI's running line knows the name
+ * ended). `manage_task` stops or looks at such a background task. Shown as what they are; the agents inside are read
+ * from agy's own files and shown as subagents beside it (workflow-agents.ts, 2026-12-01). The UI's running line knows the name
  * (ui chat/turns.ts BACKGROUND_WORKFLOW).
  */
 export const BACKGROUND_WORKFLOW = "后台工作流";
 const BACKGROUND_TASK = "后台任务";
-const BACKGROUND_STARTED = "已在后台启动（「完成」只表示启动了）；里面的 agent 由 agy 自己跑，Studio 看不到，跑完时 agy 会告诉模型";
+const BACKGROUND_STARTED = "已在后台启动（「完成」只表示启动了）；里面的 agent 在 agy 里跑，读得到 agy 的记录时列在下面，跑完时 agy 会告诉模型";
 
 function isBackground(fields: Pick<ToolFields, "name">): boolean {
   return fields.name === BACKGROUND_WORKFLOW;
+}
+
+/** A run_workflow call: its agents are read from agy's files (workflow-agents.ts). */
+export function isWorkflowCall(u: Pick<AcpUpdate, "name" | "title">): boolean {
+  return agyTool(u) === "run_workflow";
 }
 
 /** agy's own name of the tool: its `name`, else from the title "Run <name>". */

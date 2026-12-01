@@ -164,3 +164,30 @@ test("Gemini (Antigravity): accounts — add, switch, an account Google will not
   await screenshot(studio.app, "studio", "agy-accounts", page);
   expect(existsSync(join(dir, "fake-agy-browser-opened"))).toBe(false);
 });
+
+// Gemini 子 agent (2026-12-01, the user #781: 和现有的子 agent 工作流一样): a background workflow's agents, read from agy's
+// own files (the stand-in writes them where agy 1.5.20 does), shown as Claude's subagents: a row each beside the
+// 后台工作流 row with 查看, child rows in the session list, 「子 agent +N」 at the turn's foot.
+test("Gemini (Antigravity): a background workflow's agents as subagents", async () => {
+  studio = await launchStudio({ agy: true, env: { FAKE_AGY_AGENTS_MS: "4000" } });
+  const { page } = studio;
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "Gemini 工作流", workspaceId: ws.id, firstSession: { profileId: "agy-gemini", text: "[[workflow-agents]]" } });
+  await page.getByTestId("task-card").filter({ hasText: "Gemini 工作流" }).click();
+  const subs = page.getByTestId("msg-subagent");
+  await expect(subs).toHaveCount(2, { timeout: 30_000 });
+  await expect(page.locator('[data-testid="session-row"][data-kind="sub"]')).toHaveCount(2);
+  await screenshot(studio.app, "studio", "agy-workflow-agents-running", page);
+
+  await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
+  await expect(subs.filter({ hasText: "Echo alpha" }).getByTestId("subagent-status")).toHaveText("✓ 已完成");
+  await expect(subs.filter({ hasText: "Echo beta" }).getByTestId("subagent-usage")).toContainText("用量");
+  await expect(page.getByTestId("turn-subs-usage").last()).toContainText("子 agent +");
+  await screenshot(studio.app, "studio", "agy-workflow-agents", page);
+
+  await subs.filter({ hasText: "Echo alpha" }).getByRole("button", { name: "查看" }).click();
+  await expect(page.getByTestId("thread-head")).toContainText("Echo alpha");
+  await expect(page.getByTestId("msg-agent").filter({ hasText: "Alpha" })).toBeVisible();
+  await screenshot(studio.app, "studio", "agy-workflow-agent-child", page);
+});

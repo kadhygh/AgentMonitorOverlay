@@ -35,6 +35,7 @@ async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean } =
     // Gemini 多账号: the default account's .gemini and the added accounts' folders are the test's own, never the person's.
     agyGeminiDir: join(root, "agy-home"),
     agyAccountsDir: join(root, "agy-accounts"),
+    agyAgentsPollMs: 150,
     // What the Host's own environment might hold about Google: agy must not see it.
     agyEnv: { ...process.env, FAKE_AGY_HOME: join(root, "agy-home"), GEMINI_API_KEY: "from-host", Google_Cloud_Project: "p", ...extra.env },
   });
@@ -228,6 +229,51 @@ describe("agy runtime", () => {
       await idle(host, s.id);
       const [tool] = tools(await items(host, s.id));
       expect(tool).toMatchObject({ name: "后台工作流", status: "failed", progress: expect.stringContaining("这一轮结束时它还没有结果") });
+    });
+
+    // Gemini 子 agent (2026-12-01, the user #781: 和现有的子 agent 工作流一样): its agents read from agy's own files, shown
+    // as Claude's subagents — a child session each (running while agy runs it), a subagent row in the parent with its tokens.
+    it("lists the workflow's agents as subagents: running ones from their conversations, then their steps, result and tokens", async () => {
+      const host = await boot({ env: { FAKE_AGY_AGENTS_MS: "2500" } });
+      const s = await start(host, "[[workflow-agents]]");
+      const subs = () => call<{ sessions: Session[] }>(host, "GET", "/api/state").then((st) => st.sessions.filter((x) => x.parentId === s.id));
+      // Before the workflow's log names them: found by their conversations, titled by their prompt, running.
+      const early = await until(subs, (x) => x.length === 2);
+      expect(early.every((x) => x.kind === "sub" && x.runtime === "agy" && x.status === "running")).toBe(true);
+      expect(early.map((x) => x.title).sort()).toEqual([expect.stringMatching(/^Read the file alpha\.txt in the working directory.*…$/), expect.stringMatching(/^Read the file beta\.txt in the working directory.*…$/)]);
+      await idle(host, s.id);
+      const done = await until(subs, (x) => x.every((y) => y.status === "completed"));
+      expect(done.map((x) => x.title).sort()).toEqual(["Echo alpha", "Echo beta"]);
+
+      const list = await items(host, s.id);
+      const rows = list.flatMap((i) => (i.type === "subagent" ? [i] : []));
+      expect(rows.map((r) => r.summary).sort()).toEqual(["Echo alpha", "Echo beta"]);
+      // 15061 + (3172 + 12124 cache reads) in, 143 + 53 out (agy's input_tokens leave the cache reads out).
+      for (const r of rows) expect(r.usage).toMatchObject({ input: 30357, cachedInput: 12124, output: 196 });
+      // The rows sit in the turn that started the workflow, after its 后台工作流 row.
+      const turnId = list.find((i) => i.type === "turn")?.raw?.turnId;
+      expect(rows.every((r) => r.raw?.turnId === turnId)).toBe(true);
+      expect(replies(list).at(-1)).toBe("`['Alpha', 'Beta']`");
+
+      const alpha = done.find((x) => x.title === "Echo alpha")!;
+      expect(alpha.options?.model).toBe("gemini-3.5-flash-lite");
+      const steps = await items(host, alpha.id);
+      expect(steps.map((i) => i.type)).toEqual(["user", "reasoning", "tool", "turn", "reasoning", "agent"]);
+      expect(steps[0]).toMatchObject({ type: "user", text: "Read the file alpha.txt in the working directory, then call finish with its first word.\n\nWhen you are done, call the finish tool with your result." });
+      expect(tools(steps)[0]).toMatchObject({ name: "read_file", kind: "read", status: "completed", detail: expect.stringContaining("1: Alpha is the first word here.") });
+      expect(replies(steps)).toEqual(["Alpha"]);
+      expect(steps.find((i) => i.type === "turn")).toMatchObject({ state: "completed", usage: { input: 30357, output: 196 } });
+      // It takes no message of its own.
+      await expect(send(host, alpha.id, "你好")).rejects.toThrow(/不能单独接收消息/);
+    }, 30_000);
+
+    it("leaves the 后台工作流 row as it was when agy's files are not there", async () => {
+      const host = await boot();
+      const s = await start(host, "[[workflow]]");
+      await idle(host, s.id);
+      const st = await call<{ sessions: Session[] }>(host, "GET", "/api/state");
+      expect(st.sessions.filter((x) => x.parentId === s.id)).toEqual([]);
+      expect((await items(host, s.id)).some((i) => i.type === "subagent")).toBe(false);
     });
   });
 

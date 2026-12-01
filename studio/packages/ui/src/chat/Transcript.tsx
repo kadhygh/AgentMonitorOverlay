@@ -696,7 +696,7 @@ function RunningStatus({ turn, awaiting, compacting, background = false }: { tur
       : compacting
         ? "正在压缩上下文…"
         : background && Number.isFinite(start)
-          ? `在等后台工作流（里面的 agent 由 agy 自己跑，这里看不到），用时 ${formatDuration(Math.max(1000, now - start))} ···`
+          ? `在等后台工作流，用时 ${formatDuration(Math.max(1000, now - start))} ···`
         : Number.isFinite(start)
       ? `正在工作，用时 ${formatDuration(Math.max(1000, now - start))}${speed !== null ? ` · ${speed} tok/s` : ""} ···`
       : "正在工作";

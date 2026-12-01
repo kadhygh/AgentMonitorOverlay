@@ -371,7 +371,8 @@ export function outputSpeed(turn: TurnItem | undefined): number | null {
 
 /**
  * agy's background workflow (Host runtime/agy/transcript.ts BACKGROUND_WORKFLOW): the row's name, the same words.
- * Its agents are agy's own conversations, which ACP does not show (2026-12-01).
+ * Its agents are agy's own conversations, which ACP does not show (2026-12-01); the Host reads them from agy's files and
+ * adds them as subagent rows (runtime/agy/workflow-agents.ts), which do not end the wait.
  */
 export const BACKGROUND_WORKFLOW = "后台工作流";
 
