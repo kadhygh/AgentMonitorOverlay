@@ -1,7 +1,7 @@
 {
   "name": "@amo-studio/app",
   "private": true,
-  "version": "0.9.98",
+  "version": "0.9.99",
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
