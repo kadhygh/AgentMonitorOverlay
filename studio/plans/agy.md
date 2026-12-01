@@ -235,6 +235,17 @@ agy 1.5.20 的文件（12-01 14:40 那次真跑，本机）：
 3. 输出每步一行 JSON（邮箱打码、令牌不打印），看这几行：`1 token files in --gemini-dir` 有文件、`1 token-ish files written in ~/.gemini during the run` 为空；`2 default sign-in` 的 `unchanged: true`（凭据管理器 `gemini:antigravity` 的写入时间没变）；`usage` 两行，added 和 default 各有额度行；`4 session/resume of a default session` 为 ok；`5 token files after logout` 为空、之后的 session/new 报 Authentication required。
 4. 最后它登出这个账号、先拆链接再删临时目录。结果记回这一节，对不上的改 `runtime/agy/accounts.ts`。
 
+## 「User location is not supported」和 Google IPv4 开关（12-01，事项 26）
+
+12-01 下午起 agy 时好时坏地报 `FAILED_PRECONDITION (code 400): User location is not supported for the API use`（日志 `Detected location: CN`、fetch_config 403 LOCATION_NOT_ELIGIBLE），两个账号都中。用户怀疑 Google 走了 IPv6 出口，做了一套「Google 域名只用 IPv4」的脚本（`NODE_OPTIONS=--require google-ipv4.cjs`，改 `dns.lookup`）。本机查到的：
+
+- **agy.exe 是 Go 程序**（1.5.20，二进制里 `Go buildinf: go1.28-20261102-RC01`，没有内嵌 Node），`NODE_OPTIONS` 对它不起作用；跑会话时也没有 Node 子进程替它发 Google 请求。
+- **本机 IPv6 根本连不出去**：只有 Tailscale 的 `fd7a:…` 地址，没有 `::/0` 路由，连 Google 的 IPv6 地址立刻「向一个无法连接的网络尝试了一个套接字操作」。Google 的域名有 AAAA，但所有程序（agy、Node）都只能走 IPv4。所以不是 IPv6 出口的问题，这套脚本在本机对 Node 程序也不改变什么。
+- **出口是 IPv4，而且去 Google 和去别处的出口不同**：Cloudflare trace 看到 38.181.86.102（SG），Google 的 DNS（`dns.google` 解 `o-o.myaddr.l.google.com` 的 edns-client-subnet）看到的是 54.169.89.0/24（AWS 新加坡）。公司网络按目的地分了线路，Google 把去它那里的出口时而判成 CN（推断：判定在 Google 那边、按那条线路的 IP，原因未明）。
+- 能管到 agy 的「只走 IPv4」做法（hosts 写死 IPv4、`netsh interface ipv6 set prefixpolicy` 让 IPv4 优先、关网卡 IPv6）都要管理员、全机生效，而且在本机都不会有效果（本来就只有 IPv4）。真正能换掉被判 CN 的出口的是网络层：请 IT 让 Google 走另一条线路，或者给 agy 一个出口在别处的代理（Go 默认认 `HTTPS_PROXY`，agy 是否用默认 Transport 未验证）。
+
+**这个开关没有做**（等用户在上面几条里选）。
+
 ## 条款
 
 用个人 Google 账号经第三方程序驱动 agy，Google 是否允许没查到明确说法（Zed、JetBrains 有 ACP 接入，是不是 Google 官方认可的没查）。现在只是用户自己和团队内部用；对外公开前要再查，和 Anthropic 条款那条同样处理。

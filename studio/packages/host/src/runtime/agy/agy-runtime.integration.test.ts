@@ -578,9 +578,11 @@ describe("agy runtime", () => {
       await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts[0]?.login === null && x.accounts[0]?.signIn.state === "signed-in");
       expect(readFileSync(join(home(), "fake-agy-logout-runs"), "utf8").trim().split("\n")).toHaveLength(1);
       expect(readFileSync(join(home(), "fake-agy-authenticate-runs"), "utf8").trim().split("\n")).toHaveLength(2);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts[0]?.email).toBe("fake@example.com");
       const out = await call<AgyStatus>(host, "POST", "/api/agy/accounts/default/logout");
       expect(out.accounts).toHaveLength(1);
-      expect(out.accounts[0]?.signIn.state).toBe("signed-out");
+      // 12-01: the old email no longer shows in 设置 and 左下角 once signed out.
+      expect(out.accounts[0]).toMatchObject({ signIn: { state: "signed-out" }, email: null });
       expect(has(home(), "fake-agy-signed-in")).toBe(false);
     });
 
@@ -610,7 +612,11 @@ describe("agy runtime", () => {
       expect(replies(await items(host, s.id))).toEqual(["MOCK-AGY: 你好"]);
       await expect(call(host, "DELETE", `/api/agy/accounts/${acc.id}`)).rejects.toThrow(/正在使用的账号不能删除/);
       // Signing it out: the session's next message says so (nothing signs in again).
-      await call(host, "POST", `/api/agy/accounts/${acc.id}/logout`);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts.find((a) => a.id === acc.id)?.email).toBe("fake@example.com");
+      const out = await call<AgyStatus>(host, "POST", `/api/agy/accounts/${acc.id}/logout`);
+      expect(out.accounts.find((a) => a.id === acc.id)).toMatchObject({ signIn: { state: "signed-out" }, email: null });
+      // 左下角 names the accounts once there are several: no old email there either.
+      expect((await agyAll(host)).find((u) => u.account?.id === acc.id)?.account).toMatchObject({ email: null });
       await expect(send(host, s.id, "还在吗")).rejects.toThrow(/agy 没有登录 Google 账号（Gemini 账号「工作号」）/);
       await expect(call(host, "PUT", "/api/agy/accounts/current", { id: "default" })).resolves.toMatchObject({ current: "default" });
       const gone = await call<AgyStatus>(host, "DELETE", `/api/agy/accounts/${acc.id}`);

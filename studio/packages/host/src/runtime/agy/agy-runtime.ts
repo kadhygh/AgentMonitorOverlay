@@ -701,6 +701,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       await conn.close(5_000);
     }
     for (const k of [AGY_USAGE_KEY, AGY_TIER_KEY, AGY_CHECK_KEY, AGY_QUOTA_KEY]) this.store.deleteKv(accountKey(k, id));
+    // 12-01: the email stayed after a logout that worked, so 设置 and 左下角 still named the old Google account; the next
+    // sign-in's 「检查」 reads it again from agy's log.
+    this.accounts.setEmail(id, null);
     this.noteSignIn(id, "signed-out");
   }
 
