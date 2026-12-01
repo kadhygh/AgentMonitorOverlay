@@ -178,12 +178,10 @@ function PlanReview({ link, sessionId, plan, number, annotations }: { link: Host
           <SelectionBar
             scroller={scroller}
             at={bar.at}
-            canQuote={false}
             onAnnotate={() => {
               setBubble({ kind: "new", anchor: bar.anchor, at: bar.at });
               setBar(null);
             }}
-            onQuote={() => undefined}
             onCopy={() => void copyText(bar.anchor.quote)}
           />
         )}

@@ -30,6 +30,7 @@ import { WakeBar } from "../chat/WakeBar.js";
 import { ContextHint } from "../chat/ContextHint.js";
 import { QuestionSeatContext } from "../chat/questions/QuestionRecord.js";
 import { AnnotationBubble, contentRect, SelectionBar, type BubbleTarget, type ContentRect } from "../review/AnnotationBubble.js";
+import { ActionMenu } from "../lib/ActionMenu.js";
 import { annotationAt, annotationRect, flashAnnotation, highlightsSupported, useAnnotationHighlights } from "../review/highlights.js";
 import { READ_HERE_EVENT } from "../lib/scrollPin.js";
 import { checkDrawnAfterSend } from "../chat/drawnCheck.js";
@@ -114,7 +115,7 @@ interface ThreadProps {
   shortView?: boolean;
   /** Annotating in place (the bubble by the selection): resolve true once saved. */
   onSaveAnnotation(anchor: SelectionAnchor, note: string): Promise<boolean>;
-  /** 书签 (2026-10-19) on the selection bar: the selected passage under the session's topic. */
+  /** 书签 (2026-10-19) on the selection bar, and 加书签 on a right click on the selection (2026-12-02): the selected passage under the session's topic. */
   onBookmark?(anchor: SelectionAnchor): void;
   /** 后退 back to this session: where it had been read (readPlace), restored once its messages are in. */
   initialScroll?: ReadPlace;
@@ -294,9 +295,12 @@ export function Thread({ link, presets, session, firstMessage, profile, profiles
   // its highlighted passage).
   const [bar, setBar] = useState<{ anchor: SelectionAnchor; at: ContentRect } | null>(null);
   const [bubble, setBubble] = useState<BubbleTarget | null>(null);
+  // A right click on selected text of a reply (2026-12-02, the user: 右键菜单在选中的行可以加书签): 加书签, as the bar's 书签.
+  const [selMenu, setSelMenu] = useState<{ x: number; y: number; anchor: SelectionAnchor } | null>(null);
   useEffect(() => {
     setBar(null);
     setBubble(null);
+    setSelMenu(null);
   }, [session?.id]);
   const selectionRect = (): ContentRect | null => {
     const sel = window.getSelection();
@@ -306,14 +310,18 @@ export function Thread({ link, presets, session, firstMessage, profile, profiles
     return r.width || r.height ? contentRect(el, r) : null;
   };
   const inBubble = (t: EventTarget | null) => t instanceof Element && !!t.closest(".anno-bubble, .sel-bar");
+  /** Whether a point (client coordinates) is on the selected text: on one of its lines, a few pixels' slack. */
+  const onSelection = (x: number, y: number) => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return false;
+    return [...sel.getRangeAt(0).getClientRects()].some((r) => x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 2 && y <= r.bottom + 2);
+  };
 
   const sources = new Map(items.filter((i) => i.type === "agent").map((i) => [i.id, (i as { markdown: string }).markdown]));
   // Painted: the unsent ones, and sent ones the next message refers to again; each gets its 批注N mark.
   const shownAnnotations = annotations.filter((a) => !a.sentAt || annotationRefs?.has(a.id));
   useAnnotationHighlights(scroller, shownAnnotations, sources);
   const marks = useAnnotationMarks(scroller, shownAnnotations, annotations);
-  const quoteToDraft = (quote: string) =>
-    setDraft((d) => `${d.trim() ? `${d.trimEnd()}\n\n` : ""}${quote.split("\n").map((l) => `> ${l}`).join("\n")}\n\n`);
 
   // Keep following the bottom while new output arrives, unless the person scrolled up to read. Content also grows
   // without new items (a group opening, a running command's output), so watch its size as well.
@@ -633,6 +641,15 @@ ${d}` : back));
               setBar(anchor && at && !bubble ? { anchor, at } : null);
             });
           }}
+          onContextMenu={(e) => {
+            // On the selected text of a reply only; anywhere else (or nothing selected) no menu, as before.
+            if (!onBookmark || inBubble(e.target) || !onSelection(e.clientX, e.clientY)) return;
+            const anchor = readSelection(sources);
+            if (!anchor) return;
+            e.preventDefault();
+            setBar(null);
+            setSelMenu({ x: e.clientX, y: e.clientY, anchor });
+          }}
           onMouseMove={(e) => {
             // The highlighted text takes clicks (stage 13: only the quoted text is highlighted, not its block).
             if (!highlightsSupported()) return;
@@ -694,13 +711,8 @@ ${d}` : back));
             <SelectionBar
               scroller={scroller}
               at={bar.at}
-              canQuote={!readOnly}
               onAnnotate={() => {
                 setBubble({ kind: "new", anchor: bar.anchor, at: bar.at });
-                setBar(null);
-              }}
-              onQuote={() => {
-                quoteToDraft(bar.anchor.quote);
                 setBar(null);
               }}
               onCopy={() => void copyText(bar.anchor.quote)}
@@ -737,6 +749,27 @@ ${d}` : back));
             />
           )}
         </div>
+        {selMenu && onBookmark && (
+          <ActionMenu
+            label="选中文字"
+            at={selMenu}
+            testId="selection-menu"
+            onClose={() => setSelMenu(null)}
+            groups={[
+              [
+                {
+                  label: "加书签",
+                  key: "B",
+                  title: "把选中的这段加到这个专题的书签",
+                  run: () => {
+                    onBookmark(selMenu.anchor);
+                    window.getSelection()?.removeAllRanges();
+                  },
+                },
+              ],
+            ]}
+          />
+        )}
         {turnStart.shown && <TurnStartHint raised={!atBottom} onJump={turnStart.jump} />}
         {!atBottom && (
           <button
