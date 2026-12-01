@@ -243,6 +243,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .amo-mark-detail { min-width: 0; max-width: 9em; margin-left: 5px; padding-left: 5px; border-left: 1px solid color-mix(in srgb, currentColor 45%, transparent); color: var(--text-dim); font-weight: 500; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; }
 .amo-mark[data-mark="lead"] { background: var(--primary); color: var(--on-primary); }
 .amo-mark[data-mark="remote"] { border-color: var(--primary); color: var(--primary); }
+.amo-mark[data-mark="desk"] { background: var(--attention); color: var(--bg); }
 .amo-mark[data-mark="duty"] { background: color-mix(in srgb, var(--text) 17%, transparent); color: var(--text); }
 .amo-mark[data-off] { background: transparent; border-color: var(--text-faint); color: var(--text-faint); }
 

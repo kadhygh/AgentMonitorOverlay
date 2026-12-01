@@ -31,6 +31,7 @@ export function TaskList({
   state,
   settings,
   asks,
+  deskTaskId = null,
   onOpen,
 }: {
   link: HostLink;
@@ -38,6 +39,8 @@ export function TaskList({
   settings: StudioSettings | null;
   /** Open decisions and unread mail per task (they make a task 等你). */
   asks: ReadonlyMap<string, number>;
+  /** 工作台 (测试功能, 2026-12-02): the 工作台主控's task, drawn apart. */
+  deskTaskId?: string | null;
   onOpen(task: Task, sessionId?: string): void;
 }) {
   const filter = useListFilter();
@@ -168,6 +171,7 @@ export function TaskList({
       profiles={state.profiles}
       latest={latest}
       pinned={pinned.includes(r.task.id)}
+      desk={r.task.id === deskTaskId}
       selected={selected.has(r.task.id)}
       selecting={selected.size > 0}
       onClick={(e, sessionId) => click(e, r.task, sessionId)}
@@ -387,6 +391,7 @@ function TaskRow({
   profiles,
   latest,
   pinned,
+  desk = false,
   selected,
   selecting,
   onClick,
@@ -405,6 +410,7 @@ function TaskRow({
   profiles: readonly ModelProfile[];
   latest: ReadonlyMap<string, SessionLatest>;
   pinned: boolean;
+  desk?: boolean;
   selected: boolean;
   selecting: boolean;
   onClick(e: MouseEvent, sessionId?: string): void;
@@ -426,7 +432,7 @@ function TaskRow({
   // Archived sessions the filter found: named under the task, as before (they have no row of their own).
   const archivedHits = row.sessions.filter((s) => s.archivedAt);
   const taskName = task.title || "未命名任务";
-  const badges = <TaskMarks task={task} copy={copy} />;
+  const badges = <TaskMarks task={task} copy={copy} desk={desk} />;
   const check = <input type="checkbox" className={selecting ? "tl-check on" : "tl-check"} checked={selected} onChange={onToggle} aria-label={`选中「${taskName}」`} data-testid="list-check" />;
   const actions = (
     <span className="tl-actions">
@@ -480,7 +486,7 @@ function TaskRow({
       ))}
     </span>
   );
-  const rowClass = ["tl-row", selected ? "sel" : "", `st-${status}`].filter(Boolean).join(" ");
+  const rowClass = ["tl-row", selected ? "sel" : "", desk ? "desk" : "", `st-${status}`].filter(Boolean).join(" ");
 
   if (own.length <= 1) {
     const only = own[0];
@@ -512,7 +518,7 @@ function TaskRow({
     );
   }
   return (
-    <div className={["tl-group", selected ? "sel" : "", `st-${status}`].filter(Boolean).join(" ")} data-testid="list-row" data-task-id={task.id} data-status={status}>
+    <div className={["tl-group", selected ? "sel" : "", desk ? "desk" : "", `st-${status}`].filter(Boolean).join(" ")} data-testid="list-row" data-task-id={task.id} data-status={status}>
       <div className="tl-row tl-ghead">
         {check}
         <button type="button" className="tl-gmain" onClick={(e) => onClick(e)} title="打开任务；Ctrl 点选，Shift 连选">

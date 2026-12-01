@@ -22,6 +22,9 @@ export const newTaskView: ViewDef<"new"> = {
         onCreated={(task, session) => setView(session ? { kind: "task", taskId: task.id, sessionId: session.id, created: true, ...(view.back ? { back: view.back } : {}) } : back.view)}
         // 远程创建 (2026-10-29): the device card's 「在它上面新建任务」 picks the device; the copy opens once it is here.
         {...(view.remote ? { remoteDevice: view.remote } : {})}
+        // 工作台 (2026-12-02): opened in its tab from the 工作台 page; the 主控 made, the 工作台 page opens.
+        {...(view.desk ? { deskTab: true } : {})}
+        onDesk={() => setView({ kind: "desk" })}
         onOpenRemote={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), created: true, ...(view.back ? { back: view.back } : {}) })}
       />
     );

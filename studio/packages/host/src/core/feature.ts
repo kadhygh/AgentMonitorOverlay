@@ -49,7 +49,8 @@ export type FeatureName =
   | "reviewProgress"
   | "whiteboard"
   | "pending"
-  | "titles";
+  | "titles"
+  | "desk";
 
 /** The Host without its features: the store, the runtimes, the event stream and the helpers every feature shares. */
 export type HostCore = Omit<HostService, FeatureName>;

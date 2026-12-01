@@ -18,7 +18,7 @@ describe("task marks", () => {
     expect(ids({ task: task({ lead: true }), duty: [] })).toEqual(["lead"]);
     expect(ids({ task: task({ lead: true, remote: remote() }), duty: [] })).toEqual(["lead", "remote"]);
     expect(ids({ task: task({ remote: remote(), lead: true }), duty: [duty] })).toEqual(["lead", "remote", "duty"]);
-    expect(TASK_MARKS.map((m) => m.id)).toEqual(["lead", "remote", "duty"]);
+    expect(TASK_MARKS.map((m) => m.id)).toEqual(["desk", "lead", "remote", "duty"]);
   });
 
   it("远程 carries its computer, says where it runs, and greys while it cannot be reached", () => {
@@ -30,6 +30,11 @@ describe("task marks", () => {
     expect(m.off?.({ ...f, copy: { state: "offline", name: "杨博番的电脑", label: "杨博番的电脑 离线", blocked: "" } })).toBe(true);
     expect(m.title({ ...f, copy: { state: "offline", name: "杨博番的电脑", label: "杨博番的电脑 离线", blocked: "" } })).toContain("现在：杨博番的电脑 离线");
     expect(m.off?.({ task: task({ remote: remote("revoked") }), duty: [] })).toBe(true);
+  });
+
+  it("工作台 (测试功能, 2026-12-02) only where the place says the task is the 工作台主控's, first", () => {
+    expect(ids({ task: task({ lead: true }), duty: [], desk: true })).toEqual(["desk", "lead"]);
+    expect(ids({ task: task(), duty: [], desk: false })).toEqual([]);
   });
 
   it("值守 names its items on hover", () => {

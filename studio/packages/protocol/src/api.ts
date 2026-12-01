@@ -262,7 +262,7 @@ export const OPTIONAL_FEATURES: readonly { id: OptionalFeature; label: string; h
  * 设置 → 测试功能 (2026-11-01, the user: 设置里加个测试功能页，这个功能加个开关): features still being tried out. The
  * opposite of OPTIONAL_FEATURES: off until the person turns one on, and the settings list the ones turned on.
  */
-export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "whiteboard" | "review-progress" | "agy";
+export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "whiteboard" | "review-progress" | "agy" | "desk";
 
 /**
  * `dev` (2026-11-09, the user: 给测试功能全景加一个开发中的标记): still being built, shown as 「开发中」 beside its name —
@@ -338,6 +338,13 @@ export const EXPERIMENTAL_FEATURES: readonly {
     id: "agy",
     label: "Gemini（Antigravity）",
     hint: "模型里多一个「Antigravity · Gemini」：用 Google 的 Antigravity CLI（agy）跑会话，登录用你在 agy 里登录的 Google 账号（设置 → 模型 → Antigravity 里看状态、登录）。agy 要先装好：AMO 平台的环境页，或者 winget install Google.AntigravityCLI。还在接入，真模型还没完整测过；免费账号的额度按周给、很紧。",
+    stage: "dev",
+  },
+  // 工作台 (2026-12-02, plans/desk.md; the user: 这个整个功能也做成测试功能，要开了开关之后才能使用。不要过度耦合).
+  {
+    id: "desk",
+    label: "工作台",
+    hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认 文档\\AMO 工作台，带本机 git 历史），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
     stage: "dev",
   },
 ];
@@ -1064,6 +1071,18 @@ export interface HostRoutes
   "GET /api/whiteboards": { req: void; res: { on: Array<{ sessionId: Id; rev: number; seenRev: number }> } };
   "GET /api/sessions/:id/whiteboard": { req: void; res: import("./whiteboard.js").WhiteboardData };
   "PUT /api/sessions/:id/whiteboard": { req: { on?: boolean; seen?: true }; res: import("./whiteboard.js").WhiteboardData };
+  // 工作台 (2026-12-02, desk.ts): the folder, its 工作台主控 task, and the page's bridge.
+  "GET /api/desk": { req: void; res: import("./desk.js").DeskInfo };
+  "PUT /api/desk": { req: { folder?: string | null }; res: import("./desk.js").DeskInfo };
+  /** Makes the folder ready (git, first files) and registers it as the project 工作台; the new-task page's 工作台 tab calls it first. */
+  "POST /api/desk/setup": { req: void; res: import("./desk.js").DeskInfo };
+  /** Marks a task just made in the 工作台 project as the 工作台主控 (pinned at the top of the list). */
+  "POST /api/desk/task": { req: { taskId: Id }; res: import("./desk.js").DeskInfo };
+  "GET /api/desk/file": { req: void; res: import("./desk.js").DeskFile };
+  "PUT /api/desk/file": { req: { path: string; text: string }; res: import("./desk.js").DeskFile };
+  "GET /api/desk/list": { req: void; res: import("./desk.js").DeskEntry[] };
+  /** The page's 「对主控说」: into the 工作台 task's latest main session. */
+  "POST /api/desk/say": { req: { text: string }; res: { sessionId: Id } };
   "POST /api/sessions/:id/whiteboard/notes": { req: { nodeId?: string; x?: number; y?: number; quote?: string; text: string }; res: import("./whiteboard.js").WhiteboardData };
   "PUT /api/sessions/:id/whiteboard/notes/:noteId": { req: { text?: string; closed?: boolean }; res: import("./whiteboard.js").WhiteboardData };
   "DELETE /api/sessions/:id/whiteboard/notes/:noteId": { req: void; res: import("./whiteboard.js").WhiteboardData };
@@ -1277,6 +1296,8 @@ export type HostEvent = { seq: number } & (
   | { type: "tracks.changed"; sessionId: Id; on: boolean }
   /** A session's 白板 changed: turned on or off, its AI wrote it, the person pinned a note, their notes went to the AI. */
   | { type: "whiteboard.changed"; sessionId: Id; on: boolean; rev: number; seenRev: number }
+  /** 工作台: files of its folder changed (paths relative to it; not the Host's _amo/ snapshot), or its settings or task did (no paths). */
+  | { type: "desk.changed"; paths: string[] }
   /** A session's 审阅进度 changed (read to a block, a 「!」 on or off, 到这里为止都读过, the 「!」 told to the AI): all of it. */
   | { type: "reviewprogress.changed"; sessionId: Id; replies: Record<Id, import("./reviewprogress.js").ReviewRead> }
   | { type: "session.upserted"; session: Session }

@@ -83,6 +83,11 @@ interface TaskPageProps {
   restoreScroll?: ReadPlace;
   /** Opened right after the task was made: the session list starts folded (2026-10-15). */
   justCreated?: boolean;
+  /**
+   * In a narrow column beside something else (工作台, 2026-12-02): the session list and the sidebar start hidden, and
+   * showing them here does not change how the task page opens elsewhere.
+   */
+  narrow?: boolean;
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
@@ -91,7 +96,7 @@ interface TaskPageProps {
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, narrow = false, backLabel = "看板", onBack }: TaskPageProps) {
   const own = sessions.filter((s) => s.taskId === task.id);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
   const firstSession = () => own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -189,17 +194,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [towerId]);
   // While one shows the building's own session, the composer is there: here a line says so (and brings it forward).
   const composerAway = !!towerId && composerInWindow(rounds, towerId);
-  const [sidebar, setSidebarState] = useState(() => readFlag(SIDEBAR_KEY));
+  const [sidebar, setSidebarState] = useState(() => !narrow && readFlag(SIDEBAR_KEY));
   const setSidebar = (on: boolean) => {
     setSidebarState(on);
-    writeFlag(SIDEBAR_KEY, on);
+    if (!narrow) writeFlag(SIDEBAR_KEY, on);
   };
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
-  const [sessionsHidden, setSessionsHiddenState] = useState(() => justCreated || readFlag(SESSIONS_KEY));
+  const [sessionsHidden, setSessionsHiddenState] = useState(() => narrow || justCreated || readFlag(SESSIONS_KEY));
   const setSessionsHidden = (on: boolean) => {
     setSessionsHiddenState(on);
-    writeFlag(SESSIONS_KEY, on);
+    if (!narrow) writeFlag(SESSIONS_KEY, on);
   };
   // The 新会话 dialog (2026-11-17; before, a form in the session list), opened from 新会话 in the head.
   const [creating, setCreating] = useState(false);

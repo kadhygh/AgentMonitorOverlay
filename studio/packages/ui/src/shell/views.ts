@@ -17,15 +17,17 @@ export type View =
   | { kind: "canvas"; callout?: string; nav?: number }
   /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */
   | { kind: "panorama" }
-  /** `remote` (远程创建, 2026-10-29): opened in 「在别的设备上」 with that device picked. */
-  | { kind: "new"; topicId?: string; back?: View; remote?: { account: string; device: string } }
+  /** 工作台 (设置 → 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's page and conversation. */
+  | { kind: "desk" }
+  /** `remote` (远程创建, 2026-10-29): opened in 「在别的设备上」 with that device picked. `desk`: opened in its 「工作台」 tab. */
+  | { kind: "new"; topicId?: string; back?: View; remote?: { account: string; device: string }; desk?: boolean }
   /**
    * `created`: opened right after the task was made (its session list starts folded). `passage`: a bookmarked passage
    * of `sessionId` to scroll to and flash (书签). `scroll`: where its conversation was read (后退 back to it).
    */
   | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; scroll?: ReadPlace };
 
-const BACK_LABEL: Partial<Record<View["kind"], string>> = { list: "列表", board: "看板", canvas: "画布", panorama: "全景" };
+const BACK_LABEL: Partial<Record<View["kind"], string>> = { list: "列表", board: "看板", canvas: "画布", panorama: "全景", desk: "工作台" };
 
 /** The home page (2026-12-01: the task list; the board before). */
 export const HOME: View = { kind: "list" };
@@ -41,7 +43,7 @@ export function backTo(back: View | undefined): { view: View; label: string } {
  */
 export function withOrigin(next: View, current: View): View {
   if ((next.kind !== "task" && next.kind !== "new") || next.back) return next;
-  const origin = current.kind === "list" || current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
+  const origin = current.kind === "list" || current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" || current.kind === "desk" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
   return origin ? { ...next, back: origin } : next;
 }
 

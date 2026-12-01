@@ -18,6 +18,7 @@
 | [plan-review-window-later.md](plan-review-window-later.md) | 计划窗口：远程设备和手机、和上一版对比 | 11-09 第一版（本机工作台）做完，这两项用户定先放着，没开工 |
 | [mcp-sse-bridge.md](mcp-sse-bridge.md) | SSE 的 MCP 在 DeepSeek、Codex 会话里也能用（本地转接） | 11-09 先做了带不上就跳过并说明，转接没开工 |
 | [agent-collab-direction.md](agent-collab-direction.md) | 后续方向：agent 协作层、任务管家 + 全景、中转协作信道、协作模板 | 11-13 只聊了方向，11-15 整理成文；第一刀和协作模板的 4 个问题没定。方向 1 的 session 卡 = 白板（11-20） |
+| [desk-team.md](desk-team.md) | 团队共享工作台（放在团队服务器上） | 12-02 只提了想法；先做单机的工作台（`plans/desk.md`），没开工 |
 | [userlayer/](userlayer/README.md) | 三层架构和 9 种表达（`README.md`）、全景（`panorama.md`）、全景的框架（`framework.md`），连同原型和预览脚本 | 11-20 从 `plans/userlayer/` 挪来：11-19 用户定中间层先只试白板。全景停在 P1，测试功能开关留着，会话抽屉在分支 `studio/panorama` 没合 |
 
 还没写成方案的小事（用户定了以后再说）：

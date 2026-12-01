@@ -14,6 +14,8 @@ export interface TaskMarkFacts {
   task: Task;
   duty: readonly DutyItem[];
   copy?: CopyStatus | null;
+  /** 工作台 (测试功能, 2026-12-02): the task is the 工作台主控's — the place knows it (ui/src/desk/useDesk.ts), the task does not. */
+  desk?: boolean;
 }
 
 export interface TaskMarkDef {
@@ -33,6 +35,12 @@ const remoteOff = ({ task, copy }: TaskMarkFacts) => task.remote?.state === "rev
 
 /** In the order they stand before the task's name. */
 export const TASK_MARKS: readonly TaskMarkDef[] = [
+  {
+    id: "desk",
+    label: "工作台",
+    title: () => "工作台主控：整个 AMO 的工作台，替你在各个项目里派活。点开进工作台（测试功能）",
+    when: ({ desk }) => !!desk,
+  },
   {
     id: "lead",
     label: "主控",
@@ -68,9 +76,9 @@ export function taskMarks(f: TaskMarkFacts): TaskMarkDef[] {
  * A task's marks side by side (nothing when it has none). `brief`: without the details, where the place says them
  * already (the task head's 「在 X 上」). `skip`: marks the place shows its own way.
  */
-export function TaskMarks({ task, copy, brief, skip, testId }: { task: Task; copy?: CopyStatus | null; brief?: boolean; skip?: readonly string[]; testId?: string }) {
+export function TaskMarks({ task, copy, desk, brief, skip, testId }: { task: Task; copy?: CopyStatus | null; desk?: boolean; brief?: boolean; skip?: readonly string[]; testId?: string }) {
   const duty = dutyOfTask(useDuty(), task.id);
-  const facts: TaskMarkFacts = { task, duty, copy };
+  const facts: TaskMarkFacts = { task, duty, copy, desk };
   const shown = taskMarks(facts).filter((m) => !skip?.includes(m.id));
   if (!shown.length) return null;
   return (

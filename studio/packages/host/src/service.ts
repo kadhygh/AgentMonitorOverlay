@@ -40,6 +40,7 @@ import { DutyFeature } from "./features/duty/service.js";
 import { TracksFeature } from "./features/tracks/service.js";
 import { ReviewProgressFeature } from "./features/reviewprogress/service.js";
 import { WhiteboardFeature } from "./features/whiteboard/service.js";
+import { DeskFeature } from "./features/desk/service.js";
 import { PendingFeature } from "./features/pending/service.js";
 import { TitlesFeature } from "./features/titles/service.js";
 import { ChatFilesFeature } from "./features/chatfiles/service.js";
@@ -112,6 +113,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly reviewProgress: ReviewProgressFeature = new ReviewProgressFeature(this);
   /** 白板 (2026-11-16): a session's working board, written by its AI, annotated by the person. */
   readonly whiteboard: WhiteboardFeature = new WhiteboardFeature(this);
+  readonly desk: DeskFeature = new DeskFeature(this);
   /** 待我处理 (2026-11-24): 协作's and this computer's own, gathered; the patrol that wakes 主控 for what is new. */
   readonly pending: PendingFeature = new PendingFeature(this);
   /** 自动命名 (2026-12-01): a weak model names sessions and tasks after their first turn, or from a session's ⋯. */
@@ -165,6 +167,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.tasks.watchColumns();
     this.titles.watchFirstTurns();
     this.duty.registerCheck(this.issues.dutyCheck());
+    this.desk.watch();
   }
 
   /** The common space: where tasks without a project, the scheduler and topic sessions without a project run. */

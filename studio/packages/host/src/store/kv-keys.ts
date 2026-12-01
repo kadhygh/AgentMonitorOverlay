@@ -76,6 +76,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "sessions.inbox", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱里有待送消息的会话" },
   { key: "sessions.peer-queue", scope: "global", owner: "features/sessions/inbox.ts", what: "收件箱以前 session_send 的队列（启动时迁进收件箱，过一两个版本删）" },
   { key: "tracks.on", scope: "global", owner: "features/tracks/service.ts", what: "脉络会话的 id（勾了「脉络会话」的）" },
+  { key: "desk:folder", scope: "global", owner: "features/desk/service.ts", what: "工作台：人换过的文件夹（没有就是默认的 文档\\AMO 工作台）" },
+  { key: "desk:task", scope: "global", owner: "features/desk/service.ts", what: "工作台：工作台主控的任务 id" },
   { key: "whiteboard.on", scope: "global", owner: "features/whiteboard/service.ts", what: "开了白板的会话的 id" },
   { key: "teamrelay.sends", scope: "global", owner: "features/teamrelay/service.ts", what: "中转：会话要发的（等人确认、已发出）" },
   { key: "teamrelay.threads", scope: "global", owner: "features/teamrelay/service.ts", what: "中转：会话发出的中转会话" },

@@ -462,6 +462,86 @@
       "next": ["studio/plans/whiteboard.md", "studio/plans/collab-framework.md"]
     },
     {
+      "id": "studio.desk",
+      "label": "工作台：整个 AMO 一张、主控写的页面和它派活的工具",
+      "aliases": [
+        "工作台",
+        "desk",
+        "工作台主控",
+        "page.html",
+        "_amo",
+        "window.amo",
+        "desk_task_create",
+        "desk_session_start",
+        "desk_message",
+        "desk_session_archive",
+        "desk_task_archive",
+        "AMO 工作台",
+        "DeskPage",
+        "派活"
+      ],
+      "category": "host",
+      "purpose": "测试功能「工作台」开着时，左栏「全部任务」下面多一项「工作台」。工作台是本机一个文件夹（默认 文档\\AMO 工作台，本机 git 历史），注册成项目「工作台」；工作台主控是这个项目里的一个任务（新建任务页的「工作台」选项卡建，列表里钉住、标「工作台」），规则在文件夹的 AGENTS.md。页面是文件夹里的 page.html，放在沙箱 iframe 里，旁边嵌主控的对话；页面通过 window.amo 读写文件夹、对主控说话、打开任务。Host 把项目、任务、会话写成 _amo/ 下的快照给主控看占用。主控有 5 个 desk_* 工具在任何项目里建任务、开会话、传话、归档，不用人同意；只有项目「工作台」里的会话列着它们。",
+      "steps": [
+        "改文件夹的准备（第一批文件、git、提交、盯文件夹）或快照：host 的 features/desk/service.ts（setup、watch、writeSnapshot、commit）；第一批文件的内容（主控的规则、默认页）在 features/desk/seed.ts，只在文件不存在时写；快照的字段在 features/desk/snapshot.ts。desk.test.ts 写上。",
+        "改主控的工具：features/desk/mcp.ts（说明和参数）、service.ts 的 createTask / startSession / message / archiveSession / archiveTask（lead() 查调用的是不是主控任务的会话）；在别的任务里开会话走 sessions/service.ts 的 startPeer 的 into。新工具名加进 mcp/groups.ts 的 GIVEN_AS_BEFORE 和 mcp/names.ts 的 AUTO_APPROVED_WRITE_TOOLS。",
+        "改页面能做的事（window.amo）：桥的脚本在 ui/src/desk/frame.ts 的 BRIDGE（文本，只能用 ES5 写法），外面接它的在 ui/src/desk/DeskPage.tsx 的 DeskFrame（每个 op 调一个 /api/desk 接口）；接口在 protocol/src/api.ts 和 features/desk/routes.ts；页面能连哪里看 frame.ts 的 CSP。告诉主控的话（AGENTS.md 的最后一节）一起改。",
+        "改工作台页面的样子（左右两栏、嵌的对话）：ui/src/desk/DeskPage.tsx 和 desk.css（类名 desk-）；嵌的对话是 TaskPage 带 narrow。",
+        "新建任务页的「工作台」选项卡：newtask/NewTaskPage.tsx 的 deskMode 和 DeskWhere，建任务前后的两步在 ui/src/desk/newTask.ts（setup → 建任务 → POST /api/desk/task 记下并钉住）。列表里的标记：board/listView.tsx 传 deskTaskId，lib/taskMarks.tsx 的 desk（样式在 styles/base.css 的 .amo-mark[data-mark=\"desk\"]）。",
+        "端到端：e2e/studio/desk.spec.ts（mock 模型按 [[mcp: desk_task_create …]] 调工具；AMO_STUDIO_DESK_DIR 指到临时目录）。"
+      ],
+      "anchors": [
+        {
+          "label": "接口和事件的形状",
+          "path": "studio/packages/protocol/src/desk.ts",
+          "anchor": "export interface DeskInfo"
+        },
+        {
+          "label": "文件夹、快照、主控的活",
+          "path": "studio/packages/host/src/features/desk/service.ts",
+          "anchor": "export class DeskFeature"
+        },
+        {
+          "label": "主控的规则和默认页",
+          "path": "studio/packages/host/src/features/desk/seed.ts",
+          "anchor": "export function agentsMd"
+        },
+        {
+          "label": "_amo/ 快照",
+          "path": "studio/packages/host/src/features/desk/snapshot.ts",
+          "anchor": "export function deskSnapshot"
+        },
+        {
+          "label": "5 个工具",
+          "path": "studio/packages/host/src/features/desk/mcp.ts",
+          "anchor": "export function deskTools"
+        },
+        {
+          "label": "iframe 的策略和桥",
+          "path": "studio/packages/ui/src/desk/frame.ts",
+          "anchor": "export function deskFrameDoc"
+        },
+        {
+          "label": "工作台页面",
+          "path": "studio/packages/ui/src/desk/DeskPage.tsx",
+          "anchor": "export function DeskPage"
+        },
+        {
+          "label": "端到端",
+          "path": "studio/e2e/studio/desk.spec.ts",
+          "anchor": "工作台: off by default"
+        }
+      ],
+      "related": [
+        "studio.whiteboard",
+        "studio.sessions",
+        "studio.tasks"
+      ],
+      "next": [
+        "studio/plans/desk.md"
+      ]
+    },
+    {
       "id": "ui.reviewProgress",
       "label": "审阅进度：对话最右边一条竖线，每条回复旁一段，按块标读到哪、标「!」有问题",
       "aliases": [

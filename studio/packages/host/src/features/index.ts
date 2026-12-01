@@ -60,6 +60,8 @@ import { tracksTools } from "./tracks/mcp.js";
 import { reviewProgressRoutes } from "./reviewprogress/routes.js";
 import { whiteboardRoutes } from "./whiteboard/routes.js";
 import { whiteboardTools } from "./whiteboard/mcp.js";
+import { deskRoutes } from "./desk/routes.js";
+import { deskTools } from "./desk/mcp.js";
 import { pendingRoutes } from "./pending/routes.js";
 import { titlesRoutes } from "./titles/routes.js";
 
@@ -115,6 +117,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "tracks", routes: tracksRoutes, tools: tracksTools },
   { name: "reviewprogress", routes: reviewProgressRoutes },
   { name: "whiteboard", routes: whiteboardRoutes, tools: whiteboardTools },
+  { name: "desk", routes: deskRoutes, tools: deskTools },
   { name: "pending", routes: pendingRoutes },
   { name: "titles", routes: titlesRoutes },
 ];

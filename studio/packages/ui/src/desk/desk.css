@@ -1,0 +1,16 @@
+/* 工作台 (2026-12-02, plans/desk.md): the 主控's page on the left, its conversation on the right. */
+.desk-page { flex: 1; display: flex; min-height: 0; min-width: 0; }
+.desk-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.desk-head { gap: 10px; }
+.desk-title { font-weight: 600; color: var(--text); }
+.desk-folder { font: 12px var(--font-code); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.desk-frame { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.desk-frame iframe { flex: 1; width: 100%; border: 0; display: block; background: var(--bg); }
+.desk-error { margin: 8px 16px 0; padding: 6px 10px; border: 1px solid var(--error); border-radius: 6px; color: var(--error); font-size: 12px; }
+.desk-lead { width: min(48%, 760px); min-width: 420px; display: flex; border-left: 1px solid var(--border); min-height: 0; }
+.desk-lead > .taskpage { min-width: 0; }
+.desk-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.desk-empty p { max-width: 520px; margin: 0; }
+.tl-row.desk, .tl-group.desk { box-shadow: inset 3px 0 0 var(--attention); background: color-mix(in srgb, var(--attention) 7%, transparent); }
+.draft-desk-where { margin: 0 0 12px; color: var(--text-dim); font-size: 13px; }
+.draft-desk-where code { font: 12px var(--font-code); }

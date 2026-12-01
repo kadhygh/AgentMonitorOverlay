@@ -56,6 +56,8 @@ interface ScopeNavProps {
    * out while it is turned off. While it is in front no scope row is current.
    */
   panorama?: { current: boolean; open(): void };
+  /** 工作台 (测试功能, 2026-12-02): the same, above 全景. */
+  desk?: { current: boolean; open(): void };
 }
 
 const isCurrent = (a: Scope, b: Scope) => a.kind === b.kind && (a.kind === "all" || (b.kind !== "all" && a.id === b.id));
@@ -71,7 +73,7 @@ function readFolded(): Record<PinKind, boolean> {
  * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
  * lists scroll between the fixed top and the Host / usage footer.
  */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], scope, live, onScope, onSettings, panorama }: ScopeNavProps) {
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], scope, live, onScope, onSettings, panorama, desk }: ScopeNavProps) {
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -176,7 +178,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], scope
           endDrag();
         }}
       >
-        <button type="button" className="nav-row" aria-current={!panorama?.current && isCurrent(scope, target)} onClick={() => onScope(target)} onContextMenu={onMenu} data-testid={testId}
+        <button type="button" className="nav-row" aria-current={!panorama?.current && !desk?.current && isCurrent(scope, target)} onClick={() => onScope(target)} onContextMenu={onMenu} data-testid={testId}
           draggable={!!kind && !!id}
           title={kind ? [title, "拖动排序；Alt ↑ / ↓ 调整顺序（置顶项在前）"].filter(Boolean).join("\n") : title}
           onDragStart={(e) => { if (kind && id) startDrag(e, { type: "item", kind, id }); }}
@@ -417,6 +419,13 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], scope
     <nav className="scope-nav" aria-label="范围">
       <div className="nav-top">
         {row(null, null, { kind: "all" }, "全部任务", liveTasks.length, "scope-all")}
+        {desk && (
+          <div className="nav-item">
+            <button type="button" className="nav-row" aria-current={desk.current} onClick={desk.open} data-testid="nav-desk" title="工作台：整个 AMO 的工作台，主控写的页面和它的对话（测试功能）">
+              <span className="name">工作台</span>
+            </button>
+          </div>
+        )}
         {panorama && (
           <div className="nav-item">
             <button type="button" className="nav-row" aria-current={panorama.current} onClick={panorama.open} data-testid="nav-panorama" title="全景：所有专题和任务画在一张图上（测试功能）">

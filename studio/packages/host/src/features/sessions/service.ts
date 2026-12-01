@@ -465,11 +465,16 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * `workspace` runs it in another project (by name, id or path) while it stays the task's; `permission` (read-only /
    * write / full) picks its runtime's matching permission instead of the model's default.
    */
-  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }): Promise<Session> {
+  /**
+   * `into` (工作台, 2026-12-02, plans/desk.md): another task to start it in — only the 工作台主控 asks for that
+   * (features/desk, which checks the caller); its result comes back the same way.
+   */
+  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }, into?: Id): Promise<Session> {
     const from = this.requireSession(fromSessionId);
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
     if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
-    const task = this.requireTask(from.taskId);
+    const task = this.requireTask(into ?? from.taskId);
+    const across = task.id !== from.taskId;
     if (task.archivedAt) throw new HostError("read_only", "这个任务已归档，不能再开会话");
     const text = boundedText(input.text, "text", 20_000);
     const title = input.title === undefined || input.title === null || input.title === "" ? null : boundedText(input.title, "title", 100);
@@ -544,7 +549,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const matter = forPerson ? null : (existing ?? matters.open({ scopeId: task.id, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));
     const matterLine = matter ? `你在做它的「事项 ${matter.no}」（${matter.title}）。` : "";
     const message = [
-      forPerson ? `【本任务的会话「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : `【由本任务的会话「${from.title || "未命名会话"}」开启】`,
+      forPerson ? `【本任务的会话「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : across ? `【由工作台主控「${from.title || "未命名会话"}」开启】` : `【由本任务的会话「${from.title || "未命名会话"}」开启】`,
       ...(elsewhere ? [`（你在项目「${isCommon(workspace) ? "公共目录" : workspace.name}」的文件夹 ${workspace.path} 里工作，和任务本身的项目不同。）`] : []),
       ...(remote?.note ? [remote.note] : []),
       text,
@@ -553,8 +558,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       forPerson
         ? `（这个会话是同一任务里的另一个会话（${from.id}）替人通过 AMO Studio 开的，之后听人的。要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
         : report
-          ? `（这个会话是同一任务里的另一个会话（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
-          : `（这个会话是同一任务里的另一个会话（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
+          ? `（这个会话是${across ? "工作台主控" : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
+          : `（这个会话是${across ? "工作台主控" : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
       // Claude's read-only is plan mode (2026-11-09): its prompt ends with ExitPlanMode, which Studio declines in a
       // session opened this way (ClaudeAsks) — said up front so the result is not written twice.
       ...(!forPerson && options?.permission === PERMISSIONS.claude["read-only"] ? ["（你是以只读方式开的，用的是 Claude 的计划模式。这里没有人审批计划：做完直接把结果写成最后的回复，不要调用 ExitPlanMode。）"] : []),

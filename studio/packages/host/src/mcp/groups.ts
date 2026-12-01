@@ -44,9 +44,10 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
 
 /**
  * Tools in no group, given as before: their features already give them only where they belong (schedule_propose to the
- * scheduler's session, whiteboard_* and track_note to sessions with a 白板 or 脉络, behind 测试功能).
+ * scheduler's session, whiteboard_* and track_note to sessions with a 白板 or 脉络, desk_* to the 工作台's sessions, behind
+ * 测试功能).
  */
-export const GIVEN_AS_BEFORE: readonly string[] = ["schedule_propose", "whiteboard_read", "whiteboard_update", "whiteboard_view", "track_note"];
+export const GIVEN_AS_BEFORE: readonly string[] = ["schedule_propose", "whiteboard_read", "whiteboard_update", "whiteboard_view", "track_note", "desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive"];
 
 /**
  * Every session has these. mail too (2026-11-26, the 主控 of the slimming): a sub-session asks its starter with
