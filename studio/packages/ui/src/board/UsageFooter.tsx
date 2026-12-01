@@ -42,6 +42,8 @@ const keyOf = (u: AccountUsage) => (u.account ? `${u.profileId}|${u.account.id}`
 /** Whether a Claude subscription session is at work (switching accounts waits for it; the Host checks too). */
 const claudeBusy = (sessions: readonly Session[]) =>
   sessions.some((s) => s.runtime === "claude" && s.profileId === "claude-subscription" && !s.archivedAt && s.kind !== "sub" && (s.status === "running" || s.status === "awaiting-approval" || s.status === "awaiting-answer"));
+/** Gemini 多账号 (2026-12-01): the same for a Gemini (agy) session. */
+const agyBusy = (sessions: readonly Session[]) => sessions.some((s) => s.runtime === "agy" && !s.archivedAt && (s.status === "running" || s.status === "awaiting-approval" || s.status === "awaiting-answer"));
 
 /** The highest known use of an account (of `windows`, default all of them); null when it told no percentages. */
 export const peak = (u: AccountUsage, windows: readonly UsageWindow[] = u.windows) => {
@@ -70,12 +72,18 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
   const [loading, setLoading] = useState(false);
   const now = useNow(open);
   const settings = useSettings(link);
-  const balances = (useProfiles(link) ?? []).filter((p) => p.balance && quotaOf(settings, p.id).footer);
+  const profiles = useProfiles(link) ?? [];
+  const balances = profiles.filter((p) => p.balance && quotaOf(settings, p.id).footer);
+  // Which entries are Gemini's accounts (their 切换 goes to agy's accounts, and waits for Gemini sessions).
+  const agyProfiles = new Set(profiles.filter((p) => p.runtime === "agy").map((p) => p.id));
+  const isAgy = (u: AccountUsage) => agyProfiles.has(u.profileId);
   const shown = usage.filter((u) => quotaOf(settings, u.profileId).footer).map((u) => ({ ...u, windows: shownWindows(settings, u) }));
   const accounts = shown.filter((u) => u.account);
   const [switching, setSwitching] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
-  const busy = claudeBusy(sessions);
+  const busyClaude = claudeBusy(sessions);
+  const busyAgy = agyBusy(sessions);
+  const busyOf = (u: AccountUsage) => (isAgy(u) ? busyAgy : busyClaude);
 
   const load = useCallback(
     (refresh: boolean) => {
@@ -107,7 +115,8 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
     setSwitching(u.account.id);
     setSwitchError(null);
     try {
-      await call(link, "PUT /api/claude-accounts/current", {}, { id: u.account.id });
+      if (isAgy(u)) await call(link, "PUT /api/agy/accounts/current", {}, { id: u.account.id });
+      else await call(link, "PUT /api/claude-accounts/current", {}, { id: u.account.id });
       load(false);
     } catch (err) {
       setSwitchError(err instanceof HostApiError ? err.message : String(err));
@@ -137,8 +146,8 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
                   <button
                     type="button"
                     className="btn-ghost small usage-switch"
-                    disabled={!!switching || busy}
-                    title={busy ? "有 Claude 会话正在进行，等它结束（或停止）后再切换" : `切换到「${u.account.label}」：之后 Claude 订阅的会话都用这个账号`}
+                    disabled={!!switching || busyOf(u)}
+                    title={busyOf(u) ? `有 ${isAgy(u) ? "Gemini" : "Claude"} 会话正在进行，等它结束（或停止）后再切换` : `切换到「${u.account.label}」：之后 ${isAgy(u) ? "Gemini" : "Claude 订阅"}的会话都用这个账号`}
                     onClick={() => void switchTo(u)}
                     data-testid="usage-switch"
                   >
@@ -150,7 +159,8 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
               <UsageAccount key={keyOf(u)} usage={u} now={now} />
             ),
           )}
-          {accounts.length > 1 && busy && <span className="usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</span>}
+          {accounts.filter((u) => !isAgy(u)).length > 1 && busyClaude && <span className="usage-note">有 Claude 会话正在进行，结束（或停止）后才能切换。</span>}
+          {accounts.filter(isAgy).length > 1 && busyAgy && <span className="usage-note">有 Gemini 会话正在进行，结束（或停止）后才能切换 Gemini 账号。</span>}
           {switchError && (
             <span className="usage-note error" role="alert">
               {switchError}

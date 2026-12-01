@@ -1,13 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve, isAbsolute } from "node:path";
+import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { ClaudeAccount, ClaudeAccountLogin, ClaudeAccountsState, Id } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { localClaudeSignedIn } from "./claude-login.js";
 import { requireClaudeCode } from "./executable.js";
 import { hostOnlyEnv } from "../agent-env.js";
+import { linkAccountDir, removeAccountTree } from "../account-dirs.js";
 
 // Claude 多账号 (2026-11-03, the user's call: 方案 C). Claude Code keeps one login per config dir — its documented way to
 // stay signed in to several accounts is CLAUDE_CONFIG_DIR (code.claude.com/docs/en/authentication, "Log in with
@@ -398,72 +399,15 @@ export function authStatus(exe: string, env: Record<string, string>, timeoutMs =
   });
 }
 
-const same = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
-
 /**
  * Links an added account's dir to the default one: SHARED_DIRS as directory junctions (`projects` made in the default
- * dir when missing), SHARED_FILES copied when they differ. A real dir already standing where a link goes is left as it
- * is when it holds anything (never deleted), and replaced by the link when empty.
+ * dir when missing), SHARED_FILES copied when they differ (account-dirs.ts).
  */
 export function linkShared(defaultDir: string, dir: string): void {
-  mkdirSync(dir, { recursive: true });
-  for (const name of SHARED_DIRS) {
-    const src = join(defaultDir, name);
-    if (name === "projects") mkdirSync(src, { recursive: true });
-    if (!existsSync(src)) continue;
-    const dst = join(dir, name);
-    let st: ReturnType<typeof lstatSync> | null = null;
-    try {
-      st = lstatSync(dst);
-    } catch {
-      st = null;
-    }
-    if (st?.isSymbolicLink()) {
-      let target = "";
-      try {
-        target = readlinkSync(dst);
-      } catch {
-        target = "";
-      }
-      if (target && same(target, src)) continue;
-      unlinkSync(dst);
-    } else if (st?.isDirectory()) {
-      if (readdirSync(dst).length) continue;
-      rmdirSync(dst);
-    } else if (st) {
-      continue;
-    }
-    symlinkSync(src, dst, "junction");
-  }
-  for (const name of SHARED_FILES) {
-    const src = join(defaultDir, name);
-    if (!existsSync(src)) continue;
-    const dst = join(dir, name);
-    let differs = true;
-    try {
-      differs = !readFileSync(src).equals(readFileSync(dst));
-    } catch {
-      differs = true;
-    }
-    if (differs) copyFileSync(src, dst);
-  }
+  linkAccountDir(defaultDir, dir, { dirs: SHARED_DIRS, always: ["projects"], files: SHARED_FILES });
 }
 
-/**
- * Deletes an added account's dir: only one inside `root`, its links taken away first (unlinking a junction leaves
- * what it points to alone), then the rest — the account's own login and settings.
- */
+/** Deletes an added account's dir: only one inside `root`, its links taken away first (account-dirs.ts). */
 export function removeAccountDir(root: string, dir: string): void {
-  const rel = relative(resolve(root), resolve(dir));
-  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return;
-  if (!existsSync(dir)) return;
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    try {
-      if (lstatSync(p).isSymbolicLink()) unlinkSync(p);
-    } catch {
-      // gone already
-    }
-  }
-  rmSync(dir, { recursive: true, force: true });
+  removeAccountTree(root, dir);
 }

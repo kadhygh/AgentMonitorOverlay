@@ -1,5 +1,7 @@
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import type { AgyStatus, Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // Gemini on Antigravity (2026-11-24, plans/agy.md): a 测试功能, off by default. Its sessions run a scripted stand-in
@@ -118,4 +120,47 @@ test("Gemini (Antigravity): 左下角 shows Gemini's 5-hour and weekly windows f
   await list.getByRole("button", { name: "刷新" }).click();
   await expect(list).toContainText("Claude/GPT 5 小时剩 100%");
   await screenshot(studio.app, "studio", "agy-usage-footer-others", page);
+});
+
+// Gemini 多账号 (2026-12-01, plans/agy.md): 添加账号 signs it in (the stand-in's sign-in needs no browser), 切换,
+// and an account Google will not serve (Verify your account): its own words, Google's page, 重新登录 / 登出. The stand-in
+// keeps each added account's sign-in in its own --gemini-dir, as agy does with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1.
+test("Gemini (Antigravity): accounts — add, switch, an account Google will not serve", async () => {
+  studio = await launchStudio({ agy: true });
+  const { page } = studio;
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
+  await page.getByRole("button", { name: "设置" }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await dialog.getByRole("tab", { name: "模型" }).click();
+  await dialog.locator('[data-testid="channel-nav"][data-id="agy-gemini"]').click();
+  const section = dialog.getByTestId("agy-section");
+  const rows = section.getByTestId("agy-account");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("本机默认");
+
+  await section.getByTestId("agy-account-add").click();
+  await section.getByTestId("agy-account-label").fill("工作号");
+  await section.getByTestId("agy-account-add-go").click();
+  await expect(rows).toHaveCount(2);
+  const work = rows.filter({ hasText: "工作号" });
+  await expect(work).toHaveAttribute("data-state", "signed-in", { timeout: 30_000 });
+  await expect(work.getByTestId("agy-account-state")).toContainText("✓");
+  await work.getByTestId("agy-account-switch").click();
+  await expect(work).toHaveAttribute("data-current", "1");
+  await expect(work).toContainText("正在使用");
+
+  // Google stops serving the account: 检查 finds it (no browser), with agy's words and what to do.
+  const status = await studio.api<AgyStatus>("GET", "/api/agy");
+  const dir = status.accounts.find((a) => a.label === "工作号")!.dir;
+  writeFileSync(join(dir, "fake-agy-ineligible"), "");
+  await work.getByTestId("agy-check").click();
+  await expect(work).toHaveAttribute("data-state", "unusable", { timeout: 30_000 });
+  const trouble = work.getByTestId("agy-account-trouble");
+  await expect(trouble).toContainText("not eligible for Antigravity");
+  await expect(trouble).toContainText("重新登录");
+  await expect(trouble).toContainText("登出");
+  await expect(work.getByTestId("agy-account-login")).toHaveText("重新登录");
+  await expect(work.getByTestId("agy-account-logout")).toBeVisible();
+  await screenshot(studio.app, "studio", "agy-accounts", page);
+  expect(existsSync(join(dir, "fake-agy-browser-opened"))).toBe(false);
 });

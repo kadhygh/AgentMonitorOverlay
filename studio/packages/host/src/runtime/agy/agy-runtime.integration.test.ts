@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -32,6 +32,9 @@ async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean } =
     servers: Object.assign(servers, { stopAll: () => servers.close() }),
     credentials: new StaticCredentialReader({}),
     agyAgent: fakeAgyAgent(),
+    // Gemini 多账号: the default account's .gemini and the added accounts' folders are the test's own, never the person's.
+    agyGeminiDir: join(root, "agy-home"),
+    agyAccountsDir: join(root, "agy-accounts"),
     // What the Host's own environment might hold about Google: agy must not see it.
     agyEnv: { ...process.env, FAKE_AGY_HOME: join(root, "agy-home"), GEMINI_API_KEY: "from-host", Google_Cloud_Project: "p", ...extra.env },
   });
@@ -239,9 +242,11 @@ describe("agy runtime", () => {
     const host = await boot({ env: { FAKE_AGY_NEEDS_LOGIN: "1" } });
     const before = await call<AgyStatus>(host, "POST", "/api/agy/check");
     expect(before.check).toMatchObject({ ok: false, needsLogin: true });
+    expect(before.accounts[0]?.signIn.state).toBe("signed-out");
     const st = await call<AgyStatus>(host, "POST", "/api/agy/login");
-    expect(st.login?.state).toBe("running");
-    const after = await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.login?.state === "done" && !!x.check?.ok);
+    expect(st.accounts[0]?.login?.state).toBe("running");
+    const after = await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts[0]?.login === null && !!x.check?.ok);
+    expect(after.accounts[0]).toMatchObject({ signIn: { state: "signed-in" }, email: "fake@example.com" });
     expect(after.check?.message).toMatch(/^可用 · ACP 1 · /);
     expect(after.offered.length).toBe(3);
   });
@@ -452,6 +457,134 @@ describe("agy runtime", () => {
       const plain = await boot();
       expect((await call<AgyStatus>(plain, "GET", "/api/agy")).tier).toBe("Google AI Pro");
       expect((await call<AgyStatus>(plain, "POST", "/api/agy/check")).tier).toBeNull();
+    });
+  });
+  // 2026-12-01 (the user): only 「登录 / 重新登录」 opens a browser; a sign-in problem is said, never signed in again by
+  // itself; several Google accounts, each its own folder (--gemini-dir, the sign-in in a file).
+  describe("sign-in and accounts", () => {
+    const home = () => join(root, "agy-home");
+    const has = (dir: string, name: string) => existsSync(join(dir, name));
+    const agyAll = async (host: RunningHost) => (await call<Array<{ profileId: string; note: string | null; windows: unknown[]; account?: { id: string; current: boolean } }>>(host, "GET", "/api/usage?refresh=1")).filter((u) => u.profileId === AGY_PROFILE_ID);
+    const errors = (list: SessionItem[]) => list.flatMap((i) => (i.type === "error" ? [i.message] : []));
+
+    it("reads no quota of a signed-out account and opens no browser", async () => {
+      const host = await boot({ env: { FAKE_AGY_NEEDS_LOGIN: "1" } });
+      const [u] = await agyAll(host);
+      expect(u?.note).toMatch(/^没有登录/);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts[0]?.signIn.state).toBe("signed-out");
+      // The passive check found it signed out: agy's /usage (which would open the sign-in page) never ran.
+      expect(has(home(), "fake-agy-usage-runs")).toBe(false);
+      expect(has(home(), "fake-agy-browser-opened")).toBe(false);
+      await agyAll(host);
+      expect(has(home(), "fake-agy-usage-runs")).toBe(false);
+      expect(has(home(), "fake-agy-authenticate-runs")).toBe(false);
+    });
+
+    it("an account agy will not serve: /usage stopped at its words (no browser, no 60 s wait), said in 设置 and 左下角", async () => {
+      const host = await boot();
+      mkdirSync(home(), { recursive: true });
+      writeFileSync(join(home(), "fake-agy-ineligible"), "");
+      const t0 = Date.now();
+      const st = await call<AgyStatus>(host, "POST", "/api/agy/check");
+      expect(Date.now() - t0).toBeLessThan(20_000);
+      expect(st.check).toMatchObject({ ok: false });
+      expect(st.check?.message).toMatch(/这个 Google 账号现在用不了 Gemini/);
+      expect(st.accounts[0]?.signIn).toMatchObject({ state: "unusable", said: expect.stringMatching(/not eligible for Antigravity/) });
+      expect(has(home(), "fake-agy-usage-runs")).toBe(true);
+      expect(has(home(), "fake-agy-browser-opened")).toBe(false);
+      expect(has(home(), "fake-agy-authenticate-runs")).toBe(false);
+      expect((await agyAll(host))[0]?.note).toMatch(/用不了 Gemini/);
+    });
+
+    it("a session meeting agy's 403 says it with the page to verify, and signs nothing in", async () => {
+      const host = await boot();
+      const s = await start(host, "[[verify]]");
+      await until(() => status(host, s.id), (x) => x === "error");
+      const [message] = errors(await items(host, s.id));
+      expect(message).toMatch(/^这个 Google 账号现在用不了 Gemini（Gemini 账号「本机默认账号」；agy：.*Verify your account/);
+      expect(message).toContain("https://accounts.google.com/v3/signin/continue?plt=fake");
+      expect(message).toContain("「重新登录」");
+      const st = await call<AgyStatus>(host, "GET", "/api/agy");
+      expect(st.accounts[0]?.signIn).toMatchObject({ state: "unusable", verifyUrl: "https://accounts.google.com/v3/signin/continue?plt=fake&flowName=GlifWebSignIn" });
+      expect(has(home(), "fake-agy-authenticate-runs")).toBe(false);
+      // A turn that goes through again: the account works.
+      await send(host, s.id, "你好");
+      await idle(host, s.id);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts[0]?.signIn.state).toBe("signed-in");
+    });
+
+    it("agy's ⚠ line saying the account cannot be used is said as Studio's notice, not as a reply", async () => {
+      const host = await boot();
+      const s = await start(host, "[[verify-line]]");
+      await idle(host, s.id);
+      const list = await items(host, s.id);
+      expect(replies(list)).toEqual([]);
+      expect(list.flatMap((i) => (i.type === "notice" ? [i.message] : [])).join()).toMatch(/用不了 Gemini/);
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts[0]?.signIn.state).toBe("unusable");
+    });
+
+    it("「重新登录」 signs out first so the browser asks again; 「登出」 keeps the account, signed out", async () => {
+      const host = await boot({ env: { FAKE_AGY_NEEDS_LOGIN: "1" } });
+      await call(host, "POST", "/api/agy/login");
+      await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts[0]?.signIn.state === "signed-in" && x.accounts[0]?.login === null);
+      expect(has(home(), "fake-agy-logout-runs")).toBe(false);
+      await call(host, "POST", "/api/agy/accounts/default/login", { fresh: true });
+      await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts[0]?.login === null && x.accounts[0]?.signIn.state === "signed-in");
+      expect(readFileSync(join(home(), "fake-agy-logout-runs"), "utf8").trim().split("\n")).toHaveLength(1);
+      expect(readFileSync(join(home(), "fake-agy-authenticate-runs"), "utf8").trim().split("\n")).toHaveLength(2);
+      const out = await call<AgyStatus>(host, "POST", "/api/agy/accounts/default/logout");
+      expect(out.accounts).toHaveLength(1);
+      expect(out.accounts[0]?.signIn.state).toBe("signed-out");
+      expect(has(home(), "fake-agy-signed-in")).toBe(false);
+    });
+
+    it("adds an account in a folder of its own, signs it in there, switches to it and removes it", async () => {
+      const host = await boot();
+      const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { label: "工作号", signIn: false });
+      const acc = added.accounts.find((a) => !a.isDefault)!;
+      expect(acc).toMatchObject({ label: "工作号", signIn: { state: "signed-out" } });
+      expect(acc.dir.startsWith(join(root, "agy-accounts"))).toBe(true);
+      // Its folder links to the default one's conversation records.
+      expect(lstatSync(join(acc.dir, "antigravity-cli", "conversations")).isSymbolicLink()).toBe(true);
+      await expect(call(host, "PUT", "/api/agy/accounts/current", { id: acc.id })).rejects.toThrow(/还没登录，先登录再切换/);
+      await call(host, "POST", `/api/agy/accounts/${acc.id}/login`, {});
+      await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts.find((a) => a.id === acc.id)?.signIn.state === "signed-in");
+      // Signed in inside its own folder (agy's file token storage), not the default account's.
+      expect(has(acc.dir, "fake-agy-signed-in")).toBe(true);
+      expect(has(home(), "fake-agy-authenticate-runs")).toBe(false);
+      const usage = await agyAll(host);
+      expect(usage.map((u) => [u.account?.id, u.account?.current])).toEqual([
+        ["default", true],
+        [acc.id, false],
+      ]);
+      const switched = await call<AgyStatus>(host, "PUT", "/api/agy/accounts/current", { id: acc.id });
+      expect(switched.current).toBe(acc.id);
+      const s = await start(host, "你好");
+      await idle(host, s.id);
+      expect(replies(await items(host, s.id))).toEqual(["MOCK-AGY: 你好"]);
+      await expect(call(host, "DELETE", `/api/agy/accounts/${acc.id}`)).rejects.toThrow(/正在使用的账号不能删除/);
+      // Signing it out: the session's next message says so (nothing signs in again).
+      await call(host, "POST", `/api/agy/accounts/${acc.id}/logout`);
+      await expect(send(host, s.id, "还在吗")).rejects.toThrow(/agy 没有登录 Google 账号（Gemini 账号「工作号」）/);
+      await expect(call(host, "PUT", "/api/agy/accounts/current", { id: "default" })).resolves.toMatchObject({ current: "default" });
+      const gone = await call<AgyStatus>(host, "DELETE", `/api/agy/accounts/${acc.id}`);
+      expect(gone.accounts.map((a) => a.id)).toEqual(["default"]);
+      expect(existsSync(acc.dir)).toBe(false);
+      // The linked records are the default account's: still there.
+      expect(existsSync(join(home(), "antigravity-cli", "conversations"))).toBe(true);
+    }, 30_000);
+
+    it("refuses to switch accounts while a Gemini session is at work", async () => {
+      const host = await boot();
+      const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { signIn: false });
+      const acc = added.accounts.find((a) => !a.isDefault)!;
+      await call(host, "POST", `/api/agy/accounts/${acc.id}/login`, {});
+      await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts.find((a) => a.id === acc.id)?.signIn.state === "signed-in");
+      const s = await start(host, "[[slow]]");
+      await until(() => status(host, s.id), (x) => x === "running");
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).switchBlocked).toMatch(/有 Gemini 会话正在进行/);
+      await expect(call(host, "PUT", "/api/agy/accounts/current", { id: acc.id })).rejects.toThrow(/有 Gemini 会话正在进行/);
+      await call(host, "POST", `/api/sessions/${s.id}/interrupt`, {});
     });
   });
 });

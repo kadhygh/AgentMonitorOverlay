@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
+import { spawn as spawnChild } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { inTurn, titleFromText, type AccountUsage, type AgyCheck, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
+import { inTurn, titleFromText, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
@@ -14,7 +14,9 @@ import { AcpConnection, AcpError } from "../acp.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 import { rotateLog } from "../dsh/dsh-runtime.js";
-import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, resolveAgy } from "./install.js";
+import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, readAgyTier, resolveAgy } from "./install.js";
+import { AGY_DEFAULT_ACCOUNT, AgyAccounts, accountKey, type AgyHome } from "./accounts.js";
+import { emailFromLogs, isSignInWarning, noBrowserDir, signInTrouble, withPathFirst, type AgySignInTrouble } from "./signin.js";
 import { AgyTranscript, type AcpUpdate } from "./transcript.js";
 import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usedUpUntil, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
 import { AgyWake } from "./wake.js";
@@ -46,6 +48,8 @@ export interface AgyRuntimeOptions {
   agent?: { command: string; args: readonly string[] };
   /** Base environment for the agent processes (tests). */
   env?: NodeJS.ProcessEnv;
+  /** Gemini 多账号 (2026-12-01): the accounts (default: agy's own, added ones under ~/.gemini-accounts). */
+  accounts?: AgyAccounts;
   /** A session's process is closed after this long without a turn (it is resumed on the next message). */
   idleMs?: number;
   now?: () => Date;
@@ -119,14 +123,20 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly starting = new Map<Id, Promise<Live>>();
   private readonly mcpTold = new Map<Id, string>();
   private closing = false;
-  /** The `/usage` run going on (one at a time), and what stops it when the Host closes. */
-  private usageRun: Promise<AgyUsageReading> | null = null;
+  /** What stops the `/usage` runs when the Host closes. */
   private readonly usageAbort = new AbortController();
   /** A used-up quota's wait and Studio's going on after the reset (wake.ts). */
   private readonly wake: AgyWake;
+  /** Gemini 多账号: where each account's agy runs, and what Studio knows of its sign-in. */
+  readonly accounts: AgyAccounts;
+  /** Per account: the `/usage` run going on (one at a time each). */
+  private readonly usageRuns = new Map<Id, Promise<AgyUsageReading>>();
+  /** Per account: a 「检查」 going on (the passive one before a first /usage too). */
+  private readonly checks = new Map<Id, Promise<AgyCheck>>();
 
   constructor(private readonly options: AgyRuntimeOptions) {
     super(options.store, "agy", options.now, options.profiles);
+    this.accounts = options.accounts ?? new AgyAccounts(options.store);
     this.wake = new AgyWake({
       store: this.store,
       now: () => this.now(),
@@ -170,6 +180,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
       this.remember(created);
       this.noteTier([created._meta, init.meta]);
+      if (this.signInState() !== "unusable") this.noteSignIn(this.accounts.currentId(), "signed-in");
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
@@ -285,99 +296,210 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
    * token of agy's and asks Google nothing itself (plans/agy.md「条款」). Read when never read (waited for), on 刷新 when
    * the last is a minute old (waited for), on a plain read when it is 5 minutes old (in the background: the last one now).
    * A used-up quota a turn ran into after the last reading wins (quotaHitUsage); without a reading it is all there is.
+   *
+   * Gemini 多账号 (2026-12-01): one entry per account when there are several, the current one first. Only a signed-in
+   * account's quota is read (the user: 没登录就不需要查额度); one Studio never learnt about is checked first, passively
+   * (the current one only); the others show what they are (没登录 / 用不了) instead.
    */
-  async usage(profileId: Id, refresh = false): Promise<AccountUsage | null> {
+  async usage(profileId: Id, refresh = false): Promise<AccountUsage | AccountUsage[] | null> {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
     if (!profile) return null;
-    let reading = this.usageReading();
-    const age = reading ? this.now().getTime() - Date.parse(reading.at) : Infinity;
-    if (!this.closing && !(age < (refresh ? USAGE_MIN_MS : USAGE_EVERY_MS))) {
-      const run = this.readUsage();
-      if (!reading || refresh) reading = await run;
-      else void run;
+    const current = this.accounts.currentId();
+    const entries: Array<AccountUsage | null> = [];
+    for (const id of this.accountOrder()) {
+      let reading = this.usageReading(id);
+      if (!this.closing) {
+        const state = this.signInState(id);
+        if (state === "unknown" && id === current) {
+          await this.check(id).catch(() => undefined);
+          reading = this.usageReading(id);
+        } else if (state === "signed-in") {
+          const age = reading ? this.now().getTime() - Date.parse(reading.at) : Infinity;
+          if (!(age < (refresh ? USAGE_MIN_MS : USAGE_EVERY_MS))) {
+            const run = this.readUsage(id);
+            if (!reading || refresh) reading = await run;
+            else void run;
+          }
+        }
+      }
+      entries.push(this.usageOf(profile, id, reading));
     }
-    return this.usageOf(profile, reading);
+    return this.usageList(entries);
   }
 
   /** 远程额度: what was read last, without running agy. */
-  cachedUsage(profileId: Id): AccountUsage | null {
+  cachedUsage(profileId: Id): AccountUsage | AccountUsage[] | null {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
-    return profile ? this.usageOf(profile, this.usageReading()) : null;
+    return profile ? this.usageList(this.accountOrder().map((id) => this.usageOf(profile, id, this.usageReading(id)))) : null;
   }
 
-  private usageOf(profile: ModelProfile, reading: AgyUsageReading | null): AccountUsage | null {
-    const hit = this.quotaHitUsage(profile);
+  /** The current account first, then the others in the order they were added. */
+  private accountOrder(): Id[] {
+    const current = this.accounts.currentId();
+    return [current, ...this.accounts.ids().filter((x) => x !== current)];
+  }
+
+  /** One account: its entry as before multi-account; several: each named (`account`), as Claude's. */
+  private usageList(entries: Array<AccountUsage | null>): AccountUsage | AccountUsage[] | null {
+    const ids = this.accountOrder();
+    if (ids.length <= 1) return entries[0] ?? null;
+    const current = this.accounts.currentId();
+    const list = this.accounts.list(() => ({ tier: null }));
+    return entries.flatMap((u, i) => {
+      if (!u) return [];
+      const a = list.find((x) => x.id === ids[i]);
+      return [{ ...u, account: { id: ids[i]!, label: a?.label ?? ids[i]!, current: ids[i] === current, email: a?.email ?? null, plan: readAgyTier(this.store, accountKey(AGY_TIER_KEY, ids[i]!)) } }];
+    });
+  }
+
+  private usageOf(profile: ModelProfile, id: Id, reading: AgyUsageReading | null): AccountUsage | null {
+    const blank = (note: string): AccountUsage => ({ profileId: profile.id, label: profile.label, windows: [], note, updatedAt: null });
+    const state = this.signInState(id);
+    const several = this.accounts.count() > 1;
+    if (state === "signed-out") return blank("没有登录：到 设置 → 模型 → Antigravity 点「登录」");
+    if (state === "unusable") return blank("这个 Google 账号现在用不了 Gemini：到 设置 → 模型 → Antigravity 看 agy 的原话，或换账号");
+    if (state === "unknown") return several || id !== this.accounts.currentId() ? blank("不知道登录了没有：到 设置 → 模型 → Antigravity 点「检查」") : null;
+    const hit = id === this.accounts.currentId() ? this.quotaHitUsage(profile) : null;
     if (hit && reading && hit.updatedAt && Date.parse(hit.updatedAt) > Date.parse(reading.at)) return hit;
     // Claude and GPT through agy: only once the person turned one of them on (2026-11-24: off by default).
-    const others = readAgyModels(this.store).some((id) => !isGemini(id));
+    const others = readAgyModels(this.store).some((m) => !isGemini(m));
     const windows = (reading?.rows ?? []).filter((r) => r.group !== "other" || others).sort(usageOrder).map((r) => ({ label: usageWindowLabel(r), usedPercent: Math.max(0, Math.round(100 - r.remaining)), resetsAt: r.resetsAt }));
     if (reading && windows.length) return { profileId: profile.id, label: profile.label, windows, note: null, updatedAt: reading.at };
-    return hit;
+    return hit ?? (several ? blank(reading?.error ? `额度没读到：${reading.error.slice(0, 120)}` : "额度还没读过") : null);
   }
 
-  private usageReading(): AgyUsageReading | null {
+  private usageReading(id: Id = this.accounts.currentId()): AgyUsageReading | null {
     try {
-      const v = JSON.parse(this.store.getKv(AGY_USAGE_KEY)?.value ?? "null") as AgyUsageReading | null;
+      const v = JSON.parse(this.store.getKv(accountKey(AGY_USAGE_KEY, id))?.value ?? "null") as AgyUsageReading | null;
       return v && typeof v.at === "string" ? { at: v.at, rows: Array.isArray(v.rows) ? v.rows : null, ...(v.error ? { error: v.error } : {}) } : null;
     } catch {
       return null;
     }
   }
 
-  /** Runs `agy -p /usage` (one at a time) and keeps what it said; a failure is kept too, so it is not run again at once. */
-  private readUsage(): Promise<AgyUsageReading> {
-    if (this.usageRun) return this.usageRun;
+  /**
+   * Runs `agy -p /usage` for the account (one at a time each) and keeps what it said; a failure is kept too, so it is not
+   * run again at once. It opens no browser (runPrint); a sign-in it asks for is told apart (afterUsageTrouble).
+   */
+  private readUsage(id: Id): Promise<AgyUsageReading> {
+    const going = this.usageRuns.get(id);
+    if (going) return going;
     const run = (async (): Promise<AgyUsageReading> => {
       const at = this.now().toISOString();
       let reading: AgyUsageReading;
+      let trouble: AgySignInTrouble | null = null;
       try {
-        let command: string;
-        let args: string[];
-        if (this.options.agent) {
-          command = this.options.agent.command;
-          args = [...this.options.agent.args, "-p", "/usage"];
-        } else {
-          const launch = resolveAgy(this.baseEnv());
-          if ("error" in launch) throw new Error(launch.error);
-          command = launch.path;
-          args = ["-p", "/usage"];
+        const answer = await this.runPrint(id, ["-p", "/usage"]);
+        trouble = answer.trouble;
+        if (trouble) reading = { at, rows: null, error: trouble.said || trouble.kind };
+        else {
+          const rows = parseAgyUsage(answer.out);
+          reading = rows.length ? { at, rows } : { at, rows: null, error: answer.out.trim().split(/\r?\n/)[0] || "agy /usage printed nothing" };
         }
-        const cwd = join(this.options.dir, "probe");
-        mkdirSync(cwd, { recursive: true });
-        const env = agyEnv({ ...shellHelpEnv(this.store), ...withoutHostEnv(this.baseEnv()) });
-        const out = await new Promise<string>((resolve, reject) =>
-          execFile(command, args, { cwd, env, encoding: "utf8", timeout: USAGE_TIMEOUT_MS, windowsHide: true, maxBuffer: 1 << 20, signal: this.usageAbort.signal }, (err, stdout, stderr) =>
-            err ? reject(new Error(`${(stdout + "\n" + stderr).trim().split(/\r?\n/)[0] || err.message}`)) : resolve(stdout),
-          ),
-        );
-        const rows = parseAgyUsage(out);
-        reading = rows.length ? { at, rows } : { at, rows: null, error: out.trim().split(/\r?\n/)[0] || "agy /usage printed nothing" };
       } catch (err) {
-        reading = { at, rows: null, error: err instanceof Error ? err.message : String(err) };
+        const message = err instanceof Error ? err.message : String(err);
+        reading = { at, rows: null, error: message };
+        trouble = signInTrouble(message);
       }
       // The Host closing: its store may be closed already.
       if (this.closing) return reading;
-      if (reading.error) this.emit("log", `agy /usage gave no reading: ${reading.error.slice(0, 300)}`);
-      this.store.setKv(AGY_USAGE_KEY, JSON.stringify(reading));
+      if (reading.error) this.emit("log", `agy /usage gave no reading (${id}): ${reading.error.slice(0, 300)}`);
+      this.store.setKv(accountKey(AGY_USAGE_KEY, id), JSON.stringify(reading));
+      if (trouble) await this.afterUsageTrouble(id, trouble);
+      else if (reading.rows) this.noteSignIn(id, "signed-in");
       return reading;
     })().finally(() => {
-      if (this.usageRun === run) this.usageRun = null;
+      if (this.usageRuns.get(id) === run) this.usageRuns.delete(id);
     });
-    this.usageRun = run;
+    this.usageRuns.set(id, run);
     return run;
+  }
+
+  /**
+   * `/usage` asked to sign in. Not signed in, or signed in on an account agy will not serve (its print mode signs in again
+   * when the account-eligibility check fails: inferred from its binary, plans/agy.md)? ACP tells without a browser: a
+   * session opens → the account is the trouble.
+   */
+  private async afterUsageTrouble(id: Id, trouble: AgySignInTrouble): Promise<void> {
+    if (trouble.kind === "unusable") return this.noteTrouble(id, trouble);
+    try {
+      await this.probe(id);
+    } catch (err) {
+      const t = signInTrouble(rawText(err));
+      return this.noteTrouble(id, t ?? trouble);
+    }
+    this.noteTrouble(id, { kind: "unusable", said: `agy 存着这个账号的登录，读额度时却又要求登录：多半是这个 Google 账号要验证，或用不了 Gemini（agy：${trouble.said}）`, verifyUrl: null });
+  }
+
+  /**
+   * `agy <args>` for the account, as Studio's automatic runs go: no browser can open (noBrowserDir first on PATH) and the
+   * run is stopped at the first word of a sign-in (agy would wait 60 s for one), which comes back as `trouble`.
+   */
+  private runPrint(id: Id, args: string[]): Promise<{ out: string; trouble: AgySignInTrouble | null }> {
+    let command: string;
+    let full: string[];
+    if (this.options.agent) {
+      command = this.options.agent.command;
+      full = [...this.options.agent.args, ...args];
+    } else {
+      const launch = resolveAgy(this.baseEnv());
+      if ("error" in launch) return Promise.reject(new Error(launch.error));
+      command = launch.path;
+      full = args;
+    }
+    const cwd = join(this.options.dir, "probe");
+    mkdirSync(cwd, { recursive: true });
+    const home = this.accounts.home(id);
+    const env = withPathFirst({ ...agyEnv({ ...shellHelpEnv(this.store), ...withoutHostEnv(this.baseEnv()) }), ...home.printEnv }, noBrowserDir(this.options.dir));
+    return new Promise((resolve, reject) => {
+      let out = "";
+      let err = "";
+      let settled = false;
+      const child = spawnChild(command, full, { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"], signal: this.usageAbort.signal });
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+      const timer = setTimeout(() => {
+        child.kill();
+        finish(() => reject(new Error(`agy ${args.join(" ")} 没在 ${USAGE_TIMEOUT_MS / 1000} 秒内说完`)));
+      }, USAGE_TIMEOUT_MS);
+      const watch = () => {
+        const t = signInTrouble(`${err}\n${out}`);
+        if (!t) return;
+        child.kill();
+        finish(() => resolve({ out, trouble: t }));
+      };
+      child.stdout?.setEncoding("utf8");
+      child.stderr?.setEncoding("utf8");
+      child.stdout?.on("data", (d: string) => {
+        if (out.length < 1 << 20) out += d;
+        watch();
+      });
+      child.stderr?.on("data", (d: string) => {
+        if (err.length < 1 << 16) err += d;
+        watch();
+      });
+      child.on("error", (e) => finish(() => reject(e)));
+      child.on("close", (code) => finish(() => (code === 0 ? resolve({ out, trouble: null }) : reject(new Error(`${(out + "\n" + err).trim().split(/\r?\n/)[0] || `agy 退出码 ${code ?? "无"}`}`)))));
+    });
   }
 
   /**
    * A used-up quota a turn ran into (事项 6) — used up, with the reset time when agy gave one — until that time passes or
    * a turn goes through again. The quota is a model's (ybf's agy, 11-25: "on this model"), so it shows only while that
-   * model is in use: a live session's, or the one a new Gemini session gets; not when the model is not known.
+   * model is in use: a live session's, or the one a new Gemini session gets; not when the model is not known. The current
+   * account's (its sessions are the ones that run).
    */
   private quotaHitUsage(profile: ModelProfile): AccountUsage | null {
     const profileId = profile.id;
-    const hit = readAgyQuota(this.store);
+    const key = accountKey(AGY_QUOTA_KEY, this.accounts.currentId());
+    const hit = readAgyQuota(this.store, key);
     if (!hit) return null;
     if (hit.resetsAt && Date.parse(hit.resetsAt) <= this.now().getTime()) {
-      this.store.deleteKv(AGY_QUOTA_KEY);
+      this.store.deleteKv(key);
       return null;
     }
     if (!hit.model || !this.modelsInUse(profile).has(hit.model)) return null;
@@ -463,55 +585,180 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.updateSession(sessionId, { writer });
   }
 
-  /** 设置 → 模型 → Antigravity →「检查」: starts agy, opens a session in a scratch folder and closes it. No model call. */
-  async check(): Promise<AgyCheck> {
+  /**
+   * 「检查」 of an account: starts agy, opens a session in a scratch folder and closes it (no model call), then reads its
+   * `/usage` — together they tell signed in / signed out / signed in but the account cannot use Gemini, and the quota.
+   * Neither opens a browser (the user 12-01: only 「登录」 does).
+   */
+  check(id: Id = this.accounts.currentId()): Promise<AgyCheck> {
+    const going = this.checks.get(id);
+    if (going) return going;
+    const p = this.runCheck(id).finally(() => this.checks.delete(id));
+    this.checks.set(id, p);
+    return p;
+  }
+
+  private async runCheck(id: Id): Promise<AgyCheck> {
     const resolved = this.options.agent ? null : resolveAgy(this.baseEnv());
     const version = resolved && !("error" in resolved) ? resolved.version : null;
     const at = this.now().toISOString();
     const result = (ok: boolean, message: string, needsLogin = false): AgyCheck => {
       const c: AgyCheck = { ok, at, message, version, ...(needsLogin ? { needsLogin } : {}) };
-      this.store.setKv(AGY_CHECK_KEY, JSON.stringify(c));
+      if (!this.closing && this.accounts.has(id)) this.store.setKv(accountKey(AGY_CHECK_KEY, id), JSON.stringify(c));
       return c;
     };
     if (resolved && "error" in resolved) return result(false, resolved.error);
+    let probed: { protocolVersion: number; models: number };
     try {
-      const { protocolVersion, models } = await this.probe();
-      return result(true, `可用 · ACP ${protocolVersion} · ${models} 个型号`);
+      probed = await this.probe(id);
     } catch (err) {
-      const needsLogin = isAuthRequired(err);
-      return result(false, needsLogin ? "agy 还没有登录：点「登录 Google 账号」" : `不能用：${this.explain(err).message}`, needsLogin);
+      const t = signInTrouble(rawText(err));
+      if (t) {
+        this.noteTrouble(id, t);
+        return result(false, t.kind === "signed-out" ? "agy 没有登录这个账号：点「登录」" : troubleText(t, this.accounts.labelOf(id)), t.kind === "signed-out");
+      }
+      return result(false, `不能用：${this.explain(err, id).message}`);
     }
+    if (this.signInState(id) !== "unusable") this.noteSignIn(id, "signed-in");
+    this.noteEmail(id);
+    const reading = await this.readUsage(id);
+    const state = this.signInState(id);
+    if (state === "signed-out") return result(false, "agy 没有登录这个账号：点「登录」", true);
+    if (state === "unusable") {
+      const s = this.accounts.signIn(id);
+      return result(false, troubleText({ kind: "unusable", said: s?.said ?? "", verifyUrl: s?.verifyUrl ?? null }, this.accounts.labelOf(id)));
+    }
+    return result(true, `可用 · ACP ${probed.protocolVersion} · ${probed.models} 个型号${reading.rows ? "" : `（额度没读到：${(reading.error ?? "").slice(0, 120)}）`}`);
   }
 
   /**
-   * 「登录 Google 账号」: agy's own sign-in through ACP (`authenticate`, oauth-personal): agy opens the browser and waits
-   * for the person (11-24: 12 s when the browser was already signed in to Google); up to 5 minutes.
+   * 「登录」: agy's own sign-in through ACP (`authenticate`, oauth-personal): agy opens the browser and waits for the person
+   * (11-24: 12 s when the browser was already signed in to Google); up to 5 minutes. `fresh` (「重新登录」): agy's `logout`
+   * first — otherwise agy answers at once with the sign-in it kept, even one Google will not serve (11-26), and the
+   * browser never asks. A 「检查」 follows, which tells whether the account can use Gemini.
    */
-  async login(): Promise<void> {
+  async login(id: Id = this.accounts.currentId(), fresh = false): Promise<void> {
+    if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
+    if (fresh && id === this.accounts.currentId()) {
+      const blocked = this.blocked();
+      if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
+      await this.releaseIdle();
+    }
     const probe = join(this.options.dir, "probe");
     mkdirSync(probe, { recursive: true });
-    const conn = this.spawn(probe, false, "login");
+    const conn = this.spawn(probe, false, `login-${id}`, { home: this.accounts.home(id) });
     try {
       await this.initialize(conn);
+      if (fresh) await conn.request("logout", {}, 60_000).catch((err: unknown) => this.emit("log", `agy logout before 重新登录 failed (${id}): ${String(err)}`));
       await conn.request("authenticate", { methodId: "oauth-personal" }, 5 * 60_000);
     } catch (err) {
-      throw this.explain(err);
+      throw this.explain(err, id);
     } finally {
       await conn.close(5_000);
     }
+    this.noteSignIn(id, "signed-in");
+    await this.check(id).catch(() => undefined);
   }
 
-  /** Starts agy and opens a session, no model call; keeps the models it offers. */
-  private async probe(): Promise<{ protocolVersion: number; models: number }> {
+  /** 「登出」: agy's own `logout` for the account (ACP, tried 12-01); the account stays in the list, signed out. */
+  async logout(id: Id = this.accounts.currentId()): Promise<void> {
+    if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
+    if (id === this.accounts.currentId()) {
+      const blocked = this.blocked();
+      if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
+      await this.releaseIdle();
+    }
+    const probe = join(this.options.dir, "probe");
+    mkdirSync(probe, { recursive: true });
+    const conn = this.spawn(probe, false, `logout-${id}`, { home: this.accounts.home(id), noBrowser: true });
+    try {
+      await this.initialize(conn);
+      await conn.request("logout", {}, 60_000);
+    } catch (err) {
+      throw this.explain(err, id);
+    } finally {
+      await conn.close(5_000);
+    }
+    for (const k of [AGY_USAGE_KEY, AGY_TIER_KEY, AGY_CHECK_KEY, AGY_QUOTA_KEY]) this.store.deleteKv(accountKey(k, id));
+    this.noteSignIn(id, "signed-out");
+  }
+
+  /** 添加账号: a folder of its own, signed out until 「登录」. */
+  addAccount(label = ""): Id {
+    return this.accounts.add(label);
+  }
+
+  /** 切换: only by the person, not while a Gemini session is at work, never to a signed-out account. */
+  async switchAccount(id: Id): Promise<void> {
+    if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
+    if (this.accounts.currentId() === id) return;
+    if (this.signInState(id) === "signed-out") throw Object.assign(new Error(`账号「${this.accounts.labelOf(id)}」还没登录，先登录再切换`), { code: "conflict" });
+    const blocked = this.blocked();
+    if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
+    // The idle processes run on the old account: the next message resumes the session on the new one.
+    await this.releaseIdle();
+    this.accounts.setCurrent(id);
+    this.emit("log", `agy account switched to ${id}`);
+  }
+
+  /** 删除: an added account, not the current one — agy's logout for it (its sign-in), then its folder. */
+  async removeAccount(id: Id): Promise<void> {
+    if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
+    if (id === AGY_DEFAULT_ACCOUNT) throw Object.assign(new Error("本机默认账号不能删除（可以登出）"), { code: "bad_request" });
+    if (id === this.accounts.currentId()) throw Object.assign(new Error("正在使用的账号不能删除：先切换到别的账号"), { code: "conflict" });
+    if (this.signInState(id) !== "signed-out") await this.logout(id).catch((err: unknown) => this.emit("log", `agy logout of a removed account failed (${id}): ${String(err)}`));
+    this.accounts.remove(id, [AGY_USAGE_KEY, AGY_TIER_KEY, AGY_CHECK_KEY, AGY_QUOTA_KEY]);
+  }
+
+  /** Why the current account cannot be switched or signed out now: a Gemini session at work. */
+  blocked(): string | null {
+    const busy = [...this.live.values()].some((l) => l.inflight) || this.store.listSessions().some((s) => s.runtime === "agy" && !s.archivedAt && inTurn(s.status));
+    return busy ? "有 Gemini 会话正在进行，等它结束（或停止）后再切换或登出" : null;
+  }
+
+  private async releaseIdle(): Promise<void> {
+    for (const [id, live] of [...this.live]) if (!live.inflight) await this.release(id);
+  }
+
+  /** The accounts for 设置 (each with its plan). */
+  accountList(): AgyAccount[] {
+    return this.accounts.list((id) => ({ tier: readAgyTier(this.store, accountKey(AGY_TIER_KEY, id)) }));
+  }
+
+  signInState(id: Id = this.accounts.currentId()): AgySignInState {
+    return this.accounts.signIn(id)?.state ?? "unknown";
+  }
+
+  private noteSignIn(id: Id, state: "signed-in" | "signed-out"): void {
+    if (this.closing) return;
+    const was = this.accounts.signIn(id);
+    if (was?.state === state && !was.said) return;
+    this.accounts.setSignIn(id, { state, at: this.now().toISOString() });
+  }
+
+  private noteTrouble(id: Id, t: AgySignInTrouble): void {
+    if (this.closing) return;
+    this.emit("log", `agy sign-in of ${id}: ${t.kind} (${t.said.slice(0, 200)})`);
+    this.accounts.setSignIn(id, { state: t.kind, at: this.now().toISOString(), said: t.said || null, verifyUrl: t.verifyUrl });
+  }
+
+  /** The Google account agy says it signed in as (its own log; quietly nothing when it does not). */
+  private noteEmail(id: Id): void {
+    const email = emailFromLogs(this.accounts.geminiDirOf(id));
+    if (email) this.accounts.setEmail(id, email);
+  }
+
+  /** Starts agy for the account and opens a session (no model call, no browser); keeps the models it offers. */
+  private async probe(id: Id = this.accounts.currentId()): Promise<{ protocolVersion: number; models: number }> {
     const probe = join(this.options.dir, "probe");
     mkdirSync(probe, { recursive: true });
     let conn: AcpConnection | null = null;
     try {
-      conn = this.spawn(probe, false, "check");
+      conn = this.spawn(probe, false, "check", { home: this.accounts.home(id), noBrowser: true });
       const init = await this.initialize(conn);
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: probe, mcpServers: [] }, 60_000);
       this.remember(created);
-      this.noteTier([created._meta, init.meta], true);
+      this.noteTier([created._meta, init.meta], true, id);
       await conn.request("session/close", { sessionId: created.sessionId }, 30_000).catch(() => undefined);
       const offered = this.offered();
       return { protocolVersion: init.protocolVersion, models: offered ? agyModels(offered, []).length : 0 };
@@ -524,7 +771,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.closing = true;
     this.wake.shutdown();
     this.usageAbort.abort();
-    await this.usageRun?.catch(() => undefined);
+    await Promise.all([...this.usageRuns.values(), ...this.checks.values()].map((p) => p.catch(() => undefined)));
     await Promise.all([...this.live.keys()].map((id) => this.release(id)));
   }
 
@@ -540,8 +787,14 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.options.env ?? process.env;
   }
 
-  private spawn(cwd: string, skip: boolean, label: string): AcpConnection {
-    const env: NodeJS.ProcessEnv = agyEnv({ ...shellHelpEnv(this.store), ...withoutHostEnv(this.baseEnv()) });
+  /**
+   * An `agy acp` for `home`'s account (default: the current one): its `.gemini` by `--gemini-dir`, its sign-in in a file
+   * (accounts.ts). `noBrowser`: Studio's own automatic runs (「检查」's probe, a logout), whose agy cannot open a page.
+   */
+  private spawn(cwd: string, skip: boolean, label: string, opts: { home?: AgyHome; noBrowser?: boolean } = {}): AcpConnection {
+    const home = opts.home ?? this.accounts.currentHome();
+    let env: NodeJS.ProcessEnv = { ...agyEnv({ ...shellHelpEnv(this.store), ...withoutHostEnv(this.baseEnv()) }), ...home.env };
+    if (opts.noBrowser) env = withPathFirst(env, noBrowserDir(this.options.dir));
     let command: string;
     let args: string[];
     if (this.options.agent) {
@@ -554,6 +807,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       args = ["acp"];
     }
     if (skip) args.push("--dangerously-skip-permissions");
+    if (home.geminiDir) args.push("--gemini-dir", home.geminiDir);
     const logFile = join(this.options.dir, "logs", `${label}.log`);
     rotateLog(logFile);
     return new AcpConnection({ command, args, cwd, env, logFile, label: "agy" }, (method, params) => this.onRequest(method, params));
@@ -579,11 +833,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
    * 设置's 套餐 (事项 6): the plan agy names in the answers it gives anyway (initialize, session/new, resume) — never
    * asked for. Kept when one names it; `clear` (a 「检查」, which sees both answers) drops one no answer named any more.
    */
-  private noteTier(metas: unknown[], clear = false): void {
+  private noteTier(metas: unknown[], clear = false, id: Id = this.accounts.currentId()): void {
+    const key = accountKey(AGY_TIER_KEY, id);
     const name = metas.map(tierName).find((x): x is string => !!x);
     if (name) {
-      if (this.store.getKv(AGY_TIER_KEY)?.value !== name) this.store.setKv(AGY_TIER_KEY, name);
-    } else if (clear && this.store.getKv(AGY_TIER_KEY)) this.store.deleteKv(AGY_TIER_KEY);
+      if (this.store.getKv(key)?.value !== name) this.store.setKv(key, name);
+    } else if (clear && this.store.getKv(key)) this.store.deleteKv(key);
   }
 
   private ensureLive(session: Session): Promise<Live> {
@@ -609,6 +864,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
         const resumed = await conn.request<SessionSetup>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
         this.remember(resumed);
         this.noteTier([resumed?._meta, init.meta]);
+        if (this.signInState() !== "unusable") this.noteSignIn(this.accounts.currentId(), "signed-in");
       } catch (err) {
         conn.kill();
         throw this.explain(err);
@@ -710,15 +966,26 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     // goes on. A turn that went through clears it.
     const now = this.now();
     const warned = live.transcript.takeWarning();
-    const quota = error
+    // A sign-in problem ending the turn (2026-12-01): the prompt's error, or agy's ⚠ line (as its quota line) saying the
+    // account cannot use Gemini. Kept for the account and said with what to do; nothing signs in again by itself.
+    const account = this.accounts.currentId();
+    const signIn = error ? signInTrouble(failure ?? error) : warned && isSignInWarning(warned.text) ? signInTrouble(warned.text) : null;
+    if (signIn) {
+      this.noteTrouble(account, signIn);
+      if (error) error = troubleText(signIn, this.accounts.labelOf(account));
+    }
+    const signInNote = signIn && !error ? troubleText(signIn, this.accounts.labelOf(account)) : undefined;
+    const quota = signIn
+      ? null
+      : error
       ? quotaHit(failure ?? error, now)
       : stopReason === "refusal"
         ? quotaHit(`${JSON.stringify(answer ?? {})}\n${live.transcript.turnText()}`, now)
         : warned
           ? quotaHit(warned.text, warned.at)
           : null;
-    if (warned && !quota) live.transcript.putBack(warned.text);
-    let note: string | undefined;
+    if (warned && !quota && !signInNote) live.transcript.putBack(warned.text);
+    let note: string | undefined = signInNote;
     let resetsAt: string | null = null;
     // agy's own words, for the log and the WakeBar's hover (before `error` becomes Studio's sentence).
     const said = quota ? (warned?.text ?? failure ?? error ?? live.transcript.turnText()).replace(/^\s*⚠\s*/, "").trim().slice(0, 500) : "";
@@ -727,12 +994,16 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.emit("log", `agy quota used up in ${sessionId}: ${said}`);
       // Whose quota: the model the text names, else the one this turn ran on (the turn itself stopped on it). No time in
       // the words: when /usage last read that model's group at 0 %.
-      resetsAt = quota.resetsAt ?? usedUpUntil(this.usageReading()?.rows, model && !isGemini(model) ? "other" : "gemini", now);
+      resetsAt = quota.resetsAt ?? usedUpUntil(this.usageReading(account)?.rows, model && !isGemini(model) ? "other" : "gemini", now);
       const hit = { ...quota, resetsAt };
-      this.store.setKv(AGY_QUOTA_KEY, JSON.stringify({ at: now.toISOString(), resetsAt, model }));
+      this.store.setKv(accountKey(AGY_QUOTA_KEY, account), JSON.stringify({ at: now.toISOString(), resetsAt, model }));
       if (error) error = quotaText(hit, now);
       else note = warned ? `${quotaText(hit, now)}（agy：${warned.text.replace(/^\s*⚠\s*/, "").trim()}）` : quotaText(hit, now);
-    } else if (!error && stopReason === "end_turn" && this.store.getKv(AGY_QUOTA_KEY)) this.store.deleteKv(AGY_QUOTA_KEY);
+    } else if (!error && !signIn && stopReason === "end_turn") {
+      if (this.store.getKv(accountKey(AGY_QUOTA_KEY, account))) this.store.deleteKv(accountKey(AGY_QUOTA_KEY, account));
+      // A turn went through: the account works (a verification done in the browser meanwhile shows here).
+      if (this.signInState(account) !== "signed-in") this.noteSignIn(account, "signed-in");
+    }
     live.transcript.closeTurn(stopReason, error, { ...(answer?.usage ? { usage: answer.usage } : {}), ...(note ? { note } : {}) });
     live.inflight = false;
     if (quota) this.wake.limitHit(sessionId, resetsAt, said);
@@ -897,9 +1168,17 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     }
   }
 
-  private explain(err: unknown): Error {
+  /**
+   * agy's error as Studio says it. One about the sign-in (signin.ts) is kept for the account (`id`, default the current
+   * one: its sessions are the ones running) and said with what to do — Studio never signs in again by itself (12-01).
+   */
+  private explain(err: unknown, id: Id = this.accounts.currentId()): Error {
     if (err instanceof Error && (err as { code?: unknown }).code === "bad_request") return err;
-    if (isAuthRequired(err)) return Object.assign(new Error("agy 还没有登录 Google 账号：到 设置 → 模型 → Antigravity 点「登录 Google 账号」"), { code: "bad_request" });
+    const trouble = signInTrouble(rawText(err));
+    if (trouble) {
+      this.noteTrouble(id, trouble);
+      return Object.assign(new Error(troubleText(trouble, this.accounts.labelOf(id))), { code: "bad_request" });
+    }
     const data = err instanceof AcpError && err.data && typeof err.data === "object" ? JSON.stringify(err.data).slice(0, 300) : "";
     const message = (err instanceof Error ? err.message : String(err)) + (data && data !== "{}" ? `（${data}）` : "");
     return Object.assign(new Error(message.startsWith("agy") ? message : `agy：${message}`), { code: "runtime_error" });
@@ -936,8 +1215,16 @@ function rawText(err: unknown): string {
 
 /** agy refused for want of a sign-in ("Authentication required", 1.5.16). */
 export function isAuthRequired(err: unknown): boolean {
-  const m = err instanceof Error ? err.message : String(err);
-  return /authentication required|not logged in|auth(entication)? (is )?required/i.test(m);
+  return signInTrouble(err instanceof Error ? err.message : String(err))?.kind === "signed-out";
+}
+
+/**
+ * A sign-in problem as Studio says it in a session or 设置 (the user 12-01: agy's words, Google's page to verify, and
+ * 「登出 / 换账号」 — never a sign-in started by itself).
+ */
+export function troubleText(t: AgySignInTrouble, label: string): string {
+  if (t.kind === "signed-out") return `agy 没有登录 Google 账号（Gemini 账号「${label}」）：到 设置 → 模型 → Antigravity 点「登录」。Studio 不会自己打开登录网页。`;
+  return `这个 Google 账号现在用不了 Gemini（Gemini 账号「${label}」；agy：${t.said || "没有说原因"}）。${t.verifyUrl ? `要验证账号的话在浏览器里打开 ${t.verifyUrl} 。` : ""}到 设置 → 模型 → Antigravity 可以「重新登录」换一个 Google 账号，或「登出」。`;
 }
 
 /** The AMO tool an agy permission request is for, when its title or input names AMO's MCP server; else null. */

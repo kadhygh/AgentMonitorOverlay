@@ -723,11 +723,14 @@ export interface AgyStatus {
   /** The agy.exe sessions use and its version; null when none is found (`unavailable` says why). */
   exe: { path: string; version: string | null } | null;
   unavailable: string | null;
-  /** How agy says it last signed in over ACP (its own cache file), or null: never through ACP on this computer. */
-  signIn: { method: string } | null;
+  /** The current account's last 「检查」. */
   check: AgyCheck | null;
-  /** 「登录 Google 账号」: running (a browser window waits for the person), or how the last one went. */
-  login: { state: "running" | "done" | "failed"; at: Timestamp; message: string } | null;
+  /** Gemini 多账号 (2026-12-01): every account, the default one (agy's own sign-in, shared with the terminal) first. */
+  accounts: AgyAccount[];
+  /** The account Gemini sessions use. */
+  current: Id;
+  /** Why switching (or signing the current account out) is not possible now: a Gemini session is at work. */
+  switchBlocked: string | null;
   /** The models besides Gemini that agy offers and the person turned on (设置; off by default, 2026-11-24). */
   extraModels: string[];
   /** Every model agy offered at the last 「检查」 or session, for 设置 to list. */
@@ -737,6 +740,31 @@ export interface AgyStatus {
    * Pro"; null when it named none (agy 1.5.16 on an unverified account names none). Never asked for separately.
    */
   tier?: string | null;
+}
+
+/**
+ * What Studio knows of an account's Google sign-in in agy (2026-12-01). "unknown": never found out (Studio asks no one
+ * until a 「检查」 or a session tells); "signed-out": agy has no sign-in; "unusable": signed in, but agy says the account
+ * cannot use Gemini (to verify, not eligible…: `said` is its words, `verifyUrl` Google's page). Only signed-in accounts
+ * get their quota read, and nothing automatic opens a browser (the user 12-01).
+ */
+export type AgySignInState = "unknown" | "signed-in" | "signed-out" | "unusable";
+
+export interface AgyAccount {
+  id: Id;
+  /** The person's name for it, else its Google email, else a stand-in. */
+  label: string;
+  /** agy's own sign-in (~/.gemini and the Windows Credential Manager, the terminal's too); cannot be removed. */
+  isDefault: boolean;
+  /** The `.gemini` folder agy uses for it. */
+  dir: string;
+  /** The Google account agy last said it signed in as (its own log); null when not known. */
+  email: string | null;
+  signIn: { state: AgySignInState; at: Timestamp | null; said: string | null; verifyUrl: string | null };
+  /** The plan agy named for it (`_meta.antigravity.tier`). */
+  tier: string | null;
+  /** A sign-in or sign-out going on (a browser window waits for 登录), or the last one that failed. */
+  login: { state: "running" | "failed"; at: Timestamp; message: string } | null;
 }
 
 export interface AgyCheck {
@@ -864,10 +892,23 @@ export interface HostRoutes
   "GET /api/agy": { req: void; res: AgyStatus };
   /** Which models besides Gemini the pickers offer (ids from `offered`). */
   "PUT /api/agy": { req: { extraModels?: string[] }; res: AgyStatus };
-  /** Starts agy over ACP and opens a session in a scratch folder, without a model call; the result is kept. */
+  /** 「检查」 of the current account: starts agy over ACP and opens a session in a scratch folder (no model call, no browser), then reads its /usage. */
   "POST /api/agy/check": { req: void; res: AgyStatus };
-  /** 「登录 Google 账号」: agy's own sign-in (a browser window); answers at once with `login.state` running, GET follows it. */
+  /** 「登录」 of the current account (a browser window); answers at once with the account's `login.state` running, GET follows it. */
   "POST /api/agy/login": { req: void; res: AgyStatus };
+  /** Gemini 多账号 (2026-12-01): adds an account (its own folder, signed out) and starts its sign-in unless `signIn: false`. */
+  "POST /api/agy/accounts": { req: { label?: string; signIn?: boolean }; res: AgyStatus };
+  /** Switches the account Gemini sessions use; refused (conflict) while a Gemini session is at work. */
+  "PUT /api/agy/accounts/current": { req: { id: Id }; res: AgyStatus };
+  "PATCH /api/agy/accounts/:id": { req: { label: string }; res: AgyStatus };
+  /** Removes an added account: its sign-in (agy's logout) and its folder. Not the default one, not the current one. */
+  "DELETE /api/agy/accounts/:id": { req: void; res: AgyStatus };
+  /** 「登录」 (`fresh`: 「重新登录」 — agy's logout first, so the browser asks again instead of agy reusing what it kept). */
+  "POST /api/agy/accounts/:id/login": { req: { fresh?: boolean }; res: AgyStatus };
+  /** 「登出」: agy's logout for the account; the account stays in the list. */
+  "POST /api/agy/accounts/:id/logout": { req: void; res: AgyStatus };
+  /** 「检查」 of one account (no model call, no browser). */
+  "POST /api/agy/accounts/:id/check": { req: void; res: AgyStatus };
   /**
    * A DSH session's folder-access notice (NoticeAction): gives the person inherited full control of the session's
    * folder (the old permissions saved first), so DSH's write sandbox can be set up there. Answers at once; the notice

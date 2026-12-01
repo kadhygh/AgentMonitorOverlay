@@ -25,14 +25,25 @@
 //                       at once, then the reply "Started … in the background"
 //   [[workflow-wait]]   as [[workflow]], then the turn waits (for the workflow) until cancelled
 //   [[workflow-cut]]    run_workflow starts and gets no end before the turn's end_turn
+//   [[verify]]          the prompt fails with agy's 403 "Verify your account to continue" (an account Google will not serve)
+//   [[verify-line]]     the same said as a ⚠ reply line, then end_turn
 // initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
 // session/new and resume name the plan in _meta.antigravity.tier.
 // $FAKE_AGY_HOME (default the working folder) keeps the sessions (another process can resume them) and the sign-in;
 // FAKE_AGY_NEEDS_LOGIN=1 makes session/new refuse ("Authentication required") until `authenticate` was called.
 // Print mode, `node fake-agy-agent.js -p /usage` (2026-11-26): the windows as agy 1.5.16 printed them (USAGE_LINES), or
 // $FAKE_AGY_HOME/fake-agy-usage.txt when it is there; each run adds a line to $FAKE_AGY_HOME/fake-agy-usage-runs;
-// FAKE_AGY_USAGE_FAIL=1 fails as a signed-out agy would.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+// FAKE_AGY_USAGE_FAIL=1 fails without reading the quota (not about the sign-in: that one is modelled below).
+// Gemini 多账号 (2026-12-01): an account is where its sign-in lives — `--gemini-dir <dir>` (acp), or, with
+// AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and no --gemini-dir (print mode), $USERPROFILE/.gemini; else $FAKE_AGY_HOME (the
+// default account). A file-token account always needs a sign-in (as the real agy's does). `logout` takes it away. In
+// the account's folder: `fake-agy-ineligible` makes it an account Google will not serve (prompts fail with agy's 403,
+// /usage says it is not eligible and waits for a sign-in); a signed-in session/new or authenticate writes the account's
+// email (FAKE_AGY_EMAIL, default fake@example.com) into antigravity-cli/log as agy does. /usage on a signed-out account
+// prints agy's "Authentication required…" and would open the browser: it runs `rundll32` only when the first one on PATH
+// is Studio's do-nothing .bat, else it writes `fake-agy-browser-opened` (what a real agy would have opened), then waits.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -56,7 +67,21 @@ interface Active {
 
 const home = process.env.FAKE_AGY_HOME ?? process.cwd();
 const file = join(home, "fake-agy-sessions.json");
-const signedInFile = join(home, "fake-agy-signed-in");
+const geminiDirAt = process.argv.indexOf("--gemini-dir");
+const fileTokens = process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === "1";
+/** The account's own folder (its sign-in, its /usage files); sessions stay in $FAKE_AGY_HOME, as the linked records do. */
+const account = geminiDirAt >= 0 ? process.argv[geminiDirAt + 1]! : fileTokens && process.env.USERPROFILE ? join(process.env.USERPROFILE, ".gemini") : home;
+const signedInFile = join(account, "fake-agy-signed-in");
+const needsLogin = process.env.FAKE_AGY_NEEDS_LOGIN === "1" || fileTokens;
+const signedIn = () => !needsLogin || existsSync(signedInFile);
+const ineligible = () => existsSync(join(account, "fake-agy-ineligible"));
+/** agy's own words for an account it will not serve (11-24, its log), with Google's page to verify it. */
+const VERIFY = "PERMISSION_DENIED (code 403): Verify your account to continue. https://accounts.google.com/v3/signin/continue?plt=fake&flowName=GlifWebSignIn";
+function logEmail(): void {
+  const dir = join(account, "antigravity-cli", "log");
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, `acp-server-fake-${process.pid}.log`), `I1201 server_oauth.go:226] OAuth: authenticated successfully as ${process.env.FAKE_AGY_EMAIL ?? "fake@example.com"}\n`);
+}
 const skip = process.argv.includes("--dangerously-skip-permissions");
 
 const MODELS = [
@@ -161,6 +186,11 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   const usage = (used: number) => update(a.id, { sessionUpdate: "usage_update", used, size: 1048576 });
 
   if (text.includes("[[fail]]")) throw new RpcError(-32603, "Internal error: fake agy failed");
+  if (ineligible() || text.includes("[[verify]]")) throw new RpcError(-32603, `generating and executing: transport error (PermissionDenied, HTTP 403): ${VERIFY}`);
+  if (text.includes("[[verify-line]]")) {
+    reply(`\n⚠ Your current account is not eligible for Antigravity. Verify your account to continue. ${VERIFY.split(" ").pop()}\n`);
+    return { stopReason: "end_turn" };
+  }
   if (text.includes("[[quota-error]]")) throw new RpcError(-32603, QUOTA);
   update(a.id, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "想一想" } });
 
@@ -260,11 +290,18 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
         _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
       };
     case "authenticate":
-      mkdirSync(home, { recursive: true });
+      mkdirSync(account, { recursive: true });
+      appendFileSync(join(account, "fake-agy-authenticate-runs"), "run\n");
       writeFileSync(signedInFile, String(params.methodId ?? ""));
+      logEmail();
+      return {};
+    case "logout":
+      rmSync(signedInFile, { force: true });
+      appendFileSync(join(account, "fake-agy-logout-runs"), "run\n");
       return {};
     case "session/new": {
-      if (process.env.FAKE_AGY_NEEDS_LOGIN === "1" && !existsSync(signedInFile)) throw new RpcError(-32000, "Authentication required");
+      if (!signedIn()) throw new RpcError(-32000, "Authentication required");
+      logEmail();
       const id = randomUUID();
       const all = load();
       all[id] = { cwd: String(params.cwd), model: "gemini-3.8-flash", thought: "high", mode: "default", turns: 0 };
@@ -273,6 +310,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       return { sessionId: id, ...setup(all[id]!), ...tierMeta() };
     }
     case "session/resume": {
+      if (!signedIn()) throw new RpcError(-32000, "Authentication required");
       const id = String(params.sessionId);
       const all = load();
       if (!all[id]) throw new RpcError(-32602, `Invalid params: session not found: ${id}`);
@@ -316,6 +354,21 @@ const USAGE_LINES = [
   "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
 ].join("\n");
 
+/** What agy does to open the sign-in page (`rundll32 url.dll,FileProtocolHandler`, found on PATH): here only Studio's do-nothing .bat runs. */
+function openBrowser(url: string): void {
+  const dirs = (process.env.PATH ?? process.env.Path ?? "").split(";").filter(Boolean);
+  for (const d of dirs) {
+    const hit = [".com", ".exe", ".bat", ".cmd"].map((e) => join(d, `rundll32${e}`)).find((p) => existsSync(p));
+    if (!hit) continue;
+    if (hit.toLowerCase().endsWith(".bat")) spawnSync("cmd.exe", ["/d", "/c", hit, "url.dll,FileProtocolHandler", url], { windowsHide: true });
+    else {
+      mkdirSync(account, { recursive: true });
+      appendFileSync(join(account, "fake-agy-browser-opened"), `${url}\n`);
+    }
+    return;
+  }
+}
+
 const printAt = process.argv.indexOf("-p");
 if (printAt >= 0) {
   const prompt = process.argv[printAt + 1] ?? "";
@@ -326,8 +379,14 @@ if (printAt >= 0) {
   if (prompt !== "/usage") {
     writeSync(1, `MOCK-AGY: ${prompt}\n`);
     process.exit(0);
+  } else if (ineligible() || !signedIn()) {
+    // agy 1.5.20 (12-01): the words, then the browser, then a 60 s wait for the sign-in.
+    if (ineligible()) writeSync(2, "Your current account is not eligible for Antigravity. Verify your account to continue.\n\nAlternatively, try signing in with another personal Google account.\n");
+    writeSync(2, "Authentication required. Please visit the URL to log in:\n  https://accounts.google.com/o/oauth2/auth?client_id=fake\n\nWaiting for authentication (timeout 60s)...\n");
+    openBrowser("https://accounts.google.com/o/oauth2/auth?client_id=fake");
+    setTimeout(() => process.exit(1), 60_000);
   } else if (process.env.FAKE_AGY_USAGE_FAIL === "1") {
-    writeSync(2, "You are not logged into Antigravity.\n");
+    writeSync(2, "Failed to retrieve user quota summary: fake agy could not read it.\n");
     process.exit(1);
   } else {
     const custom = join(home, "fake-agy-usage.txt");
@@ -359,4 +418,5 @@ process.stdin.on("data", (chunk: string) => {
     }
   }
 });
-process.stdin.on("end", () => process.exit(0));
+// Print mode waiting for a sign-in has no stdin of its own to end it.
+if (printAt < 0) process.stdin.on("end", () => process.exit(0));

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agyCandidates, olderVersion, versionIn } from "@amo-studio/locate";
@@ -21,13 +21,13 @@ export const AGY_QUOTA_KEY = "agy:quota";
 /** agy's own `/usage` last read (2026-11-26, usage.ts parseAgyUsage): when, its rows, or why it gave none. */
 export const AGY_USAGE_KEY = "agy:usage";
 
-export function readAgyTier(kv: { getKv(key: string): { value: string } | undefined }): string | null {
-  return kv.getKv(AGY_TIER_KEY)?.value || null;
+export function readAgyTier(kv: { getKv(key: string): { value: string } | undefined }, key = AGY_TIER_KEY): string | null {
+  return kv.getKv(key)?.value || null;
 }
 
-export function readAgyQuota(kv: { getKv(key: string): { value: string } | undefined }): { at: string; resetsAt: string | null; model: string | null } | null {
+export function readAgyQuota(kv: { getKv(key: string): { value: string } | undefined }, key = AGY_QUOTA_KEY): { at: string; resetsAt: string | null; model: string | null } | null {
   try {
-    const v = JSON.parse(kv.getKv(AGY_QUOTA_KEY)?.value ?? "null") as { at?: unknown; resetsAt?: unknown; model?: unknown } | null;
+    const v = JSON.parse(kv.getKv(key)?.value ?? "null") as { at?: unknown; resetsAt?: unknown; model?: unknown } | null;
     return v && typeof v.at === "string" ? { at: v.at, resetsAt: typeof v.resetsAt === "string" ? v.resetsAt : null, model: typeof v.model === "string" && v.model ? v.model : null } : null;
   } catch {
     return null;
@@ -110,21 +110,9 @@ export function agyDataDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.USERPROFILE ?? homedir(), ".gemini", "antigravity-cli");
 }
 
-/** How agy last signed in through ACP (its cache file), or null. A hint only: the sign-in may have expired since. */
-export function agySignIn(env: NodeJS.ProcessEnv = process.env): { method: string } | null {
-  const file = join(agyDataDir(env), "cache", "acp-auth-state.json");
-  if (!existsSync(file)) return null;
+export function readAgyCheck(kv: { getKv(key: string): { value: string } | undefined }, key = AGY_CHECK_KEY): AgyCheck | null {
   try {
-    const v = JSON.parse(readFileSync(file, "utf8")) as { methodId?: unknown };
-    return typeof v.methodId === "string" && v.methodId ? { method: v.methodId } : null;
-  } catch {
-    return null;
-  }
-}
-
-export function readAgyCheck(kv: { getKv(key: string): { value: string } | undefined }): AgyCheck | null {
-  try {
-    return JSON.parse(kv.getKv(AGY_CHECK_KEY)?.value ?? "null") as AgyCheck | null;
+    return JSON.parse(kv.getKv(key)?.value ?? "null") as AgyCheck | null;
   } catch {
     return null;
   }

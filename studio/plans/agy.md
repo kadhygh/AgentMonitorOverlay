@@ -1,6 +1,6 @@
 # Gemini 接入：经 Antigravity CLI（`agy acp`）做第四种会话运行时（2026-11-24）
 
-> 状态：进行中。11-24 用户定主做 `agy`、先按实测到的接口接好，账号验证回头再测。第 1 段（Host 运行时、设置页、界面分支，测试功能「Gemini（Antigravity）」后面，默认关）、第 2 段（平台环境页装 / 更新 agy）、第 3 段（中转服务的 agy 镜像）做完（11-24 用户：「第二第三都做完，回头我再让别人试」）。第 4 段（真模型）**暂停**：11-25 和 ybf 拉了协作「gemini优化」在他的机器上测了一轮（结果见下面「真机测过的」），dhy 11-25 决定暂停这个协作，等他本机的 Google 账号能用了再在本机接着测。代码里叫 agy（运行时 `agy`、Host `runtime/agy`），界面上叫「Antigravity · Gemini」（渠道名 Gemini，运行时标签 Antigravity）。
+> 状态：进行中。11-24 用户定主做 `agy`、先按实测到的接口接好，账号验证回头再测。第 1 段（Host 运行时、设置页、界面分支，测试功能「Gemini（Antigravity）」后面，默认关）、第 2 段（平台环境页装 / 更新 agy）、第 3 段（中转服务的 agy 镜像）做完（11-24 用户：「第二第三都做完，回头我再让别人试」）。第 4 段（真模型）**暂停**：11-25 和 ybf 拉了协作「gemini优化」在他的机器上测了一轮（结果见下面「真机测过的」），dhy 11-25 决定暂停这个协作，等他本机的 Google 账号能用了再在本机接着测。代码里叫 agy（运行时 `agy`、Host `runtime/agy`），界面上叫「Antigravity · Gemini」（渠道名 Gemini，运行时标签 Antigravity）。**12-01 用户定：仍是测试功能**（不转正式，开关照旧在 设置 → 测试功能，默认关）；同一天开始做多账号和「自动的 agy 调用绝不开浏览器」，见下面「多账号和登录（12-01）」。
 
 ## 用户说的（11-24）
 
@@ -25,7 +25,7 @@
 | 选项 | `session/set_config_option` 改 model、mode 都行；thought_level 只对 Gemini 有（对 Claude Sonnet 报「not offered」）；`session/set_mode`、`session/set_model` 也有 |
 | MCP | session/new 带一个 HTTP、一个 stdio 的 MCP 都收了，日志「Preloading 2 MCP servers」；HTTP 的真能不能连上**未验证**（当时那个地址没有服务） |
 | 续接 | 新进程里 session/load 和 session/resume 都能接回原会话；session/list 列得出 |
-| 进程环境 | 登录状态和会话在 `~/.gemini/antigravity-cli/`，MCP 设置在 `~/.gemini/config/mcp_config.json`；凭据存哪没查清（Windows 凭据管理器里没看到）。它的终端沙盒在本机用不了（要 Win11 24H2 + 2026-08 更新） |
+| 进程环境 | 登录状态和会话在 `~/.gemini/antigravity-cli/`，MCP 设置在 `~/.gemini/config/mcp_config.json`；凭据在 Windows 凭据管理器的 `gemini:antigravity`（12-01 查到，11-24 写的「没看到」不对，见「多账号和登录」）。它的终端沙盒在本机用不了（要 Win11 24H2 + 2026-08 更新） |
 | 自动更新 | 默认后台自更新；二进制里有 `AGY_CLI_DISABLE_AUTO_UPDATE`，**效果未验证** |
 | 官方安装 | `install.ps1`：读 `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/windows_amd64.json`（version、url、sha512），下 exe 到 `%LOCALAPPDATA%\agy\bin\agy.exe`，校验 sha512 后跑 `agy install` 配 PATH。winget 装到 `%LOCALAPPDATA%\Microsoft\WinGet\Packages\Google.AntigravityCLI_…\agy.exe` |
 
@@ -125,7 +125,7 @@
 
 - 做法（`runtime/agy/agy-runtime.ts` usage、`usage.ts` parseAgyUsage）：读数存 kv `agy:usage`；从没读过时等它读完；左下角「刷新」（打开着每 5 分钟一次）距上次满 1 分钟才再跑；普通读取满 5 分钟在后台跑、先给上次的；读失败也记下，免得每次都跑。在 `probe` 目录里跑，环境和会话一样（关自更新、去掉 Google 的变量）；Host 关闭时停掉还在跑的那次。
 - 显示：「Gemini 5 小时」「Gemini 每周」；「Claude/GPT …」只在设置里勾了这些型号时出现。一轮碰到额度用完、而且比上次读数新时，照旧标满那个模型（读数会滞后）；读不出时也退回到这个。
-- 没验证：agy 没登录时 `/usage` 实际输出什么（假 agy 按「失败退出」测的）；付费账号的行会不会多出别的窗口（认不出的窗口名原样显示）。
+- ~~没验证：agy 没登录时 `/usage` 实际输出什么~~ 12-01 查到：它打开 Google 登录网页、等 60 秒（见「多账号和登录」，这就是「反复弹登录页」）；付费账号的行会不会多出别的窗口（认不出的窗口名原样显示）。
 
 ## 本机 agy 1.5.20 查到的（12-01，会话 s-0ccbdfcd 的三个问题）
 
@@ -154,7 +154,7 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 
 两个窗口都在 06:27:09Z 重新开始，**每周的也提前了两天、从 45% 回到 100%**，所以不是 5 小时窗口按时到期，像是 Google 那边把额度整个重置了（推断，没有原文）。也就是说 agy 说的重置时间不一定准：可能提前，会不会推后不知道。
 
-待定的建议（没改代码，等用户定）：
+**12-01 用户定：不做**（下面的建议留作记录，等额度照旧按 agy 说的时刻）：
 - 等额度时，Host 已经每 5 分钟（左下角打开时）或每次读用量时跑 `/usage`：读到这个模型组的窗口不再是 0%（或重置时刻变了），就把等的时间改成「现在 + 1 分钟」或新的重置时刻。这样提前重置能提前接上，推后也不会白发一条。
 - 到点发消息之前再读一次 `/usage`：还是 0% 就按新的重置时刻再等，不发。
 - 宽限 1 分钟够不够还没测到（这次是提前恢复，没有到点的那一刻可看）；有了上面两条，宽限就不那么要紧了。
@@ -176,8 +176,43 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 
 ### 以后做（12-01 定的先不做）
 
-- **方案 B**：把后台工作流里的 agent 列出来（连同它们的用量，见上）。agy 自己的文件里有：每个 agent 是一个会话，`~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl` 每步有 `model`、`input_tokens`、`cache_read_tokens`、`output_tokens`、`created_at`；父子关系要从会话库的 protobuf 里找（或 `task-N.log`）。格式没文档、随版本变，等「Gemini 转正式」那一轮再定。
-- **速度方案 (a)**：从 agy 自己的会话记录里按时间算真实的生成速度，同样留给「Gemini 转正式」那一轮。注意 transcript 里的 `created_at` 只到秒，一步几十到几百个 token，按它算误差很大，要另找时间来源。
+- **方案 B**：把后台工作流里的 agent 列出来（连同它们的用量，见上）。agy 自己的文件里有：每个 agent 是一个会话，`~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl` 每步有 `model`、`input_tokens`、`cache_read_tokens`、`output_tokens`、`created_at`；父子关系要从会话库的 protobuf 里找（或 `task-N.log`）。格式没文档、随版本变，等「Gemini 转正式」那一轮再定。（12-01 那一轮接着做了，见「多账号和登录（12-01）」的「子 agent」。）
+- **速度方案 (a)**：从 agy 自己的会话记录里按时间算真实的生成速度，同样留给「Gemini 转正式」那一轮。注意 transcript 里的 `created_at` 只到秒，一步几十到几百个 token，按它算误差很大，要另找时间来源。（12-01 用户定：不可靠就继续不显示，不再花时间；查到的见下。）
+
+## 多账号和登录（12-01，事项 24）
+
+### 查到的（agy 1.5.20，本机，临时目录里试的，没动本机的登录；脚本在主工作区 `studio/out/agy-accounts/`，不提交）
+
+- **凭据在 Windows 凭据管理器**（`gemini:antigravity`，go_keyring），每个 Windows 用户只有一份：只换 `USERPROFILE` / `APPDATA` 启动 `agy acp`，日志照样「ChainedAuth: authenticated via keyring」。
+- agy 自带的 **`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`**（日志原文「Using file-based token storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set」）让它不碰凭据管理器、改存文件；**`agy acp --gemini-dir <绝对路径>`** 把 agy 的数据整个挪过去，家目录不用改（改 `USERPROFILE` 的话 agent 跑的命令也拿到假家目录）。t3code 伪造 `SSH_CONNECTION` 也生效，不用。
+- 打印模式（`agy -p /usage`）不认 `--gemini-dir`（「flags provided but not defined」），只能给这一个进程改 `USERPROFILE` / `HOME`；它不跑 agent 命令，没有上面的问题。
+- ACP 登出方法叫 `logout`（返回 `{}`；`auth/logout`、`_agy/logout` 是 Method not found）。
+- **「反复弹登录页」主要是 Studio 间接造成的**：没登录时 `agy -p /usage` 用 `rundll32 url.dll,FileProtocolHandler <Google 登录网址>` 开浏览器，stderr「Authentication required. Please visit the URL to log in … Waiting for authentication (timeout 60s)」；Studio 30 秒杀掉它，左下角每 5 分钟再读一次，就每隔几分钟弹一次（PATH 最前放一个假 `rundll32` 只记网址测到的）。账号「已登录但不合格」时也会这样是**推断**：二进制里「Print mode: eligibility check failed: %v」「Print mode: triggering interactive OAuth」两句挨着，没有不合格的账号复现不了。
+- **本机 11-26 状态刷不对**：4 次点「登录」（ACP `authenticate`）都直接复用凭据管理器里的旧令牌（「authenticated via keyring」），没开浏览器；账号本身一直 `403 Verify your account to continue`。「检查」只开会话，这一步在要验证时也成功，403 到发消息才出来。14:33 那次之前令牌没了，于是开了浏览器、之后就好了；12:00 到 14:33 之间令牌怎么没的**原因未明**。所以「重新登录」要先 `logout` 再 `authenticate`；账号本身用不了时登出再登录还会卡在同一个账号上（浏览器自动选已登录的那个），要在网页上「使用其他账号」、用无痕窗口，或先打开 agy 给的验证链接。
+
+### 用户定的（12-01，#781）
+
+1. 多账号照建议：**默认账号就是 agy 自己那份**（`~/.gemini` + 凭据管理器，和终端里的 agy 共用；界面写明登出默认账号终端里的 agy 也会退出）；**添加的账号**各一个目录（`~/.gemini-accounts/<id>/.gemini`），启动带 `--gemini-dir` 和 `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`。照 Claude 的规矩：只由人手动切，有 Gemini 会话在跑时不能切或登出当前账号，额度用完不自动换号。
+2. 不转正式（见开头）。
+3. **只有人在设置里点「登录 / 重新登录」才开浏览器**。没登录、已知用不了时不读额度；所有自动的 agy 调用（读额度、检查、探测）绝不开浏览器；会话碰到「要登录 / 账号用不了 / Verify your account」不自动重新登录，显示原话、验证链接和「登出 / 换账号」。
+4. 子 agent：**和现有的子 agent 显示一样**（照 Claude 的：会话列表里挂在父会话下的子行、Focus 的 ▸ N、轮尾「子 agent +token」）；读 agy 内部库失败就安静退回现在的「后台工作流」行。
+5. 速度：不可靠就继续不显示，不再花时间。
+6. 真登录验证（约 2 分钟）用户说时间再做，先做不用真登录的部分。
+
+### 做法
+
+- 账号（`runtime/agy/accounts.ts` AgyAccounts）：列表存 kv `settings:agy-accounts`，id `ga-<hex>`；默认账号的 id 是 `default`，kv 键沿用原来的（`agy:check`、`agy:tier`、`agy:usage`），添加的账号是 `<键>@<id>`。添加的账号目录里把 `antigravity-cli/conversations`、`brain` 链接（junction）回默认的 `.gemini`（会话记录共用，切换后原会话能接着用，待真登录验证），`config`、`skills` 等有就链接，`antigravity-cli/settings.json` 复制一份；删除时先 ACP `logout` 再删目录，只拆链接不碰链接指向的东西（`runtime/account-dirs.ts`，和 Claude 的账号共用）。
+- 登录状态（`runtime/agy/signin.ts`）：每个账号 `未知 / 已登录 / 没登录 / 用不了`，带 agy 原话和验证链接（只取 accounts.google.com、support.google.com 的，排除 `/o/oauth2/` 登录网址）。由检查、读额度、会话开始和每一轮的结果更新；登录状态不再看 `acp-auth-state.json`。认的话：用不了 = `Verify your account`、`not eligible for Antigravity`、`ACCOUNT_NOT_ELIGIBLE…`、`GEMINI_ENTERPRISE_LICENSE_REQUIRED` 等，先于没登录；没登录 = `Authentication required`、`not logged into Antigravity`、`Please visit the URL to log in` 等。
+- 不开浏览器：自动跑的 agy（`/usage`、检查的探测）PATH 最前放 Studio 数据目录下 `no-browser/rundll32.bat`（什么都不做），同时盯 stdout / stderr，一出现上面的话就杀掉，记下状态。只有「已登录」的账号读额度；「未知」的先检查一次；没登录、用不了的左下角写原因、不读。读额度时说要登录、但检查（ACP）能用的，记成「用不了」（agy 存着登录却又要求登录）。
+- 会话：报错或 ⚠ 行里是上面的话时，不重试，换成「agy 没有登录 Google 账号（Gemini 账号「X」）…」或「这个 Google 账号现在用不了 Gemini（…agy：原话）。在浏览器里打开 <验证链接>…「重新登录」…「登出」」；之后这个账号成功的一轮把它标回已登录。
+- 设置 → 模型 → Antigravity：账号列表（✓ 正在使用、本机默认；状态 ✓ ○ ! ◐ 加文字；邮箱从 agy 日志「authenticated successfully as」读；套餐），每行 切换 / 登录或重新登录 / 登出 / 检查 / 改名 / 删除，用不了的账号显示原话、「打开 Google 的验证页」和换账号的做法；「添加账号」。左下角每个 Gemini 账号一张卡，「切换」也走 `PUT /api/agy/accounts/current`。
+
+### 待真登录验证（约 2 分钟，用户说时间；脚本在主工作区 `studio/out/agy-accounts/real-login.mjs`，不提交）
+
+- 文件模式下令牌写在 `--gemini-dir` 里（不在家目录下）；登录添加的账号时凭据管理器里默认那份不变。
+- 每个账号各读各的 `/usage`（打印模式改 `USERPROFILE` 后读的是那个目录的文件令牌）。
+- 切换账号后原来的会话能接着用（`conversations` / `brain` 链接回默认目录）。
+- 「重新登录」在同一个 ACP 进程里先 `logout` 再 `authenticate` 会真的开浏览器。
 
 ## 条款
 

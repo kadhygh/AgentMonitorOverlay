@@ -3,6 +3,7 @@ import { newId } from "../../store/store.js";
 import type { RuntimeCore } from "../runtime.js";
 import { classifyCommand, fileDiff, formatInput, head, shortPath, tail, textDiff } from "../items.js";
 import { isQuotaWarning, turnUsage, type AcpTurnUsage } from "./usage.js";
+import { isSignInWarning } from "./signin.js";
 
 // An agy session's ACP updates as Studio rows (plans/agy.md, 2026-11-24). Unlike DSH's (whole blocks per message), agy
 // is taken to stream text as deltas (t3code's driver merges them; not seen here yet — the account was not verified, so
@@ -38,7 +39,7 @@ export class AgyTranscript {
   // 248–2830 tok/s (or none). Per model call from agy's own transcript is for later (plans/agy.md).
   /** The turn's reply text (cut), for telling a refusal that is a used-up quota. */
   private said = "";
-  /** agy's ⚠ line saying the quota ran out (usage.ts isQuotaWarning), held back: the turn's end says what it was. */
+  /** agy's ⚠ line saying the quota ran out (usage.ts isQuotaWarning) or the account cannot be used (signin.ts), held back: the turn's end says what it was. */
   private warning: { text: string; at: Date } | null = null;
 
   constructor(
@@ -119,7 +120,7 @@ export class AgyTranscript {
       case "agent_thought_chunk": {
         const text = blockText(u.content);
         if (!text) return;
-        if (u.sessionUpdate === "agent_message_chunk" && isQuotaWarning(text)) {
+        if (u.sessionUpdate === "agent_message_chunk" && (isQuotaWarning(text) || isSignInWarning(text))) {
           this.warning = { text, at: this.core.now() };
           return;
         }

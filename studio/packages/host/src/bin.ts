@@ -48,7 +48,9 @@ function testModelOptions(): Partial<StartHostOptions> {
       ...(agyAgent ? [{ id: "agy-gemini", label: "Gemini", runtime: "agy" as const, provider: "google", model: null }] : []),
     ],
     ...(dshAgent && node ? { dshAgent: { command: node, args: [dshAgent] } } : {}),
-    ...(agyAgent && node ? { agyAgent: { command: node, args: [agyAgent] }, agyEnv: { ...process.env, FAKE_AGY_HOME: join(dataDir, "fake-agy") } } : {}),
+    ...(agyAgent && node ? { agyAgent: { command: node, args: [agyAgent] }, agyEnv: { ...process.env, FAKE_AGY_HOME: join(dataDir, "fake-agy") }, agyGeminiDir: join(dataDir, "fake-agy") } : {}),
+    // Gemini 多账号: added accounts' folders in the test's data folder, never the person's ~/.gemini-accounts.
+    agyAccountsDir: join(dataDir, "agy-accounts"),
     // Claude 多账号: added accounts' dirs in the test's data folder, never the person's ~/.claude-accounts.
     claudeAccountsDir: join(dataDir, "claude-accounts"),
     // MCP 设置: the "person's" MCP servers from a file of the test's own, never the real ~/.claude.json.
