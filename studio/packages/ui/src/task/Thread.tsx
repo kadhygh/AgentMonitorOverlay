@@ -115,7 +115,7 @@ interface ThreadProps {
   shortView?: boolean;
   /** Annotating in place (the bubble by the selection): resolve true once saved. */
   onSaveAnnotation(anchor: SelectionAnchor, note: string): Promise<boolean>;
-  /** 书签 (2026-10-19) on the selection bar, and 加书签 on a right click on the selection (2026-12-02): the selected passage under the session's topic. */
+  /** 书签 (2026-10-19): 加书签 on a right click on the selection (only there since 2026-12-02, no longer on the bar): the selected passage under the session's topic. */
   onBookmark?(anchor: SelectionAnchor): void;
   /** 后退 back to this session: where it had been read (readPlace), restored once its messages are in. */
   initialScroll?: ReadPlace;
@@ -295,7 +295,8 @@ export function Thread({ link, presets, session, firstMessage, profile, profiles
   // its highlighted passage).
   const [bar, setBar] = useState<{ anchor: SelectionAnchor; at: ContentRect } | null>(null);
   const [bubble, setBubble] = useState<BubbleTarget | null>(null);
-  // A right click on selected text of a reply (2026-12-02, the user: 右键菜单在选中的行可以加书签): 加书签, as the bar's 书签.
+  // A right click on selected text of a reply (2026-12-02, the user: 右键菜单在选中的行可以加书签): 加书签. The
+  // only way to bookmark a passage (the same day the bar's 书签 went: 选中弹出也把书签去掉，改为只有右键).
   const [selMenu, setSelMenu] = useState<{ x: number; y: number; anchor: SelectionAnchor } | null>(null);
   useEffect(() => {
     setBar(null);
@@ -716,15 +717,6 @@ ${d}` : back));
                 setBar(null);
               }}
               onCopy={() => void copyText(bar.anchor.quote)}
-              {...(onBookmark
-                ? {
-                    onBookmark: () => {
-                      onBookmark(bar.anchor);
-                      setBar(null);
-                      window.getSelection()?.removeAllRanges();
-                    },
-                  }
-                : {})}
             />
           )}
           {bubble && (

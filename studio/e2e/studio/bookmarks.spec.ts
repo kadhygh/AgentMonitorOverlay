@@ -1,9 +1,10 @@
-import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import type { Bookmark, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
-import { selectAndRelease } from "../support/selection.js";
+import { selectAndRightClick } from "../support/selection.js";
 import { launchStudio, longTurn, screenshot, showMainWindow, type Studio, confirmBookmarkNote } from "../support/studio.js";
 
-// 书签 (2026-10-19): a passage of a reply bookmarked from the selection bar goes under the task's topic; the bookmarks
+// 书签 (2026-10-19): a passage of a reply bookmarked (加书签 on a right click on the selection since 2026-12-02; the
+// selection bar's 书签 before) goes under the task's topic; the bookmarks
 // window groups by topic, a passage row drags out as a quote and 打开对话 brings the workbench back to it, flashing
 // it; the topic page's 书签 tab lists the topic's bookmarks.
 
@@ -20,6 +21,12 @@ async function openMarksWindow(app: ElectronApplication, page: Page): Promise<Pa
   const win = await opened;
   await win.waitForLoadState("domcontentloaded");
   return win;
+}
+
+/** Selects `text` in `scope` and picks 加书签 on the right-click menu of the selection (the 书签说明 comes next, or the notice). */
+async function bookmarkSelection(page: Page, scope: Locator, text: string): Promise<void> {
+  await selectAndRightClick(page, scope, text);
+  await page.getByTestId("selection-menu").getByRole("menuitem", { name: "加书签" }).click();
 }
 
 /** The texts painted by a CSS highlight, sorted. */
@@ -41,29 +48,25 @@ test("bookmarks a passage under the task's topic, drags it out as a quote, goes 
   await expect(reply.locator("table.md-table")).toBeVisible({ timeout: 30_000 });
 
   // 书签说明 can be closed without a bookmark (2026-10-23): Esc, or ×.
-  await selectAndRelease(reply, "发现 3 张表");
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, reply, "发现 3 张表");
   await page.getByTestId("bookmark-note-text").press("Escape");
   await expect(page.getByTestId("bookmark-note")).toHaveCount(0);
-  await selectAndRelease(reply, "发现 3 张表");
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, reply, "发现 3 张表");
   await page.getByTestId("bookmark-note-cancel").click();
   await expect(page.getByTestId("bookmark-note")).toHaveCount(0);
   await expect(page.getByTestId("toast")).toHaveCount(0);
   expect(await studio.api<Bookmark[]>("GET", `/api/bookmarks?topic=${topic.id}`)).toHaveLength(0);
 
-  // The selection bar's 书签: under the task's topic; the same passage again is not added twice.
-  await selectAndRelease(reply, "发现 3 张表");
+  // 加书签 on the selection's right-click menu: under the task's topic; the same passage again is not added twice.
   // 书签说明 first (the note may stay empty), then the notice.
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, reply, "发现 3 张表");
   await page.getByTestId("bookmark-note-text").fill("三张表都从这里来");
   await screenshot(app, "stage-18", "S18-bookmark-note", page);
   await confirmBookmarkNote(page);
   await expect(page.getByTestId("toast")).toContainText("书签添加成功：已加到「掉落」");
-  await expect(page.getByTestId("selection-bar")).toHaveCount(0);
+  await expect(page.getByTestId("selection-menu")).toHaveCount(0);
   // The same passage again: no note asked, nothing added.
-  await selectAndRelease(reply, "发现 3 张表");
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, reply, "发现 3 张表");
   await expect(page.getByTestId("toast")).toContainText("这段已经在「掉落」的书签里");
   await expect(page.getByTestId("bookmark-note")).toHaveCount(0);
   const saved = await studio.api<Bookmark[]>("GET", `/api/bookmarks?topic=${topic.id}`);
@@ -128,8 +131,7 @@ test("打开对话 on a passage far up a long conversation scrolls it into view 
   await page.getByTestId("task-card").first().click();
   const first = page.getByTestId("msg-agent").first();
   await expect(first.locator("table.md-table")).toBeVisible({ timeout: 30_000 });
-  await selectAndRelease(first, "发现 3 张表");
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, first, "发现 3 张表");
   await confirmBookmarkNote(page);
   await expect(page.getByTestId("toast")).toContainText("书签添加成功：已加到「掉落」");
   // Many more turns after it, each with code and a table, so the passage ends far above the end.
@@ -187,8 +189,7 @@ test("打开对话 on a passage with long turns above it, none drawn yet, still 
   await say("[[markdown]]");
   const reply = replies.nth(6);
   await expect(reply.locator("table.md-table")).toBeVisible();
-  await selectAndRelease(reply, "发现 3 张表");
-  await page.getByTestId("selection-bookmark").click();
+  await bookmarkSelection(page, reply, "发现 3 张表");
   await confirmBookmarkNote(page);
   await expect(page.getByTestId("toast")).toContainText("书签添加成功：已加到「掉落」");
   for (let i = 8; i <= 11; i++) await say(longTurn(i));

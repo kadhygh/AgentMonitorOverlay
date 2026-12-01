@@ -26,8 +26,9 @@ async function openMarkdownReply(s: Studio) {
 }
 
 // 2026-10-19: what was the right-click menu on selected text (添加批注 / 引用到输入框 / 复制) is the bar that comes up
-// with the selection. 2026-12-02 (the user): the bar's 引用 goes (和批注重复了) — 批注 / 复制 / 书签 — and a right click on
-// the selection offers 加书签 (右键菜单在选中的行可以加书签); with nothing selected, no menu.
+// with the selection. 2026-12-02 (the user): the bar's 引用 goes (和批注重复了), and its 书签 too — 批注 / 复制 — a right
+// click on the selection offering 加书签 instead (右键菜单在选中的行可以加书签 / 选中弹出也把书签去掉，改为只有右键); with
+// nothing selected, no menu.
 test("selection bar: annotate, copy; a right click on the selection bookmarks it", async () => {
   studio = await launchStudio();
   const { page } = studio;
@@ -37,8 +38,9 @@ test("selection bar: annotate, copy; a right click on the selection bookmarks it
 
   // 批注: the bubble by the selection shows the quote; saving stores it with its source range and context.
   await selectAndRelease(reply, "发现 3 张表");
-  await expect(bar.getByRole("button")).toHaveText(["批注", "复制", "书签"]);
+  await expect(bar.getByRole("button")).toHaveText(["批注", "复制"]);
   await screenshot(studio.app, "stage-2", "S2-03-context-menu", page);
+  await screenshot(studio.app, "studio", "chat-selection-bar", page);
   await bar.getByRole("button", { name: "批注" }).click();
   await expect(bar).toHaveCount(0);
   const draft = page.getByTestId("annotation-bubble");
@@ -65,7 +67,7 @@ test("selection bar: annotate, copy; a right click on the selection bookmarks it
   await page.mouse.click(box.x + 10, box.y + 10, { button: "right" });
   await expect(menu).toHaveCount(0);
 
-  // A right click on the selection: 加书签 (the bar goes), the same 书签说明 and notice as the bar's 书签.
+  // A right click on the selection: 加书签 (the bar goes), then 书签说明 and the notice.
   await selectAndRightClick(page, reply, "先修正概率");
   await expect(menu.getByRole("menuitem")).toHaveText(["加书签B"]);
   await expect(bar).toHaveCount(0);

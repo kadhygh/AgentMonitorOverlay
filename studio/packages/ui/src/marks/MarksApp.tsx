@@ -294,7 +294,7 @@ function MarksPage({ link, state, target, focus }: { link: HostLink; state: Stat
         {marks === null && <div className="mk-empty">正在读取…</div>}
         {marks !== null && !total && (
           <div className="mk-empty" data-testid="marks-empty">
-            还没有书签。在对话里选中一段回复，点「书签」；文件可以拖进来、粘贴路径，或点「+ 文件」。
+            还没有书签。在对话里选中一段回复，右键点「加书签」；文件可以拖进来、粘贴路径，或点「+ 文件」。
             <br />
             书签按专题放；拖一条到会话的输入框，就能交给 AI。
           </div>
@@ -428,7 +428,7 @@ export function TopicBookmarks({ link, state, topicId }: { link: HostLink; state
   return (
     <div className="mk-side" data-testid="topic-bookmarks">
       <div className="mk-side-head">
-        <span className="side-note">在对话里选中一段回复点「书签」，或在查看器里点「书签」，就会加到这里。</span>
+        <span className="side-note">在对话里选中一段回复右键点「加书签」，或在查看器里点「书签」，就会加到这里。</span>
         <button type="button" className="mk-link" onClick={() => openMarks({ topicId })} data-testid="topic-bookmarks-open">
           打开书签窗口
         </button>

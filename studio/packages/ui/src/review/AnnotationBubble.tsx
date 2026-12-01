@@ -4,7 +4,8 @@ import type { SelectionAnchor } from "../lib/selection.js";
 import { FloatBox } from "./FloatBox.js";
 
 // Annotating in place (after the ChatGPT app): selecting text in a reply shows a small bar by the selection
-// (批注 / 复制 / 书签; its 引用 into the composer went 2026-12-02, the user: 和批注重复了); 批注 turns it into a bubble to write the note in, right there. Clicking an annotated passage opens the
+// (批注 / 复制; 2026-12-02 the user: its 引用 into the composer went, 和批注重复了, and its 书签 moved to the right-click
+// menu on the selection, 选中弹出也把书签去掉，改为只有右键 — task/Thread.tsx); 批注 turns it into a bubble to write the note in, right there. Clicking an annotated passage opens the
 // same bubble to change or delete its note. Both live inside the conversation's scroller, so they move with the text.
 
 /** Where, in the scroller's content, a selection or a block sits. */
@@ -44,15 +45,12 @@ export function SelectionBar({
   at,
   onAnnotate,
   onCopy,
-  onBookmark,
 }: {
   scroller: RefObject<HTMLElement | null>;
   at: ContentRect;
   onAnnotate(): void;
   /** 复制 (2026-10-19, in place of the right-click menu): the bar stays, saying 已复制 a moment. */
   onCopy?(): void;
-  /** 书签 (2026-10-19): keeps the passage under the session's topic. */
-  onBookmark?(): void;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -60,7 +58,7 @@ export function SelectionBar({
     const t = setTimeout(() => setCopied(false), 1200);
     return () => clearTimeout(t);
   }, [copied]);
-  const { style, ref } = usePlacement(scroller, at, 66 +(onBookmark ? 54 : 0) + (onCopy ? 64 : 0));
+  const { style, ref } = usePlacement(scroller, at, 66 + (onCopy ? 64 : 0));
   return (
     <div ref={ref} className="sel-bar" style={style} role="toolbar" aria-label="选中的文字" data-testid="selection-bar" onMouseDown={(e) => e.preventDefault()}>
       <button type="button" onClick={onAnnotate}>
@@ -77,11 +75,6 @@ export function SelectionBar({
           data-testid="selection-copy"
         >
           {copied ? "已复制" : "复制"}
-        </button>
-      )}
-      {onBookmark && (
-        <button type="button" onClick={onBookmark} title="加到这个专题的书签" data-testid="selection-bookmark">
-          书签
         </button>
       )}
     </div>
