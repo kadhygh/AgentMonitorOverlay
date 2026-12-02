@@ -9,5 +9,5 @@ import { DeskPage } from "./DeskPage.js";
 export const deskView: ViewDef<"desk"> = {
   kind: "desk",
   experimental: "desk",
-  render: (_view, { link, state, data, setView }) => <DeskPage link={link} state={state} checklist={data.checklist} setView={setView} />,
+  render: (_view, { link, state, setView }) => <DeskPage link={link} state={state} setView={setView} />,
 };

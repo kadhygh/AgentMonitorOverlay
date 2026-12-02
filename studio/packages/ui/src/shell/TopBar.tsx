@@ -168,6 +168,7 @@ export function ViewBar({
   onView,
   onNew,
   search,
+  lead,
   data,
   disabled = false,
 }: {
@@ -180,6 +181,8 @@ export function ViewBar({
   onNew(): void;
   /** 搜索 (stage 14), left of "+ 新任务". */
   search?: ReactNode;
+  /** 工作台's 「主控」 (desk/LeadPop.tsx, 测试功能), right beside "+ 新任务". */
+  lead?: ReactNode;
   disabled?: boolean;
 }) {
   return (
@@ -208,6 +211,7 @@ export function ViewBar({
       </nav>
       <div className="spacer" />
       {search}
+      {lead}
       <button type="button" className="btn-primary" onClick={onNew} disabled={disabled} title="新建任务（Ctrl N 在任何页面打开快速启动条）">
         + 新任务
       </button>

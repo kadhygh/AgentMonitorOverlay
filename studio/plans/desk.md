@@ -14,7 +14,7 @@
 
 - **整个 AMO 一张工作台**，不属于哪个会话或任务；放人的常用功能。**和白板分开**，只共用底层（主题变量）。
 - **就叫工作台**；**跨任务不用每次同意**；**页面可以访问本机地址**，外网不行（12-01）。本地服务器 AMO 不管。
-- **工作台主控是一个任务，可以有多个会话**，按管的事分（12-02 同意：一个主控任务、多个会话分管）。列表里是一张特殊的卡（钉住、任务标记「工作台」），工作台页面里嵌一栏它的对话（12-01 同意）。
+- **工作台主控是一个任务，可以有多个会话**，按管的事分（12-02 同意：一个主控任务、多个会话分管）。列表里是一张特殊的卡（钉住、任务标记「工作台」），点开是普通的任务页（12-02：留在常规任务列表里合理）。它的对话是「主控弹窗」（见下一条，12-02 取代了 12-01 的「工作台页面里嵌一栏」）。
 - 主控能**新建、归档任务和会话**（批注 10），在任何任务里开会话、传话，不用人逐次同意。
 - **数据先只用提示词**（12-02：「先只用提示词，我们跑起来再说」）：不加读写工作台数据的 MCP 工具。规则写在工作台文件夹的 `AGENTS.md`，主控派活时把区域的绝对路径写进第一句话。
 - **文件夹**默认 `文档\AMO 工作台`，本机 git 历史（12-02 按建议定）。
@@ -22,7 +22,8 @@
 - **`_amo/` 快照**（12-02 同意）：Host 把 AMO 的项目、任务、会话写成文件，主控派活前读它看占用。
 - **团队共享工作台**以后再做，见 `plans/later/desk-team.md`（12-02 同意）。
 - **默认页面是空白的**（12-02：「默认工作台看起来是个很奇怪的 kanban，我觉得我可能并不需要一上来就有这个。可以是个空白的页面，等着你（主控）来写。」）：只有一行淡色的「工作台还是空的。对主控说你想在这里放什么。」。
-- **主控对话改成单独的、可钉住的面板**（12-02：「主控会话应该有个单独的弹板，可以 pin 的那种。」现在嵌的任务页窄版挤坏了）：面板里只有对话（顶上一行：主控、会话切换、状态、钉住、收起、在任务页打开），对话复用 `task/SessionThread.tsx`。三个方案的原型在 `studio/out/desk-iter/lead-panel.html`（A 只在工作台里的停靠栏 / B 全局可唤出的浮板 + 钉住 / C 单独的窗口），推荐 B，**等人选**。
+- **主控对话是一个自由的弹窗**（12-02：「主控会话应该有个单独的弹板，可以 pin 的那种」；看了原型 `studio/out/desk-iter/lead-panel.html` 后：「我现在倾向于先做出一版自由的对话弹窗。这样相当于我可以随时和你聊。」）：浮在 Studio 上，拖头移动、拖边改大小，记住位置和大小；没钉住时 Esc 或点外面收起，钉住时换页面、点别处都开着，直到点收起，钉住也记住。入口是「+ 新任务」旁边的「主控」按钮和 Ctrl J，任何页面都能用。停靠右边、页面让位以后再说。
+- **对话用通用的那套**（12-02：「本身对话页面和常规的对话页面，核心逻辑和显示之类的内容都应该用通用的逻辑，不然的话要改多份儿。」）：弹窗只是一层壳，里面是任务页同一个 `SessionThread`。工作台页面不再嵌对话，整页给 `page.html`。
 
 ## 做法
 
@@ -36,9 +37,18 @@
 
 ### 页面和桥（`ui/src/desk/`）
 
-- 左栏「全部任务」下面的「工作台」进；左边是 `page.html`，右边嵌主控任务的对话（`TaskPage` 的 `narrow`：会话列表和侧栏默认收起），能收起。
+- 左栏「全部任务」下面的「工作台」进；整页是 `page.html`，页头「主控对话」叫出主控弹窗。
 - `page.html` 放在沙箱 iframe 里（只许脚本，来源是 null），Studio 在它的 head 最前面插一段：CSP（只许 127.0.0.1、localhost）、主题变量（和白板同一组）、`window.amo`。外链点了不跳。
 - `window.amo`：`read`、`write`、`list`（路径相对文件夹，不能出去、碰不到 `.git`，`_amo/` 只读，单个文件 2 MB 以内）、`say`（进主控任务最近的会话，开头标「【来自工作台页面】」）、`open`（打开任务）、`on("files" | "amo")`。改了 `page.html` 页面自己重载。
+
+### 主控弹窗（`ui/src/desk/LeadPop.tsx`）
+
+- `useDeskLead` 给 `App.tsx` 两样：`ViewBar` 里「+ 新任务」旁边的「主控」按钮（主控任务有会话在跑或等人时带点），和弹窗本身；测试功能关着或没有主控任务时都是空的，Ctrl J 也不听。
+- 弹窗 `position: fixed`、z 45（菜单和对话框 50 在它上面）。头一行：「主控」标记、会话名 ▾（主控任务没归档的会话，不含子 agent，带状态）、状态、「任务页」（打开主控任务的任务页，没钉住时顺便收起）、钉住、×。拖头移动，拖四边和四角改大小（最小 360×320，头总留在窗口里）。
+- 收起的规则：没钉住时 Esc（输入框里的 Esc 先给输入框自己的菜单，没人要才收；别处输入框里的 Esc 不管）、在弹窗外按下鼠标（菜单、对话框、「主控」按钮、提示条除外）、焦点进了工作台页面的 iframe（父页面收不到 iframe 里的点击）。Ctrl J 和 × 什么时候都收。
+- 记在本机（`localStorage` 的 `amo.desk.lead`）：位置大小、钉住、钉住时开着没有（下次打开 Studio 照样开着）、每个主控任务上次看的会话。默认会话是任务主控会话（`taskLeadIn`），没有就最早的。
+- 里面是 `SessionThread`，接线照脉络的会话弹窗（`tracks/RoundApp.tsx`）：`useSettings`、`useRemote`、`useOpenDecisions`、`useSessionData`、`run`/`busy`；为了放进弹窗另给的只有这几处，都是 `SessionThread` 已有的参数或回调：`shortView`（批注气泡留在小窗口里看得见）；`onPreview` 用查看器打开文件（弹窗没有右栏）；`onJump` 主控任务自己的会话在弹窗里切，别的任务的打开它的任务页；`onForkTurn` 开 `ForkDialog`，分出来的会话在弹窗里接着看。`SessionThread`、`Thread` 本身没改。
+- 新建主控（新建任务页「工作台」选项卡）后打开工作台页面并叫出弹窗（`openDeskLead()` 发一个窗口事件，弹窗还没拿到主控任务时也听得到）。
 
 ### 主控的工具（`desk_*`，5 个）
 
@@ -49,16 +59,18 @@
 
 ### 回滚
 
-关测试功能即可停用。删代码：`host/src/features/desk/`、`ui/src/desk/`、`e2e/studio/desk.spec.ts`，再撤掉这几处注册：`features/index.ts`、`service.ts`、`core/feature.ts`、`feature-deps.test.ts`、`mcp/groups.ts`、`mcp/names.ts`、`store/kv-keys.ts`、`protocol` 的 `desk.ts` 和 `api.ts`、`sessions/service.ts` 的 `into`、界面的 `views.ts`、`lastPlace.ts`、`features.ts`、`main.tsx`、`ScopeNav`、`App.tsx`、`NewTaskPage`、`TaskList`、`listView`、`lib/taskMarks.tsx` 的 desk 和 `styles/base.css` 的那条样式、`TaskPage` 的 `narrow`。
+关测试功能即可停用（弹窗、「主控」按钮、Ctrl J 一起没有）。删代码：`host/src/features/desk/`、`ui/src/desk/`、`e2e/studio/desk.spec.ts`，再撤掉这几处注册：`features/index.ts`、`service.ts`、`core/feature.ts`、`feature-deps.test.ts`、`mcp/groups.ts`、`mcp/names.ts`、`store/kv-keys.ts`、`protocol` 的 `desk.ts` 和 `api.ts`、`sessions/service.ts` 的 `into`、界面的 `views.ts`、`lastPlace.ts`、`features.ts`、`main.tsx`、`ScopeNav`、`App.tsx`（`useDesk` / `useDeskLead` 三行、`ViewBar` 的 `lead`、`{deskLead.pop}`）、`shell/TopBar.tsx` 的 `ViewBar` 的 `lead` 参数、`NewTaskPage` 和 `newtask/view.tsx` 的 `onDesk`、`TaskList`、`listView`、`lib/taskMarks.tsx` 的 desk 和 `styles/base.css` 的那条样式。`TaskPage` 的 `narrow` 已在 12-02 删掉（弹窗不用它），`TaskPage` 回到工作台之前的样子。
+
+只想退回「工作台页面里嵌对话」：撤掉主控弹窗那个提交即可（它只动 `ui/src/desk/`、`App.tsx`、`TopBar.tsx`、`listView.tsx`、`newtask/view.tsx`、`TaskPage.tsx` 和 e2e）。
 
 ## 分步
 
 | 步 | 内容 | 状态 |
 |---|---|---|
-| 1 | 文件夹、git、`_amo/`、左栏入口、iframe 显示 `page.html`、新建任务页的「工作台」选项卡、列表里的特殊卡、页面里嵌对话 | 做完（12-02） |
+| 1 | 文件夹、git、`_amo/`、左栏入口、iframe 显示 `page.html`、新建任务页的「工作台」选项卡、列表里的特殊卡、页面里嵌对话（12-02 换成主控弹窗） | 做完（12-02） |
 | 2 | 桥：读写列文件、`say`、`open`、订阅文件和 AMO 的变化 | 做完（12-02） |
 | 3 | 主控跨任务：建任务、开会话、传话、归档会话和任务 | 做完（12-02） |
 | 4 | 维护搬进来：区域 `AMO维护/`（README 写派活规则，一件事一个 JSON）；`release.mjs` 发包后写版本；`scripts/maint.mjs` 和 `.git/amo-maint.json` 退役 | 没开工 |
 | 5 | 兜底检查：派出去的会话结束了却没改它的记录，Host 在 `_amo/` 里标出来，主控补 | 没开工 |
 
-还没做的：页面上的批注（白板那样钉在页面上、随下一条消息带给主控）；工作台文件夹自动加进派出去的会话的可读写范围（现在只靠第一句话里的路径，Claude 会话读项目外的文件可能要人批）；设置里改文件夹的界面（接口 `PUT /api/desk` 有了）。
+还没做的：主控弹窗停靠在窗口右边、页面让出位置（12-02 人说先做自由弹窗，以后再说）；页面上的批注（白板那样钉在页面上、随下一条消息带给主控）；工作台文件夹自动加进派出去的会话的可读写范围（现在只靠第一句话里的路径，Claude 会话读项目外的文件可能要人批）；设置里改文件夹的界面（接口 `PUT /api/desk` 有了）。

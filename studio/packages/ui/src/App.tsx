@@ -41,6 +41,8 @@ import { HostErrorToast, PaneBoundary } from "./lib/ErrorBoundary.js";
 import { useMascotIcon } from "./focus/mascot.js";
 import { useSessionSeen, withGrants } from "./lib/sessionSeen.js";
 import { remoteButton, useRemote } from "./remote/remote.js";
+import { useDesk } from "./desk/useDesk.js";
+import { useDeskLead } from "./desk/LeadPop.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 
 // The shell: the Host connection, the scope and the view in front, the top bar and the left column. Pages come from
@@ -119,6 +121,10 @@ export function App() {
   const proposals = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const { todos } = useTodos(host.kind === "ready" ? host.link : NO_LINK);
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
+  // 工作台 (测试功能, 2026-12-02): the 主控弹窗 and its 「主控」 button, on every page once there is a 主控 (desk/LeadPop.tsx).
+  const deskInfo = useDesk(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" && experimentalOn(settings?.experimentalFeatures, "desk"));
+  const deskTask = host.kind === "ready" && deskInfo?.taskId ? host.state.tasks.find((t) => t.id === deskInfo.taskId && !t.archivedAt) : undefined;
+  const deskLead = useDeskLead(host.kind === "ready" ? { link: host.link, state: host.state } : null, deskTask, (next) => setView(next));
   // 远程 (2026-10-29): the top bar's button — 「远程 · N 在线」, a dot while something waits.
   const remoteState = useRemote(host.kind === "ready" ? host.link : null);
   // 值守 (2026-10-31): kept live for the top bar, its dialog and the marks on tasks and sessions.
@@ -357,6 +363,7 @@ export function App() {
             onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
             // On the list its own box filters; the jump search folds to 「Ctrl K 跳转」 (2026-12-01).
             search={<SearchBox state={state} onOpen={openHit} compact={shown.kind === "list"} />}
+            lead={deskLead.button}
             data={ctx.data}
           />
           {/* A page that fails to render says so; the title bar, the left column and the sessions carry on. */}
@@ -366,6 +373,7 @@ export function App() {
         </div>
       </div>
       <HostErrorToast />
+      {deskLead.pop}
       {settingsOpen && (
         <SettingsDialog
           key={settingsOpen.at}

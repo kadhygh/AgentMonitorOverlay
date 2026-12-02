@@ -9,7 +9,9 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 // 工作台 (设置 → 测试功能 → 工作台, 2026-12-02, plans/desk.md): one for the whole of AMO. Its 主控 is made in the new-task
 // page's 「工作台」 tab, works in the 工作台 folder (git, AGENTS.md, page.html), is pinned and marked in the task list, and
 // is listed the desk_* tools (making tasks and sessions in other projects without asking). The page runs in a sandboxed
-// frame with window.amo: read / write / list / say / open, and hears when files and AMO change.
+// frame with window.amo: read / write / list / say / open, and hears when files and AMO change. The 主控's conversation
+// is the 主控弹窗 (12-02): 「主控」 beside 「+ 新任务」 or Ctrl J on any page; not pinned, Esc or a press outside puts it
+// away; pinned, it stays across pages; the task page shows the same session.
 
 let studio: Studio | undefined;
 
@@ -55,14 +57,22 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await screenshot(app, "studio", "desk-new-tab", page);
   await page.getByTestId("draft-start").click();
 
-  // The 工作台 page: the 主控's page in its frame, its conversation beside it.
+  // The 工作台 page: the 主控's page in its frame, the whole page; the 主控弹窗 opens over it once the 主控 is made.
   await expect(page.getByTestId("desk-page")).toBeVisible({ timeout: 30_000 });
+  const pop = page.getByTestId("desk-lead");
+  const toggle = page.getByTestId("desk-lead-toggle");
+  const openPop = async () => {
+    if (!(await pop.isVisible())) await toggle.click();
+    await expect(pop).toBeVisible();
+  };
   const info = await studio.api<DeskInfo>("GET", "/api/desk");
   expect(info).toMatchObject({ folder, ready: true });
   const deskTask = (await state()).tasks.find((t) => t.id === info.taskId)!;
   expect(deskTask).toMatchObject({ title: "工作台主控", workspaceId: info.workspaceId });
   const lead = (await state()).sessions.find((s) => s.taskId === deskTask.id)!;
-  await expect(page.getByTestId("desk-lead").getByTestId("msg-user").first()).toContainText("你好，先看看工作台");
+  await expect(pop).toBeVisible();
+  await expect(pop.getByTestId("msg-user").first()).toContainText("你好，先看看工作台");
+  await expect(pop.getByTestId("desk-lead-session")).toBeVisible();
   const frame = page.frameLocator('[data-testid="desk-frame"]');
   // The first page is blank but for one faint line: the 主控 writes the rest (the user 12-02: 可以是个空白的页面).
   await expect(frame.locator("#hint")).toHaveText("工作台还是空的。对主控说你想在这里放什么。");
@@ -72,6 +82,39 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
     await page.waitForTimeout(200);
     await screenshot(app, "studio", "desk-page-dark", page);
   });
+  // Not pinned: Esc (from its composer too) puts it away, Ctrl J brings it back and puts it away, a press outside too.
+  await pop.getByLabel("输入消息").focus();
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+  await page.keyboard.press("Control+j");
+  await expect(pop).toBeVisible();
+  await page.keyboard.press("Control+j");
+  await expect(pop).toHaveCount(0);
+  await toggle.click();
+  await expect(pop).toBeVisible();
+  await page.getByTestId("desk-page").locator(".desk-folder").click();
+  await expect(pop).toHaveCount(0);
+  // Moved by its head and sized by an edge; where it was is kept for the next time.
+  await toggle.click();
+  const before = (await pop.boundingBox())!;
+  const hb = (await pop.locator(".desk-lead-head").boundingBox())!;
+  await page.mouse.move(hb.x + 30, hb.y + hb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hb.x - 170, hb.y + hb.height / 2 + 20, { steps: 4 });
+  await page.mouse.up();
+  const edge = (await pop.locator(".desk-lead-edge.s").boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2 - 60, { steps: 4 });
+  await page.mouse.up();
+  const moved = (await pop.boundingBox())!;
+  expect(Math.round(moved.x)).toBe(Math.round(before.x - 200));
+  expect(Math.round(moved.height)).toBe(Math.round(before.height - 60));
+  await page.keyboard.press("Control+j");
+  await expect(pop).toHaveCount(0);
+  await page.keyboard.press("Control+j");
+  await expect(pop).toBeVisible();
+  expect(Math.round((await pop.boundingBox())!.x)).toBe(Math.round(moved.x));
 
   // A page of the 主控's own: window.amo reads, writes and lists; it hears files change; the page reloads when page.html does.
   const own = `<!doctype html><html><head><meta charset="utf-8"></head><body>
@@ -100,8 +143,9 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await expect(frame.locator("#files")).toContainText("AMO维护/记录.json");
 
   // The 主控 hands work to another project (desk_task_create: no approval), the page hears AMO change.
-  await page.getByTestId("desk-lead").getByLabel("输入消息").fill(`[[mcp: desk_task_create ${JSON.stringify({ project: "alpha", title: "加金币掉落", text: "先读掉落表", report: false })}]]`);
-  await page.getByTestId("desk-lead").getByRole("button", { name: "发送", exact: true }).click();
+  await openPop();
+  await pop.getByLabel("输入消息").fill(`[[mcp: desk_task_create ${JSON.stringify({ project: "alpha", title: "加金币掉落", text: "先读掉落表", report: false })}]]`);
+  await pop.getByRole("button", { name: "发送", exact: true }).click();
   await expect.poll(async () => (await state()).tasks.find((t) => t.title === "加金币掉落")?.workspaceId, { timeout: 30_000 }).toBe(alpha.id);
   // The task comes first, then its session; startPeer records startedBy once the session has started.
   const startedBy = async () => {
@@ -119,18 +163,47 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   // 「对主控说」 from the page goes into the 主控's session, marked as from the page.
   await studio.api("PUT", "/api/desk/file", { path: "page.html", text: `<!doctype html><html><head></head><body><button id="say">说</button><script>document.getElementById("say").onclick = () => amo.say("加一块待办区域");</script></body></html>` });
   await frame.locator("#say").click();
-  await expect(page.getByTestId("desk-lead").getByTestId("msg-user").filter({ hasText: "【来自工作台页面】加一块待办区域" })).toHaveCount(1, { timeout: 15_000 });
+  await openPop();
+  await expect(pop.getByTestId("msg-user").filter({ hasText: "【来自工作台页面】加一块待办区域" })).toHaveCount(1, { timeout: 15_000 });
 
   // The task list: the 主控 pinned and marked 工作台; a click opens the 工作台 page.
   await studio.api("PUT", "/api/desk/file", { path: "page.html", text: own });
   await expect(frame.locator("#t")).toHaveText("我的工作台");
+  // Pinned: it stays when the page changes and when Esc is pressed.
+  await openPop();
+  await pop.getByTestId("desk-lead-pin").click();
+  await expect(pop.getByTestId("desk-lead-pin")).toHaveAttribute("aria-pressed", "true");
   await page.locator(".view-tabs").getByRole("button", { name: "列表", exact: true }).click();
+  await expect(pop).toBeVisible();
   const row = page.locator(`[data-testid="list-row"][data-task-id="${deskTask.id}"]`);
   await expect(row.locator('.amo-mark[data-mark="desk"]')).toHaveText("工作台");
   await expect(row.getByTestId("list-pin")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(pop).toBeVisible();
   await screenshot(app, "studio", "desk-list", page);
-  await row.locator(".tl-main, .tl-gmain").first().click();
-  await expect(page.getByTestId("desk-page")).toBeVisible();
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-lead-pop-dark", page);
+  });
+  // The 主控 is a task as any: the list opens its task page — the same session as the 主控弹窗, both ways. (Its row's
+  // left end: the pinned 主控弹窗 floats over the rest.)
+  await row.locator(".tl-main, .tl-gmain").first().click({ position: { x: 40, y: 10 } });
+  const taskPage = page.locator("section.taskpage");
+  await expect(taskPage).toBeVisible();
+  await expect(page.getByTestId("desk-page")).toHaveCount(0);
+  await expect(pop).toBeVisible();
+  await taskPage.getByLabel("输入消息").fill("从任务页说一句");
+  await taskPage.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(pop.getByTestId("msg-user").filter({ hasText: "从任务页说一句" })).toHaveCount(1, { timeout: 15_000 });
+  await expect(pop.getByText("MOCK: 从任务页说一句").first()).toBeVisible({ timeout: 15_000 });
+  await pop.getByLabel("输入消息").fill("从弹窗说一句");
+  await pop.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(taskPage.getByTestId("msg-user").filter({ hasText: "从弹窗说一句" })).toHaveCount(1, { timeout: 15_000 });
+  await expect(taskPage.getByText("MOCK: 从弹窗说一句").first()).toBeVisible({ timeout: 15_000 });
+  await screenshot(app, "studio", "desk-lead-pop-taskpage", page);
+  // × puts it away, pinned too.
+  await pop.getByTestId("desk-lead-close").click();
+  await expect(pop).toHaveCount(0);
 
   // The tab says there is one already.
   await page.getByRole("button", { name: "+ 新任务" }).click();
@@ -138,9 +211,13 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await expect(page.getByTestId("draft-desk-exists")).toContainText("工作台主控");
   await expect(page.getByTestId("draft-start")).toBeDisabled();
 
-  // Off again: the entry and the tab go, the folder and the task stay.
+  // Off again: the entry, the tab, the 「主控」 button and Ctrl J go, the folder and the task stay.
   await studio.api("PUT", "/api/settings", { experimentalFeatures: [] });
   await expect(page.getByTestId("nav-desk")).toHaveCount(0);
   await expect(page.getByTestId("draft-side-desk")).toHaveCount(0);
+  await expect(toggle).toHaveCount(0);
+  await page.keyboard.press("Control+j");
+  await page.waitForTimeout(300);
+  await expect(pop).toHaveCount(0);
   expect((await state()).tasks.find((t) => t.id === deskTask.id)?.archivedAt).toBeFalsy();
 });

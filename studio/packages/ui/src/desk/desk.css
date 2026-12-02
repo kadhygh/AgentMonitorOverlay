@@ -1,4 +1,4 @@
-/* 工作台 (2026-12-02, plans/desk.md): the 主控's page on the left, its conversation on the right. */
+/* 工作台 (2026-12-02, plans/desk.md): the 主控's page.html takes the whole page; its conversation is the 主控弹窗 (LeadPop.tsx). */
 .desk-page { flex: 1; display: flex; min-height: 0; min-width: 0; }
 .desk-main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .desk-head { gap: 10px; }
@@ -7,10 +7,39 @@
 .desk-frame { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .desk-frame iframe { flex: 1; width: 100%; border: 0; display: block; background: var(--bg); }
 .desk-error { margin: 8px 16px 0; padding: 6px 10px; border: 1px solid var(--error); border-radius: 6px; color: var(--error); font-size: 12px; }
-.desk-lead { width: min(48%, 760px); min-width: 420px; display: flex; border-left: 1px solid var(--border); min-height: 0; }
-.desk-lead > .taskpage { min-width: 0; }
 .desk-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .desk-empty p { max-width: 520px; margin: 0; }
 .tl-row.desk, .tl-group.desk { box-shadow: inset 3px 0 0 var(--attention); background: color-mix(in srgb, var(--attention) 7%, transparent); }
 .draft-desk-where { margin: 0 0 12px; color: var(--text-dim); font-size: 13px; }
 .draft-desk-where code { font: 12px var(--font-code); }
+
+/* 主控弹窗 (LeadPop.tsx): floats over Studio, under menus and dialogs (z 50); moved by its head, sized by its edges. */
+.desk-lead-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.desk-lead-toggle[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+.desk-lead-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.desk-lead-pop { position: fixed; z-index: 45; display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--border-strong); border-radius: calc(var(--r-l) + 2px); box-shadow: 0 16px 40px var(--shadow), 0 2px 8px var(--shadow); overflow: hidden; }
+.desk-lead-pop.pinned { border-color: var(--primary); }
+.desk-lead-head { flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--border); background: var(--bg-header); cursor: move; user-select: none; }
+.desk-lead-session { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 45%; padding: 2px 6px; border: 0; border-radius: var(--r-btn); background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.desk-lead-session:hover { background: var(--chip); }
+.desk-lead-session > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-lead-caret { color: var(--text-faint); font-size: 10px; }
+.desk-lead-status { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-cap); white-space: nowrap; }
+.desk-lead-gap { flex: 1; }
+.desk-lead-head .btn-ghost[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+.desk-lead-body { flex: 1; min-height: 0; }
+.desk-lead-edge { position: absolute; z-index: 2; }
+.desk-lead-edge.n, .desk-lead-edge.s { left: 10px; right: 10px; height: 5px; cursor: ns-resize; }
+.desk-lead-edge.e, .desk-lead-edge.w { top: 10px; bottom: 10px; width: 5px; cursor: ew-resize; }
+.desk-lead-edge.n { top: 0; }
+.desk-lead-edge.s { bottom: 0; }
+.desk-lead-edge.e { right: 0; }
+.desk-lead-edge.w { left: 0; }
+.desk-lead-edge.ne, .desk-lead-edge.nw, .desk-lead-edge.se, .desk-lead-edge.sw { width: 10px; height: 10px; }
+.desk-lead-edge.ne { top: 0; right: 0; cursor: nesw-resize; }
+.desk-lead-edge.sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.desk-lead-edge.nw { top: 0; left: 0; cursor: nwse-resize; }
+.desk-lead-edge.se { bottom: 0; right: 0; cursor: nwse-resize; }
+/* While moving or sizing: the page's frame would take the pointer, and text would be selected. */
+body.desk-lead-dragging { user-select: none; }
+body.desk-lead-dragging iframe { pointer-events: none; }

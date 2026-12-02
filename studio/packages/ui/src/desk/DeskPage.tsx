@@ -1,28 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChecklistItem, DeskInfo, StateSnapshot } from "@amo-studio/protocol";
+import type { DeskInfo, StateSnapshot } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
-import { TaskPage } from "../task/TaskPage.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
-import { readStored, writeStored } from "../lib/stored.js";
 import type { View } from "../shell/views.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
+import { openDeskLead } from "./LeadPop.js";
 import { useDesk } from "./useDesk.js";
 
-const CHAT_KEY = "amo.desk.chat";
-
 /**
- * 工作台 (设置 → 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's page.html on the left, the 主控 task's conversation on
- * the right (the user, 12-01: 主控会话…直接在工作台里内嵌), foldable. Without a 主控 yet it says where to make one.
+ * 工作台 (设置 → 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's page.html, the whole page. Its conversation is not
+ * beside it any more but the 主控弹窗 (LeadPop.tsx), called up here by 「主控对话」 and anywhere by 「主控」 or Ctrl J (the
+ * user 12-02: 主控会话应该有个单独的弹板). Without a 主控 yet it says where to make one.
  */
-export function DeskPage({ link, state, checklist, setView }: { link: HostLink; state: StateSnapshot; checklist: readonly ChecklistItem[]; setView(view: View): void }) {
+export function DeskPage({ link, state, setView }: { link: HostLink; state: StateSnapshot; setView(view: View): void }) {
   const info = useDesk(link, true);
   const task = info?.taskId ? state.tasks.find((t) => t.id === info.taskId && !t.archivedAt) : undefined;
-  const [chat, setChat] = useState(() => readStored(CHAT_KEY) !== "0");
-  const toggleChat = (open: boolean) => {
-    setChat(open);
-    writeStored(CHAT_KEY, open ? "1" : "0");
-  };
 
   if (!info) return <div className="placeholder">正在读取工作台…</div>;
   if (!task)
@@ -35,7 +28,7 @@ export function DeskPage({ link, state, checklist, setView }: { link: HostLink; 
       </div>
     );
   return (
-    <section className={chat ? "desk-page chat" : "desk-page"} aria-label="工作台" data-testid="desk-page">
+    <section className="desk-page" aria-label="工作台" data-testid="desk-page">
       <div className="desk-main">
         <div className="page-head desk-head">
           <span className="page-crumb desk-title">工作台</span>
@@ -43,32 +36,12 @@ export function DeskPage({ link, state, checklist, setView }: { link: HostLink; 
             {info.folder}
           </code>
           <span className="spacer" />
-          {!chat && (
-            <button type="button" className="btn-ghost small" onClick={() => toggleChat(true)} data-testid="desk-chat-open">
-              主控对话
-            </button>
-          )}
+          <button type="button" className="btn-ghost small" onClick={openDeskLead} title="和主控对话（任何页面都可以按 Ctrl J 或点「+ 新任务」旁边的「主控」）" data-testid="desk-chat-open">
+            主控对话
+          </button>
         </div>
         <DeskFrame link={link} info={info} onOpen={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "desk" } })} />
       </div>
-      {chat && (
-        <div className="desk-lead" data-testid="desk-lead">
-          <TaskPage
-            key={task.id}
-            link={link}
-            task={task}
-            sessions={state.sessions}
-            tasks={state.tasks}
-            workspaces={state.workspaces}
-            topics={state.topics}
-            profiles={state.profiles}
-            checklist={checklist.filter((i) => i.taskId === task.id)}
-            narrow
-            backLabel="收起"
-            onBack={() => toggleChat(false)}
-          />
-        </div>
-      )}
     </section>
   );
 }
