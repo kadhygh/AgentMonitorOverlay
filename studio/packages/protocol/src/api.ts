@@ -344,7 +344,7 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "desk",
     label: "工作台",
-    hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认 文档\\AMO 工作台，带本机 git 历史），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
+    hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认在 Studio 的数据文件夹里的 desk，带本机 git 历史，开着时下面能换位置），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
     stage: "dev",
   },
 ];
@@ -1073,6 +1073,10 @@ export interface HostRoutes
   "PUT /api/sessions/:id/whiteboard": { req: { on?: boolean; seen?: true }; res: import("./whiteboard.js").WhiteboardData };
   // 工作台 (2026-12-02, desk.ts): the folder, its 工作台主控 task, and the page's bridge.
   "GET /api/desk": { req: void; res: import("./desk.js").DeskInfo };
+  /**
+   * 设置 the 工作台 folder (empty: the default, `desk` in the data folder). Set up already: moved there whole, or a 工作台
+   * already there is taken up (`moved` says which); refused while a session working in it is in a turn (R3-1).
+   */
   "PUT /api/desk": { req: { folder?: string | null }; res: import("./desk.js").DeskInfo };
   /** Makes the folder ready (git, first files) and registers it as the project 工作台; the new-task page's 工作台 tab calls it first. */
   "POST /api/desk/setup": { req: void; res: import("./desk.js").DeskInfo };

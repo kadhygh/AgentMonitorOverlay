@@ -268,7 +268,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
             {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
             {page === "experimental" && (
               <>
-                <ExperimentalSection link={link} on={settings?.experimentalFeatures ?? []} />
+                <ExperimentalSection link={link} state={state} on={settings?.experimentalFeatures ?? []} />
                 <DevUiSection link={link} dir={settings?.devUiDir ?? null} />
               </>
             )}

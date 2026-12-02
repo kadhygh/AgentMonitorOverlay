@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { HostEvent, ModelProfile, Session, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -11,6 +11,8 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { DESK_TOOLS } from "./mcp.js";
+import { DESK_FOLDER_KEY, DESK_TASK_KEY } from "./service.js";
+import { realFs } from "./move.js";
 
 // 工作台 (2026-12-02, plans/desk.md): the folder made ready, the page's bridge kept inside it, _amo/, and the 工作台主控's
 // cross-task tools — all only while 测试功能 「工作台」 is on.
@@ -164,4 +166,142 @@ describe("工作台", () => {
     expect(await service.desk.say({ text: "加一块待办" })).toEqual({ sessionId: lead.id });
     await until(() => store.listItems(lead.id).some((i) => i.type === "user" && i.text === "【来自工作台页面】加一块待办"));
   });
+});
+
+// 工作台文件夹 (R3-1, 2026-12-02; the user: 默认用 amo 的 data 文件夹，但是可以设置成别的): the default beside the database,
+// an old 工作台 kept where it is, and a move — whole, with its git, nothing lost when it fails.
+describe("工作台文件夹", () => {
+  const git = (cwd: string) => execFileSync("git", ["log", "--format=%s"], { cwd, encoding: "utf8" });
+  const exdev = (target: string) => (from: string, to: string) => {
+    if (to === target) throw Object.assign(new Error("cross-device"), { code: "EXDEV" });
+    renameSync(from, to);
+  };
+
+  it("defaults to desk in the data folder; a 工作台 made before stays where it is", () => {
+    delete process.env.AMO_STUDIO_DESK_DIR;
+    expect(service.desk.defaultFolder()).toBe(join(root, "desk"));
+    const old = join(root, "文档", "AMO 工作台");
+    mkdirSync(old, { recursive: true });
+    const ws = store.addWorkspace({ path: old, name: "工作台" });
+    const task = store.createTask({ title: "工作台主控", workspaceId: ws.id });
+    store.setKv(DESK_TASK_KEY, task.id);
+    service.desk.watch();
+    expect(service.desk.folder()).toBe(old);
+    expect(store.getKv(DESK_FOLDER_KEY)?.value).toBe(old);
+  });
+
+  it("moves the folder whole: its git, its files, its project and AGENTS.md; the old sessions archived, a new one on", async () => {
+    const { lead, deskTask } = await ready();
+    const from = service.desk.folder();
+    service.desk.writeFile({ path: "AMO维护/items/R1.json", text: "{}" });
+    const to = join(root, "G盘", "AMO-Desk");
+    const info = await service.desk.setFolder({ folder: to });
+    expect(info).toMatchObject({ folder: to, ready: true, moved: { from, to, adopted: false, archived: [lead.id], leftover: null } });
+    expect(existsSync(from)).toBe(false);
+    expect(readFileSync(join(to, "AMO维护", "items", "R1.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(to, "AGENTS.md"), "utf8")).toContain(to);
+    expect(readFileSync(join(to, "AGENTS.md"), "utf8")).not.toContain(from);
+    expect(git(to)).toContain("工作台：开始");
+    expect(git(to)).toContain(`工作台：从 ${from} 搬到这里`);
+    expect(store.getWorkspace(info.workspaceId!)!.path).toBe(to);
+    expect(store.getSession(lead.id)!.archivedAt).toBeTruthy();
+    const next = store.getSession(info.moved!.sessionId!)!;
+    expect(next).toMatchObject({ taskId: deskTask.id, profileId: "p-ds", workspaceId: info.workspaceId });
+    const first = store.listItems(next.id).find((i) => i.type === "user");
+    expect(first && first.type === "user" ? first.text : "").toContain("【工作台搬家】");
+    // Back to the default: moved again, nothing remembered.
+    delete process.env.AMO_STUDIO_DESK_DIR;
+    await until(() => !["running"].includes(store.getSession(next.id)!.status));
+    const back = await service.desk.setFolder({ folder: "" });
+    expect(back.folder).toBe(join(root, "desk"));
+    expect(store.getKv(DESK_FOLDER_KEY)).toBeFalsy();
+  }, 30_000);
+
+  it("onto another drive: copied, then the original removed", async () => {
+    await ready();
+    const from = service.desk.folder();
+    const to = join(root, "D", "desk");
+    service.desk.moveFs = { ...realFs, rename: exdev(to) };
+    const info = await service.desk.setFolder({ folder: to });
+    expect(info.moved).toMatchObject({ adopted: false, leftover: null });
+    expect(existsSync(from) || existsSync(`${from}.amo-moving`)).toBe(false);
+    expect(git(to)).toContain("工作台：开始");
+  }, 30_000);
+
+  it("a copy that fails puts everything back: the folder, its project, its sessions", async () => {
+    const { lead } = await ready();
+    const from = service.desk.folder();
+    const wsId = service.desk.info().workspaceId!;
+    const to = join(root, "D", "desk");
+    mkdirSync(to, { recursive: true });
+    service.desk.moveFs = {
+      ...realFs,
+      rename: exdev(to),
+      copy: (a, b) => {
+        cpSync(join(a, "AGENTS.md"), join(b, "AGENTS.md"));
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    };
+    await expect(service.desk.setFolder({ folder: to })).rejects.toThrow(/工作台留在原处，什么都没丢/);
+    expect(existsSync(join(from, ".git")) && existsSync(join(from, "page.html"))).toBe(true);
+    expect(existsSync(`${from}.amo-moving`)).toBe(false);
+    expect(existsSync(join(to, "AGENTS.md"))).toBe(false);
+    expect(service.desk.folder()).toBe(from);
+    expect(store.getWorkspace(wsId)!.path).toBe(from);
+    expect(store.getSession(lead.id)!.archivedAt).toBeFalsy();
+  }, 30_000);
+
+  it("a folder held by another program is not moved, and says to close it", async () => {
+    const { lead } = await ready();
+    const from = service.desk.folder();
+    service.desk.moveFs = {
+      ...realFs,
+      rename: (a, b) => {
+        if (a === from) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        renameSync(a, b);
+      },
+    };
+    await expect(service.desk.setFolder({ folder: join(root, "elsewhere") })).rejects.toThrow(/正被别的程序占着.*关掉后再搬/);
+    expect(service.desk.folder()).toBe(from);
+    expect(store.getSession(lead.id)!.archivedAt).toBeFalsy();
+  }, 30_000);
+
+  // The real thing on Windows: a process working in the folder (as a 主控's CLI does) holds it.
+  it.runIf(process.platform === "win32")("a folder a process works in is not moved (Windows)", async () => {
+    const { lead } = await ready();
+    const from = service.desk.folder();
+    const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { cwd: from, stdio: "ignore" });
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      await expect(service.desk.setFolder({ folder: join(root, "elsewhere") })).rejects.toThrow(/正被别的程序占着/);
+      expect(existsSync(join(from, ".git"))).toBe(true);
+      expect(existsSync(join(root, "elsewhere"))).toBe(false);
+      expect(store.getSession(lead.id)!.archivedAt).toBeFalsy();
+    } finally {
+      child.kill();
+    }
+  }, 30_000);
+
+  it("a place that is a 工作台 already is taken up as it is; one with other files, or a 主控 in a turn, refuses", async () => {
+    const { lead } = await ready();
+    const from = service.desk.folder();
+    const full = join(root, "full");
+    mkdirSync(full);
+    writeFileSync(join(full, "x.txt"), "x");
+    await expect(service.desk.setFolder({ folder: full })).rejects.toThrow(/已经有别的文件/);
+    await expect(service.desk.setFolder({ folder: join(from, "inner") })).rejects.toThrow(/不能在现在的工作台文件夹里面/);
+    store.updateSession(lead.id, { status: "running" });
+    await expect(service.desk.setFolder({ folder: join(root, "elsewhere") })).rejects.toThrow(/还在跑/);
+    store.updateSession(lead.id, { status: "idle" });
+    expect(store.getSession(lead.id)!.archivedAt).toBeFalsy();
+
+    const other = join(root, "其他工作台");
+    mkdirSync(join(other, ".git"), { recursive: true });
+    writeFileSync(join(other, "AGENTS.md"), "# 别的工作台");
+    const info = await service.desk.setFolder({ folder: other });
+    expect(info.moved).toMatchObject({ adopted: true, archived: [lead.id] });
+    expect(existsSync(join(from, "AGENTS.md"))).toBe(true);
+    expect(readFileSync(join(other, "AGENTS.md"), "utf8")).toBe("# 别的工作台");
+    expect(store.getWorkspace(info.workspaceId!)!.path).toBe(other);
+  }, 30_000);
 });

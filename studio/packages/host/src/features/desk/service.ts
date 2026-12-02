@@ -1,12 +1,13 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, experimentalEnabled, inTurn, type DeskEntry, type DeskFile, type DeskInfo, type HostEvent, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, experimentalEnabled, inTurn, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type HostEvent, type Id, type Session, type Task } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
 import { deskSnapshot } from "./snapshot.js";
+import { isDesk, moveFolder, realFs, targetProblem, within, type MoveFs } from "./move.js";
 
 /** Where the person put the folder (absent: the default). */
 export const DESK_FOLDER_KEY = "desk:folder";
@@ -52,11 +53,33 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (!this.enabled()) throw new HostError("bad_request", "工作台没有打开：在 设置 → 测试功能 里打开「工作台」");
   }
 
-  /** 文档\AMO 工作台 (12-02, the user took my suggestion); tests and e2e get their own place. */
+  /**
+   * `desk` in Studio's data folder (R3-1, the user 12-02: 工作台功能正式开启时，默认用 amo 的 data 文件夹，但是可以设置成别的) —
+   * beside the database, not the data folder itself (the database and host-token are there); an ASCII name. Before, it
+   * was 文档\AMO 工作台, joined onto the home folder, which missed a 文档 the system had moved (D:\MyDoc\Doc). Tests and
+   * e2e get their own place.
+   */
   defaultFolder(): string {
     if (process.env.AMO_STUDIO_DESK_DIR) return process.env.AMO_STUDIO_DESK_DIR;
-    if (process.env.AMO_STUDIO_TEST === "1") return join(tmpdir(), `amo-studio-test-desk-${process.pid}`);
-    return join(homedir(), "Documents", "AMO 工作台");
+    if (this.store.path === ":memory:") return join(tmpdir(), `amo-studio-test-desk-${process.pid}`);
+    return join(dirname(this.store.path), "desk");
+  }
+
+  /**
+   * A 工作台 made before the default moved (R3-1) stays where it is: its folder — the project its 主控 task runs in, else
+   * the old default when that one is set up — is kept as the person's choice. Once, at the Host's start.
+   */
+  private keepOldFolder(): void {
+    if (this.store.getKv(DESK_FOLDER_KEY)?.value) return;
+    const id = this.store.getKv(DESK_TASK_KEY)?.value;
+    const task = id ? this.store.getTask(id) : undefined;
+    let old = task ? this.store.getWorkspace(task.workspaceId)?.path : undefined;
+    const legacy = join(homedir(), "Documents", "AMO 工作台");
+    if (!old && !process.env.AMO_STUDIO_DESK_DIR && process.env.AMO_STUDIO_TEST !== "1" && isDesk(legacy)) old = legacy;
+    if (old && resolve(old).toLowerCase() !== resolve(this.defaultFolder()).toLowerCase()) {
+      this.store.setKv(DESK_FOLDER_KEY, old);
+      this.log(`desk: kept the 工作台 where it is: ${old} (the default is ${this.defaultFolder()} now)`);
+    }
   }
 
   folder(): string {
@@ -79,17 +102,97 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return { folder, defaultFolder: this.defaultFolder(), ready: existsSync(join(folder, ".git")) && existsSync(join(folder, "AGENTS.md")), workspaceId: this.workspaceId(), taskId: this.taskId() };
   }
 
-  /** 设置 the folder: only while no 工作台主控 works in the old one (its project is that folder). */
-  setFolder(input: { folder?: unknown }): DeskInfo {
+  /** Tests: the file operations a move uses (failures put in). */
+  moveFs: MoveFs = realFs;
+
+  /**
+   * 设置 → 工作台文件夹 (R3-1, 2026-12-02): where the 工作台 is. Not set up yet: only remembered. Set up: moved there whole
+   * (move.ts: its .git with it; nothing lost when it fails), or — when the place is a 工作台 already — that one is used
+   * and neither is touched. Its project follows, AGENTS.md's path too. The sessions working in it ran in the old folder
+   * (Claude keeps a conversation by the folder it ran in, Codex and DSH keep the folder in the thread): they are archived
+   * first — which also closes their processes, which hold the folder on Windows — and the 主控 task goes on in a new
+   * session on the model of its latest one, told where it is now. Refused while one of them is in a turn.
+   */
+  async setFolder(input: { folder?: unknown }): Promise<DeskInfo> {
     this.requireEnabled();
     const raw = input.folder;
-    if (raw !== null && raw !== undefined && raw !== "" && (typeof raw !== "string" || !isAbsolute(raw.trim()))) throw new HostError("bad_request", "folder 要写完整路径，比如 D:\\AMO 工作台");
-    const next = typeof raw === "string" && raw.trim() ? resolve(raw.trim()) : "";
-    if (this.taskId() && resolve(next || this.defaultFolder()).toLowerCase() !== resolve(this.folder()).toLowerCase()) throw new HostError("conflict", "工作台主控在现在的文件夹里工作：先归档工作台任务，再换文件夹");
-    if (next) this.store.setKv(DESK_FOLDER_KEY, next);
-    else this.store.deleteKv(DESK_FOLDER_KEY);
+    if (raw !== null && raw !== undefined && raw !== "" && (typeof raw !== "string" || !isAbsolute(raw.trim()))) throw new HostError("bad_request", "folder 要写完整路径，比如 D:\\AMO-Desk");
+    const chosen = typeof raw === "string" && raw.trim() ? resolve(raw.trim()) : "";
+    const from = resolve(this.folder());
+    const to = resolve(chosen || this.defaultFolder());
+    const remember = () => {
+      if (chosen && chosen.toLowerCase() !== resolve(this.defaultFolder()).toLowerCase()) this.store.setKv(DESK_FOLDER_KEY, chosen);
+      else this.store.deleteKv(DESK_FOLDER_KEY);
+    };
+    if (from.toLowerCase() === to.toLowerCase() || !isDesk(from)) {
+      remember();
+      this.publish({ type: "desk.changed", paths: [] });
+      return this.info();
+    }
+    if (within(to, from) || within(from, to)) throw new HostError("bad_request", `新位置不能在现在的工作台文件夹里面，也不能是它的上一级：${to}`);
+    const adopt = isDesk(to);
+    const problem = adopt ? null : targetProblem(to);
+    if (problem) throw new HostError("conflict", problem);
+    const wsId = this.workspaceId();
+    const taken = this.store.listWorkspaces().find((w) => !w.archivedAt && w.id !== wsId && resolve(w.path).toLowerCase() === to.toLowerCase());
+    if (taken) throw new HostError("conflict", `${to} 已经是项目「${taken.name}」了：换一个文件夹`);
+    const working = wsId ? this.store.listSessions().filter((x) => x.workspaceId === wsId && !x.archivedAt) : [];
+    const moving = working.find((x) => inTurn(x.status));
+    if (moving) throw new HostError("conflict", `主控的会话「${moving.title || moving.id}」还在跑：等这一轮做完，或者在对话里停下，再搬`);
+
+    // The 主控 task's session to go on from: its latest main one.
+    const taskId = this.taskId();
+    const last = working.filter((x) => x.taskId === taskId && x.kind !== "sub").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    // Quiet: what is pending goes into the history first; no watcher, timer or git holds the folder.
+    if (this.commitTimer) {
+      clearTimeout(this.commitTimer);
+      this.commitTimer = null;
+      await this.commit("工作台：搬家前");
+    }
+    await this.committing;
+    this.close();
+    // Archived first: their processes close (on Windows a process's working folder cannot be renamed).
+    const archived: Session[] = [];
+    for (const x of working.filter((w) => w.kind !== "sub")) {
+      if (this.store.getSession(x.id)?.archivedAt) continue;
+      await this.f.sessions.archive(x.id);
+      archived.push(x);
+    }
+    let leftover: string | null = null;
+    try {
+      if (!adopt) leftover = moveFolder(from, to, this.moveFs).leftover;
+    } catch (err) {
+      for (const x of archived) await this.f.sessions.unarchive(x.id).catch(() => undefined);
+      this.startWatching();
+      throw err;
+    }
+    if (wsId) this.publish({ type: "workspace.upserted", workspace: this.store.setWorkspacePath(wsId, to) });
+    remember();
+    if (!adopt) {
+      // AGENTS.md names its folder (the first files were written with it): the new one now.
+      const rules = join(to, "AGENTS.md");
+      const text = readFileSync(rules, "utf8");
+      if (text.includes(from)) writeFileSync(rules, text.split(from).join(to));
+    }
+    this.lastSnapshot.clear();
+    this.writeSnapshot();
+    this.startWatching();
+    if (!adopt) await this.commit(`工作台：从 ${from} 搬到这里`);
+    let sessionId: Id | null = null;
+    if (taskId && last) {
+      const { mcp: _mcp, ...options } = last.options ?? {};
+      const said = [
+        `【工作台搬家】工作台文件夹${adopt ? "换成了" : "从"} ${adopt ? to : `${from} 搬到了 ${to}`}${adopt ? `（原来在 ${from}）` : ""}。`,
+        `之前的主控会话是在旧位置里开的，换了位置接不上，已经归档（在任务页还能看）：${archived.filter((x) => x.taskId === taskId).map((x) => `「${x.title || x.id}」`).join("、")}。`,
+        "先读这个文件夹里的 AGENTS.md 和 README.md，看看各区域的记录，接着做；做完告诉人你接上了哪些事。",
+      ].join("\n");
+      const started = await this.f.tasks.addSession(taskId, { profileId: last.profileId, options, ...(last.title ? { title: last.title } : {}), text: said });
+      sessionId = started.id;
+    }
     this.publish({ type: "desk.changed", paths: [] });
-    return this.info();
+    const moved: DeskMove = { from, to, adopted: adopt, archived: archived.map((x) => x.id), sessionId, leftover };
+    this.log(`desk: moved ${from} -> ${to}${adopt ? " (a 工作台 was there: used as it is)" : ""}; archived ${archived.length}; new session ${sessionId ?? "-"}${leftover ? `; left ${leftover}` : ""}`);
+    return { ...this.info(), moved };
   }
 
   /**
@@ -294,6 +397,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
 
   /** Started with the Host: _amo/ follows AMO, and the folder is watched while 工作台 is on and the folder ready. */
   watch(): void {
+    this.keepOldFolder();
     this.host.on("event", (e: HostEvent) => {
       if (e.type === "settings.updated") return this.startWatching();
       if (e.type === "task.upserted" || e.type === "session.upserted" || e.type === "workspace.upserted" || e.type === "topic.upserted" || e.type === "workspace.removed") this.scheduleSnapshot();
@@ -414,10 +518,13 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     });
   }
 
-  /** Tests: stop watching and the timers. */
+  /** Stops watching and the timers (tests; and before the folder moves). */
   close(): void {
     this.watcher?.close();
     this.watcher = null;
     for (const t of [this.snapshotTimer, this.filesTimer, this.commitTimer]) if (t) clearTimeout(t);
+    this.snapshotTimer = this.filesTimer = this.commitTimer = null;
+    this.changed.clear();
+    this.pendingCommit.clear();
   }
 }

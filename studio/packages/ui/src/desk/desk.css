@@ -43,3 +43,15 @@
 /* While moving or sizing: the page's frame would take the pointer, and text would be selected. */
 body.desk-lead-dragging { user-select: none; }
 body.desk-lead-dragging iframe { pointer-events: none; }
+
+/* 工作台文件夹 (DeskFolder.tsx, R3-1): where it is and 换位置… — 设置 → 测试功能 and the new-task tab. */
+.desk-folder-row { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 2px 0 8px 26px; }
+.desk-folder-row.compact { margin: 6px 0 0; }
+.desk-folder-row > .settings-label { flex: none; white-space: nowrap; min-width: 0; width: auto; }
+.desk-folder-row > button { flex: none; }
+.desk-folder-path { font: 12px var(--font-code); color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.desk-move-modal { width: 620px; gap: 10px; }
+.desk-move-to { display: flex; align-items: center; gap: 8px; }
+.desk-move-to .field { flex: 1; min-width: 0; }
+.desk-move-notes { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 13px; line-height: 1.6; }
+.desk-move-notes li { margin: 2px 0; }

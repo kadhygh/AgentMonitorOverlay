@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { EXPERIMENTAL_FEATURES, type ExperimentalFeature } from "@amo-studio/protocol";
+import { EXPERIMENTAL_FEATURES, type ExperimentalFeature, type StateSnapshot } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
+import { useDesk } from "../desk/useDesk.js";
+import { DeskFolderRow } from "../desk/DeskFolder.js";
 
 // 设置 → 测试功能 (2026-11-01, the user: 设置里加个测试功能页，这个功能加个开关): features still being tried out, each
 // off until turned on. Kept by the Host like 功能, so both windows follow the settings event; but the list here is the
@@ -13,13 +15,15 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 
 type Row = (typeof EXPERIMENTAL_FEATURES)[number];
 
-export function ExperimentalSection({ link, on }: { link: HostLink; on: readonly ExperimentalFeature[] }) {
+export function ExperimentalSection({ link, state, on }: { link: HostLink; state?: StateSnapshot; on: readonly ExperimentalFeature[] }) {
   // Shown at once; the Host's settings event confirms it (or the error puts it back).
   const [shown, setShown] = useState<readonly ExperimentalFeature[]>(on);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The feature whose own page is open; null: the list. */
   const [detail, setDetail] = useState<ExperimentalFeature | null>(null);
+  // 工作台 (R3-1, 2026-12-02): its folder under its row while it is on — where it is, and 换位置….
+  const desk = useDesk(link, on.includes("desk"));
   const key = on.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the list by content
   useEffect(() => setShown(on), [key]);
@@ -107,6 +111,7 @@ export function ExperimentalSection({ link, on }: { link: HostLink; on: readonly
         return (
           <div key={f.id} className="feature-with-detail">
             {check(f)}
+            {f.id === "desk" && desk && shown.includes("desk") && <DeskFolderRow link={link} info={desk} {...(state ? { state } : {})} />}
             {options.length > 0 && (
               <button type="button" className="btn-ghost small feature-detail-open" onClick={() => setDetail(f.id)} title={`${f.label}里已经有什么，还有哪些开发中的选项可以单独打开`} data-testid={`experimental-${f.id}-open`}>
                 详细设置{tried ? ` · 开了 ${tried} 项` : ""} ›

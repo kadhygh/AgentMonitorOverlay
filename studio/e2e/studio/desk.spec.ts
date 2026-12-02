@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -51,6 +51,14 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   // The new-task page in its 「工作台」 tab: the folder instead of topic and project.
   await expect(page.getByTestId("draft-side-desk")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("draft-desk-where")).toContainText(folder);
+  // R3-1: where it will be made, and 换位置… before it is (only remembered: nothing there to move yet).
+  await page.getByTestId("draft-desk-where").getByTestId("desk-folder-change").click();
+  const move = page.getByTestId("desk-move-dialog");
+  await expect(move).toContainText("工作台还没建：只改位置");
+  await expect(move.getByTestId("desk-move-go")).toHaveText("改位置");
+  await expect(move.getByTestId("desk-move-go")).toBeDisabled();
+  await move.getByRole("button", { name: "取消" }).click();
+  await expect(move).toHaveCount(0);
   await expect(page.getByRole("group", { name: "项目" })).toHaveCount(0);
   await page.getByRole("group", { name: "模型" }).getByTestId("model-tile").filter({ hasText: "Mock 模型" }).click();
   await page.getByLabel("第一句话").fill("你好，先看看工作台");
@@ -210,6 +218,41 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await page.getByTestId("draft-side-desk").click();
   await expect(page.getByTestId("draft-desk-exists")).toContainText("工作台主控");
   await expect(page.getByTestId("draft-start")).toBeDisabled();
+
+  // 设置 → 测试功能: the folder under 「工作台」; 换位置… moves it whole (R3-1). The 主控's session ran in the old folder:
+  // archived, and the 主控 goes on in a new one, told where it is now.
+  await page.getByRole("button", { name: "设置" }).click();
+  const settings = page.getByRole("dialog", { name: "设置" });
+  await settings.getByRole("tab", { name: "测试功能" }).click();
+  await expect(settings.getByTestId("desk-folder-path")).toHaveText(folder);
+  await settings.getByTestId("desk-folder-row").scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "desk-folder-settings", page);
+  await settings.getByTestId("desk-folder-change").click();
+  await expect(move).toContainText("换了位置接不上");
+  const newFolder = join(root, "AMO-Desk");
+  await move.getByTestId("desk-move-to").fill(newFolder);
+  await expect(move.getByTestId("desk-move-go")).toHaveText("搬过去");
+  await screenshot(app, "studio", "desk-move-dialog", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-move-dialog-dark", page);
+  });
+  await move.getByTestId("desk-move-go").click();
+  await expect(move).toHaveCount(0, { timeout: 30_000 });
+  await expect(settings.getByTestId("desk-folder-path")).toHaveText(newFolder);
+  await page.keyboard.press("Escape");
+  const after = await studio.api<DeskInfo>("GET", "/api/desk");
+  expect(after).toMatchObject({ folder: newFolder, ready: true, taskId: deskTask.id });
+  expect(existsSync(join(newFolder, ".git")) && existsSync(join(newFolder, "page.html"))).toBe(true);
+  expect(existsSync(folder)).toBe(false);
+  expect((await state()).workspaces.find((w) => w.id === info.workspaceId)?.path).toBe(newFolder);
+  expect((await state()).sessions.find((s) => s.id === lead.id)?.archivedAt).toBeTruthy();
+  const next = (await state()).sessions.find((s) => s.taskId === deskTask.id && !s.archivedAt)!;
+  expect(next.profileId).toBe(lead.profileId);
+  await toggle.click();
+  await expect(pop.getByTestId("msg-user").first()).toContainText("【工作台搬家】");
+  await screenshot(app, "studio", "desk-moved-lead", page);
+  await pop.getByTestId("desk-lead-close").click();
 
   // Off again: the entry, the tab, the 「主控」 button and Ctrl J go, the folder and the task stay.
   await studio.api("PUT", "/api/settings", { experimentalFeatures: [] });

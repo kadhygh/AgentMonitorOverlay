@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { BackButton } from "../shell/BackButton.js";
-import type { ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { DeskInfo, ModelProfile, Session, Task, Topic, Workspace } from "@amo-studio/protocol";
 import type { Scope } from "../board/Board.js";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { activeModel, useProfileChoices } from "../lib/choices.js";
@@ -34,6 +34,7 @@ import type { OutsideSession } from "@amo-studio/protocol";
 import { experimentalOn } from "../lib/features.js";
 import { useDesk } from "../desk/useDesk.js";
 import { deskDraft, markDesk } from "../desk/newTask.js";
+import { DeskFolderRow } from "../desk/DeskFolder.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
@@ -302,7 +303,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               />
             </label>
             {deskMode ? (
-              <DeskWhere folder={desk?.folder ?? null} existing={desk?.taskId ? (tasks.find((t) => t.id === desk.taskId)?.title ?? "工作台主控") : null} onOpen={onDesk} />
+              <DeskWhere link={link} desk={desk} existing={desk?.taskId ? (tasks.find((t) => t.id === desk.taskId)?.title ?? "工作台主控") : null} onOpen={onDesk} />
             ) : (
             <>
             {/* 2026-10-29: the topic first, then the project, its preferred ones first (plans/done/remote-page-and-new-task.md 4.2). */}
@@ -534,7 +535,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
 }
 
 /** The 「工作台」 tab's line instead of the topic and project: where the 主控 works, or that there is one already. */
-function DeskWhere({ folder, existing, onOpen }: { folder: string | null; existing: string | null; onOpen: (() => void) | undefined }) {
+function DeskWhere({ link, desk, existing, onOpen }: { link: HostLink; desk: DeskInfo | null; existing: string | null; onOpen: (() => void) | undefined }) {
   if (existing)
     return (
       <p className="draft-desk-where" data-testid="draft-desk-exists">
@@ -547,8 +548,10 @@ function DeskWhere({ folder, existing, onOpen }: { folder: string | null; existi
       </p>
     );
   return (
-    <p className="draft-desk-where" data-testid="draft-desk-where">
-      在工作台文件夹 <code>{folder ?? "…"}</code> 里运行（项目「工作台」，第一次会建好文件夹和本机 git 历史）。
-    </p>
+    <div className="draft-desk-where" data-testid="draft-desk-where">
+      <span>在工作台文件夹里运行（项目「工作台」，第一次会建好文件夹和本机 git 历史）：</span>
+      {/* R3-1 (2026-12-02): where it will be made, and 换位置… before it is. */}
+      {desk ? <DeskFolderRow link={link} info={desk} compact /> : <code>…</code>}
+    </div>
   );
 }

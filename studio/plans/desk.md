@@ -17,7 +17,8 @@
 - **工作台主控是一个任务，可以有多个会话**，按管的事分（12-02 同意：一个主控任务、多个会话分管）。列表里是一张特殊的卡（钉住、任务标记「工作台」），点开是普通的任务页（12-02：留在常规任务列表里合理）。它的对话是「主控弹窗」（见下一条，12-02 取代了 12-01 的「工作台页面里嵌一栏」）。
 - 主控能**新建、归档任务和会话**（批注 10），在任何任务里开会话、传话，不用人逐次同意。
 - **数据先只用提示词**（12-02：「先只用提示词，我们跑起来再说」）：不加读写工作台数据的 MCP 工具。规则写在工作台文件夹的 `AGENTS.md`，主控派活时把区域的绝对路径写进第一句话。
-- **文件夹**默认 `文档\AMO 工作台`，本机 git 历史（12-02 按建议定）。
+- **文件夹**默认在 Studio 数据文件夹里的 `desk`，能换（12-02 R3-1：「工作台功能正式开启时，默认用 amo 的 data 文件夹，但是可以设置成别的。」；默认是 data 下的子文件夹 `desk`，不是 data 本身）；本机 git 历史。原来默认 `文档\AMO 工作台`，拼在家目录后面，系统把「文档」挪走（用户的在 `D:\MyDoc\Doc`）时就错了。已经建好的工作台留在原处，人自己在设置里搬（用户本机打算搬到 `G:\PROJECT\AMO-Desk`）。
+- **搬家**（12-02 R3-1）：整个文件夹连 `.git` 一起搬；新位置已经是工作台就直接用、不覆盖；项目「工作台」的路径跟着改。主控有会话在跑、文件夹被别的程序占着时不搬，说清楚先停哪个。搬失败要原样恢复，不丢文件。
 - **做成测试功能**，开了开关才能用；**不要过度耦合**，不好用方便随时回滚（12-02）。
 - **`_amo/` 快照**（12-02 同意）：Host 把 AMO 的项目、任务、会话写成文件，主控派活前读它看占用。
 - **团队共享工作台**以后再做，见 `plans/later/desk-team.md`（12-02 同意）。
@@ -32,8 +33,18 @@
 - 第一次在新建任务页的「工作台」选项卡里开始时建好（`POST /api/desk/setup`）：文件夹、`git init`、第一批文件（`AGENTS.md` 主控的规则、`CLAUDE.md` 指向它、`README.md` 区域清单、`page.html` 默认页（空白，一行提示）、`.gitignore` 排除 `_amo/`），已有的文件不覆盖。文件夹注册成项目「工作台」，主控的会话在里面运行：Claude 读 `CLAUDE.md`、Codex 和 DSH 读 `AGENTS.md`，压缩后规则还在。
 - Host 盯着文件夹：文件变了发 `desk.changed`（页面收到 `files`），5 秒没新改动就提交一次（作者「AMO 工作台」）。
 - `_amo/projects.json`、`tasks.json`、`sessions.json`：任务、会话、项目变了 1.5 秒内重写，内容没变不写；写了发 `desk.changed`（页面收到 `amo`）。只列没归档的，不含远程任务和子 agent。
-- 文件夹不在 Studio 数据目录里（那里有 host-token 和数据库）。测试用 `AMO_STUDIO_DESK_DIR`，`AMO_STUDIO_TEST=1` 时默认临时目录。
+- 位置（`DeskFeature.folder()`）：KV `desk:folder` 记着人选的；没选是默认的 `<数据目录>\desk`（数据目录取数据库所在的文件夹，和 `tasks` 的公共文件夹一样）。测试用 `AMO_STUDIO_DESK_DIR`，单测数据库在内存里时用临时目录。数据目录里还有 host-token 和数据库，工作台主控只在 `desk` 子文件夹里干活，页面的读写出不了它。
+- 旧的工作台（R3-1 之前默认 `文档\AMO 工作台`）：Host 启动时 `keepOldFolder` 把它记进 `desk:folder`（先看主控任务所在项目的路径，再看家目录下的旧默认位置是不是一个工作台），所以升级后不会换到新默认、另建一个空的。
 - 关掉测试功能：Host 不再盯文件夹、不写快照，接口和工具都拒绝；文件夹和任务原样留着。
+
+### 换位置、搬家（`desk/move.ts`、`service.ts` 的 `setFolder`，界面 `ui/src/desk/DeskFolder.tsx`）
+
+- 入口两处，长得一样（路径 +「换位置…」，弹一个对话框）：设置 → 测试功能 →「工作台」下面（开着时才有），新建任务页的「工作台」选项卡（还没建时）。都走 `PUT /api/desk`（`folder` 空 = 默认位置）。
+- 还没建：只记下位置，第一次开始时建在那里。
+- 建好了：新位置要么不存在、要么是空文件夹、要么本身就是一个工作台（有 `.git` 和 `AGENTS.md`，这时直接换过去用，两边的文件都不动）；有别的文件、在现在的文件夹里面或者是它的上一级、已经是别的项目的，都拒绝。主控（工作台项目里）有会话在一轮里时拒绝：「等这一轮做完，或者在对话里停下，再搬」。
+- 搬的步骤：把没提交的改动提交（「工作台：搬家前」）、停掉盯文件夹和定时器；归档工作台项目里的会话（它们的进程开在这个文件夹里，Windows 上占着它）；先把文件夹改名成同盘的 `<原名>.amo-moving`（改不了 = 被占着：EBUSY/EPERM/EACCES 时报「正被别的程序占着……关掉后再搬。什么都没动。」，会话取消归档）；再改名到新位置，跨盘（EXDEV）时复制过去再删暂存的那份。中途失败：删掉复制了一半的、改名回原处、会话取消归档、重新盯文件夹，报「工作台留在原处，什么都没丢」；连改名回去也失败时报出暂存文件夹的路径。复制成功但删不掉原来的：照样算搬好，`leftover` 告诉人原来的还在哪、可以手动删。
+- 搬好之后：项目路径改成新位置（`setWorkspacePath`，发 `workspace.upserted`），`AGENTS.md` 里写死的旧路径换成新的，重写 `_amo/`，提交一次「工作台：从 … 搬到这里」，重新盯文件夹。
+- **旧的主控会话搬家后接不上**（12-02 R3-1 查过的结论）：Claude 按 cwd 存对话，换了文件夹它的续接靠会话号能找到，但 Codex、DSH 的线程记着旧的 cwd，而且闲着的 Claude 进程在 Windows 上占着文件夹不让改名。最简单可靠的是：搬之前把这些会话归档（进程跟着关掉、文件夹放开；在任务页还能看），搬完在主控任务里用最近那个会话的模型和选项开一个新会话，第一句话「【工作台搬家】……」写明从哪搬到哪、旧会话已归档、先读 AGENTS.md 和 README.md 接着做。弹窗和任务页默认显示这个新会话。
 
 ### 页面和桥（`ui/src/desk/`）
 
@@ -61,6 +72,8 @@
 
 关测试功能即可停用（弹窗、「主控」按钮、Ctrl J 一起没有）。删代码：`host/src/features/desk/`、`ui/src/desk/`、`e2e/studio/desk.spec.ts`，再撤掉这几处注册：`features/index.ts`、`service.ts`、`core/feature.ts`、`feature-deps.test.ts`、`mcp/groups.ts`、`mcp/names.ts`、`store/kv-keys.ts`、`protocol` 的 `desk.ts` 和 `api.ts`、`sessions/service.ts` 的 `into`、界面的 `views.ts`、`lastPlace.ts`、`features.ts`、`main.tsx`、`ScopeNav`、`App.tsx`（`useDesk` / `useDeskLead` 三行、`ViewBar` 的 `lead`、`{deskLead.pop}`）、`shell/TopBar.tsx` 的 `ViewBar` 的 `lead` 参数、`NewTaskPage` 和 `newtask/view.tsx` 的 `onDesk`、`TaskList`、`listView`、`lib/taskMarks.tsx` 的 desk 和 `styles/base.css` 的那条样式。`TaskPage` 的 `narrow` 已在 12-02 删掉（弹窗不用它），`TaskPage` 回到工作台之前的样子。
 
+只撤掉换位置、搬家（R3-1）：删 `host/src/features/desk/move.ts`、`ui/src/desk/DeskFolder.tsx`，`service.ts` 的 `setFolder` 回到只记位置的样子、去掉 `keepOldFolder` 和 `moveFs`（默认位置也想退回时 `defaultFolder` 改回 `文档\AMO 工作台`；已经记进 `desk:folder` 的位置不用动），`protocol/desk.ts` 的 `DeskMove`，界面的 `ExperimentalSection.tsx`（`useDesk` 和 `DeskFolderRow` 那两行）、`SettingsDialog.tsx` 传的 `state`、`NewTaskPage.tsx` 的 `DeskWhere`、`desk.css` 末尾 `desk-folder-*`、`desk-move-*` 的样式，`desk.test.ts` 的「工作台文件夹」一组和 `desk.spec.ts` 里换位置那两段。
+
 只想退回「工作台页面里嵌对话」：撤掉主控弹窗那个提交即可（它只动 `ui/src/desk/`、`App.tsx`、`TopBar.tsx`、`listView.tsx`、`newtask/view.tsx`、`TaskPage.tsx` 和 e2e）。
 
 ## 分步
@@ -73,4 +86,4 @@
 | 4 | 维护搬进来：区域 `AMO维护/`（README 写派活规则，一件事一个 JSON）；`release.mjs` 发包后写版本；`scripts/maint.mjs` 和 `.git/amo-maint.json` 退役 | 没开工 |
 | 5 | 兜底检查：派出去的会话结束了却没改它的记录，Host 在 `_amo/` 里标出来，主控补 | 没开工 |
 
-还没做的：主控弹窗停靠在窗口右边、页面让出位置（12-02 人说先做自由弹窗，以后再说）；页面上的批注（白板那样钉在页面上、随下一条消息带给主控）；工作台文件夹自动加进派出去的会话的可读写范围（现在只靠第一句话里的路径，Claude 会话读项目外的文件可能要人批）；设置里改文件夹的界面（接口 `PUT /api/desk` 有了）。
+还没做的：主控弹窗停靠在窗口右边、页面让出位置（12-02 人说先做自由弹窗，以后再说）；页面上的批注（白板那样钉在页面上、随下一条消息带给主控）；工作台文件夹自动加进派出去的会话的可读写范围（现在只靠第一句话里的路径，Claude 会话读项目外的文件可能要人批）。设置里换文件夹 12-02 R3-1 做了（见上面「换位置、搬家」）。
