@@ -21,12 +21,14 @@
 - **做成测试功能**，开了开关才能用；**不要过度耦合**，不好用方便随时回滚（12-02）。
 - **`_amo/` 快照**（12-02 同意）：Host 把 AMO 的项目、任务、会话写成文件，主控派活前读它看占用。
 - **团队共享工作台**以后再做，见 `plans/later/desk-team.md`（12-02 同意）。
+- **默认页面是空白的**（12-02：「默认工作台看起来是个很奇怪的 kanban，我觉得我可能并不需要一上来就有这个。可以是个空白的页面，等着你（主控）来写。」）：只有一行淡色的「工作台还是空的。对主控说你想在这里放什么。」。
+- **主控对话改成单独的、可钉住的面板**（12-02：「主控会话应该有个单独的弹板，可以 pin 的那种。」现在嵌的任务页窄版挤坏了）：面板里只有对话（顶上一行：主控、会话切换、状态、钉住、收起、在任务页打开），对话复用 `task/SessionThread.tsx`。三个方案的原型在 `studio/out/desk-iter/lead-panel.html`（A 只在工作台里的停靠栏 / B 全局可唤出的浮板 + 钉住 / C 单独的窗口），推荐 B，**等人选**。
 
 ## 做法
 
 ### 文件夹（`host/src/features/desk/`）
 
-- 第一次在新建任务页的「工作台」选项卡里开始时建好（`POST /api/desk/setup`）：文件夹、`git init`、第一批文件（`AGENTS.md` 主控的规则、`CLAUDE.md` 指向它、`README.md` 区域清单、`page.html` 默认页、`.gitignore` 排除 `_amo/`），已有的文件不覆盖。文件夹注册成项目「工作台」，主控的会话在里面运行：Claude 读 `CLAUDE.md`、Codex 和 DSH 读 `AGENTS.md`，压缩后规则还在。
+- 第一次在新建任务页的「工作台」选项卡里开始时建好（`POST /api/desk/setup`）：文件夹、`git init`、第一批文件（`AGENTS.md` 主控的规则、`CLAUDE.md` 指向它、`README.md` 区域清单、`page.html` 默认页（空白，一行提示）、`.gitignore` 排除 `_amo/`），已有的文件不覆盖。文件夹注册成项目「工作台」，主控的会话在里面运行：Claude 读 `CLAUDE.md`、Codex 和 DSH 读 `AGENTS.md`，压缩后规则还在。
 - Host 盯着文件夹：文件变了发 `desk.changed`（页面收到 `files`），5 秒没新改动就提交一次（作者「AMO 工作台」）。
 - `_amo/projects.json`、`tasks.json`、`sessions.json`：任务、会话、项目变了 1.5 秒内重写，内容没变不写；写了发 `desk.changed`（页面收到 `amo`）。只列没归档的，不含远程任务和子 agent。
 - 文件夹不在 Studio 数据目录里（那里有 host-token 和数据库）。测试用 `AMO_STUDIO_DESK_DIR`，`AMO_STUDIO_TEST=1` 时默认临时目录。
