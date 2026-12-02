@@ -15,7 +15,7 @@ export function agentsMd(folder: string): string {
 
 路径：\`${folder}\`
 
-- \`page.html\`：人看到的工作台页面，你随时可以改（能用什么见最后一节）。
+- \`page.html\`：人看到的工作台页面。一开始只有一行「工作台还是空的」，等人说想在上面放什么再写；之后你随时可以改（能用什么见最后一节）。
 - \`README.md\`：工作台的说明书：有哪几块区域、各管什么、规则在哪。加区域、改规则时同步改它。
 - 每块区域一个子文件夹（比如 \`AMO维护/\`）：区域的 \`README.md\` 写这块的规则（活怎么派、各种活怎么做、记录怎么写）；记录用 JSON，一件事一个文件（几个会话同时写不会互相盖掉）；文档用 Markdown。
 - \`_amo/\`：Studio 写的 AMO 快照，只读，AMO 一变就重写：
@@ -73,68 +73,19 @@ export const README_MD = `# 工作台
 /** The Host's snapshot is rewritten all the time: not history. */
 export const GITIGNORE = "_amo/\n";
 
-/** The first page: the areas, what runs, what waits for the person, and a line to the 主控. The 主控 makes it its own. */
+/** The first page: blank but for one faint line — the 主控 writes the rest. Not a board of areas / running / waiting: the user
+ *  (12-02) — 默认工作台看起来是个很奇怪的 kanban，我可能并不需要一上来就有这个。可以是个空白的页面，等着主控来写。 */
 export const PAGE_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <style>
-  body { margin: 0; padding: 20px 24px; background: var(--bg); color: var(--text); font: 14px/1.6 var(--sans); }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .lede { color: var(--text-2); margin: 0 0 18px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-  .card h2 { font-size: 13px; color: var(--text-2); margin: 0 0 8px; font-weight: 600; }
-  ul { margin: 0; padding-left: 18px; }
-  li { margin: 3px 0; }
-  .empty { color: var(--text-3); }
-  a { color: var(--accent); cursor: pointer; text-decoration: none; }
-  .say { display: flex; gap: 8px; margin-top: 18px; }
-  .say input { flex: 1; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 10px; font: inherit; }
-  .say button { background: var(--accent); color: var(--bg); border: 0; border-radius: var(--radius); padding: 7px 14px; font: inherit; cursor: pointer; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--text-3); font: 14px/1.6 var(--sans); }
 </style>
 </head>
 <body>
-<h1>工作台</h1>
-<p class="lede">这是工作台主控写的页面。对主控说你想在这里看到什么，它会改这一页。</p>
-<div class="grid">
-  <div class="card"><h2>区域</h2><ul id="areas"></ul></div>
-  <div class="card"><h2>在跑的会话</h2><ul id="running"></ul></div>
-  <div class="card"><h2>等你的任务</h2><ul id="waiting"></ul></div>
-</div>
-<form class="say" id="say"><input id="text" placeholder="对主控说一句话…" autocomplete="off"><button>发送</button></form>
-<script>
-  const list = (id, items, empty) => {
-    const ul = document.getElementById(id);
-    ul.innerHTML = "";
-    if (!items.length) { ul.innerHTML = '<li class="empty">' + empty + "</li>"; return; }
-    for (const it of items) {
-      const li = document.createElement("li");
-      if (it.taskId) { const a = document.createElement("a"); a.textContent = it.text; a.onclick = () => amo.open(it.taskId, it.sessionId); li.appendChild(a); }
-      else li.textContent = it.text;
-      ul.appendChild(li);
-    }
-  };
-  const json = async (path) => { try { return JSON.parse(await amo.read(path)); } catch { return null; } };
-  async function draw() {
-    const entries = await amo.list("").catch(() => []);
-    list("areas", entries.filter((e) => e.dir && !e.name.startsWith("_") && !e.name.startsWith(".")).map((e) => ({ text: e.name })), "还没有区域");
-    const sessions = (await json("_amo/sessions.json"))?.sessions ?? [];
-    list("running", sessions.filter((s) => s.running).map((s) => ({ text: s.title + " · " + (s.task ?? ""), taskId: s.taskId, sessionId: s.id })), "没有在跑的会话");
-    const tasks = (await json("_amo/tasks.json"))?.tasks ?? [];
-    list("waiting", tasks.filter((t) => t.waiting > 0).map((t) => ({ text: t.title + " · " + t.project, taskId: t.id })), "没有在等你的");
-  }
-  amo.on("files", draw);
-  amo.on("amo", draw);
-  document.getElementById("say").onsubmit = (e) => {
-    e.preventDefault();
-    const input = document.getElementById("text");
-    if (!input.value.trim()) return;
-    amo.say(input.value.trim());
-    input.value = "";
-  };
-  draw();
-</script>
+<p id="hint">工作台还是空的。对主控说你想在这里放什么。</p>
 </body>
 </html>
 `;

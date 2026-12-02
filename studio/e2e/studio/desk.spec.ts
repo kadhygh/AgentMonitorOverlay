@@ -64,8 +64,8 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   const lead = (await state()).sessions.find((s) => s.taskId === deskTask.id)!;
   await expect(page.getByTestId("desk-lead").getByTestId("msg-user").first()).toContainText("你好，先看看工作台");
   const frame = page.frameLocator('[data-testid="desk-frame"]');
-  await expect(frame.locator("h1")).toHaveText("工作台");
-  await expect(frame.locator("#areas")).toContainText("还没有区域");
+  // The first page is blank but for one faint line: the 主控 writes the rest (the user 12-02: 可以是个空白的页面).
+  await expect(frame.locator("#hint")).toHaveText("工作台还是空的。对主控说你想在这里放什么。");
   await screenshot(app, "studio", "desk-page", page);
   // The page's colours follow Studio's 深浅色.
   await darkShot(page, async () => {
