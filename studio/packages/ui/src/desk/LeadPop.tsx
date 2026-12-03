@@ -14,7 +14,7 @@ import { deskWinShell } from "./windows/shell.js";
 // approval / question / decision cards are the task page's own SessionThread (the user: 核心逻辑和显示…都应该用通用的
 // 逻辑，不然的话要改多份儿), wired by PopThread (task/PopThread.tsx), shared with the 工作台窗口. The 主控 task stays a task: the
 // list opens its task page, a second door onto the same sessions.
-// R3-6 第 2 批 (2026-12-03, plans/desk-windows.md; the user: 主控对话改用这套，能拖出 AMO): with Studio's shell, 「主控」 and
+// R3-6 第 2 批 (2026-12-03, plans/done/desk-windows.md; the user: 主控对话改用这套，能拖出 AMO): with Studio's shell, 「主控」 and
 // Ctrl J open the 主控对话 as a 工作台窗口 of its own (`_lead`, desk/windows/LeadWindow.tsx) instead; this floating pop is
 // kept for when there is none (the UI in a browser, an older shell). Its inside is LeadBody.tsx for both.
 

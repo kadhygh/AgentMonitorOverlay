@@ -5,7 +5,7 @@ import { keepLead, LeadSessionSwitch, LeadThread, readLeadKept, useLeadSession }
 import { WinClose, WinSwitches } from "./WinHead.js";
 import { deskWinShell, type DeskWinSpec } from "./shell.js";
 
-// The 主控对话 as a 工作台窗口 of its own (`_lead`, R3-6 第 2 批, 2026-12-03, plans/desk-windows.md; the user: 主控对话
+// The 主控对话 as a 工作台窗口 of its own (`_lead`, R3-6 第 2 批, 2026-12-03, plans/done/desk-windows.md; the user: 主控对话
 // （Ctrl J）改用这套，能拖出 AMO). AMO opens it, so AMO decides its head: 「主控」, the session switch, its status, 任务页,
 // 钉住, 置顶, ×. Pin and top are remembered for next time (localStorage amo.desk.lead, shared with the workbench). Ctrl J
 // here puts it away as in the workbench; not pinned, a press back in AMO hides it (the shell).

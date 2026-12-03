@@ -1,6 +1,7 @@
-/* 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): its head (title, the opener's switches, ×) over the page's frame. */
+/* 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): its head (title, the opener's switches, ×) over the page's frame. */
 .desk-win { height: 100vh; display: flex; flex-direction: column; background: var(--panel); color: var(--text); }
 .desk-win-head { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--divider); background: var(--panel-raised); }
+.desk-win-by { flex: 0 1 auto; max-width: 40%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); color: var(--text-dim); background: var(--chip); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
 .desk-win-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
 .desk-win-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
 .desk-win-btn:hover { background: var(--chip); color: var(--text); }

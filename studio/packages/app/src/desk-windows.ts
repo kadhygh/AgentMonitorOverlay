@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent } from "electron";
 import { displays } from "./focus-window.js";
 import { placeDeskWin } from "./placement.js";
-import { askedSize, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, LEAD_ID, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
+import { agentSpec, askedSize, cleanMessage, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, LEAD_ID, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
 
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): the 工作台 page (page.html) and the pages in these windows open
+// 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): the 工作台 page (page.html) and the pages in these windows open
 // windows of their own with amo.window.* — an HTML file of the 工作台 folder or anywhere on this computer, in the same
 // sandboxed frame with the same amo — which can go anywhere, past the workbench's edge, onto another display. One
 // window per id (reuse is the opener's choice: same id = that window); pin keeps one (a press back in AMO does not put
@@ -46,6 +46,8 @@ export function installDeskWindows(options: DeskWindowOptions): void {
   /** Hidden with the workbench (to the tray): shown again with it. */
   let hiddenWithMain: BrowserWindow[] = [];
   let nonce = 0;
+  /** The workbench shows its 工作台 page now (its frame said so; gone with pageGone): amo.window.send("page") reaches it. */
+  let pageHere = false;
 
   let saveTimer: NodeJS.Timeout | null = null;
   const saveNow = () => {
@@ -308,6 +310,7 @@ export function installDeskWindows(options: DeskWindowOptions): void {
   });
   // The 工作台 page went (another page, page.html loaded again): what it opened and did not pin goes with it.
   const pageGone = () => {
+    pageHere = false;
     for (const i of set.list()) if (i.opener === "page" && !i.pin) close(set.get(i.id)!.win, true);
   };
   handle("amo:deskwin-page-gone", (event) => {
@@ -315,6 +318,52 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     pageGone();
     return null;
   });
+  handle("amo:deskwin-page-here", (event) => {
+    fromMain(event);
+    pageHere = true;
+    return null;
+  });
+
+  // amo.window.send (batch 3): JSON from one page to another, `from` the sender ("page" or its window's id). Only HTML
+  // windows have a page to hear it; the 工作台 page only while the workbench shows it (state that must outlive that goes
+  // into files, as before).
+  handle("amo:deskwin-send", (event, to, data) => {
+    const from = openerOf(event);
+    const message = { from, data: cleanMessage(data) };
+    if (to === "page") {
+      if (!pageHere || mainWindow.isDestroyed()) throw new DeskWinError("工作台页面没开着");
+      mainWindow.webContents.send("amo:deskwin-message", message);
+      return null;
+    }
+    if (typeof to !== "string" || !to) throw new DeskWinError("要给收的窗口的 id（工作台页面是 \"page\"）");
+    const e = set.get(to);
+    if (!e || e.win.isDestroyed()) throw new DeskWinError(`没有开着的窗口 ${to}`);
+    if (e.spec.kind !== "html") throw new DeskWinError(`${to} 不是 HTML 页面的窗口，收不到`);
+    e.win.webContents.send("amo:deskwin-message", message);
+    return null;
+  });
+
+  // The `window` tool group (batch 3): a session asked the Host, the Host told the workbench, the workbench asks here.
+  // Opened by "session:<id>" with its name in the head; in front but without the keyboard unless `focus` (the person
+  // may be typing elsewhere). A session never touches AMO's own windows (`_lead`).
+  handle("amo:deskwin-agent", (event, raw) => {
+    fromMain(event);
+    const o = (raw && typeof raw === "object" ? raw : {}) as { op?: unknown; spec?: unknown; id?: unknown; by?: { session?: unknown; name?: unknown }; focus?: unknown };
+    if (o.op === "list") return set.list();
+    if (o.op === "close") {
+      if (typeof o.id !== "string" || !o.id) throw new DeskWinError("要给窗口的 id");
+      if (o.id.startsWith("_")) throw new DeskWinError(`${o.id} 是 AMO 自己的窗口`);
+      const e = set.get(o.id);
+      if (!e) throw new DeskWinError(`没有开着的窗口 ${o.id}`);
+      close(e.win, false);
+      return { id: o.id, closed: true };
+    }
+    if (o.op !== "open") throw new DeskWinError("op 要是 open、close 或 list");
+    const by = { session: String(o.by?.session ?? ""), name: typeof o.by?.name === "string" ? o.by.name : "" };
+    const opened = open(agentSpec(o.spec, by), o.spec, o.focus === true);
+    return { ...opened, opened: true };
+  });
+
   // 测试功能「工作台」 turned off: every window goes; the file stays, so they come back when it is on again.
   handle("amo:deskwin-off", (event) => {
     fromMain(event);

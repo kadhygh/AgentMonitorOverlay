@@ -171,7 +171,7 @@ export function placeRound(saved: Rect | null, main: Rect, displays: readonly Di
 }
 
 /**
- * Where a 工作台窗口 opens (R3-6, 2026-12-03, plans/desk-windows.md): where this id was left (pulled back on screen as the
+ * Where a 工作台窗口 opens (R3-6, 2026-12-03, plans/done/desk-windows.md): where this id was left (pulled back on screen as the
  * workbench is); the first time, as a 会话弹窗 would — beside the workbench's right edge when there is room, else inside
  * its right part — at `size`, stepping down and right off windows already open there. Pages give no position (a window
  * cannot be put over something or off screen).

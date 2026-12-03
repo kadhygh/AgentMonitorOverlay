@@ -40,6 +40,9 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
   { id: "projects", name: "项目管理", brief: "注册、移除项目，项目分组", tools: ["project_add", "project_remove", "project_group_save", "project_group_delete"] },
   { id: "mcp", name: "MCP 设置", brief: "Studio 给会话的 MCP 服务器：看、加、改", tools: ["mcp_server_list", "mcp_server_save"] },
   { id: "templates", name: "提示词模板", brief: "人的提示词模板：看、存、删", tools: ["prompt_template_list", "prompt_template_save", "prompt_template_delete"] },
+  // 工作台窗口 (R3-6 第 3 批, the user 12-03: 放一个工具组吧): listed to nobody by default, the 调度 and 领队 neither
+  // (「平时的问题弹窗已经足够。都可以 amo_tools 加载」); behind 测试功能「工作台」 (features/desk/windows.ts).
+  { id: "window", name: "窗口", brief: "给人弹独立窗口：HTML 或会话的对话，能钉住、置顶", tools: ["window_open", "window_close", "window_list"] },
 ];
 
 /**

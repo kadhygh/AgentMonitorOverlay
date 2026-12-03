@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { deskFrameDoc } from "./frame.js";
 import { checkOpen, deskRelative, htmlTitle } from "./windows/shell.js";
 
-// The frame's window.amo (工作台, plans/desk.md; amo.window, R3-6 2026-12-03, plans/desk-windows.md): the bridge is text
+// The frame's window.amo (工作台, plans/desk.md; amo.window, R3-6 2026-12-03, plans/done/desk-windows.md): the bridge is text
 // run inside the sandboxed frame, so it is run here in a bare context with a stand-in parent.
 
 interface Ctx {
@@ -73,6 +73,18 @@ describe("desk frame bridge: amo.window", () => {
     b.deliver({ type: "desk.event", event: "files", paths: ["a.md"] });
     expect(heard).toEqual([{ type: "closed", id: "x", pin: false, top: false }]);
     expect(files).toEqual([["a.md"]]);
+  });
+
+  it("send gives JSON to another window; what others send reaches amo.on(\"message\") as { from, data } (batch 3)", async () => {
+    const b = bridge();
+    const sent = b.amo.window.send!("page", { done: [1, 2] });
+    expect(b.sent[0]!.op).toEqual({ op: "win.send", id: "page", data: { done: [1, 2] } });
+    b.deliver({ type: "desk.result", id: b.sent[0]!.id, ok: true, value: null });
+    await expect(sent).resolves.toBeUndefined();
+    const heard: unknown[] = [];
+    b.amo.on("message", (m) => heard.push(m));
+    b.deliver({ type: "desk.event", event: "message", data: { from: "report", data: { week: 49 } } });
+    expect(heard).toEqual([{ from: "report", data: { week: 49 } }]);
   });
 });
 

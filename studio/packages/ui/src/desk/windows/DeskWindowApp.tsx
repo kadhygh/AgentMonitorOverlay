@@ -8,11 +8,11 @@ import { WindowPlaceholder } from "../../shell/WindowControls.js";
 import { DeskFrame } from "../DeskFrame.js";
 import { useDesk } from "../useDesk.js";
 import { deskWinShell, unwrap, type DeskWinSpec } from "./shell.js";
-import { setSwitches, WinClose, WinSwitches } from "./WinHead.js";
+import { setSwitches, WinBy, WinClose, WinSwitches } from "./WinHead.js";
 import { SessionWindow } from "./SessionWindow.js";
 import { LeadWindow } from "./LeadWindow.js";
 
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): one window loaded with #desk-win?id=…, showing what the shell
+// 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): one window loaded with #desk-win?id=…, showing what the shell
 // says it is (its spec): an HTML page the 工作台 page (or another such window) opened with amo.window.open, a session's
 // conversation (batch 2), or the 主控对话 (`_lead`, batch 2). The head is the opener's choice (AMO gives the mechanism,
 // the opener the use, the user 12-03): the switches it gave, × always.
@@ -65,6 +65,7 @@ function HtmlWindow({ link, state, on, info, spec, loadN, onSet }: { link: HostL
   return (
     <div className="desk-win" data-testid="desk-win" data-win-id={spec.id}>
       <div className="desk-win-head titlebar" data-testid="desk-win-head">
+        <WinBy spec={spec} />
         <span className="desk-win-title" data-testid="desk-win-title">
           {title}
         </span>

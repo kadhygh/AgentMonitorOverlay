@@ -3,10 +3,10 @@ import type { StateSnapshot } from "@amo-studio/protocol";
 import type { HostLink } from "../../host/client.js";
 import { SESSION_LOOK } from "../../lib/status.js";
 import { PopThread } from "../../task/PopThread.js";
-import { WinClose, WinSwitches } from "./WinHead.js";
+import { WinBy, WinClose, WinSwitches } from "./WinHead.js";
 import type { DeskWinSpec } from "./shell.js";
 
-// A session's conversation in a 工作台窗口 (R3-6 第 2 批, 2026-12-03, plans/desk-windows.md): amo.window.open({ session }).
+// A session's conversation in a 工作台窗口 (R3-6 第 2 批, 2026-12-03, plans/done/desk-windows.md): amo.window.open({ session }).
 // The page that opened it cannot reach it (no amo in here: nothing typed, read or sent for it); the person works in it
 // as on the task page (PopThread: the task page's SessionThread). Head: the session's name, its status, 任务页, the
 // opener's switches, ×.
@@ -25,6 +25,7 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
   return (
     <div className="desk-win" data-testid="desk-win" data-win-id={spec.id}>
       <div className="desk-win-head titlebar" data-testid="desk-win-head">
+        <WinBy spec={spec} />
         <span className="desk-win-title" data-testid="desk-win-title">
           {name}
         </span>

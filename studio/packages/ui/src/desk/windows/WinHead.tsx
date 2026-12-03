@@ -2,7 +2,7 @@ import { IconX } from "../../chat/icons.js";
 import { showToast } from "../../lib/toast.js";
 import { deskWinShell, unwrap, type DeskWinSpec } from "./shell.js";
 
-// 工作台窗口's head, the part every kind shares (R3-6, 2026-12-03, plans/desk-windows.md): 钉住 and 置顶 when the opener
+// 工作台窗口's head, the part every kind shares (R3-6, 2026-12-03, plans/done/desk-windows.md): 钉住 and 置顶 when the opener
 // gave them (controls; none unless given — the user 12-03), and × always.
 
 /** The head's 钉住 / 置顶 asked of the shell; the window's spec follows what it answers. */
@@ -24,6 +24,16 @@ export function WinSwitches({ spec, onSet }: { spec: DeskWinSpec; onSet(patch: {
         </button>
       )}
     </>
+  );
+}
+
+/** Opened by a session (window_open, 第 3 批): which one, before the title, so the person knows where it came from. */
+export function WinBy({ spec }: { spec: DeskWinSpec }) {
+  if (!spec.by) return null;
+  return (
+    <span className="desk-win-by" title={`${spec.by} 弹的窗口`} data-testid="desk-win-by">
+      {spec.by}
+    </span>
   );
 }
 

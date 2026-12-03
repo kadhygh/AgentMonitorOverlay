@@ -1089,6 +1089,8 @@ export interface HostRoutes
   "GET /api/desk/html": { req: void; res: { path: string; text: string | null; mtime: number } };
   /** The page's 「对主控说」: into the 工作台 task's latest main session. */
   "POST /api/desk/say": { req: { text: string }; res: { sessionId: Id } };
+  /** 工作台窗口 (R3-6 第 3 批): the workbench did what a desk.window event asked (ok and its answer, or the shell's words). */
+  "POST /api/desk/windows/ack": { req: { request: string; ok: boolean; value?: unknown; error?: string }; res: null };
   /** 小队 (R3-4): the live ones and the templates in 小队模板/ (a broken one with its error). */
   "GET /api/desk/squads": { req: void; res: import("./desk.js").DeskSquads };
   /** The 小队 panel: what its 领队 may do (grants, the whole set), or 解散 (end: true; its grants go, its records stay). */
@@ -1313,6 +1315,12 @@ export type HostEvent = { seq: number } & (
   | { type: "whiteboard.changed"; sessionId: Id; on: boolean; rev: number; seenRev: number }
   /** 工作台: files of its folder changed (paths relative to it; not the Host's _amo/ snapshot), or its settings or task did (no paths). */
   | { type: "desk.changed"; paths: string[] }
+  /**
+   * 工作台窗口 (R3-6 第 3 批, plans/done/desk-windows.md): a session called window_open / window_close / window_list; the
+   * workbench asks its shell and answers POST /api/desk/windows/ack with `request` (the tool waits 3 s; older than a
+   * minute is stale). `spec`: amo.window.open's argument, its path already absolute; `by`: the session, shown in the head.
+   */
+  | { type: "desk.window"; request: string; op: "open" | "close" | "list"; spec?: Record<string, unknown>; id?: string; focus?: boolean; by: { session: Id; name: string }; at: Timestamp }
   /** A session's 审阅进度 changed (read to a block, a 「!」 on or off, 到这里为止都读过, the 「!」 told to the AI): all of it. */
   | { type: "reviewprogress.changed"; sessionId: Id; replies: Record<Id, import("./reviewprogress.js").ReviewRead> }
   | { type: "session.upserted"; session: Session }

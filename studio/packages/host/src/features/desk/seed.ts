@@ -53,8 +53,13 @@ AMO 的这几个工具只给工作台主控，用了不用人同意，做之前�
 - \`amo.on("files", (paths) => …)\`：文件夹里的文件变了；\`amo.on("amo", () => …)\`：AMO 变了（\`_amo/\` 跟着更新）
 - 可以访问本机地址（127.0.0.1、localhost），不能访问外网，也不能加载外面的脚本和字体。页面的来源是 \`null\`：你写的本机服务要回 \`Access-Control-Allow-Origin: *\`，页面才读得到。本机服务由你自己起、自己管，Studio 不管它开没开。
 - 颜色跟着 Studio 的深浅色：CSS 变量 \`--bg --surface --surface-2 --text --text-2 --text-3 --line --accent --ok --warn --sans --mono --radius\`。
+- 独立窗口（能拖出 AMO、钉住、置顶）：\`amo.window.open({ id, path 或 session, title, width, height, pin, top, controls, args })\`；\`path\` 是这个文件夹里的或本机任何地方（绝对路径）的 .html，\`session\` 是一个会话的 id（开它的对话）。同一个 id 再开就是那个窗口换内容，换个 id 开新的；\`pin\`、\`top\` 不写是关，\`controls: ["pin", "top"]\` 才在窗口头上给人这两个开关。还有 \`close(id)\`、\`focus(id)\`、\`update(id, {…})\`、\`list()\`、\`self()\`（窗口里的页面拿自己的 \`args\`）、\`send(id, data)\`（传 JSON 给另一个窗口，\`"page"\` 是工作台页面），\`amo.on("message", (m) => …)\` 收 \`{ from, data }\`，\`amo.on("window", (e) => …)\` 知道窗口开了、关了、人点了钉住。
 
 改了 \`page.html\`，Studio 会自己刷新页面。
+
+## 给人弹窗口
+
+要在对话外面给人摆一个东西（一页报告、一个会话的对话）时，可以用工具组 \`window\`（窗口）：默认不在你的工具里，先 \`amo_tools\` 加载 \`window\`。\`window_open\` 的参数和 \`amo.window.open\` 一样（相对路径从你项目的文件夹算），窗口出现在人面前但不抢键盘（\`focus: true\` 才抢），头上标着是你弹的；\`window_close\`、\`window_list\`。AMO 界面没开着时它会说「窗口没弹出来」，那人就没看到。平时要人拍板还是用 decision_request。
 `;
 }
 

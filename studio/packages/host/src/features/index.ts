@@ -62,6 +62,7 @@ import { whiteboardRoutes } from "./whiteboard/routes.js";
 import { whiteboardTools } from "./whiteboard/mcp.js";
 import { deskRoutes } from "./desk/routes.js";
 import { deskTools } from "./desk/mcp.js";
+import { deskWindowRoutes, windowTools } from "./desk/windows.js";
 import { pendingRoutes } from "./pending/routes.js";
 import { titlesRoutes } from "./titles/routes.js";
 
@@ -118,6 +119,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "reviewprogress", routes: reviewProgressRoutes },
   { name: "whiteboard", routes: whiteboardRoutes, tools: whiteboardTools },
   { name: "desk", routes: deskRoutes, tools: deskTools },
+  { name: "deskwindows", routes: deskWindowRoutes, tools: windowTools },
   { name: "pending", routes: pendingRoutes },
   { name: "titles", routes: titlesRoutes },
 ];

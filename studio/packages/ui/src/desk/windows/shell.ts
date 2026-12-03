@@ -1,4 +1,4 @@
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): the shell's side of amo.window.* (app/src/desk-windows.ts), and
+// 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): the shell's side of amo.window.* (app/src/desk-windows.ts), and
 // the checks the workbench makes before asking it (the shell checks again: it trusts no page).
 
 /** What a window shows and how (the shell's DeskWinSpec), with `n` changing each time it is sent. */
@@ -14,6 +14,8 @@ export interface DeskWinSpec {
   controls: Array<"pin" | "top">;
   args?: unknown;
   opener: string;
+  /** Opened by a session (window_open): its name, shown in the head. */
+  by?: string;
   n: number;
   /** Sent because its page is to load again (opened again under its id, a new path or args). */
   reload?: boolean;
@@ -43,9 +45,13 @@ export interface DeskWinShell {
   restore(): Promise<Answer>;
   pageGone(): Promise<Answer>;
   off(): Promise<Answer>;
+  send(to: string, data: unknown): Promise<Answer>;
+  pageHere(): Promise<Answer>;
+  agent(input: { op: "open" | "close" | "list"; spec?: unknown; id?: string; by?: { session: string; name: string }; focus?: boolean }): Promise<Answer>;
   lead?(input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<Answer>;
   onEvent(cb: (e: DeskWinEvent) => void): () => void;
   onSpec(cb: (spec: DeskWinSpec) => void): () => void;
+  onMessage(cb: (m: { from: string; data: unknown }) => void): () => void;
 }
 
 export const deskWinShell = (): DeskWinShell | undefined => window.amo?.deskWin;

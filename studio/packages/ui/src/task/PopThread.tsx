@@ -19,7 +19,7 @@ export function previewInViewer(t: PreviewTarget, workspaceId: string, sessionId
 /**
  * A session's conversation outside its task page — the task page's own SessionThread with what it needs around it
  * (settings, the remote copy, open decisions, the rows, run/busy, previews in the viewer, 分支 from a turn). One wiring
- * for every pop-up that shows a conversation (12-03, plans/desk-windows.md; the user 12-02: 核心逻辑和显示都用通用的，
+ * for every pop-up that shows a conversation (12-03, plans/done/desk-windows.md; the user 12-02: 核心逻辑和显示都用通用的，
  * 不然要改多份): the 主控弹窗 now, the 工作台窗口 next. Where a jump or a new branch goes is the caller's.
  */
 export function PopThread({

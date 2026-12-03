@@ -6,7 +6,7 @@ import { SESSION_LOOK } from "../lib/status.js";
 import { PopThread } from "../task/PopThread.js";
 import { PopMenu, below, type Anchor } from "../task/TaskHead.js";
 
-// The 主控对话's inside (R3-6 第 2 批, 2026-12-03, plans/desk-windows.md): which of the 主控 task's sessions, the switch
+// The 主控对话's inside (R3-6 第 2 批, 2026-12-03, plans/done/desk-windows.md): which of the 主控 task's sessions, the switch
 // between them, and the conversation (PopThread) — one piece for the 主控对话 window (desk/windows/LeadWindow.tsx) and
 // the floating 主控弹窗 (LeadPop.tsx, kept for when there is no shell: the UI in a browser, an older shell).
 

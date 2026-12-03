@@ -125,8 +125,8 @@ export function App() {
   // 工作台 (测试功能, 2026-12-02): the 主控弹窗 and its 「主控」 button, on every page once there is a 主控 (desk/LeadPop.tsx).
   const deskInfo = useDesk(host.kind === "ready" ? host.link : NO_LINK, host.kind === "ready" && experimentalOn(settings?.experimentalFeatures, "desk"));
   const deskTask = host.kind === "ready" && deskInfo?.taskId ? host.state.tasks.find((t) => t.id === deskInfo.taskId && !t.archivedAt) : undefined;
-  // 工作台窗口 (R3-6): the pinned ones back after a restart; all gone when 工作台 is turned off (desk/windows/).
-  useDeskWindows(host.kind === "ready" && settings ? experimentalOn(settings.experimentalFeatures, "desk") : null, deskTask?.id);
+  // 工作台窗口 (R3-6): the pinned ones back after a restart; all gone when 工作台 is turned off; the ones sessions open (desk/windows/).
+  useDeskWindows(host.kind === "ready" ? host.link : null, host.kind === "ready" && settings ? experimentalOn(settings.experimentalFeatures, "desk") : null, deskTask?.id);
   const deskLead = useDeskLead(host.kind === "ready" ? { link: host.link, state: host.state } : null, deskTask, (next) => setView(next));
   // 远程 (2026-10-29): the top bar's button — 「远程 · N 在线」, a dot while something waits.
   const remoteState = useRemote(host.kind === "ready" ? host.link : null);

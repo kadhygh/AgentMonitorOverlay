@@ -8,7 +8,7 @@ import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./wind
 
 /**
  * An HTML page of the 工作台 in its frame, answering the frame's window.amo and passing on what changed in the folder,
- * in AMO and in its windows: page.html on the 工作台 page, and (R3-6, 12-03, plans/desk-windows.md) the page of a
+ * in AMO and in its windows: page.html on the 工作台 page, and (R3-6, 12-03, plans/done/desk-windows.md) the page of a
  * 工作台窗口 (`windowId`), whose `path` is the 工作台 folder's or an absolute path anywhere on this computer — the same
  * sandbox, the same amo. A file of its own so both use this one.
  */
@@ -72,9 +72,13 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
   }, []);
   // Windows opened, closed, changed (the person pinned one, closed one): amo.on("window").
   useEffect(() => deskWinShell()?.onEvent((data) => post({ type: "desk.event", event: "window", data })), []);
-  // The 工作台 page gone (another page, page.html loaded again): the windows it opened and did not pin go with it.
+  // What another window sent this page (amo.window.send, batch 3): amo.on("message"), { from, data }.
+  useEffect(() => deskWinShell()?.onMessage((data) => post({ type: "desk.event", event: "message", data })), []);
+  // The 工作台 page here (amo.window.send("page") reaches it) and gone (another page, page.html loaded again): the windows
+  // it opened and did not pin go with it.
   useEffect(() => {
     if (windowId || doc === null) return;
+    void deskWinShell()?.pageHere();
     return () => void deskWinShell()?.pageGone();
   }, [windowId, doc]);
 
@@ -146,5 +150,6 @@ async function windowOp(link: HostLink, folder: string, sessions: readonly Sessi
   }
   if (op.op === "win.list") return unwrap(shell.list());
   if (op.op === "win.self") return unwrap(shell.self());
+  if (op.op === "win.send") return unwrap(shell.send(id ?? "", op.data));
   throw new Error(`amo.window 没有 ${op.op.slice(4)}`);
 }

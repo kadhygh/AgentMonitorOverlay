@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { askedSize, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
+import { agentSpec, askedSize, cleanMessage, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
 import { placeDeskWin, type DisplayInfo } from "./placement.js";
 
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
+// 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
 
 const W = (n: number) => ({ n });
 
@@ -68,6 +68,25 @@ describe("desk windows: what a page may ask", () => {
     expect(next.title).toBeUndefined();
     const raw2 = { id: "r", path: "b.html", pin: false, controls: [] };
     expect(reopenSpec(pinned, raw2, openSpec(raw2, "page"))).toMatchObject({ pin: false, controls: [] });
+  });
+
+  it("opened by a session (batch 3): opener session:<id>, its name in the head; a page cannot claim one", () => {
+    const s = agentSpec({ path: "C:\\报告\\周报.html", pin: true, by: "冒充" }, { session: "s-1", name: "写周报\n" });
+    expect(s).toEqual({ id: "C-.html", kind: "html", path: "C:\\报告\\周报.html", pin: true, top: false, controls: [], opener: "session:s-1", by: "写周报" });
+    expect(openSpec({ path: "a.html", by: "冒充" }, "page")).not.toHaveProperty("by");
+    expect(() => agentSpec({ path: "a.html" }, { session: "", name: "x" })).toThrow("session");
+    // Kept for a restart with its mark; a page's record claiming one is not given it.
+    const file = readDeskWinFile({ open: [{ ...s, id: "weekly" }, { id: "p", kind: "html", path: "a.html", pin: true, opener: "page", by: "冒充" }] });
+    expect(file.open.map((x) => [x.id, x.opener, x.by])).toEqual([["weekly", "session:s-1", "写周报"], ["p", "page", undefined]]);
+  });
+
+  it("send: JSON of at most 256 KB, as it arrives", () => {
+    expect(cleanMessage({ week: 49, at: new Date(0) })).toEqual({ week: 49, at: "1970-01-01T00:00:00.000Z" });
+    expect(cleanMessage(undefined)).toBeNull();
+    expect(() => cleanMessage("x".repeat(256 * 1024))).toThrow("太大");
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    expect(() => cleanMessage(loop)).toThrow("JSON");
   });
 
   it("sizes between the smallest and the work area", () => {

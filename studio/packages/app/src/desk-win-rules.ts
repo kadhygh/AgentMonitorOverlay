@@ -1,6 +1,6 @@
 import type { Rect } from "./placement.js";
 
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): the pure part — what a page may ask a window to be, which window
+// 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): the pure part — what a page may ask a window to be, which window
 // an id names, the limits, and what is kept for the next start (desk-windows.json). desk-windows.ts does the windows.
 // AMO gives the mechanism only (the user 12-03): pin / top not written are off, controls not written are none — no
 // defaults by kind or by opener; reuse is by id, decided by whoever opens (same id = that window, another id = a new one).
@@ -29,6 +29,8 @@ export interface DeskWinSpec {
   width?: number;
   height?: number;
   opener: string;
+  /** Opened by a session (the `window` tool group, batch 3): its name, shown in the head as where the window came from. */
+  by?: string;
 }
 
 /** What a window is, as the page lists it (amo.window.list()). */
@@ -41,6 +43,7 @@ export interface DeskWinInfo {
   pin: boolean;
   top: boolean;
   opener: string;
+  by?: string;
 }
 
 export const DESK_WIN_ID = /^[A-Za-z0-9_.-]{1,60}$/;
@@ -52,6 +55,10 @@ export const DESK_WIN_BURST = 5;
 export const DESK_WIN_BURST_MS = 10_000;
 export const DESK_WIN_BOUNDS_MAX = 200;
 export const ARGS_MAX = 64 * 1024;
+/** amo.window.send's data: JSON, at most this many bytes (plans/done/desk-windows.md). */
+export const MESSAGE_MAX = 256 * 1024;
+/** What a session (the `window` tool group) opens as: "session:<its id>" (rate-limited per session, as a page is). */
+export const AGENT_OPENER = "session:";
 export const TITLE_MAX = 80;
 export const MIN_SIZE = { width: 280, height: 200 };
 
@@ -86,6 +93,19 @@ export function cleanArgs(v: unknown): unknown {
   }
   if (text === undefined) return undefined;
   if (Buffer.byteLength(text) > ARGS_MAX) throw new DeskWinError(`args 太大（最多 ${ARGS_MAX / 1024} KB）`);
+  return JSON.parse(text) as unknown;
+}
+
+/** amo.window.send's data as it will arrive (JSON; at most MESSAGE_MAX bytes). */
+export function cleanMessage(v: unknown): unknown {
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(v);
+  } catch {
+    throw new DeskWinError("传的内容要能写成 JSON");
+  }
+  if (text === undefined) return null;
+  if (Buffer.byteLength(text) > MESSAGE_MAX) throw new DeskWinError(`传的内容太大（最多 ${MESSAGE_MAX / 1024} KB）`);
   return JSON.parse(text) as unknown;
 }
 
@@ -144,6 +164,16 @@ export function openSpec(raw: unknown, opener: string): DeskWinSpec {
   };
 }
 
+/**
+ * window_open from a session (batch 3; the Host resolved a relative path against its project and checked the session
+ * it names): as a page's open, opened by "session:<id>" and marked with its name. `by` never comes from a page.
+ */
+export function agentSpec(raw: unknown, by: { session: string; name: string }): DeskWinSpec {
+  const spec = openSpec(raw, `${AGENT_OPENER}${sessionId(by.session)}`);
+  const name = cleanTitle(by.name);
+  return name ? { ...spec, by: name } : spec;
+}
+
 /** Without an id, the path names the window (a path that makes no valid id gets the format's characters only). */
 export function defaultId(path: string): string {
   const id = path
@@ -199,7 +229,7 @@ export function reopenSpec(spec: DeskWinSpec, raw: unknown, asked: DeskWinSpec):
 }
 
 export function infoOf(s: DeskWinSpec): DeskWinInfo {
-  return { id: s.id, kind: s.kind, ...(s.path !== undefined ? { path: s.path } : {}), ...(s.session !== undefined ? { session: s.session } : {}), title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener };
+  return { id: s.id, kind: s.kind, ...(s.path !== undefined ? { path: s.path } : {}), ...(s.session !== undefined ? { session: s.session } : {}), title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener, ...(s.by ? { by: s.by } : {}) };
 }
 
 /** The 主控对话 window (AMO's own): both switches shown, pin and top as the person left them last time. */
@@ -235,7 +265,8 @@ export function readDeskWinFile(raw: unknown): DeskWinFile {
       try {
         const rec = s as Record<string, unknown>;
         if (typeof rec.id !== "string" || !DESK_WIN_ID.test(rec.id)) continue;
-        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : openSpec(rec, typeof rec.opener === "string" && rec.opener ? rec.opener : "page");
+        const opener = typeof rec.opener === "string" && rec.opener ? rec.opener : "page";
+        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : opener.startsWith(AGENT_OPENER) ? agentSpec(rec, { session: opener.slice(AGENT_OPENER.length), name: typeof rec.by === "string" ? rec.by : "" }) : openSpec(rec, opener);
         if (!spec) continue;
         if (spec.pin && !open.some((x) => x.id === spec.id)) open.push(spec);
       } catch {

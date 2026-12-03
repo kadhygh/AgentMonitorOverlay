@@ -86,15 +86,15 @@ afterAll(async () => {
 });
 
 describe("AMO MCP", () => {
-  it("lists every tool to a caller it cannot tell (twenty-one read-only, forty-nine that write; amo_tools in, cowork_conclude out 2026-11-26; cowork_start in 2026-11-26)", async () => {
+  it("lists every tool to a caller it cannot tell (twenty-two read-only, fifty-one that write; amo_tools in, cowork_conclude out 2026-11-26; cowork_start in 2026-11-26; window_* in 2026-12-03)", async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       "amo_guide", "amo_tools", "amo_whoami", "board_list", "canvas_callout", "canvas_callout_close", "canvas_color", "canvas_depend", "canvas_group_create", "canvas_item_update", "canvas_items_post", "canvas_place", "canvas_read", "checklist_check", "cowork_ask", "cowork_board", "cowork_mark", "cowork_matter", "cowork_note", "cowork_post", "cowork_read", "cowork_retract", "cowork_start", "decision_request", "duty_list", "duty_save", "duty_stop", "handoff_submit", "issue_get", "issue_list", "issue_released", "issue_reply", "issue_update", "list_file_marks",
-      "mailbox_mark", "mailbox_send", "mcp_server_list", "mcp_server_save", "project_add", "project_context", "project_group_delete", "project_group_save", "project_remove", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_rename", "session_send", "session_start", "session_tree", "task_describe", "task_get", "task_message", "task_note_add", "task_plan_propose", "task_rename", "team_ask", "team_done", "team_file_get", "team_followup", "team_members", "team_session", "team_sessions", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "view_open",
+      "mailbox_mark", "mailbox_send", "mcp_server_list", "mcp_server_save", "project_add", "project_context", "project_group_delete", "project_group_save", "project_remove", "prompt_template_delete", "prompt_template_list", "prompt_template_save", "review_open", "session_archive", "session_rename", "session_send", "session_start", "session_tree", "task_describe", "task_get", "task_message", "task_note_add", "task_plan_propose", "task_rename", "team_ask", "team_done", "team_file_get", "team_followup", "team_members", "team_session", "team_sessions", "topic_doc_write", "topic_docs", "topic_get", "topic_list", "view_open", "window_close", "window_list", "window_open",
     ]);
     expect(tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort()).toEqual([
-      "amo_guide", "amo_whoami", "board_list", "canvas_read", "cowork_read", "duty_list", "issue_get", "issue_list", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_tree", "task_get", "team_file_get", "team_members", "team_session", "team_sessions", "topic_docs", "topic_get", "topic_list",
+      "amo_guide", "amo_whoami", "board_list", "canvas_read", "cowork_read", "duty_list", "issue_get", "issue_list", "list_file_marks", "mcp_server_list", "project_context", "prompt_template_list", "session_tree", "task_get", "team_file_get", "team_members", "team_session", "team_sessions", "topic_docs", "topic_get", "topic_list", "window_list",
     ]);
     await client.close();
   });
@@ -203,7 +203,7 @@ describe("AMO MCP", () => {
 
   it("opens /mcp, and only /mcp, with the MCP token", async () => {
     const client = await connect(MCP_TOKEN);
-    expect((await client.listTools()).tools).toHaveLength(70);
+    expect((await client.listTools()).tools).toHaveLength(73);
     await client.close();
     const res = await fetch(`${http.url}/api/state`, { headers: { authorization: `Bearer ${MCP_TOKEN}`, connection: "close" } });
     expect(res.status).toBe(401);

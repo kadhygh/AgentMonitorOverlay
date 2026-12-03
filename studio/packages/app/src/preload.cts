@@ -189,12 +189,21 @@ electron.contextBridge.exposeInMainWorld("amo", {
     restore: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-restore"),
     pageGone: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-page-gone"),
     off: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-off"),
+    /** Batch 3: JSON to another window ("page" = the 工作台 page); the workbench's page says it is there; a session's window_* through the workbench. */
+    send: (to: string, data: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-send", to, data),
+    pageHere: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-page-here"),
+    agent: (input: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-agent", input),
     /** The 主控对话 window (batch 2): "toggle" (Ctrl J) or "open", with pin / top as last left. Left out in tests of the floating 主控弹窗. */
     ...(leadPop ? {} : { lead: (input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-lead", input) }),
     onEvent: (cb: (e: unknown) => void): (() => void) => {
       const listener = (_event: unknown, e: unknown) => cb(e);
       electron.ipcRenderer.on("amo:deskwin-event", listener);
       return () => electron.ipcRenderer.removeListener("amo:deskwin-event", listener);
+    },
+    onMessage: (cb: (m: unknown) => void): (() => void) => {
+      const listener = (_event: unknown, m: unknown) => cb(m);
+      electron.ipcRenderer.on("amo:deskwin-message", listener);
+      return () => electron.ipcRenderer.removeListener("amo:deskwin-message", listener);
     },
     onSpec: (cb: (spec: unknown) => void): (() => void) => {
       const listener = (_event: unknown, spec: unknown) => cb(spec);

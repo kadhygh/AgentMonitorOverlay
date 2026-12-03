@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Frame, type Page } from "@
 import type { DeskInfo, Session, Task } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// 工作台窗口 (R3-6 第 1 批, 2026-12-03, plans/desk-windows.md): the 工作台 page opens windows of its own with
+// 工作台窗口 (R3-6 第 1 批, 2026-12-03, plans/done/desk-windows.md): the 工作台 page opens windows of its own with
 // amo.window.* — an HTML of the 工作台 folder or anywhere on this computer, in the same sandbox with the same amo. One
 // window per id (same id = that window, shown with what this call gives); pin / top / controls not written are off /
 // none; × always. The page going closes what it opened and did not pin; pinned windows come back after a restart.
@@ -243,4 +243,78 @@ test("工作台窗口: the 主控对话 as a window (Ctrl J, 「主控」, pinne
   await expect.poll(() => refused({ session: old.id })).toContain("归档了");
   await sw.getByTestId("desk-win-close").click();
   await expect.poll(() => deskWins(app).length).toBe(0);
+});
+
+// 第 3 批: amo.window.send / amo.on("message") between the page and its windows; the `window` tool group — a session
+// loads it, opens a window with its name in the head (without the keyboard), lists and closes it. (No workbench to ack
+// — 「AMO 界面没开着，窗口没弹出来」 — is the Host's unit test: here there always is one.)
+test("工作台窗口: the page and its windows pass JSON; a session opens, lists and closes windows with the window tool group", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const folder = join(root, "AMO 工作台");
+  studio = await launchStudio({ root, env: { AMO_STUDIO_DESK_DIR: folder } });
+  const { page, app } = studio;
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await studio.api("POST", "/api/desk/task", { taskId: task.id });
+  await studio.api("PUT", "/api/desk/file", { path: "page.html", text: PAGE.replace("</script>", 'amo.on("message", function (m) { window.heard.push(m); });</script>') });
+  await studio.api("PUT", "/api/desk/file", { path: "views/talk.html", text: PAGE.replace("<h1>工作台</h1>", "<h1>对话框</h1>").replace("</script>", 'amo.on("message", function (m) { window.heard.push(m); });</script>') });
+  await page.getByTestId("nav-desk").click();
+  let f = await deskFrame(page);
+
+  // Page → window and window → page, each with who sent it; a window not there, or not an HTML page, refused.
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=talk") });
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "talk", path: "views/talk.html", pin: true }));
+  const talk = await opening;
+  const tf = await deskFrame(talk);
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.send!("talk", { week: 49, done: ["周报"] }));
+  await expect.poll(() => tf.evaluate(() => (window as unknown as DeskPage).heard.filter((e) => (e as { from?: string }).from))).toEqual([{ from: "page", data: { week: 49, done: ["周报"] } }]);
+  await tf.evaluate(() => (window as unknown as DeskPage).amo!.window.send!("page", { ok: true }));
+  await expect.poll(() => f.evaluate(() => (window as unknown as DeskPage).heard.filter((e) => (e as { from?: string }).from))).toEqual([{ from: "talk", data: { ok: true } }]);
+  const sendErr = (fr: Frame, to: string) => fr.evaluate((t) => (window as unknown as DeskPage).amo!.window.send!(t, 1).then(() => "sent", (e: Error) => e.message), to);
+  expect(await sendErr(f, "nope")).toContain("没有开着的窗口 nope");
+  // The page gone (another page): a pinned window's send to it says so.
+  await page.getByTestId("scope-all").click();
+  await expect.poll(() => sendErr(tf, "page")).toContain("工作台页面没开着");
+  await page.getByTestId("nav-desk").click();
+  f = await deskFrame(page);
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.close!("talk"));
+  await expect.poll(() => deskWins(app).length).toBe(0);
+
+  // A session in a project loads the window group, then opens a page of its project (relative path) in front of the person.
+  mkdirSync(join(root, "game", "out"), { recursive: true });
+  writeFileSync(join(root, "game", "out", "weekly.html"), OUTSIDE);
+  const ws = await studio.api<{ id: string }>("POST", "/api/workspaces", { path: join(root, "game") });
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "写周报", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: `[[mcp: amo_tools {"load":["window"]}]]` } });
+  const replies = async () => (await studio!.api<Array<{ type: string; markdown?: string; streaming?: boolean }>>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).map((i) => i.markdown ?? "");
+  // Each turn over before the next message (Codex lists a loaded group from its next turn; one sent while the turn
+  // ends would join it).
+  const settled = async (n: number) => {
+    const running = (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === session.id)!.status === "running";
+    return !running && (await replies()).length === n;
+  };
+  await expect.poll(() => settled(1), { timeout: 60_000 }).toBe(true);
+  // (The mock answers MOCK-MCP: and the start of the tool's output, its JSON quoted again.)
+  const say = async (text: string, n: number) => {
+    await studio!.api("POST", `/api/sessions/${session.id}/messages`, { text });
+    await expect.poll(() => settled(n), { timeout: 60_000 }).toBe(true);
+    return (await replies())[n - 1]!;
+  };
+  const shown = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=weekly") });
+  expect(await say(`[[mcp: window_open ${JSON.stringify({ id: "weekly", path: "out/weekly.html", controls: ["pin"] })}]]`, 2)).toMatch(/opened\W+true/);
+  const weekly = await shown;
+  await expect(weekly.frameLocator('[data-testid="desk-frame"]').locator("#hi")).toHaveText("在工作台外面");
+  // Its name as it was when it opened the window.
+  const by = (await studio.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.find((s) => s.id === session.id)!.title || session.id;
+  await expect(weekly.getByTestId("desk-win-by")).toHaveText(by);
+  await expect(weekly.getByTestId("desk-win-pin")).toBeVisible();
+  await screenshot(app, "studio", "desk-windows-by", weekly, "desk-win");
+  // The page hears it opened, as any window; the list says who opened it.
+  await expect.poll(() => f.evaluate(() => (window as unknown as DeskPage).amo!.window.list!())).toContainEqual(expect.objectContaining({ id: "weekly", opener: `session:${session.id}`, path: join(root, "game", "out", "weekly.html") }));
+  expect(await say(`[[mcp: window_list]]`, 3)).toMatch(/id\W+weekly/);
+  // AMO's own windows are not a session's to close; its own are.
+  expect(await say(`[[mcp: window_close {"id":"_lead"}]]`, 4)).toContain("AMO 自己的窗口");
+  expect(await say(`[[mcp: window_close {"id":"weekly"}]]`, 5)).toMatch(/closed\W+true/);
+  await expect.poll(() => !!winOf(app, "weekly")).toBe(false);
 });
