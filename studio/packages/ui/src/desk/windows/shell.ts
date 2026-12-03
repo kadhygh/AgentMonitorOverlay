@@ -4,8 +4,10 @@
 /** What a window shows and how (the shell's DeskWinSpec), with `n` changing each time it is sent. */
 export interface DeskWinSpec {
   id: string;
-  kind: "html";
-  path: string;
+  /** An HTML page; a session's conversation; the 主控对话 (`_lead`, AMO's own). */
+  kind: "html" | "session" | "lead";
+  path?: string;
+  session?: string;
   title?: string;
   pin: boolean;
   top: boolean;
@@ -22,6 +24,8 @@ export interface DeskWinEvent {
   id: string;
   pin: boolean;
   top: boolean;
+  /** Showing now (the 主控对话 is hidden, not closed, when put away by a press back in AMO). */
+  visible?: boolean;
 }
 
 type Answer = { ok: true; value: unknown } | { ok: false; error: string };
@@ -39,6 +43,7 @@ export interface DeskWinShell {
   restore(): Promise<Answer>;
   pageGone(): Promise<Answer>;
   off(): Promise<Answer>;
+  lead?(input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<Answer>;
   onEvent(cb: (e: DeskWinEvent) => void): () => void;
   onSpec(cb: (spec: DeskWinSpec) => void): () => void;
 }
@@ -68,12 +73,16 @@ export function deskRelative(folder: string, path: string): string | null {
 }
 
 /** amo.window.open's argument, checked as far as the workbench can before the shell checks it all. */
-export function checkOpen(raw: unknown): { path: string } {
+export function checkOpen(raw: unknown): { path: string } | { session: string } {
   const o = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
-  if (!o) throw new Error("amo.window.open 要一个对象：{ id, path, … }");
-  if (o.session !== undefined) throw new Error("会话窗口还没做好（下一批）");
+  if (!o) throw new Error("amo.window.open 要一个对象：{ id, path 或 session, … }");
   if (o.id !== undefined && o.id !== null && o.id !== "" && (typeof o.id !== "string" || !ID.test(o.id))) throw new Error("窗口的 id 只能是 1–60 个字母、数字、_ . -");
   if (typeof o.id === "string" && o.id.startsWith("_")) throw new Error(`下划线开头的 id 留给 AMO 自己用：${o.id}`);
+  if (o.session !== undefined && o.session !== null) {
+    if (o.path !== undefined && o.path !== null) throw new Error("path 和 session 只能给一个");
+    if (typeof o.session !== "string" || !/^[\w-]{1,80}$/.test(o.session)) throw new Error("session 要是一个会话的 id");
+    return { session: o.session };
+  }
   if (typeof o.path !== "string" || !o.path.trim()) throw new Error("要给 path：一个 .html 文件");
   const path = o.path.trim();
   if (!/\.html?$/i.test(path)) throw new Error(`只能开 .html / .htm 文件：${path}`);

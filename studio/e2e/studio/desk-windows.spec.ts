@@ -105,7 +105,7 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
   // The person pins it in its head; the page hears; update() from the page sets 置顶.
   await report.getByTestId("desk-win-pin").click();
   await expect(report.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
-  await expect.poll(() => f.evaluate(() => (window as unknown as DeskPage).heard)).toContainEqual({ type: "changed", id: "report", pin: true, top: false });
+  await expect.poll(() => f.evaluate(() => (window as unknown as DeskPage).heard)).toContainEqual(expect.objectContaining({ type: "changed", id: "report", pin: true, top: false }));
   await f.evaluate(() => (window as unknown as DeskPage).amo!.window.update!("report", { top: true }));
   await expect(report.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "true");
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("#desk-win?id=report"))!.isAlwaysOnTop())).toBe(true);
@@ -146,4 +146,101 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
   await expect.poll(() => deskWins(app).length).toBe(0);
   // (Written a moment after a change.)
   await expect.poll(() => (JSON.parse(readFileSync(join(root, "data", "desk-windows.json"), "utf8")) as { open: Array<{ id: string }> }).open.map((s) => s.id)).toEqual(["keep"]);
+});
+
+// R3-6 第 2 批: the 主控对话 is a 工作台窗口 of AMO's own (`_lead`, Ctrl J and 「主控」; the floating pop is only for
+// when there is no shell, desk.spec.ts), and a page can show any session's conversation in a window (amo.window.open
+// with session): the person works in it as on the task page; the page cannot reach into it.
+test("工作台窗口: the 主控对话 as a window (Ctrl J, 「主控」, pinned back after a restart); a session's conversation opened by the page", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const folder = join(root, "AMO 工作台");
+  const env = { AMO_STUDIO_DESK_DIR: folder };
+  studio = await launchStudio({ root, env });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const alpha = await studio.api<{ id: string }>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const info = await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好，主控" } });
+  await studio.api("POST", "/api/desk/task", { taskId: task.id });
+  await studio.api("PUT", "/api/desk/file", { path: "page.html", text: PAGE });
+  const { session: other } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "掉落表", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: "看看掉落表" } });
+
+  let { page, app } = studio;
+  await page.getByTestId("nav-desk").click();
+  await expect(page.getByTestId("desk-page")).toBeVisible();
+  const toggle = page.getByTestId("desk-lead-toggle");
+  const leadOpen = () => !!winOf(app, "_lead");
+  // (Ctrl J is heard once the 主控 is known: its 「主控」 button shows then.)
+  await expect(toggle).toBeVisible();
+
+  // Ctrl J: the window, not the floating pop; the 主控's conversation in it, its own head.
+  await page.keyboard.press("Control+j");
+  await expect.poll(leadOpen).toBe(true);
+  let lead = winOf(app, "_lead")!;
+  await expect(page.getByTestId("desk-lead")).toHaveCount(0);
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(lead.getByTestId("msg-user").first()).toContainText("你好，主控");
+  await expect(lead.locator('.amo-mark[data-mark="lead"]')).toHaveText("主控");
+  await expect(lead.getByTestId("desk-lead-session")).toBeVisible();
+  await expect(lead.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "false");
+  await expect(lead.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "false");
+  await lead.getByLabel("输入消息").fill("从主控窗口说一句");
+  await lead.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(lead.getByText("MOCK: 从主控窗口说一句").first()).toBeVisible({ timeout: 15_000 });
+  await screenshot(app, "studio", "desk-windows-lead", lead, "desk-win");
+  await darkShot(lead, () => screenshot(app, "studio", "desk-windows-lead-dark", lead, "desk-win"));
+  // A page may not touch it.
+  const f = await deskFrame(page);
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.close!("_lead").then(() => "closed", (e: Error) => e.message))).toContain("AMO 自己的窗口");
+  // Ctrl J again puts it away; 「主控」 brings it back; Esc (not pinned) puts it away.
+  await page.keyboard.press("Control+j");
+  await expect.poll(leadOpen).toBe(false);
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect.poll(leadOpen).toBe(true);
+  lead = winOf(app, "_lead")!;
+  await expect(lead.getByTestId("desk-lead-session")).toBeVisible();
+  // (The window is gone before the key comes up.)
+  await lead.keyboard.press("Escape").catch(() => undefined);
+  await expect.poll(leadOpen).toBe(false);
+
+  // Pinned: back after a restart, still pinned (and remembered for the next Ctrl J).
+  await toggle.click();
+  await expect.poll(leadOpen).toBe(true);
+  lead = winOf(app, "_lead")!;
+  await lead.getByTestId("desk-win-pin").click();
+  await expect(lead.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
+  await studio.close({ keepData: true });
+  studio = undefined;
+  studio = await launchStudio({ root, env });
+  ({ page, app } = studio);
+  await expect.poll(leadOpen, { timeout: 30_000 }).toBe(true);
+  lead = winOf(app, "_lead")!;
+  await expect(lead.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
+  await expect(lead.getByTestId("msg-user").first()).toContainText("你好，主控");
+  await lead.getByTestId("desk-win-close").click();
+  await expect.poll(leadOpen).toBe(false);
+
+  // A session's conversation, opened by the page: its name, status, 任务页, only the switches given, ×.
+  await page.getByTestId("nav-desk").click();
+  const g = await deskFrame(page);
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=session-") });
+  expect(await g.evaluate((id) => (window as unknown as DeskPage).amo!.window.open!({ session: id, controls: ["pin"] }), other.id)).toEqual({ id: `session-${other.id}`, reused: false });
+  const sw = await opening;
+  await expect(sw.getByTestId("desk-win-title")).toHaveText(other.title || "掉落表");
+  await expect(sw.getByTestId("desk-win-task")).toBeVisible();
+  await expect(sw.getByTestId("desk-win-pin")).toBeVisible();
+  await expect(sw.getByTestId("desk-win-top")).toHaveCount(0);
+  await expect(sw.getByTestId("msg-user").first()).toContainText("看看掉落表");
+  await sw.getByLabel("输入消息").fill("在会话窗口里说");
+  await sw.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(sw.getByText("MOCK: 在会话窗口里说").first()).toBeVisible({ timeout: 15_000 });
+  await screenshot(app, "studio", "desk-windows-session", sw, "desk-win");
+  // Refused: a session not there, an archived one.
+  const refused = (spec: unknown) => g.evaluate((s) => (window as unknown as DeskPage).amo!.window.open!(s).then(() => "opened", (e: Error) => e.message), spec);
+  expect(await refused({ session: "s-nope" })).toContain("没有这个会话");
+  const { session: old } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "旧的", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: "旧" } });
+  await studio.api("POST", `/api/sessions/${old.id}/archive`);
+  await expect.poll(() => refused({ session: old.id })).toContain("归档了");
+  await sw.getByTestId("desk-win-close").click();
+  await expect.poll(() => deskWins(app).length).toBe(0);
 });

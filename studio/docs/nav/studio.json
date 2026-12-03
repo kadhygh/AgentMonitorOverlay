@@ -598,12 +598,12 @@
         "DeskFrame"
       ],
       "category": "ui",
-      "purpose": "R3-6（plans/desk-windows.md，测试功能「工作台」后面）：工作台页面（page.html）和窗口里的页面用 amo.window.open/close/focus/update/list/self 开独立窗口（Electron BrowserWindow，无标题栏，能拖出 AMO、拖到别的屏幕）。窗口里是工作台文件夹的 HTML 或本机任何地方的 HTML（绝对路径，Host 只读），和 page.html 一样的沙箱 iframe、一样的 amo。同一个 id 只有一个窗口（复用由开的一方定）；pin、top 没写都是关，头上的开关（controls）没写就只有 ×（AMO 只给机制）。没钉住的点回 AMO 收起、页面关了跟着关；钉住的记进数据目录的 desk-windows.json，AMO 重启后由主窗口的界面叫 restore 重开。会话窗口、主控对话（Ctrl J）改窗口、send/message 传话、工具组 window 是后面几批。",
+      "purpose": "R3-6（plans/desk-windows.md，测试功能「工作台」后面）：工作台页面（page.html）和窗口里的页面用 amo.window.open/close/focus/update/list/self 开独立窗口（Electron BrowserWindow，无标题栏，能拖出 AMO、拖到别的屏幕）。窗口里是工作台文件夹的 HTML 或本机任何地方的 HTML（绝对路径，Host 只读），和 page.html 一样的沙箱 iframe、一样的 amo。同一个 id 只有一个窗口（复用由开的一方定）；pin、top 没写都是关，头上的开关（controls）没写就只有 ×（AMO 只给机制）。没钉住的点回 AMO 收起、页面关了跟着关；钉住的记进数据目录的 desk-windows.json，AMO 重启后由主窗口的界面叫 restore 重开。第 2 批：页面也能开会话的对话（session，SessionWindow.tsx，里面是 PopThread）；主控对话（Ctrl J、「主控」）有壳时是 AMO 自己的窗口 _lead（LeadWindow.tsx，和浮层 LeadPop.tsx 共用 LeadBody.tsx），浮层只在没有壳时用（测试里 AMO_STUDIO_DESK_LEAD_POP=1 强制走浮层）。send/message 传话、工具组 window 是第 3 批。",
       "steps": [
         "改窗口的规则（id、参数检查、个数和频率上限、记录里留什么）：app/src/desk-win-rules.ts 的 openSpec / updateSpec / reopenSpec / DeskWinSet（纯函数，desk-win-rules.test.ts）。",
         "改窗口本身（建窗口、置顶切换、点回 AMO 收起、托盘跟随、退出时记下、restore / pageGone / off）：app/src/desk-windows.ts；IPC 在 preload.cts 的 deskWin；位置 placement.ts 的 placeDeskWin。",
         "改页面能调的（amo.window.*）：桥在 ui/src/desk/frame.ts 的 BRIDGE（ES5 文本），外层在 ui/src/desk/DeskFrame.tsx 的 windowOp（先查参数、看文件在不在，再问壳）；界面这边的检查和壳的类型在 ui/src/desk/windows/shell.ts。frame.test.ts 在 node 的 vm 里跑桥。",
-        "改窗口的头和里面：ui/src/desk/windows/DeskWindowApp.tsx（#desk-win?id=…，main.tsx 里分流）和 windows.css（类名 desk-win-）；恢复和关掉测试功能时全关在 windows/useDeskWindows.ts（App.tsx 调）。",
+        "改窗口的头和里面：ui/src/desk/windows/DeskWindowApp.tsx（#desk-win?id=…，main.tsx 里分流；按 kind 分 HTML / SessionWindow / LeadWindow，共用的开关和 × 在 WinHead.tsx）和 windows.css（类名 desk-win-）；主控对话的开关在 desk-windows.ts 的 amo:deskwin-lead 和 LeadPop.tsx 的 useDeskLead；恢复和关掉测试功能时全关在 windows/useDeskWindows.ts（App.tsx 调）。",
         "工作台外面的 HTML：Host 的 GET /api/desk/html（features/desk/windows.ts 的 readHtmlAnywhere，只认 .html/.htm、2 MB、带 known=mtime 时没变就不回内容）；窗口拿到焦点时再看一眼。",
         "端到端：e2e/studio/desk-windows.spec.ts（测试模式下窗口在屏幕外、不抢焦点，所以「点回 AMO 收起」没有覆盖）；截图 screenshots/studio/desk-windows-*.png，support 的窗口种类是 desk-win。"
       ],

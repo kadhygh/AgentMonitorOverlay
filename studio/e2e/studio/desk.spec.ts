@@ -30,7 +30,9 @@ test.afterEach(async () => {
 test("工作台: off by default; its 主控 made in the new-task tab; the page's window.amo; the 主控 hands work to another project", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   const folder = join(root, "AMO 工作台");
-  studio = await launchStudio({ root, env: { AMO_STUDIO_DESK_DIR: folder } });
+  // The floating 主控弹窗: with Studio's shell, Ctrl J opens the 主控对话 window instead (R3-6 第 2 批, desk-windows.spec.ts);
+  // the pop is kept for when there is no shell, and AMO_STUDIO_DESK_LEAD_POP=1 makes this shell act as if there were none.
+  studio = await launchStudio({ root, env: { AMO_STUDIO_DESK_DIR: folder, AMO_STUDIO_DESK_LEAD_POP: "1" } });
   const { page, app } = studio;
   const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const state = () => studio!.api<StateSnapshot>("GET", "/api/state");

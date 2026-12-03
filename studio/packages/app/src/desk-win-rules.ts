@@ -7,13 +7,18 @@ import type { Rect } from "./placement.js";
 
 export type DeskWinControl = "pin" | "top";
 
-/** What a window shows and how; `opener` is who opened it: "page" (the 工作台 page) or another window's id. */
+/**
+ * What a window shows and how; `opener` is who opened it: "page" (the 工作台 page), another window's id, or "amo"
+ * (AMO itself: the 主控对话 window `_lead`).
+ */
 export interface DeskWinSpec {
   id: string;
-  /** "html" only in this batch; "session" comes with the 主控对话 window (batch 2). */
-  kind: "html";
-  /** The HTML: relative to the 工作台 folder, or an absolute path anywhere on this computer (the user 12-03). */
-  path: string;
+  /** An HTML page; a session's conversation (batch 2); the 主控对话 (`_lead`, AMO's own, batch 2). */
+  kind: "html" | "session" | "lead";
+  /** "html": relative to the 工作台 folder, or an absolute path anywhere on this computer (the user 12-03). */
+  path?: string;
+  /** "session": the session shown. */
+  session?: string;
   title?: string;
   pin: boolean;
   top: boolean;
@@ -29,8 +34,9 @@ export interface DeskWinSpec {
 /** What a window is, as the page lists it (amo.window.list()). */
 export interface DeskWinInfo {
   id: string;
-  kind: "html";
-  path: string;
+  kind: DeskWinSpec["kind"];
+  path?: string;
+  session?: string;
   title: string;
   pin: boolean;
   top: boolean;
@@ -38,6 +44,9 @@ export interface DeskWinInfo {
 }
 
 export const DESK_WIN_ID = /^[A-Za-z0-9_.-]{1,60}$/;
+/** The 主控对话 window: AMO's own (Ctrl J, 「主控」), so ids starting with "_" are not the pages'. */
+export const LEAD_ID = "_lead";
+const SESSION_ID = /^[\w-]{1,80}$/;
 export const DESK_WIN_MAX = 12;
 export const DESK_WIN_BURST = 5;
 export const DESK_WIN_BURST_MS = 10_000;
@@ -95,23 +104,35 @@ export function htmlPath(v: unknown): string {
   return p;
 }
 
+/** A session id as asked (the workbench looked it up before; the shell only checks its form). */
+export function sessionId(v: unknown): string {
+  if (typeof v !== "string" || !SESSION_ID.test(v)) throw new DeskWinError("session 要是一个会话的 id");
+  return v;
+}
+
+/** What a window shows, from a page's argument: `path` (an HTML) or `session` (a conversation), one of the two. */
+function shown(o: Record<string, unknown>): { kind: "html"; path: string } | { kind: "session"; session: string } {
+  const hasPath = o.path !== undefined && o.path !== null;
+  const hasSession = o.session !== undefined && o.session !== null;
+  if (hasPath && hasSession) throw new DeskWinError("path 和 session 只能给一个");
+  return hasSession ? { kind: "session", session: sessionId(o.session) } : { kind: "html", path: htmlPath(o.path) };
+}
+
 /**
  * amo.window.open's argument as the page gave it → the spec (checked here as the window's page checked it before:
  * the shell trusts no page). Throws DeskWinError with words for the page.
  */
 export function openSpec(raw: unknown, opener: string): DeskWinSpec {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-  if (o.session !== undefined) throw new DeskWinError("会话窗口还没做好（下一批）");
-  const path = htmlPath(o.path);
-  const id = o.id === undefined || o.id === null || o.id === "" ? defaultId(path) : openerId(o.id);
+  const what = shown(o);
+  const id = o.id === undefined || o.id === null || o.id === "" ? (what.kind === "html" ? defaultId(what.path) : `session-${what.session}`.slice(0, 60)) : openerId(o.id);
   const title = cleanTitle(o.title);
   const width = num(o.width);
   const height = num(o.height);
   const args = cleanArgs(o.args);
   return {
     id,
-    kind: "html",
-    path,
+    ...what,
     ...(title ? { title } : {}),
     pin: o.pin === true,
     top: o.top === true,
@@ -136,8 +157,18 @@ export function defaultId(path: string): string {
 export function updateSpec(spec: DeskWinSpec, raw: unknown): DeskWinSpec {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const next: DeskWinSpec = { ...spec };
-  if (o.session !== undefined) throw new DeskWinError("会话窗口还没做好（下一批）");
-  if (o.path !== undefined) next.path = htmlPath(o.path);
+  if (spec.kind === "lead" && (o.path !== undefined || o.session !== undefined)) throw new DeskWinError("主控对话的窗口只能换钉住、置顶");
+  if (o.path !== undefined && o.session !== undefined) throw new DeskWinError("path 和 session 只能给一个");
+  if (o.path !== undefined) {
+    next.kind = "html";
+    next.path = htmlPath(o.path);
+    delete next.session;
+  }
+  if (o.session !== undefined) {
+    next.kind = "session";
+    next.session = sessionId(o.session);
+    delete next.path;
+  }
   if (o.title !== undefined) {
     const t = cleanTitle(o.title);
     if (t) next.title = t;
@@ -168,7 +199,13 @@ export function reopenSpec(spec: DeskWinSpec, raw: unknown, asked: DeskWinSpec):
 }
 
 export function infoOf(s: DeskWinSpec): DeskWinInfo {
-  return { id: s.id, kind: s.kind, path: s.path, title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener };
+  return { id: s.id, kind: s.kind, ...(s.path !== undefined ? { path: s.path } : {}), ...(s.session !== undefined ? { session: s.session } : {}), title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener };
+}
+
+/** The 主控对话 window (AMO's own): both switches shown, pin and top as the person left them last time. */
+export function leadSpec(raw: unknown): DeskWinSpec {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  return { id: LEAD_ID, kind: "lead", pin: o.pin === true, top: o.top === true, controls: ["pin", "top"], opener: "amo" };
 }
 
 /** Width and height asked for, between the smallest and the work area. */
@@ -197,8 +234,9 @@ export function readDeskWinFile(raw: unknown): DeskWinFile {
     for (const s of o.open) {
       try {
         const rec = s as Record<string, unknown>;
-        if (typeof rec.id !== "string" || !DESK_WIN_ID.test(rec.id) || rec.id.startsWith("_")) continue;
-        const spec = openSpec(rec, typeof rec.opener === "string" && rec.opener ? rec.opener : "page");
+        if (typeof rec.id !== "string" || !DESK_WIN_ID.test(rec.id)) continue;
+        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : openSpec(rec, typeof rec.opener === "string" && rec.opener ? rec.opener : "page");
+        if (!spec) continue;
         if (spec.pin && !open.some((x) => x.id === spec.id)) open.push(spec);
       } catch {
         // left out

@@ -5,6 +5,9 @@ import electron = require("electron");
 /** A bookmarked passage of a reply (书签, 2026-10-19): the workbench scrolls to it and flashes it. */
 type Passage = { itemId: string; start: number; end: number; quote: string };
 
+/** Tests of the floating 主控弹窗 only (desk-windows.ts): no 主控对话 window from this shell. */
+const leadPop = electron.ipcRenderer.sendSync("amo:deskwin-lead-pop") === true;
+
 electron.contextBridge.exposeInMainWorld("amo", {
   host: (): Promise<{ url: string; token: string } | null> => electron.ipcRenderer.invoke("amo:host"),
   pickDirectory: (start?: string | null): Promise<string | null> => electron.ipcRenderer.invoke("amo:pick-directory", start ?? undefined),
@@ -172,7 +175,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
   /**
    * 工作台窗口 (R3-6, 2026-12-03): amo.window.* of the 工作台 page (the workbench) and of the pages in these windows; the
    * shell knows who asks by the window. Each call answers { ok, value } or { ok, error }. In a window: what it shows
-   * (spec, onSpec) and its head's 钉住 / 置顶 (set). From the workbench: restore, pageGone, off.
+   * (spec, onSpec) and its head's 钉住 / 置顶 (set). From the workbench: restore, pageGone, off, and the 主控对话 (lead).
    */
   deskWin: {
     open: (spec: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-open", spec),
@@ -186,6 +189,8 @@ electron.contextBridge.exposeInMainWorld("amo", {
     restore: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-restore"),
     pageGone: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-page-gone"),
     off: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-off"),
+    /** The 主控对话 window (batch 2): "toggle" (Ctrl J) or "open", with pin / top as last left. Left out in tests of the floating 主控弹窗. */
+    ...(leadPop ? {} : { lead: (input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-lead", input) }),
     onEvent: (cb: (e: unknown) => void): (() => void) => {
       const listener = (_event: unknown, e: unknown) => cb(e);
       electron.ipcRenderer.on("amo:deskwin-event", listener);

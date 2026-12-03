@@ -39,7 +39,7 @@ export function DeskPage({ link, state, setView }: { link: HostLink; state: Stat
             主控对话
           </button>
         </div>
-        <DeskFrame link={link} info={info} onOpen={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "desk" } })} />
+        <DeskFrame link={link} info={info} sessions={state.sessions} onOpen={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "desk" } })} />
       </div>
     </section>
   );

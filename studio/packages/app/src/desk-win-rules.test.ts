@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedSize, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
+import { askedSize, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
 import { placeDeskWin, type DisplayInfo } from "./placement.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
@@ -24,12 +24,30 @@ describe("desk windows: what a page may ask", () => {
     const loop: Record<string, unknown> = {};
     loop.self = loop;
     expect(() => openSpec({ id: "a", path: "a.html", args: loop }, "page")).toThrow("JSON");
-    expect(() => openSpec({ id: "a", session: "s-1" }, "page")).toThrow("会话窗口");
+    expect(() => openSpec({ id: "a", path: "a.html", session: "s-1" }, "page")).toThrow("只能给一个");
+    expect(() => openSpec({ id: "a", session: "s 1" }, "page")).toThrow("session");
   });
 
   it("without an id, the path names the window", () => {
     expect(openSpec({ path: "views/report.html" }, "page").id).toBe("views-report.html");
     expect(openSpec({ path: "C:\\Users\\me\\周报.html" }, "page").id).toBe("C-Users-me-.html");
+  });
+
+  it("a session's conversation (batch 2): named session-<id> without an id; update switches between a page and a session", () => {
+    const s = openSpec({ session: "s-1", controls: ["pin"] }, "page");
+    expect(s).toEqual({ id: "session-s-1", kind: "session", session: "s-1", pin: false, top: false, controls: ["pin"], opener: "page" });
+    const h = updateSpec(s, { path: "a.html" });
+    expect(h).toMatchObject({ kind: "html", path: "a.html" });
+    expect(h.session).toBeUndefined();
+    const back = updateSpec(h, { session: "s-2" });
+    expect(back).toMatchObject({ kind: "session", session: "s-2" });
+    expect(back.path).toBeUndefined();
+  });
+
+  it("the 主控对话 window is AMO's: both switches, pin and top as given, nothing but those changed", () => {
+    expect(leadSpec({ pin: true })).toEqual({ id: "_lead", kind: "lead", pin: true, top: false, controls: ["pin", "top"], opener: "amo" });
+    expect(() => updateSpec(leadSpec({}), { path: "a.html" })).toThrow("主控对话");
+    expect(updateSpec(leadSpec({}), { top: true }).top).toBe(true);
   });
 
   it("update changes only what it writes", () => {
@@ -114,10 +132,11 @@ describe("desk windows: the set", () => {
   it("reading the file leaves out what is broken", () => {
     const f = readDeskWinFile({
       bounds: { ok: { x: 1, y: 2, width: 300, height: 200 }, "bad id": { x: 1, y: 2, width: 3, height: 4 }, half: { x: 1 } },
-      open: [{ id: "a", path: "a.html", pin: true }, { id: "b", path: "b.txt", pin: true }, { id: "c", path: "c.html", pin: false }, { id: "_lead", path: "x.html", pin: true }, "junk", null],
+      open: [{ id: "a", path: "a.html", pin: true }, { id: "b", path: "b.txt", pin: true }, { id: "c", path: "c.html", pin: false }, { id: "_lead", path: "x.html", pin: true }, { id: "_other", path: "x.html", pin: true }, "junk", null],
     });
     expect(Object.keys(f.bounds)).toEqual(["ok"]);
-    expect(f.open.map((s) => s.id)).toEqual(["a"]);
+    expect(f.open.map((s) => s.id)).toEqual(["a", "_lead"]);
+    expect(f.open[1]).toMatchObject({ kind: "lead", controls: ["pin", "top"], opener: "amo" });
     expect(readDeskWinFile("nonsense")).toEqual({ version: 1, bounds: {}, open: [] });
   });
 });

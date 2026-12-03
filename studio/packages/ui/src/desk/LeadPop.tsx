@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { taskLeadIn, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
+import type { StateSnapshot, Task } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
-import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { SESSION_LOOK, needsPerson, taskStatus } from "../lib/status.js";
 import { IconX } from "../chat/icons.js";
-import { PopThread } from "../task/PopThread.js";
-import { PopMenu, below, type Anchor } from "../task/TaskHead.js";
 import type { View } from "../shell/views.js";
+import { keepLead, LeadSessionSwitch, LeadThread, readLeadKept, useLeadSession, type LeadKept } from "./LeadBody.js";
+import { deskWinShell } from "./windows/shell.js";
 
 // 主控弹窗 (工作台, 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's conversation in a window of its own inside Studio,
 // called up from any page by the 「主控」 button beside 「+ 新任务」 or Ctrl J (the user 12-02: 先做出一版自由的对话弹窗，这样
@@ -15,34 +14,17 @@ import type { View } from "../shell/views.js";
 // approval / question / decision cards are the task page's own SessionThread (the user: 核心逻辑和显示…都应该用通用的
 // 逻辑，不然的话要改多份儿), wired by PopThread (task/PopThread.tsx), shared with the 工作台窗口. The 主控 task stays a task: the
 // list opens its task page, a second door onto the same sessions.
+// R3-6 第 2 批 (2026-12-03, plans/desk-windows.md; the user: 主控对话改用这套，能拖出 AMO): with Studio's shell, 「主控」 and
+// Ctrl J open the 主控对话 as a 工作台窗口 of its own (`_lead`, desk/windows/LeadWindow.tsx) instead; this floating pop is
+// kept for when there is none (the UI in a browser, an older shell). Its inside is LeadBody.tsx for both.
 
-const KEY = "amo.desk.lead";
 const OPEN_EVENT = "amo:desk-lead";
 const MIN_W = 360;
 const MIN_H = 320;
 
-interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-interface Kept {
-  rect?: Rect;
-  pinned?: boolean;
-  /** Pinned and open when the window closed: open again. */
-  open?: boolean;
-  /** The session last looked at here, per 主控 task. */
-  session?: Record<string, string>;
-}
-
-function readKept(): Kept {
-  const v = readStoredJson(KEY);
-  return v && typeof v === "object" ? (v as Kept) : {};
-}
-function keep(patch: Partial<Kept>): void {
-  writeStoredJson(KEY, { ...readKept(), ...patch });
-}
+type Rect = NonNullable<LeadKept["rect"]>;
+const readKept = readLeadKept;
+const keep = keepLead;
 const isRect = (r: unknown): r is Rect => !!r && typeof r === "object" && ["x", "y", "w", "h"].every((k) => typeof (r as Record<string, unknown>)[k] === "number");
 
 /** Inside the window, the head always reachable; at least the smallest size. */
@@ -64,23 +46,39 @@ export function openDeskLead(): void {
   window.dispatchEvent(new CustomEvent(OPEN_EVENT));
 }
 
-/** The task's sessions offered in the switch: its own, not archived, not subagents; the oldest first. */
-const leadSessions = (task: Task, sessions: readonly Session[]) => sessions.filter((s) => s.taskId === task.id && s.kind !== "sub" && !s.archivedAt).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-
 /**
  * The 主控弹窗's button (for the view bar) and the window itself, while 工作台 is on and its 主控 task is there (`task`);
  * nothing otherwise — no button, no window, no Ctrl J.
  */
 export function useDeskLead(world: { link: HostLink; state: StateSnapshot } | null, task: Task | undefined, setView: (view: View) => void): { button: ReactNode; pop: ReactNode } {
-  const [open, setOpenState] = useState(() => !!readKept().pinned && !!readKept().open);
+  // The 主控对话 window when the shell has it; whether it is showing comes from the shell's window events.
+  const shell = deskWinShell();
+  const asWindow = !!shell?.lead;
+  const [open, setOpenState] = useState(() => !asWindow && !!readKept().pinned && !!readKept().open);
   const [pinned, setPinnedState] = useState(() => !!readKept().pinned);
   const live = !!world && !!task;
+  useEffect(() => {
+    if (!asWindow) return;
+    return shell!.onEvent((e) => {
+      if (e.id === "_lead") setOpenState(e.type !== "closed" && e.visible !== false);
+    });
+  }, [asWindow, shell]);
   const setOpen = (on: boolean) => {
+    if (asWindow) {
+      const k = readKept();
+      void shell!.lead!({ op: on ? "open" : "toggle", pin: !!k.pinned, top: !!k.top });
+      return;
+    }
     setOpenState(on);
     keep({ open: on });
   };
   const toggle = useRef(() => {});
-  toggle.current = () => setOpen(!open);
+  toggle.current = () => {
+    if (asWindow) {
+      const k = readKept();
+      void shell!.lead!({ op: "toggle", pin: !!k.pinned, top: !!k.top });
+    } else setOpen(!open);
+  };
 
   useEffect(() => {
     if (!live) return;
@@ -107,7 +105,7 @@ export function useDeskLead(world: { link: HostLink; state: StateSnapshot } | nu
       type="button"
       className="btn-ghost desk-lead-toggle"
       aria-pressed={open}
-      onClick={() => setOpen(!open)}
+      onClick={() => toggle.current()}
       title="和工作台主控对话（Ctrl J）：在任何页面叫出来，再按一次收起"
       data-lead-toggle
       data-testid="desk-lead-toggle"
@@ -116,7 +114,7 @@ export function useDeskLead(world: { link: HostLink; state: StateSnapshot } | nu
       主控
     </button>
   );
-  const pop = open ? (
+  const pop = open && !asWindow ? (
     <LeadPop
       link={world.link}
       state={world.state}
@@ -151,14 +149,7 @@ function LeadPop({ link, state, task, pinned, onPin, onClose, setView }: { link:
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  // Which session: the one last looked at here, else the task's 主控 session, else its first.
-  const sessions = leadSessions(task, state.sessions);
-  const [picked, setPickedState] = useState<string | null>(() => readKept().session?.[task.id] ?? null);
-  const session = sessions.find((s) => s.id === picked) ?? sessions.find((s) => s.id === taskLeadIn(task, state.sessions)) ?? sessions[0] ?? null;
-  const pick = (id: string) => {
-    setPickedState(id);
-    keep({ session: { ...readKept().session, [task.id]: id } });
-  };
+  const { sessions, session, pick } = useLeadSession(task, state);
 
   // Not pinned: Esc, or a press outside it (the 工作台 page's frame takes presses for itself: the focus going into it
   // counts), puts it away — not while a dialog or menu is open over it, nor for the 「主控」 button (that toggles it).
@@ -240,29 +231,15 @@ function LeadPop({ link, state, task, pinned, onPin, onClose, setView }: { link:
     window.addEventListener("mouseup", up);
   };
 
-  const [menu, setMenu] = useState<Anchor | null>(null);
   const openTask = () => {
     setView({ kind: "task", taskId: task.id, ...(session ? { sessionId: session.id } : {}), nav: Date.now() });
     if (!pinned) onClose();
   };
-  const look = session ? SESSION_LOOK[session.status] : null;
-
   return (
     <div className={pinned ? "desk-lead-pop pinned" : "desk-lead-pop"} ref={box} role="dialog" aria-label="工作台主控" style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }} data-testid="desk-lead">
       <div className="desk-lead-head" onMouseDown={(e) => drag(e, "")} title="拖这里移动">
         <span className="amo-mark" data-mark="lead">主控</span>
-        <button type="button" className="desk-lead-session" onClick={(e) => setMenu(menu ? null : below(e.currentTarget))} title="换一个会话（主控任务的会话）" data-testid="desk-lead-session">
-          <span>{session?.title || "会话"}</span>
-          <span className="desk-lead-caret" aria-hidden>
-            ▾
-          </span>
-        </button>
-        {look && (
-          <span className="desk-lead-status" style={{ color: look.text }} data-testid="desk-lead-status">
-            <span className="desk-lead-dot" style={{ background: look.dot }} />
-            {look.label}
-          </span>
-        )}
+        <LeadSessionSwitch sessions={sessions} session={session} pick={pick} />
         <span className="desk-lead-gap" />
         <button type="button" className="btn-ghost small" onClick={openTask} title="在任务页打开：会话列表、侧栏、Review、书签都在那里" data-testid="desk-lead-task">
           任务页
@@ -274,46 +251,8 @@ function LeadPop({ link, state, task, pinned, onPin, onClose, setView }: { link:
           <IconX />
         </button>
       </div>
-      {menu && (
-        <PopMenu at={menu} label="主控的会话" onClose={() => setMenu(null)} testId="desk-lead-menu">
-          {sessions.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={s.id === session?.id}
-              onClick={() => {
-                pick(s.id);
-                setMenu(null);
-              }}
-            >
-              <span className="desk-lead-dot" style={{ background: SESSION_LOOK[s.status].dot }} />
-              {s.title || "会话"}
-              <span className="menu-note">{SESSION_LOOK[s.status].label}</span>
-            </button>
-          ))}
-          {!sessions.length && <span className="menu-note">主控任务还没有会话</span>}
-        </PopMenu>
-      )}
       <div className="desk-lead-body thread-col">
-        {session ? (
-          <PopThread
-            key={session.id}
-            link={link}
-            state={state}
-            task={task}
-            session={session}
-            // A session of the 主控 task: shown here; another task's (one it handed work to): that task's page.
-            onJump={(id) => {
-              const to = state.sessions.find((s) => s.id === id);
-              if (to?.taskId === task.id && to.kind !== "sub") pick(id);
-              else if (to?.taskId) setView({ kind: "task", taskId: to.taskId, sessionId: id, nav: Date.now() });
-            }}
-            onForked={(s) => pick(s.id)}
-          />
-        ) : (
-          <div className="placeholder">主控任务还没有会话：到任务页开一个。</div>
-        )}
+        <LeadThread link={link} state={state} task={task} session={session} pick={pick} toTask={(taskId, sessionId) => setView({ kind: "task", taskId, sessionId, nav: Date.now() })} />
       </div>
       {["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((d) => (
         <div key={d} className={`desk-lead-edge ${d}`} onMouseDown={(e) => drag(e, d)} aria-hidden />

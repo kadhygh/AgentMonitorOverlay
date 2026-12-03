@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DeskInfo } from "@amo-studio/protocol";
+import type { DeskInfo, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
@@ -12,7 +12,7 @@ import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./wind
  * 工作台窗口 (`windowId`), whose `path` is the 工作台 folder's or an absolute path anywhere on this computer — the same
  * sandbox, the same amo. A file of its own so both use this one.
  */
-export function DeskFrame({ link, info, onOpen, path = "page.html", windowId, onTitle }: { link: HostLink; info: DeskInfo; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void }) {
+export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -44,6 +44,8 @@ export function DeskFrame({ link, info, onOpen, path = "page.html", windowId, on
     return () => window.removeEventListener("focus", load);
   }, [rel, load]);
   const doc = useMemo(() => (html === null ? null : deskFrameDoc(html, whiteboardTheme())), [html]);
+  const sessionsNow = useRef(sessions);
+  sessionsNow.current = sessions;
   const titled = useRef(onTitle);
   titled.current = onTitle;
   useEffect(() => {
@@ -96,7 +98,7 @@ export function DeskFrame({ link, info, onOpen, path = "page.html", windowId, on
       else if (op.op === "open") {
         onOpen(str(op.taskId), str(op.sessionId) || undefined);
         answer(Promise.resolve(null));
-      } else if (op.op.startsWith("win.")) answer(windowOp(link, info.folder, op));
+      } else if (op.op.startsWith("win.")) answer(windowOp(link, info.folder, sessionsNow.current, op));
       else answer(Promise.reject(new Error(`amo 没有 ${String(op.op)}`)));
     };
     window.addEventListener("message", onMessage);
@@ -116,22 +118,30 @@ export function DeskFrame({ link, info, onOpen, path = "page.html", windowId, on
 }
 
 /** amo.window.*: checked here, the file looked for, then asked of the shell (which checks it all again). */
-async function windowOp(link: HostLink, folder: string, op: { op: string; [k: string]: unknown }): Promise<unknown> {
+async function windowOp(link: HostLink, folder: string, sessions: readonly Session[], op: { op: string; [k: string]: unknown }): Promise<unknown> {
   const shell = deskWinShell();
   if (!shell) throw new Error("这里开不了窗口：要在 AMO Studio 里（浏览器里打开的界面没有窗口）");
   const id = typeof op.id === "string" ? op.id : null;
+  // There and readable (the session there, not archived), before a window opens on nothing.
+  const lookFor = async (what: { path: string } | { session: string }) => {
+    if ("session" in what) {
+      const s = sessions.find((x) => x.id === what.session);
+      if (!s) throw new Error(`没有这个会话：${what.session}`);
+      if (s.archivedAt) throw new Error(`这个会话归档了：${s.title || what.session}`);
+      return;
+    }
+    const rel = deskRelative(folder, what.path);
+    await (rel !== null ? call(link, "GET /api/desk/file", {}, undefined, { path: rel }) : call(link, "GET /api/desk/html", {}, undefined, { path: what.path }));
+  };
   if (op.op === "win.open") {
-    const { path } = checkOpen(op.spec);
-    const rel = deskRelative(folder, path);
-    // There and readable, before a window opens on nothing.
-    await (rel !== null ? call(link, "GET /api/desk/file", {}, undefined, { path: rel }) : call(link, "GET /api/desk/html", {}, undefined, { path }));
+    await lookFor(checkOpen(op.spec));
     return unwrap(shell.open(op.spec));
   }
   if (op.op === "win.close") return unwrap(shell.close(id));
   if (op.op === "win.focus") return unwrap(shell.focus(id ?? ""));
   if (op.op === "win.update") {
-    const patch = op.patch as { path?: unknown } | undefined;
-    if (patch && typeof patch.path === "string") checkOpen({ path: patch.path });
+    const patch = op.patch as { path?: unknown; session?: unknown } | undefined;
+    if (patch && (patch.path !== undefined || patch.session !== undefined)) await lookFor(checkOpen({ path: patch.path, session: patch.session }));
     return unwrap(shell.update(id, op.patch));
   }
   if (op.op === "win.list") return unwrap(shell.list());

@@ -1,18 +1,23 @@
 import { useEffect, useState } from "react";
+import type { DeskInfo, StateSnapshot } from "@amo-studio/protocol";
+import type { HostLink } from "../../host/client.js";
 import { useHostState } from "../../host/useHostState.js";
 import { useSettings } from "../../settings/useSettings.js";
 import { experimentalOn } from "../../lib/features.js";
-import { showToast } from "../../lib/toast.js";
 import { WindowPlaceholder } from "../../shell/WindowControls.js";
-import { IconX } from "../../chat/icons.js";
 import { DeskFrame } from "../DeskFrame.js";
 import { useDesk } from "../useDesk.js";
 import { deskWinShell, unwrap, type DeskWinSpec } from "./shell.js";
+import { setSwitches, WinClose, WinSwitches } from "./WinHead.js";
+import { SessionWindow } from "./SessionWindow.js";
+import { LeadWindow } from "./LeadWindow.js";
 
-// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): one window the 工作台 page (or another such window) opened with
-// amo.window.open, loaded with #desk-win?id=…. Its head: the title, the switches its opener gave it (钉住, 置顶; none
-// unless given — AMO gives the mechanism, the opener the use, the user 12-03) and × (always). Inside, the HTML in the
-// 工作台 page's own frame with the same amo (DeskFrame).
+// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): one window loaded with #desk-win?id=…, showing what the shell
+// says it is (its spec): an HTML page the 工作台 page (or another such window) opened with amo.window.open, a session's
+// conversation (batch 2), or the 主控对话 (`_lead`, batch 2). The head is the opener's choice (AMO gives the mechanism,
+// the opener the use, the user 12-03): the switches it gave, × always.
+
+const NO_LINK = { url: "", token: "" };
 
 export function DeskWindowApp() {
   const host = useHostState();
@@ -37,45 +42,34 @@ export function DeskWindowApp() {
   }, []);
 
   const link = host.kind === "ready" ? host.link : null;
-  const settings = useSettings(link ?? { url: "", token: "" });
+  const settings = useSettings(link ?? NO_LINK);
   const on = !!link && experimentalOn(settings?.experimentalFeatures, "desk");
-  const info = useDesk(link ?? { url: "", token: "" }, on);
-  const [pageTitle, setPageTitle] = useState("");
-  const title = spec?.title || pageTitle || spec?.path.split(/[\\/]/).pop() || "工作台窗口";
-  useEffect(() => {
-    document.title = title;
-  }, [title]);
+  const info = useDesk(link ?? NO_LINK, on);
 
   if (gone) return <WindowPlaceholder title="工作台窗口" maximize={false}>{gone}</WindowPlaceholder>;
   if (host.kind !== "ready") return <WindowPlaceholder title="工作台窗口" maximize={false}>{host.kind === "connecting" ? "正在连接 Host…" : `未连接：${host.reason}`}</WindowPlaceholder>;
   if (!spec) return <WindowPlaceholder title="工作台窗口" maximize={false}>正在打开…</WindowPlaceholder>;
 
-  const set = (patch: { pin?: boolean; top?: boolean }) =>
-    void unwrap<{ pin: boolean; top: boolean }>(deskWinShell()!.set(patch)).then(
-      (i) => setSpec((s) => (s ? { ...s, pin: i.pin, top: i.top } : s)),
-      (err: Error) => showToast({ text: err.message, error: true }),
-    );
-  const close = () => void deskWinShell()?.close(null);
+  const onSet = (patch: { pin?: boolean; top?: boolean }) => setSwitches(patch, (i) => setSpec((s) => (s ? { ...s, pin: i.pin, top: i.top } : s)));
+  if (spec.kind === "lead") return <LeadWindow link={host.link} state={host.state} info={info} spec={spec} onSet={onSet} />;
+  if (spec.kind === "session") return <SessionWindow link={host.link} state={host.state} spec={spec} onSet={onSet} />;
+  return <HtmlWindow link={host.link} state={host.state} on={on} info={info} spec={spec} loadN={loadN} onSet={onSet} />;
+}
 
+function HtmlWindow({ link, state, on, info, spec, loadN, onSet }: { link: HostLink; state: StateSnapshot; on: boolean; info: DeskInfo | null; spec: DeskWinSpec; loadN: number; onSet(patch: { pin?: boolean; top?: boolean }): void }) {
+  const [pageTitle, setPageTitle] = useState("");
+  const title = spec.title || pageTitle || spec.path?.split(/[\\/]/).pop() || "工作台窗口";
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   return (
     <div className="desk-win" data-testid="desk-win" data-win-id={spec.id}>
       <div className="desk-win-head titlebar" data-testid="desk-win-head">
         <span className="desk-win-title" data-testid="desk-win-title">
           {title}
         </span>
-        {spec.controls.includes("pin") && (
-          <button type="button" className={`desk-win-btn${spec.pin ? " on" : ""}`} aria-pressed={spec.pin} onClick={() => set({ pin: !spec.pin })} title={spec.pin ? "已钉住：点回 AMO、工作台页面关了都留着，AMO 重启后也回来。再点取消" : "钉住：点回 AMO 不收起，工作台页面关了也留着，AMO 重启后回来"} data-testid="desk-win-pin">
-            {spec.pin ? "已钉住" : "钉住"}
-          </button>
-        )}
-        {spec.controls.includes("top") && (
-          <button type="button" className={`desk-win-btn${spec.top ? " on" : ""}`} aria-pressed={spec.top} onClick={() => set({ top: !spec.top })} title={spec.top ? "已置顶：盖在所有程序上面，AMO 最小化也留着。再点取消" : "置顶：盖在所有程序上面，AMO 最小化也留着"} data-testid="desk-win-top">
-            {spec.top ? "已置顶" : "置顶"}
-          </button>
-        )}
-        <button type="button" className="desk-win-btn icon" aria-label="关闭" title="关闭" onClick={close} data-testid="desk-win-close">
-          <IconX />
-        </button>
+        <WinSwitches spec={spec} onSet={onSet} />
+        <WinClose />
       </div>
       <div className="desk-win-body">
         {!on ? (
@@ -83,7 +77,7 @@ export function DeskWindowApp() {
         ) : !info ? (
           <div className="desk-win-empty">正在读取工作台…</div>
         ) : (
-          <DeskFrame key={loadN} link={host.link} info={info} path={spec.path} windowId={spec.id} onTitle={setPageTitle} onOpen={(taskId, sessionId) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}), show: true })} />
+          <DeskFrame key={loadN} link={link} info={info} sessions={state.sessions} path={spec.path} windowId={spec.id} onTitle={setPageTitle} onOpen={(taskId, sessionId) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}), show: true })} />
         )}
       </div>
     </div>

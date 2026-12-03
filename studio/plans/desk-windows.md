@@ -1,6 +1,6 @@
 # 工作台窗口（desk windows）：页面和主控开独立窗口，能拖出 AMO、能钉住、重启后恢复（2026-12-03）
 
-> 状态：**进行中**（R3-6）：第 0 批（`DeskFrame`、`PopThread` 抽出来）、第 1 批（框架 + 页面开 HTML 窗口 + 重启恢复）已合；第 2 批（主控对话改窗口 + 会话窗口）、第 3 批（传话 + 工具组 `window`）没做。原型 `studio/out/desk-windows/windows.html`。需求和已定的事在工作台的 `讨论/工作台窗口.md`；工作台本身见 `plans/desk.md`，小队见 `plans/desk-squads.md`。
+> 状态：**进行中**（R3-6）：第 0 批（`DeskFrame`、`PopThread` 抽出来）、第 1 批（框架 + 页面开 HTML 窗口 + 重启恢复）、第 2 批（主控对话改窗口 + 会话窗口）已合；第 3 批（传话 + 工具组 `window`）没做。原型 `studio/out/desk-windows/windows.html`。需求和已定的事在工作台的 `讨论/工作台窗口.md`；工作台本身见 `plans/desk.md`，小队见 `plans/desk-squads.md`。
 
 ## 用户定的（12-03，批注 11–13，转自 `讨论/工作台窗口.md`）
 
@@ -107,6 +107,11 @@ amo.on("window", function (e) { /* e = { type: "opened"|"closed"|"changed", id, 
 - 「10 秒内最多 5 次」只数新开的窗口；同一个 id 换内容不算。
 - 「点回 AMO 收起」：焦点到了 AMO 主窗口或别的 AMO 窗口（查看器、Focus 等）时收；到了另一个工作台窗口不收（一个窗口可能开了下一个）。收起 = 关掉（主控对话 `_lead` 第 2 批另说）。
 - 工作台文件夹外的 HTML：Host 不盯它，窗口拿到焦点时再看一眼（带 mtime，没变不传内容），变了就重载。
+
+写第 2 批时定的：
+- 会话窗口没写 id 时叫 `session-<会话 id>`（方案写的 `session:<id>` 里的冒号不在 id 允许的字符里）。
+- 主控对话 `_lead`：没钉住时点回 AMO 是**藏起来**（不关，Ctrl J 马上回来，对话停在原处）；Ctrl J、Esc（没钉住时）、× 是关掉，钉住的也一样（人自己收的，下次启动不再恢复）。页面碰不到 `_` 开头的窗口（关、改、拿到前面都拒绝）。
+- 浮层兜底要有 e2e：只在测试里生效的环境变量 `AMO_STUDIO_DESK_LEAD_POP=1`（还要 `AMO_STUDIO_TEST=1`），preload 加载时同步问一次壳，开着就不给 `lead`，界面走浮层；`desk.spec.ts` 用它测浮层，主控窗口在 `desk-windows.spec.ts`。
 
 ## 安全：窗口里的 HTML 能做什么
 

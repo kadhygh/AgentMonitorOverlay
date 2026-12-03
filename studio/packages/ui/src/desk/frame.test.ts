@@ -77,13 +77,15 @@ describe("desk frame bridge: amo.window", () => {
 });
 
 describe("desk windows: the workbench's checks", () => {
-  it("takes .html paths and ids the shell takes; refuses AMO's own ids and session windows (next batch)", () => {
+  it("takes .html paths, sessions and ids the shell takes; refuses AMO's own ids", () => {
     expect(checkOpen({ id: "r", path: " views/a.HTM " })).toEqual({ path: "views/a.HTM" });
     expect(checkOpen({ path: "C:\\x\\a.html" })).toEqual({ path: "C:\\x\\a.html" });
     expect(() => checkOpen({ id: "_lead", path: "a.html" })).toThrow("下划线");
     expect(() => checkOpen({ id: "a/b", path: "a.html" })).toThrow("id");
     expect(() => checkOpen({ path: "a.md" })).toThrow(".html");
-    expect(() => checkOpen({ session: "s-1" })).toThrow("会话窗口");
+    expect(checkOpen({ id: "s", session: "s-1" })).toEqual({ session: "s-1" });
+    expect(() => checkOpen({ session: "s-1", path: "a.html" })).toThrow("只能给一个");
+    expect(() => checkOpen({ session: "../x" })).toThrow("session");
     expect(() => checkOpen("a.html")).toThrow("对象");
   });
 

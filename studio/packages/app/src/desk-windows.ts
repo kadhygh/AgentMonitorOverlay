@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent } from "electron";
 import { displays } from "./focus-window.js";
 import { placeDeskWin } from "./placement.js";
-import { askedSize, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, openerId, openSpec, readDeskWinFile, reopenSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
+import { askedSize, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, LEAD_ID, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): the 工作台 page (page.html) and the pages in these windows open
 // windows of their own with amo.window.* — an HTML file of the 工作台 folder or anywhere on this computer, in the same
@@ -25,6 +25,13 @@ export interface DeskWindowOptions {
 }
 
 const FIRST_SIZE = { width: 520, height: 640 };
+
+// Tests only (R3-6 第 2 批): AMO_STUDIO_DESK_LEAD_POP=1 makes the workbench behave as if the shell had no 主控对话 window,
+// so the floating 主控弹窗 kept for that case (LeadPop.tsx) is still covered by e2e. Asked by the preload as it loads
+// (sendSync), so answered from the start, before any window exists.
+ipcMain.on("amo:deskwin-lead-pop", (event) => {
+  event.returnValue = process.env.AMO_STUDIO_TEST === "1" && process.env.AMO_STUDIO_DESK_LEAD_POP === "1";
+});
 
 type Answer<T> = { ok: true; value: T } | { ok: false; error: string };
 const fail = (err: unknown): { ok: false; error: string } => ({ ok: false, error: err instanceof DeskWinError ? err.message : err instanceof Error ? err.message : String(err) });
@@ -59,7 +66,8 @@ export function installDeskWindows(options: DeskWindowOptions): void {
 
   /** Everyone who may hear of windows: the workbench (its 工作台 page) and every 工作台窗口. */
   const tell = (type: "opened" | "closed" | "changed", spec: DeskWinSpec) => {
-    const e = { type, id: spec.id, pin: spec.pin, top: spec.top };
+    const w = set.get(spec.id)?.win;
+    const e = { type, id: spec.id, pin: spec.pin, top: spec.top, visible: type !== "closed" && !!w && !w.isDestroyed() && w.isVisible() };
     for (const w of [mainWindow, ...set.all()]) if (!w.isDestroyed()) w.webContents.send("amo:deskwin-event", e);
   };
   /**
@@ -84,6 +92,8 @@ export function installDeskWindows(options: DeskWindowOptions): void {
       return opener;
     }
     if (typeof id !== "string") throw new DeskWinError("窗口的 id 要是文字");
+    // AMO's own (the 主控对话, `_lead`): only itself, never a page.
+    if (id.startsWith("_") && id !== opener) throw new DeskWinError(`${id} 是 AMO 自己的窗口`);
     return id;
   };
 
@@ -120,7 +130,7 @@ export function installDeskWindows(options: DeskWindowOptions): void {
       ...bounds,
       minWidth: 280,
       minHeight: 200,
-      title: spec.title ?? "工作台窗口",
+      title: spec.title ?? (spec.kind === "lead" ? "主控" : "工作台窗口"),
       icon: options.icon,
       backgroundColor: "#efede8",
       ...(spec.top ? { alwaysOnTop: true } : { parent: mainWindow }),
@@ -142,7 +152,11 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     win.webContents.on("will-navigate", (event, target) => {
       if (new URL(target).origin !== origin) event.preventDefault();
     });
-    win.once("ready-to-show", () => forward(win, focus));
+    win.once("ready-to-show", () => {
+      forward(win, focus);
+      const id = set.idOf(win);
+      if (id) tell("changed", set.get(id)!.spec);
+    });
     if (!testMode) {
       // Where it is and how big, under its id (written once it has been still a moment).
       let soon: NodeJS.Timeout | null = null;
@@ -218,8 +232,7 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     return null;
   });
   handle("amo:deskwin-focus", (event, id) => {
-    openerOf(event);
-    const e = typeof id === "string" ? set.get(id) : undefined;
+    const e = set.get(named(id, openerOf(event)));
     if (!e) throw new DeskWinError(`没有开着的窗口 ${String(id)}`);
     forward(e.win, true);
     return null;
@@ -282,7 +295,6 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     for (const spec of set.toRestore()) {
       if (set.size() >= DESK_WIN_MAX) break;
       try {
-        openerId(spec.id);
         const win = create(spec, false);
         set.added(win, spec);
         tell("opened", spec);
@@ -310,11 +322,47 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     return null;
   });
 
+  // The 主控对话 (R3-6 第 2 批, 2026-12-03): Ctrl J and 「主控」 in the workbench, Ctrl J and × in the window itself.
+  // "toggle": open (or shown again) if it is not showing, closed if it is; "open": open and in front. pin / top: as the
+  // workbench remembers them from last time (localStorage amo.desk.lead); AMO's own window, so both switches show.
+  handle("amo:deskwin-lead", (event, raw) => {
+    const w = BrowserWindow.fromWebContents(event.sender);
+    if (!w || (w !== mainWindow && set.idOf(w) !== LEAD_ID)) throw new DeskWinError("只有 AMO 自己能开主控对话");
+    const op = (raw as { op?: unknown } | null)?.op === "toggle" ? "toggle" : "open";
+    const had = set.get(LEAD_ID);
+    if (had && !had.win.isDestroyed()) {
+      if (op === "toggle" && had.win.isVisible()) {
+        // Put away by the person: a pinned one does not come back next time either.
+        close(had.win, false);
+        return { open: false };
+      }
+      forward(had.win, true);
+      tell("changed", had.spec);
+      return { open: true };
+    }
+    const spec = leadSpec(raw);
+    const win = create(spec, true);
+    set.added(win, spec);
+    save();
+    tell("opened", spec);
+    return { open: true };
+  });
+
   // Not pinned: put away when the person goes back to AMO — the workbench or another AMO window (not another 工作台窗口:
-  // one may open the next; nor another program, which may be what it is read beside).
+  // one may open the next; nor another program, which may be what it is read beside). The 主控对话 is hidden, not
+  // closed: Ctrl J brings it back at once, its conversation where it was.
   app.on("browser-window-focus", (_event, focused) => {
     if (set.idOf(focused)) return;
-    for (const i of set.list()) if (!i.pin) close(set.get(i.id)!.win, true);
+    for (const i of set.list()) {
+      if (i.pin) continue;
+      const e = set.get(i.id)!;
+      if (i.id === LEAD_ID) {
+        if (!e.win.isDestroyed() && e.win.isVisible()) {
+          e.win.hide();
+          tell("changed", e.spec);
+        }
+      } else close(e.win, true);
+    }
   });
 
   // The workbench to the tray (its ×): every window hidden, not closed; back with it.
