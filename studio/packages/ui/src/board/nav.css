@@ -104,6 +104,9 @@
 .usage-note { font-size: 11px; color: var(--text-faint); }
 .usage-list .link-btn { padding: 0; }
 .usage-list > .link-btn { align-self: flex-start; margin: 4px 0 6px; }
+/* 刷新 and, with several accounts, 收起其他账号 / 展开全部账号 (2026-12-03) on one line under the list. */
+.usage-tools { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; }
+.usage-tools .usage-fold { margin-left: auto; white-space: nowrap; }
 
 /* Settings, under the Host status (stage 12). */
 .nav-bottom { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-top: 1px solid var(--border); background: var(--bg-nav); }

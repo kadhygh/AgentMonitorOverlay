@@ -211,7 +211,100 @@ export function parseAgyUsage(text: string): AgyUsageRow[] {
   return rows;
 }
 
+// ---- agy usage --json (2026-12-03) ------------------------------------------------------------------------------------
+// agy 1.5.22 added `agy usage` ("check account quota from the command line without starting a conversation", its
+// changelog), `--json` for structured output. Seen on this machine's agy 1.5.23 (12-03, the user: usage 更一下):
+//   {"status":"SUCCESS","response":"<the same tab-separated lines>",…,"command":{"name":"usage","data":{"groups":[
+//     {"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly",
+//      "remaining_fraction":0.9535,"reset_time":"2026-12-08T11:36:09Z"},{"id":"gemini-5h",…,"window":"5h",…}]},
+//     {"name":"Claude and GPT models","buckets":[{"id":"3p-weekly",…,"reset_time":"1970-01-01T00:00:00Z"},…]}]}}}
+// Ids and windows are words of agy's own, not the screen's text; the fraction is finer than /usage's whole percent.
+// An older agy has no such command (it could take `usage` for a prompt), so it is asked only of 1.5.22 and later.
+
+/** What Studio keeps of a quota reading of an account (kv agy:usage[@id]). */
+export interface AgyUsageReading {
+  at: string;
+  rows: AgyUsageRow[] | null;
+  error?: string;
+  /** A reading that failed keeps the last one that worked (2026-12-03): 左下角 shows those numbers with why they are old. */
+  last?: { at: string; rows: AgyUsageRow[] };
+}
+
+/**
+ * The rows 左下角 shows for a reading: its own, or — when it failed — the last that worked, with a note saying when those
+ * are from and why there are no newer ones (before 12-03 a failed 刷新 emptied the account's windows). Null: none.
+ */
+export function usageShown(reading: AgyUsageReading | null): { rows: AgyUsageRow[]; at: string; note: string | null } | null {
+  if (reading?.rows?.length) return { rows: reading.rows, at: reading.at, note: null };
+  if (!reading?.last?.rows.length) return null;
+  const when = new Date(reading.last.at);
+  const hhmm = `${String(when.getHours()).padStart(2, "0")}:${String(when.getMinutes()).padStart(2, "0")}`;
+  const why = (reading.error ?? "").trim().slice(0, 80);
+  return { rows: reading.last.rows, at: reading.last.at, note: `${hhmm} 读到的；这次没读到${why ? `（${why}）` : ""}` };
+}
+
+/** The first agy with `agy usage --json`. */
+export const AGY_USAGE_JSON_VERSION = "1.5.22";
+
+/** What `agy usage --json` printed as rows; null when it is not that answer (the caller falls back to its text lines). */
+export function parseAgyUsageJson(text: string): AgyUsageRow[] | null {
+  let root: unknown;
+  try {
+    root = JSON.parse(text.trim());
+  } catch {
+    return null;
+  }
+  const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+  const data = obj(obj(obj(root)?.command)?.data);
+  if (!data || !Array.isArray(data.groups)) {
+    // Its text lines are in `response` too.
+    const response = obj(root)?.response;
+    return typeof response === "string" && parseAgyUsage(response).length ? parseAgyUsage(response) : null;
+  }
+  const rows: AgyUsageRow[] = [];
+  for (const g of data.groups) {
+    const group = obj(g);
+    if (!group || !Array.isArray(group.buckets)) continue;
+    const name = typeof group.name === "string" ? group.name : "";
+    for (const b of group.buckets) {
+      const bucket = obj(b);
+      if (!bucket || bucket.disabled === true) continue;
+      const fraction = bucket.remaining_fraction;
+      if (typeof fraction !== "number" || !Number.isFinite(fraction)) continue;
+      const id = typeof bucket.id === "string" ? bucket.id : "";
+      const who = /^gemini[-_]/i.test(id) || /gemini/i.test(name) ? "gemini" : /^3p[-_]/i.test(id) || /claude|gpt/i.test(name) ? "other" : name.replace(/\s*models?$/i, "") || id;
+      const at = typeof bucket.reset_time === "string" ? Date.parse(bucket.reset_time) : NaN;
+      rows.push({
+        group: who,
+        window: windowName(typeof bucket.window === "string" && bucket.window ? bucket.window : typeof bucket.name === "string" ? bucket.name : id),
+        remaining: Math.max(0, Math.min(100, Math.round(fraction * 1000) / 10)),
+        // A reset before 2000 is agy's 1970 for a window not started yet.
+        resetsAt: Number.isFinite(at) && new Date(at).getUTCFullYear() >= 2000 ? new Date(at).toISOString() : null,
+      });
+    }
+  }
+  return rows;
+}
+
+/** Older than `min` ("1.5.22"), by numbers; an unreadable version counts as not older. */
+function versionBelow(version: string, min: string): boolean {
+  const a = version.split(/[.\-+]/).map((x) => Number.parseInt(x, 10));
+  const b = min.split(".").map((x) => Number(x));
+  for (let i = 0; i < b.length; i++) {
+    const x = Number.isFinite(a[i]) ? a[i]! : 0;
+    if (x !== b[i]) return x < b[i]!;
+  }
+  return false;
+}
+
+/** How to ask agy for its quota: `usage --json` from 1.5.22 on, else its /usage in print mode. `null`: the test stand-in (it answers both). */
+export function usageArgs(version: string | null): string[] {
+  return version !== null && versionBelow(version, AGY_USAGE_JSON_VERSION) ? ["-p", "/usage"] : ["usage", "--json"];
+}
+
 function windowName(text: string): string {
+  if (/^5h$/i.test(text.trim())) return "5 小时";
+  if (/^(daily|1d|24h)$/i.test(text.trim())) return "每天";
   if (/five[\s-]*hour|5[\s-]*hour/i.test(text)) return "5 小时";
   if (/week/i.test(text)) return "每周";
   if (/da(y|ily)/i.test(text)) return "每天";

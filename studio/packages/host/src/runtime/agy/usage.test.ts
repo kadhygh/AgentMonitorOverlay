@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { durationMs, isQuotaWarning, parseAgyUsage, quotaHit, quotaText, resetTime, tierName, turnUsage, usageOrder, usedUpUntil, usageWindowLabel } from "./usage.js";
+import { durationMs, isQuotaWarning, parseAgyUsage, parseAgyUsageJson, quotaHit, quotaText, resetTime, tierName, turnUsage, usageArgs, usageOrder, usageShown, usedUpUntil, usageWindowLabel } from "./usage.js";
 
 // What agy tells of a turn's tokens, its quota and the plan (2026-11-25, 事项 6). The shapes are ACP's draft and
 // t3code's notes; a real agy is still to be checked (协作事项 5).
@@ -135,5 +135,66 @@ describe("parseAgyUsage", () => {
     expect(parseAgyUsage("Gemini Models\tMonthly Limit Remaining\t50%\tnever")).toEqual([{ group: "gemini", window: "Monthly", remaining: 50, resetsAt: null }]);
     expect(parseAgyUsage("You are not logged into Antigravity.")).toEqual([]);
     expect(parseAgyUsage("")).toEqual([]);
+  });
+});
+
+describe("agy usage --json", () => {
+  // What this machine's agy 1.5.23 printed (2026-12-03), descriptions cut.
+  const REAL_JSON = JSON.stringify({
+    conversation_id: "",
+    status: "SUCCESS",
+    response: "Gemini Models\tWeekly Limit Remaining\t95%\t2026-12-08T11:36:09Z\n",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          { name: "Gemini Models", buckets: [
+            { id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.9535089135169983, reset_time: "2026-12-08T11:36:09Z" },
+            { id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0.9606808423995972, reset_time: "2026-12-03T12:54:24Z" },
+          ] },
+          { name: "Claude and GPT models", buckets: [
+            { id: "3p-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            { id: "3p-5h", name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+          ] },
+        ],
+      },
+    },
+  });
+
+  it("reads the groups' buckets: agy's own ids and windows, the fraction to a tenth of a percent, 1970 as no reset", () => {
+    expect(parseAgyUsageJson(REAL_JSON)).toEqual([
+      { group: "gemini", window: "每周", remaining: 95.4, resetsAt: "2026-12-08T11:36:09.000Z" },
+      { group: "gemini", window: "5 小时", remaining: 96.1, resetsAt: "2026-12-03T12:54:24.000Z" },
+      { group: "other", window: "每周", remaining: 100, resetsAt: null },
+      { group: "other", window: "5 小时", remaining: 100, resetsAt: null },
+    ]);
+  });
+
+  it("falls back to the text lines in `response`, and is null for what is not its JSON", () => {
+    expect(parseAgyUsageJson(JSON.stringify({ status: "SUCCESS", response: "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-11-26T12:19:09Z" }))).toEqual([{ group: "gemini", window: "5 小时", remaining: 91, resetsAt: "2026-11-26T12:19:09.000Z" }]);
+    expect(parseAgyUsageJson("Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-03T07:19:09Z")).toBeNull();
+    expect(parseAgyUsageJson(JSON.stringify({ status: "ERROR", error: "not signed in" }))).toBeNull();
+  });
+
+  it("is asked of agy 1.5.22 and later only; the tests' stand-in (no version) answers it", () => {
+    expect(usageArgs("1.5.23")).toEqual(["usage", "--json"]);
+    expect(usageArgs("1.5.22")).toEqual(["usage", "--json"]);
+    expect(usageArgs("1.6.0")).toEqual(["usage", "--json"]);
+    expect(usageArgs("1.5.20")).toEqual(["-p", "/usage"]);
+    expect(usageArgs("1.4.9")).toEqual(["-p", "/usage"]);
+    expect(usageArgs(null)).toEqual(["usage", "--json"]);
+  });
+});
+
+describe("usageShown", () => {
+  const rows = [{ group: "gemini", window: "5 小时", remaining: 91, resetsAt: null }];
+  it("shows a reading's own rows; a failed one shows the last that worked, saying when and why", () => {
+    expect(usageShown({ at: "2026-12-03T09:00:00.000Z", rows })).toEqual({ rows, at: "2026-12-03T09:00:00.000Z", note: null });
+    const at = new Date(2026, 11, 3, 8, 5).toISOString();
+    expect(usageShown({ at: "2026-12-03T09:10:00.000Z", rows: null, error: "agy usage 没在 30 秒内说完", last: { at, rows } })).toEqual({ rows, at, note: "08:05 读到的；这次没读到（agy usage 没在 30 秒内说完）" });
+  });
+  it("is null when nothing was ever read", () => {
+    expect(usageShown(null)).toBeNull();
+    expect(usageShown({ at: "2026-12-03T09:00:00.000Z", rows: null, error: "x" })).toBeNull();
   });
 });

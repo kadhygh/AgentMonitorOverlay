@@ -23,7 +23,7 @@ let root: string;
 let dataDir: string;
 const running: RunningHost[] = [];
 
-async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean } = {}): Promise<RunningHost> {
+async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean; agyVersion?: string } = {}): Promise<RunningHost> {
   const servers = new FakeServers(PROFILES.filter((p) => p.runtime === "codex"));
   const host = await startHost({
     dataDir,
@@ -31,7 +31,7 @@ async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean } =
     profiles: PROFILES,
     servers: Object.assign(servers, { stopAll: () => servers.close() }),
     credentials: new StaticCredentialReader({}),
-    agyAgent: fakeAgyAgent(),
+    agyAgent: { ...fakeAgyAgent(), ...(extra.agyVersion ? { version: extra.agyVersion } : {}) },
     // Gemini 多账号: the default account's .gemini and the added accounts' folders are the test's own, never the person's.
     agyGeminiDir: join(root, "agy-home"),
     agyAccountsDir: join(root, "agy-accounts"),
@@ -314,6 +314,19 @@ describe("agy runtime", () => {
       expect(turn?.decode).toBeUndefined();
     });
 
+    // 2026-12-03 (the user: token速度计算针对agy更新一下): from agy's own record of the turn's model calls (speed.ts).
+    it("writes the turn's speed from agy's record of its model calls: their output over their time, only this turn's", async () => {
+      const host = await boot();
+      const s = await start(host, "[[calls]]");
+      await idle(host, s.id);
+      const decoded = async () => turns(await items(host, s.id)).map((t) => t.decode ?? null);
+      expect(await until(decoded, (d) => d.every(Boolean))).toEqual([{ ms: 10000, tokens: 1200, basis: "agy" }]);
+      // The next turn counts its own calls only (the file holds both turns' now).
+      await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[calls]] again" });
+      await until(decoded, (d) => d.length === 2 && d.every(Boolean));
+      expect(await decoded()).toEqual([{ ms: 10000, tokens: 1200, basis: "agy" }, { ms: 10000, tokens: 1200, basis: "agy" }]);
+    });
+
     it("reads a real agy 1.5.20 answer's tokens: cache reads apart from the input, the thinking inside the output", async () => {
       const host = await boot();
       const s = await start(host, "[[usage-agy]]");
@@ -445,24 +458,27 @@ describe("agy runtime", () => {
     });
 
     // 2026-11-26 (the user: 「gemini的额度追踪接上来吗」): agy's own `agy -p /usage`, its lines as a real agy 1.5.16 printed them.
-    const usageRuns = () => {
+    // 2026-12-03 (the user: usage 更一下): `agy usage --json` from agy 1.5.22 on (the stand-in plays the newest unless told).
+    const usageRunLines = () => {
       try {
-        return readFileSync(join(root, "agy-home", "fake-agy-usage-runs"), "utf8").split("\n").filter(Boolean).length;
+        return readFileSync(join(root, "agy-home", "fake-agy-usage-runs"), "utf8").split("\n").filter(Boolean);
       } catch {
-        return 0;
+        return [];
       }
     };
-    const refreshed = async (host: RunningHost) => (await call<Array<{ profileId: string; windows: Array<{ label: string; usedPercent: number | null; resetsAt: string | null }>; updatedAt: string | null }>>(host, "GET", "/api/usage?refresh=1")).find((u) => u.profileId === AGY_PROFILE_ID);
+    const usageRuns = () => usageRunLines().length;
+    const refreshed = async (host: RunningHost) => (await call<Array<{ profileId: string; note?: string | null; windows: Array<{ label: string; usedPercent: number | null; resetsAt: string | null }>; updatedAt: string | null }>>(host, "GET", "/api/usage?refresh=1")).find((u) => u.profileId === AGY_PROFILE_ID);
+    const ahead = (h: number) => expect.toSatisfy((v: unknown) => typeof v === "string" && Math.abs(Date.parse(v) - Date.now() - h * 3_600_000) < 10 * 60_000);
 
-    it("shows agy's /usage in 左下角: Gemini's windows, Claude/GPT's once turned on; asks agy again no sooner than a minute", async () => {
+    it("shows agy's quota in 左下角: Gemini's windows, Claude/GPT's once turned on; asks agy again no sooner than a minute", async () => {
       const host = await boot();
       const u = await refreshed(host);
       expect(u?.windows).toEqual([
-        { label: "5 小时", usedPercent: 9, resetsAt: "2026-11-26T12:19:09.000Z" },
-        { label: "每周", usedPercent: 2, resetsAt: "2026-12-03T07:19:09.000Z" },
+        { label: "5 小时", usedPercent: 9, resetsAt: ahead(3) },
+        { label: "每周", usedPercent: 2, resetsAt: ahead(6 * 24 + 1) },
       ]);
       expect(u?.updatedAt).toEqual(expect.any(String));
-      expect(usageRuns()).toBe(1);
+      expect(usageRunLines()).toEqual(["run usage"]);
       // 刷新 again at once, and a plain read: the reading of a moment ago.
       await refreshed(host);
       await agyUsage(host);
@@ -474,6 +490,12 @@ describe("agy runtime", () => {
         { label: "Claude/GPT 每周", usedPercent: 0, resetsAt: null },
       ]);
       expect(usageRuns()).toBe(1);
+    });
+
+    it("asks an agy older than 1.5.22 with its /usage in print mode (it has no `agy usage`)", async () => {
+      const host = await boot({ agyVersion: "1.5.20" });
+      expect((await refreshed(host))?.windows.map((w) => [w.label, w.usedPercent])).toEqual([["5 小时", 9], ["每周", 2]]);
+      expect(usageRunLines()).toEqual(["run -p"]);
     });
 
     it("shows nothing when agy's /usage fails, and does not run it again at once", async () => {

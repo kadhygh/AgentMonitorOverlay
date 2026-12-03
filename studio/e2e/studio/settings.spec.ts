@@ -249,5 +249,16 @@ test("Claude 多账号: a second account in 设置, the quota per account at the
   await expect(page.locator(`[data-testid="usage-account"][data-current="1"][data-account="${work.id}"]`)).toBeVisible();
   await expect.poll(async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).claudeAccounts.current).toBe(work.id);
   await screenshot(app, "settings", "claude-accounts-usage", page);
+  // 收起其他账号 (2026-12-03, the user: 折叠后和单账号时差不多): only the one in use, as one account shows; kept.
+  const list = page.getByTestId("usage-list");
+  await list.getByTestId("usage-fold").click();
+  await expect(list).toHaveAttribute("data-folded", "1");
+  await expect(page.getByTestId("usage-account")).toHaveCount(1);
+  await expect(page.getByTestId("usage-account")).toContainText("✓ 正在使用 · 工作号");
+  await expect(page.getByTestId("usage-switch")).toHaveCount(0);
+  await expect(list.getByTestId("usage-fold")).toHaveText("展开全部账号（另 1 个）");
+  await screenshot(app, "settings", "claude-accounts-usage-folded", page);
+  await list.getByTestId("usage-fold").click();
+  await expect(page.getByTestId("usage-account")).toHaveCount(2);
   await page.getByTestId("host-status").click();
 });

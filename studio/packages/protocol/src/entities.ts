@@ -329,9 +329,12 @@ export interface TurnDecode {
    * (2026-10-27, Claude subagents, whose stream Studio does not get): from the call's request to its last block, so it
    * includes the wait for the first token and reads lower. "chunks" (2026-11-25, Gemini on agy, which gives token counts
    * only for the whole turn): the turn's output tokens over the time Studio received its streamed text, run by run of
-   * text chunks (from a run's first chunk to its last); an estimate, shown as 「约 N tok/s」.
+   * text chunks (from a run's first chunk to its last); an estimate, shown as 「约 N tok/s」 — wrong by far (agy sends a
+   * reply in one or two chunks), not shown since 12-01. "agy" (2026-12-03, Gemini on agy): the output tokens of the
+   * turn's model calls over each call's time from its request to its last chunk, as agy records them in its own
+   * conversation file (Host runtime/agy/speed.ts); the wait for the first token is in it, as in "request".
    */
-  basis?: "request" | "chunks";
+  basis?: "request" | "chunks" | "agy";
 }
 
 export interface ToolFields {

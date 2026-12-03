@@ -497,14 +497,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
 
   /** Quota use of the subscription profiles (GPT login, Claude token), in profile order. */
   async usage(refresh: boolean): Promise<AccountUsage[]> {
-    const out: AccountUsage[] = [];
-    for (const p of this.profiles) {
-      const u = this.runtime.usage ? await this.runtime.usage(p.id, refresh).catch(() => null) : null;
-      // Claude with several accounts: one entry per account (Claude 多账号, 2026-11-03).
-      if (Array.isArray(u)) out.push(...u);
-      else if (u) out.push(u);
-    }
-    return out;
+    // The profiles side by side, in profile order (2026-12-03): Gemini's agy runs took seconds and held Claude's and
+    // GPT's numbers back behind them.
+    const all = await Promise.all(this.profiles.map((p) => (this.runtime.usage ? this.runtime.usage(p.id, refresh).catch(() => null) : null)));
+    // Claude with several accounts: one entry per account (Claude 多账号, 2026-11-03).
+    return all.flatMap((u) => (Array.isArray(u) ? u : u ? [u] : []));
   }
 
   /** Which credentials the profiles need, and whether each is stored (the values never leave the Host). */

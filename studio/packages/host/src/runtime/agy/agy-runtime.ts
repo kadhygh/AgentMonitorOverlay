@@ -18,8 +18,9 @@ import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTION
 import { AGY_DEFAULT_ACCOUNT, AgyAccounts, accountKey, type AgyHome } from "./accounts.js";
 import { emailFromLogs, isSignInWarning, noBrowserDir, signInTrouble, withPathFirst, type AgySignInTrouble } from "./signin.js";
 import { AgyTranscript, isWorkflowCall, type AcpUpdate } from "./transcript.js";
-import { parseAgyUsage, quotaHit, quotaText, tierName, usageOrder, usedUpUntil, usageWindowLabel, type AcpTurnUsage, type AgyUsageRow } from "./usage.js";
+import { parseAgyUsage, parseAgyUsageJson, usageArgs, usageShown, quotaHit, quotaText, tierName, turnUsage, usageOrder, usedUpUntil, usageWindowLabel, type AcpTurnUsage, type AgyUsageReading } from "./usage.js";
 import { AgyWake } from "./wake.js";
+import { agyDecode, callsAfter, conversationDb, lastCall } from "./speed.js";
 import { AgyWorkflowAgents } from "./workflow-agents.js";
 
 // Gemini sessions on Google's Antigravity CLI over ACP (plans/agy.md, 2026-11-24). Each session runs its own
@@ -45,8 +46,8 @@ export interface AgyRuntimeOptions {
   /** AMO MCP 瘦身 (plans/mcp-size.md): the session's AMO tools are out of date in its process (asked while it is idle; true counts as tried). */
   amoToolsStale?: (sessionId: Id) => boolean;
   stopGraceMs?: number;
-  /** Tests: the agent command instead of agy (a fake ACP agent). */
-  agent?: { command: string; args: readonly string[] };
+  /** Tests: the agent command instead of agy (a fake ACP agent); `version`: the agy it plays (default: the newest). */
+  agent?: { command: string; args: readonly string[]; version?: string };
   /** Base environment for the agent processes (tests). */
   env?: NodeJS.ProcessEnv;
   /** Gemini 多账号 (2026-12-01): the accounts (default: agy's own, added ones under ~/.gemini-accounts). */
@@ -108,14 +109,10 @@ interface Live {
   waiting: Map<string, Waiting>;
   idleTimer: NodeJS.Timeout | null;
   mcpKey: string;
+  /** The turn's speed (speed.ts): agy's conversation file and its last model call before the turn was sent. */
+  calls?: { file: string; after: number };
 }
 
-/** agy's `/usage` as last read (kv agy:usage): when, its windows, or why it gave none. */
-interface AgyUsageReading {
-  at: string;
-  rows: AgyUsageRow[] | null;
-  error?: string;
-}
 /** A plain read of 左下角 asks agy again after this; 刷新 (the footer open, every 5 min) no sooner than USAGE_MIN_MS. */
 const USAGE_EVERY_MS = 5 * 60_000;
 const USAGE_MIN_MS = 60_000;
@@ -134,6 +131,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   readonly accounts: AgyAccounts;
   /** Per account: the `/usage` run going on (one at a time each). */
   private readonly usageRuns = new Map<Id, Promise<AgyUsageReading>>();
+  /** Turns whose speed is still to be read from agy's record (readSpeed). */
+  private readonly speedTimers = new Set<NodeJS.Timeout>();
   /** Per account: a 「检查」 going on (the passive one before a first /usage too). */
   private readonly checks = new Map<Id, Promise<AgyCheck>>();
   /** Gemini 子 agent (2026-12-01): the agents of agy's background workflows, read from agy's own files. */
@@ -326,25 +325,28 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
     if (!profile) return null;
     const current = this.accounts.currentId();
-    const entries: Array<AccountUsage | null> = [];
-    for (const id of this.accountOrder()) {
-      let reading = this.usageReading(id);
-      if (!this.closing) {
-        const state = this.signInState(id);
-        if (state === "unknown" && id === current) {
-          await this.check(id).catch(() => undefined);
-          reading = this.usageReading(id);
-        } else if (state === "signed-in") {
-          const age = reading ? this.now().getTime() - Date.parse(reading.at) : Infinity;
-          if (!(age < (refresh ? USAGE_MIN_MS : USAGE_EVERY_MS))) {
-            const run = this.readUsage(id);
-            if (!reading || refresh) reading = await run;
-            else void run;
+    // The accounts side by side (2026-12-03): each is its own agy run of a few seconds; one after another, 刷新 with two
+    // accounts waited for both in turn (and 左下角's other accounts with them).
+    const entries = await Promise.all(
+      this.accountOrder().map(async (id): Promise<AccountUsage | null> => {
+        let reading = this.usageReading(id);
+        if (!this.closing) {
+          const state = this.signInState(id);
+          if (state === "unknown" && id === current) {
+            await this.check(id).catch(() => undefined);
+            reading = this.usageReading(id);
+          } else if (state === "signed-in") {
+            const age = reading ? this.now().getTime() - Date.parse(reading.at) : Infinity;
+            if (!(age < (refresh ? USAGE_MIN_MS : USAGE_EVERY_MS))) {
+              const run = this.readUsage(id);
+              if (!reading || refresh) reading = await run;
+              else void run;
+            }
           }
         }
-      }
-      entries.push(this.usageOf(profile, id, reading));
-    }
+        return this.usageOf(profile, id, reading);
+      }),
+    );
     return this.usageList(entries);
   }
 
@@ -384,8 +386,10 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (hit && reading && hit.updatedAt && Date.parse(hit.updatedAt) > Date.parse(reading.at)) return hit;
     // Claude and GPT through agy: only once the person turned one of them on (2026-11-24: off by default).
     const others = readAgyModels(this.store).some((m) => !isGemini(m));
-    const windows = (reading?.rows ?? []).filter((r) => r.group !== "other" || others).sort(usageOrder).map((r) => ({ label: usageWindowLabel(r), usedPercent: Math.max(0, Math.round(100 - r.remaining)), resetsAt: r.resetsAt }));
-    if (reading && windows.length) return { profileId: profile.id, label: profile.label, windows, note: null, updatedAt: reading.at };
+    // This reading failed but an earlier one worked (2026-12-03): its numbers, with when they are from and why not newer.
+    const shown = usageShown(reading);
+    const windows = (shown?.rows ?? []).filter((r) => r.group !== "other" || others).sort(usageOrder).map((r) => ({ label: usageWindowLabel(r), usedPercent: Math.max(0, Math.round(100 - r.remaining)), resetsAt: r.resetsAt }));
+    if (shown && windows.length) return { profileId: profile.id, label: profile.label, windows, note: shown.note, updatedAt: shown.at };
     return hit ?? (several ? blank(reading?.error ? `额度没读到：${reading.error.slice(0, 120)}` : "额度还没读过") : null);
   }
 
@@ -399,29 +403,33 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /**
-   * Runs `agy -p /usage` for the account (one at a time each) and keeps what it said; a failure is kept too, so it is not
-   * run again at once. It opens no browser (runPrint); a sign-in it asks for is told apart (afterUsageTrouble).
+   * Asks agy for the account's quota (one run at a time each) and keeps what it said; a failure is kept too, so it is not
+   * run again at once, with the last numbers that were read. `agy usage --json` from agy 1.5.22 on, `agy -p /usage` before
+   * (usage.ts usageArgs, 2026-12-03). It opens no browser (runPrint); a sign-in it asks for is told apart (afterUsageTrouble).
    */
   private readUsage(id: Id): Promise<AgyUsageReading> {
     const going = this.usageRuns.get(id);
     if (going) return going;
     const run = (async (): Promise<AgyUsageReading> => {
       const at = this.now().toISOString();
+      const before = this.usageReading(id);
+      const last = before?.rows ? { at: before.at, rows: before.rows } : before?.last;
       let reading: AgyUsageReading;
       let trouble: AgySignInTrouble | null = null;
       try {
-        const answer = await this.runPrint(id, ["-p", "/usage"]);
+        const answer = await this.runPrint(id, usageArgs(this.agyVersion()));
         trouble = answer.trouble;
         if (trouble) reading = { at, rows: null, error: trouble.said || trouble.kind };
         else {
-          const rows = parseAgyUsage(answer.out);
-          reading = rows.length ? { at, rows } : { at, rows: null, error: answer.out.trim().split(/\r?\n/)[0] || "agy /usage printed nothing" };
+          const rows = parseAgyUsageJson(answer.out) ?? parseAgyUsage(answer.out);
+          reading = rows.length ? { at, rows } : { at, rows: null, error: usageError(answer.out) };
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         reading = { at, rows: null, error: message };
         trouble = signInTrouble(message);
       }
+      if (!reading.rows && last) reading.last = last;
       // The Host closing: its store may be closed already.
       if (this.closing) return reading;
       if (reading.error) this.emit("log", `agy /usage gave no reading (${id}): ${reading.error.slice(0, 300)}`);
@@ -434,6 +442,13 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     });
     this.usageRuns.set(id, run);
     return run;
+  }
+
+  /** The agy that runs: its version, null for the tests' stand-in that plays none (usage.ts usageArgs). */
+  private agyVersion(): string | null {
+    if (this.options.agent) return this.options.agent.version ?? null;
+    const r = resolveAgy(this.baseEnv());
+    return "error" in r ? null : r.version;
   }
 
   /**
@@ -793,6 +808,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async closeAll(): Promise<void> {
     this.closing = true;
+    for (const t of this.speedTimers) clearTimeout(t);
+    this.speedTimers.clear();
     this.wake.shutdown();
     this.agents.shutdown();
     this.usageAbort.abort();
@@ -965,6 +982,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (live.idleTimer) clearTimeout(live.idleTimer);
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `agy set options failed for ${sessionId}: ${String(err)}`));
     this.wake.turnStarted(sessionId);
+    // Where agy will record this turn's model calls, and how far it had got (speed.ts).
+    const file = conversationDb(this.accounts.geminiDirOf(this.accounts.currentId()), live.acpId);
+    live.calls = { file, after: lastCall(file) };
     live.transcript.openTurn();
     this.setStatus(sessionId, "running");
     live.conn
@@ -974,6 +994,30 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
         (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err).message, undefined, rawText(err)),
       )
       .catch((err: unknown) => this.emit("log", `agy turn end failed for ${sessionId}: ${String(err)}`));
+  }
+
+  /**
+   * The turn's speed from agy's own record of its model calls (speed.ts, 2026-12-03), written on its row. agy may write
+   * the last call a moment after the turn's answer: read again until the calls hold the output the answer counted (when
+   * it counted any), at most for a few seconds; whatever is there then. No calls (agy wrote none, the file is not where
+   * it was): no speed, as before.
+   */
+  private readSpeed(itemId: Id, calls: { file: string; after: number }, output: number | null): void {
+    const tries = [300, 1_000, 2_500];
+    const attempt = (n: number) => {
+      const t = setTimeout(() => {
+        this.speedTimers.delete(t);
+        if (this.closing) return;
+        const found = callsAfter(calls.file, calls.after);
+        const enough = found.length > 0 && (output === null || found.reduce((s, c) => s + c.output, 0) >= output);
+        if (!enough && n + 1 < tries.length) return attempt(n + 1);
+        const decode = agyDecode(found);
+        if (decode) this.updateItem(itemId, (it) => (it.type === "turn" && !it.decode ? { ...it, decode } : it));
+      }, tries[n]! - (n ? tries[n - 1]! : 0));
+      t.unref();
+      this.speedTimers.add(t);
+    };
+    attempt(0);
   }
 
   private async endTurn(sessionId: Id, live: Live, stopReason: string, error?: string, answer?: PromptAnswer, failure?: string): Promise<void> {
@@ -1032,7 +1076,10 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       // A turn went through: the account works (a verification done in the browser meanwhile shows here).
       if (this.signInState(account) !== "signed-in") this.noteSignIn(account, "signed-in");
     }
+    const turnItem = live.transcript.turnItemId();
     live.transcript.closeTurn(stopReason, error, { ...(answer?.usage ? { usage: answer.usage } : {}), ...(note ? { note } : {}) });
+    if (turnItem && live.calls) this.readSpeed(turnItem, live.calls, turnUsage(answer?.usage)?.output ?? null);
+    live.calls = undefined;
     live.inflight = false;
     // What the workflow's agents did up to the turn's end, before the turn's 「子 agent +N」 is read.
     this.agents.poll(sessionId);
@@ -1237,6 +1284,19 @@ interface PromptAnswer {
 }
 
 /** A failed prompt's whole text (message and data), for telling a used-up quota and its reset time. */
+/** Why agy's quota answer had no windows: its JSON's own error when it gave one, else its first line. */
+function usageError(out: string): string {
+  try {
+    const o = JSON.parse(out.trim()) as { error?: unknown; status?: unknown };
+    const e = typeof o.error === "string" ? o.error : o.error && typeof o.error === "object" && typeof (o.error as { message?: unknown }).message === "string" ? (o.error as { message: string }).message : null;
+    if (e) return e;
+    if (typeof o.status === "string" && o.status !== "SUCCESS") return `agy usage: ${o.status}`;
+  } catch {
+    // not JSON: agy -p /usage's text
+  }
+  return out.trim().split(/\r?\n/)[0] || "agy usage printed nothing";
+}
+
 function rawText(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   const data = err instanceof AcpError && err.data !== undefined ? JSON.stringify(err.data) : "";

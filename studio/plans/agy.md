@@ -126,6 +126,8 @@
 - 做法（`runtime/agy/agy-runtime.ts` usage、`usage.ts` parseAgyUsage）：读数存 kv `agy:usage`；从没读过时等它读完；左下角「刷新」（打开着每 5 分钟一次）距上次满 1 分钟才再跑；普通读取满 5 分钟在后台跑、先给上次的；读失败也记下，免得每次都跑。在 `probe` 目录里跑，环境和会话一样（关自更新、去掉 Google 的变量）；Host 关闭时停掉还在跑的那次。
 - 显示：「Gemini 5 小时」「Gemini 每周」；「Claude/GPT …」只在设置里勾了这些型号时出现。一轮碰到额度用完、而且比上次读数新时，照旧标满那个模型（读数会滞后）；读不出时也退回到这个。
 - ~~没验证：agy 没登录时 `/usage` 实际输出什么~~ 12-01 查到：它打开 Google 登录网页、等 60 秒（见「多账号和登录」，这就是「反复弹登录页」）；付费账号的行会不会多出别的窗口（认不出的窗口名原样显示）。
+- **12-03 改用 `agy usage --json`**（用户：「usage 更一下」）。agy 1.5.22 的更新说明：「Added the `agy usage` subcommand to check account quota from the command line without starting a conversation…`--json`」。本机 1.5.23 实测（当前账号，不开浏览器的跑法）：`command.data.groups[]`，每组 `name`（「Gemini Models」「Claude and GPT models」）和 `buckets[]`，每个 bucket 有 agy 自己的 `id`（`gemini-weekly`、`gemini-5h`、`3p-weekly`、`3p-5h`）、`window`（`weekly`、`5h`）、`remaining_fraction`（0.9535…，比 `/usage` 的整数百分比细）、`reset_time`（1970 年照旧表示没开始）；`response` 里还是原来的制表符文本。做法（`usage.ts` parseAgyUsageJson、usageArgs）：agy 1.5.22 及以后跑 `agy usage --json`，更早的照旧 `agy -p /usage`（老版本没有这个子命令，可能把 `usage` 当提示词，所以按版本选，不靠试）；JSON 认不出时退回读 `response` 的文本。测试用的假 agy 没有版本，按最新的答。
+- **12-03 读失败不再清空**（用户：「刷新额度之类的显示有点问题」）：读失败时 kv 里记下上次读到的（`last`），左下角照旧显示那些数字，注明「HH:MM 读到的；这次没读到（原因）」（`usage.ts` usageShown）。多个 Gemini 账号的读取同时跑（以前一个等一个），各渠道的额度也同时读（`features/config/service.ts` usage）。
 
 ## 本机 agy 1.5.20 查到的（12-01，会话 s-0ccbdfcd 的三个问题）
 
@@ -177,7 +179,18 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 ### 以后做（12-01 定的先不做）
 
 - **方案 B**：把后台工作流里的 agent 列出来（连同它们的用量，见上）。agy 自己的文件里有：每个 agent 是一个会话，`~/.gemini/antigravity-cli/brain/<会话>/.system_generated/logs/transcript.jsonl` 每步有 `model`、`input_tokens`、`cache_read_tokens`、`output_tokens`、`created_at`；父子关系要从会话库的 protobuf 里找（或 `task-N.log`）。格式没文档、随版本变，等「Gemini 转正式」那一轮再定。（12-01 做了，见「多账号和登录（12-01）」的「子 agent」。）
-- **速度方案 (a)**：从 agy 自己的会话记录里按时间算真实的生成速度，同样留给「Gemini 转正式」那一轮。注意 transcript 里的 `created_at` 只到秒，一步几十到几百个 token，按它算误差很大，要另找时间来源。（12-01 用户定：不可靠就继续不显示，不再花时间；查到的见下。）
+- **速度方案 (a)**：从 agy 自己的会话记录里按时间算真实的生成速度，同样留给「Gemini 转正式」那一轮。注意 transcript 里的 `created_at` 只到秒，一步几十到几百个 token，按它算误差很大，要另找时间来源。（12-01 用户定：不可靠就继续不显示，不再花时间；查到的见下。）**12-03 找到了时间来源，用户定做**，见下面「每轮速度（12-03）」。
+
+### 每轮速度（12-03）
+
+用户 12-03：「token速度计算针对agy更新一下」。ACP 这条路还是不行（1.5.22、1.5.23 的更新说明里没有改流式推送的）。时间来源在 agy 自己的会话库：`<.gemini>/antigravity-cli/conversations/<会话>.db`（文件名就是 ACP 的会话 id，添加的账号的目录链接回默认的），表 `gen_metadata` 每次模型调用一行（idx 0、1…），`data` 是 protobuf。本机 2099 次有输出的调用（agy 1.5.16–1.5.23，Gemini 4 Neon、3.5 Flash Lite）对出来的字段，含义是按数据规律推的，agy 没有文档：
+- `1.4.3` 这次调用的输出 token（`1.4.9` 思考 + `1.4.10` 正文 = `1.4.3`）；
+- `1.11` 一个 Duration（秒 + 纳秒）：不论长短都在 4–10 秒，像是等第一段输出的时间；
+- `1.12` 一个 Duration：随输出量增长，长回复约 100 tok/s（20220 token / 189.83 秒、17863 / 170.10、12793 / 130.75、5383 / 48.90），短回复只有 0.01–0.5 秒（整段一块到），像是第一段到最后一段的时间。
+
+做法（`runtime/agy/speed.ts`，TurnDecode `basis: "agy"`）：发消息前记下库里最后一次调用的 idx，这一轮结束后读它之后的调用，速度 = 输出 token 之和 ÷ 各次（`1.11` + `1.12`）之和，含等第一个 token 的时间（和 Claude 子 agent 的 "request" 口径一样），轮尾显示「约 N tok/s」，悬停说明比 Claude / DSH 主会话的偏低、不能直接比。不用 `1.12` 单独算：整段一块到的回复，token 在 `1.12` 开始前就到了。agy 可能在回答之后才写最后一次调用：结束后 0.3、1、2.5 秒读，调用的输出加起来够 ACP 报的输出就停，到最后有多少算多少；没有调用（没写、文件不在）就不显示。本机一个 109 次调用的会话算出来约 83 tok/s。
+
+没验证：字段含义是推的，agy 升级可能改；1.5.16 到 1.5.23 之间每个版本都有没逐个核对；思考模型的 `1.11` 里含不含服务端思考的时间（推断含）。
 
 ## 多账号和登录（12-01，事项 24）
 
@@ -196,7 +209,7 @@ agy 03:58:02Z 说「Resets in 3h53m40s」（= 07:51:42Z），`/usage` 03:56:38Z 
 2. 不转正式（见开头）。
 3. **只有人在设置里点「登录 / 重新登录」才开浏览器**。没登录、已知用不了时不读额度；所有自动的 agy 调用（读额度、检查、探测）绝不开浏览器；会话碰到「要登录 / 账号用不了 / Verify your account」不自动重新登录，显示原话、验证链接和「登出 / 换账号」。
 4. 子 agent：**和现有的子 agent 显示一样**（照 Claude 的：会话列表里挂在父会话下的子行、Focus 的 ▸ N、轮尾「子 agent +token」）；读 agy 内部库失败就安静退回现在的「后台工作流」行。
-5. 速度：不可靠就继续不显示，不再花时间。
+5. 速度：不可靠就继续不显示，不再花时间。（12-03 找到 agy 会话库里的时长，用户定做，见「每轮速度（12-03）」。）
 6. 真登录验证（约 2 分钟）用户说时间再做，先做不用真登录的部分。
 
 ### 做法

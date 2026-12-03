@@ -83,7 +83,7 @@ export interface StartHostOptions {
   stopGraceMs?: number;
   dshAutoStallMs?: number;
   /** Tests: the ACP agent Gemini (agy) sessions run (a fake one) instead of the agy found on this computer. */
-  agyAgent?: { command: string; args: readonly string[] };
+  agyAgent?: { command: string; args: readonly string[]; version?: string };
   /** Variables agy processes start from (default: process.env). */
   agyEnv?: NodeJS.ProcessEnv;
   /** Gemini 多账号: where added accounts' folders go (default ~/.gemini-accounts), and agy's own `.gemini` (default ~/.gemini). Tests: their own. */

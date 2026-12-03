@@ -217,6 +217,11 @@ describe("titles", () => {
     expect(outputSpeed(t)).toBeNull();
   });
 
+  it("shows Gemini's speed from agy's own record of its model calls (2026-12-03)", () => {
+    const t = { ...(turn("t") as Extract<SessionItem, { type: "turn" }>), decode: { ms: 10_000, tokens: 1_200, basis: "agy" as const } };
+    expect(outputSpeed(t)).toBe(120);
+  });
+
   it("tells when a turn waits for agy's background workflow (2026-12-01): its call is the last tool, started or running", () => {
     const wf = (status: "running" | "completed" | "failed"): SessionItem => ({ ...(tool("command", "probe") as Extract<SessionItem, { type: "tool" }>), name: "后台工作流", kind: "other", status });
     const said = agent("Started the workflow.");

@@ -19,6 +19,7 @@
 //   [[tool-quota]]      a tool (generate_image) fails with QUOTA's words; the reply tells of it and the turn ends as usual
 //   [[refuse]]          a refusal that is not about the quota
 //   [[usage-agy]]       the answer carries the tokens a real agy 1.5.20 gave (USAGE_AGY: total = input + output + cache reads)
+//   [[calls]]           the turn's two model calls written into the conversation's record as agy does (recordCalls)
 //   [[quota-line]]      the quota ran out as agy 1.5.20 says it (QUOTA_LINE): one more reply chunk "\n⚠ Individual quota
 //                       reached. … Resets in 3h46m35s.\n", then end_turn without usage
 //   [[workflow]]        agy's run_workflow as 1.5.20 sends it (name, args, title "Run run_workflow", no output), completed
@@ -33,8 +34,9 @@
 // session/new and resume name the plan in _meta.antigravity.tier.
 // $FAKE_AGY_HOME (default the working folder) keeps the sessions (another process can resume them) and the sign-in;
 // FAKE_AGY_NEEDS_LOGIN=1 makes session/new refuse ("Authentication required") until `authenticate` was called.
-// Print mode, `node fake-agy-agent.js -p /usage` (2026-11-26): the windows as agy 1.5.16 printed them (USAGE_LINES), or
-// $FAKE_AGY_HOME/fake-agy-usage.txt when it is there; each run adds a line to $FAKE_AGY_HOME/fake-agy-usage-runs;
+// Print mode, `node fake-agy-agent.js -p /usage` (2026-11-26): the windows as agy 1.5.16 printed them (usageLines), or
+// $FAKE_AGY_HOME/fake-agy-usage.txt when it is there; `usage --json` (2026-12-03) the same as agy 1.5.23's JSON
+// (usageJson); each run of either adds a line to $FAKE_AGY_HOME/fake-agy-usage-runs;
 // FAKE_AGY_USAGE_FAIL=1 fails without reading the quota (not about the sign-in: that one is modelled below).
 // Gemini 多账号 (2026-12-01): an account is where its sign-in lives — `--gemini-dir <dir>` (acp), or, with
 // AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 and no --gemini-dir (print mode), $USERPROFILE/.gemini; else $FAKE_AGY_HOME (the
@@ -280,7 +282,49 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   }
   const ctx = /\[\[context: (\d+)\]\]/.exec(text);
   usage(ctx ? Number(ctx[1]) : 1000 * s.turns);
+  if (text.includes("[[calls]]")) recordCalls(a.id, CALLS);
   return { stopReason: "end_turn", ...(text.includes("[[usage]]") ? { usage: USAGE } : text.includes("[[usage-agy]]") ? { usage: USAGE_AGY } : {}) };
+}
+
+/** [[calls]]: two model calls — 300 tokens in 2 s + 1 s, 900 in 1.5 s + 5.5 s: 1200 tokens over 10 s, 120 tok/s. */
+const CALLS = [
+  { output: 300, waitMs: 2_000, streamMs: 1_000 },
+  { output: 900, waitMs: 1_500, streamMs: 5_500 },
+];
+
+/** A protobuf varint. */
+function pbVarint(n: number): number[] {
+  const out: number[] = [];
+  do {
+    let b = n % 128;
+    n = Math.floor(n / 128);
+    if (n > 0) b |= 0x80;
+    out.push(b);
+  } while (n > 0);
+  return out;
+}
+const pbNumber = (field: number, n: number) => [...pbVarint(field * 8), ...pbVarint(n)];
+const pbMessage = (field: number, body: number[]) => [...pbVarint(field * 8 + 2), ...pbVarint(body.length), ...body];
+const pbDuration = (field: number, ms: number) => pbMessage(field, [...pbNumber(1, Math.floor(ms / 1000)), ...pbNumber(2, (ms % 1000) * 1_000_000)]);
+
+/**
+ * The turn's model calls in the conversation's own record, as agy writes them (2026-12-03, Host runtime/agy/speed.ts):
+ * $FAKE_AGY_HOME/antigravity-cli/conversations/<session>.db, gen_metadata, one row per call, `data` a protobuf whose
+ * field 1 holds the tokens (4: {3 output, 9 thinking, 10 text}), the wait for the first chunk (11) and the time from the
+ * first chunk to the last (12), each a Duration {1 seconds, 2 nanos}.
+ */
+function recordCalls(sessionId: string, calls: ReadonlyArray<{ output: number; waitMs: number; streamMs: number }>): void {
+  const dir = join(home, "antigravity-cli", "conversations");
+  mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(join(dir, `${sessionId}.db`));
+  db.exec("CREATE TABLE IF NOT EXISTS gen_metadata (idx integer, data blob, size integer NOT NULL DEFAULT 0, PRIMARY KEY (idx))");
+  let idx = ((db.prepare("SELECT max(idx) AS last FROM gen_metadata").get() as { last: number | null }).last ?? -1) + 1;
+  for (const c of calls) {
+    const tokens = pbMessage(4, [...pbNumber(1, 1532), ...pbNumber(3, c.output), ...pbNumber(9, Math.floor(c.output / 3)), ...pbNumber(10, c.output - Math.floor(c.output / 3))]);
+    const call = pbMessage(1, [...tokens, ...pbDuration(11, c.waitMs), ...pbDuration(12, c.streamMs)]);
+    db.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(idx++, Buffer.from(call));
+  }
+  db.close();
 }
 
 async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -353,13 +397,19 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
 }
 
 let buffer = "";
-/** What a real agy 1.5.16 printed for `-p /usage` (11-26; 1970: a window not started yet). */
-const USAGE_LINES = [
-  "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-03T07:19:09Z",
-  "Gemini Models\tFive Hour Limit Remaining\t91%\t2026-11-26T12:19:09Z",
-  "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z",
-  "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
-].join("\n");
+/**
+ * What a real agy 1.5.16 printed for `-p /usage` (11-26; 1970: a window not started yet). The reset times are ahead of
+ * now as a real reading's are (2026-12-03: 左下角 shows a window whose reset went by as reset, not its old numbers).
+ */
+function usageLines(): string {
+  const ahead = (ms: number) => new Date(Date.now() + ms).toISOString().replace(/\.\d+Z$/, "Z");
+  return [
+    `Gemini Models\tWeekly Limit Remaining\t98%\t${ahead(6 * 86_400_000 + 3_600_000)}`,
+    `Gemini Models\tFive Hour Limit Remaining\t91%\t${ahead(3 * 3_600_000)}`,
+    "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+    "Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z",
+  ].join("\n");
+}
 
 /** What agy does to open the sign-in page (`rundll32 url.dll,FileProtocolHandler`, found on PATH): here only Studio's do-nothing .bat runs. */
 function openBrowser(url: string): void {
@@ -376,12 +426,32 @@ function openBrowser(url: string): void {
   }
 }
 
+/**
+ * `agy usage --json` (agy 1.5.22 on; its shape as this machine's 1.5.23 printed it, 2026-12-03): the same windows as
+ * `lines`, in groups of buckets with agy's own ids and window words, the fraction left and the reset time.
+ */
+function usageJson(lines: string): string {
+  const groups = new Map<string, Array<Record<string, unknown>>>();
+  for (const line of lines.split(/\r?\n/)) {
+    const [group, name, left, reset] = line.split("\t");
+    if (!group || !name || !left || !reset) continue;
+    const prefix = /gemini/i.test(group) ? "gemini" : "3p";
+    const window = /five hour/i.test(name) ? "5h" : /week/i.test(name) ? "weekly" : name;
+    const bucket = { id: `${prefix}-${window}`, name, window, remaining_fraction: Number.parseFloat(left) / 100, reset_time: reset.trim() };
+    groups.set(group, [...(groups.get(group) ?? []), bucket]);
+  }
+  return JSON.stringify({ conversation_id: "", status: "SUCCESS", response: `${lines}\n`, command: { name: "usage", data: { groups: [...groups].map(([name, buckets]) => ({ name, buckets })) } } });
+}
+
 const printAt = process.argv.indexOf("-p");
-if (printAt >= 0) {
-  const prompt = process.argv[printAt + 1] ?? "";
+// `agy usage [--json]`: the same as `-p /usage` (sign-in, failure, the windows), the answer as JSON with --json.
+const usageCmd = process.argv[2] === "usage";
+const usageAsJson = usageCmd && process.argv.includes("--json");
+if (printAt >= 0 || usageCmd) {
+  const prompt = usageCmd ? "/usage" : (process.argv[printAt + 1] ?? "");
   if (prompt === "/usage") {
     mkdirSync(home, { recursive: true });
-    appendFileSync(join(home, "fake-agy-usage-runs"), "run\n");
+    appendFileSync(join(home, "fake-agy-usage-runs"), usageCmd ? "run usage\n" : "run -p\n");
   }
   if (prompt !== "/usage") {
     writeSync(1, `MOCK-AGY: ${prompt}\n`);
@@ -397,7 +467,8 @@ if (printAt >= 0) {
     process.exit(1);
   } else {
     const custom = join(home, "fake-agy-usage.txt");
-    writeSync(1, `${existsSync(custom) ? readFileSync(custom, "utf8") : USAGE_LINES}\n`);
+    const lines = existsSync(custom) ? readFileSync(custom, "utf8").trim() : usageLines();
+    writeSync(1, `${usageAsJson ? usageJson(lines) : lines}\n`);
     process.exit(0);
   }
 }
@@ -426,7 +497,7 @@ process.stdin.on("data", (chunk: string) => {
   }
 });
 // Print mode waiting for a sign-in has no stdin of its own to end it.
-if (printAt < 0) process.stdin.on("end", () => process.exit(0));
+if (printAt < 0 && !usageCmd) process.stdin.on("end", () => process.exit(0));
 
 /**
  * [[workflow-agents]]: a run_workflow's two agents as agy 1.5.20 keeps them (this machine, 2026-12-01, the real run of

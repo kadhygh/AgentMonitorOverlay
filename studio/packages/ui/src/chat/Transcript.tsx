@@ -552,8 +552,9 @@ type SubsUsage = { count: number; input: number; cachedInput: number; output: nu
 /** The speed's explanation: generation only, or (a Claude subagent's, 2026-10-27) from each request on. */
 const SPEED_TITLE = "输出 token ÷ 生成用时：每次模型调用从第一个输出 token 到结束（不含等首个 token、命令、工具和等你确认的时间，和 DSH 一样）";
 const APPROX_SPEED_TITLE = "子 agent 的速度是估算：输出 token ÷ 每次调用从发出请求到写完的时间（含等第一个 token 的时间，Studio 拿不到子 agent 的逐字输出），所以比主会话的生成速度偏低，不能直接比";
-// Gemini's "chunks" estimate is not shown any more (turns.ts outputSpeed, 2026-12-01).
-const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX_SPEED_TITLE : SPEED_TITLE);
+const AGY_SPEED_TITLE = "Gemini 的速度：输出 token ÷ 这一轮每次模型调用从发出请求到最后一段输出的时间，取自 agy 自己记的会话记录（含等第一个 token 的时间，agy 不逐字推送），所以比 Claude / DSH 主会话的生成速度偏低，不能直接比";
+// Gemini's "chunks" estimate is not shown any more (turns.ts outputSpeed, 2026-12-01); "agy" from agy's own record (12-03).
+const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX_SPEED_TITLE : basis === "agy" ? AGY_SPEED_TITLE : SPEED_TITLE);
 
 function TurnFooter({ answer, turnId, forkable, usage, speed, basis, subs, endedAt, model, always }: { answer: AgentItem; turnId?: string; forkable: boolean; usage?: TurnUsage; speed: number | null; basis: TurnDecode["basis"]; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -643,7 +644,7 @@ function UsageButton({ usage, speed, basis, subs = null, model }: { usage: TurnU
             {speed !== null && (
               <>
                 <dt>输出速度</dt>
-                <dd title={speedTitle(basis)}>{basis === "request" ? `约 ${speed} tok/s（含等待，估算）` : `${speed} tok/s`}</dd>
+                <dd title={speedTitle(basis)}>{basis === "request" || basis === "agy" ? `约 ${speed} tok/s（含等待，估算）` : `${speed} tok/s`}</dd>
               </>
             )}
             {subs && (
