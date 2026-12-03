@@ -196,6 +196,22 @@ describe("agy runtime", () => {
     expect(turn?.type === "turn" ? turn.state : null).toBe("interrupted");
   });
 
+  it("撤回 a waiting message (R3-5, 2026-12-03): it leaves Studio's queue; the one kept goes after 停止", async () => {
+    const host = await boot();
+    const s = await start(host, "[[slow]]");
+    await until(() => items(host, s.id), (l) => l.some((i) => i.type === "tool"));
+    await send(host, s.id, "打错了");
+    await send(host, s.id, "留下我");
+    const typo = (await items(host, s.id)).find((i) => i.type === "user" && i.text === "打错了")!;
+    await call(host, "POST", `/api/sessions/${s.id}/items/${typo.id}/withdraw`);
+    await call(host, "POST", `/api/sessions/${s.id}/interrupt`);
+    await until(() => items(host, s.id), (l) => replies(l).includes("MOCK-AGY: 留下我"));
+    await idle(host, s.id);
+    const list = await items(host, s.id);
+    expect(replies(list).some((r) => r.includes("打错了"))).toBe(false);
+    expect(list.find((i) => i.id === typo.id)).toMatchObject({ delivery: "withdrawn" });
+  });
+
   it("goes on in a new agy process after the Host restarts (session/resume)", async () => {
     let host = await boot();
     const s = await start(host, "第一句");

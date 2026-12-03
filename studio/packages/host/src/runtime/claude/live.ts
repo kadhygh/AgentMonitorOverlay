@@ -69,6 +69,8 @@ export interface Live {
    */
   atCli: Set<string>;
   onAtCli: Map<string, () => void>;
+  /** 撤回 asked of the CLI (cancel_async_message, R3-5): its `cancelled` lifecycle means 已撤回, not 没送到. */
+  withdrawing: Set<string>;
   /** Closed by Studio (idle, archive, Host shutdown) rather than ended by the CLI. */
   closedByHost: boolean;
   /** Its end handled (finish): once, also when Studio gave up waiting for a stuck process. */
@@ -166,6 +168,7 @@ export function newLive(push: Live["push"], end: Live["end"]): Live {
     undelivered: new Map(),
     atCli: new Set(),
     onAtCli: new Map(),
+    withdrawing: new Set(),
     closedByHost: false,
     handlerErrors: new Set(),
     background: new Set(),

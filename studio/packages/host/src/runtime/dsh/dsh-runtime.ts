@@ -372,6 +372,20 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.conn.notify("session/cancel", { sessionId: live.acpId });
   }
 
+  /**
+   * 撤回 a waiting message (R3-5, 2026-12-03): Studio holds it until the turn ends (DSH never saw it), so it only
+   * leaves the queue. false: not in the queue any more — it went to DSH with the next turn.
+   */
+  async withdraw(sessionId: Id, itemId: Id): Promise<boolean> {
+    this.writable(sessionId);
+    const live = this.live.get(sessionId);
+    const at = live ? live.queue.findIndex((q) => q.itemId === itemId) : -1;
+    if (!live || at < 0) return false;
+    live.queue.splice(at, 1);
+    this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, "withdrawn") : it));
+    return true;
+  }
+
   /** 重新发送 a message DSH never read (没送到), or one of Studio's inbox: the same row goes again, with its `images`. */
   async resend(sessionId: Id, itemId: Id, images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     const session = this.writable(sessionId);

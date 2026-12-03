@@ -383,7 +383,9 @@ export interface MessageImage {
  * read yet (立即发送, 2026-11-02). `unsent`: its process went (or it could not go in) before the model read it; 重新发送
  * sends it again. `held` (2026-11-04, plans/done/message-delivery.md): from an agent or from Studio (中转回复, 值守, 传话,
  * session_send…), in the session's inbox until the session is free — then it goes in by itself. `withdrawn`
- * (2026-11-25): a held one its sender took back (撤回) before it went in; never sent.
+ * (2026-11-25): a held one its sender took back (撤回) before it went in; never sent. Since 2026-12-03 (R3-5) also a
+ * `waiting` one of the person's they took back (撤回) before the model read it — Claude, DSH and Gemini; not Codex,
+ * whose mid-turn message is handed to app-server at once (turn/steer) and cannot be recalled.
  */
 export type UserDelivery = "waiting" | "unsent" | "held" | "withdrawn";
 

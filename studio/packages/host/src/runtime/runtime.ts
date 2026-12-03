@@ -72,6 +72,12 @@ export interface SessionRuntimeApi {
    */
   sendNow?(sessionId: Id, itemId: Id): Promise<void>;
   /**
+   * 撤回 (R3-5, 2026-12-03): a message still waiting is taken back before the model reads it; its row becomes
+   * `withdrawn`. false: the model got it already (or it is not waiting). Absent: the runtime cannot (Codex: its waiting
+   * message went to app-server with turn/steer at once, the user 12-03 — leave Codex as it is).
+   */
+  withdraw?(sessionId: Id, itemId: Id): Promise<boolean>;
+  /**
    * 重新发送 a message its process never read (`delivery: "unsent"`), or one of Studio's inbox (`held`, 2026-11-04): the same
    * item goes again, with its `images`; `now` as for sendMessage.
    */
@@ -244,6 +250,11 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const r = this.forSession(sessionId);
     if (!r.sendNow) throw Object.assign(new Error("这种会话不能立即发送：消息会在这一轮结束后发出"), { code: "bad_request" });
     return r.sendNow(sessionId, itemId);
+  }
+  withdraw(sessionId: Id, itemId: Id): Promise<boolean> {
+    const r = this.forSession(sessionId);
+    if (!r.withdraw) throw Object.assign(new Error("这种会话的消息一发出就交给模型了，撤不回"), { code: "bad_request" });
+    return r.withdraw(sessionId, itemId);
   }
   resend(sessionId: Id, itemId: Id, images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     const r = this.forSession(sessionId);

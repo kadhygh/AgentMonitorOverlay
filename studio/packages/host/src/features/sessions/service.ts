@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { experimentalEnabled, inTurn, LATEST_ITEMS, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
@@ -208,6 +208,31 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const rt = this.runtime;
     if (!rt.sendNow) throw new HostError("bad_request", "this Host cannot send a waiting message now");
     await this.wrap(() => rt.sendNow!(sessionId, itemId));
+  }
+
+  /**
+   * 撤回 (R3-5, 2026-12-03, the user: 敲错了能拿回来): a message of the person's still waiting is taken back before the
+   * model reads it (SessionRuntimeApi.withdraw); its row says 已撤回. A copy's is taken back on A (rt.withdraw-waiting).
+   */
+  async withdrawWaiting(sessionId: Id, itemIdIn: unknown): Promise<void> {
+    const s = this.requireSession(sessionId);
+    if (typeof itemIdIn !== "string" || !itemIdIn) throw new HostError("bad_request", "itemId is required");
+    const itemId = itemIdIn;
+    if (s.runtime === "remote") {
+      await this.f.remote.askCopy(sessionId, REMOTE_KINDS.withdrawWaiting, { itemId }, (name) => `${name} 上的 Studio 要更新到 ${REMOTE_WITHDRAW_SINCE} 或更新的版本，才能从这台电脑撤回消息`);
+      return;
+    }
+    if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be changed");
+    const item = this.store.getItem(itemId);
+    if (item?.type !== "user" || item.sessionId !== sessionId) throw new HostError("not_found", `message ${itemId} not found`);
+    if (item.delivery === "withdrawn") return;
+    // Only the person's own: what an agent or Studio put in is withdrawn by its sender (mailbox_send, session_send).
+    if (messageOrigin(item)) throw new HostError("bad_request", "这条不是你发的，由发它的一方撤回");
+    const already = "模型已经读到这条了，撤不回：要改口就再发一条";
+    if (item.delivery !== "waiting") throw new HostError("conflict", already);
+    const rt = this.runtime;
+    if (!rt.withdraw) throw new HostError("bad_request", "this Host cannot take a message back");
+    if (!(await this.wrap(() => rt.withdraw!(sessionId, itemId)))) throw new HostError("conflict", already);
   }
 
   /** 重新发送 a message its process never read, with the pictures it had (those still kept here). */

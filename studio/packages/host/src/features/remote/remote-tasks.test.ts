@@ -2,9 +2,9 @@ import { textOf } from "../../mcp/tool-kit.js";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { REMOTE_FILE_CHUNK, REMOTE_FILES_SINCE, REMOTE_FORK_SINCE, REMOTE_MCP_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_ORDER_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_TRACKS_SINCE, REMOTE_LOST_MS, remoteHeldTasks, remoteInUse, remoteProfileId, remoteQuitNote, remoteStartFor, splitFileRefItems, withFileRefs, type HostEvent, type ModelProfile, type RemoteCatalog, type RemoteState, type SessionItem } from "@amo-studio/protocol";
+import { REMOTE_FILE_CHUNK, REMOTE_FILES_SINCE, REMOTE_FORK_SINCE, REMOTE_MCP_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_ORDER_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_TRACKS_SINCE, REMOTE_WITHDRAW_SINCE, REMOTE_LOST_MS, remoteHeldTasks, remoteInUse, remoteProfileId, remoteQuitNote, remoteStartFor, splitFileRefItems, withFileRefs, type HostEvent, type ModelProfile, type RemoteCatalog, type RemoteState, type SessionItem } from "@amo-studio/protocol";
 import { saveAccount, type Protector } from "@amo-studio/account";
 import { RelayStore, startRelayServer, type DeviceEvent, type RelayServer } from "@amo-studio/relay";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -1050,6 +1050,35 @@ describe("远程立即发送 between two Hosts (2026-11-12)", () => {
   }, 60_000);
 });
 
+describe("远程撤回 between two Hosts (R3-5, 2026-12-03)", () => {
+  it("B's 撤回 of a waiting message is done on A (rt.withdraw-waiting, said in kinds); A's answer comes back; an older A is refused on B, saying what to update to", async () => {
+    const { a, b, toB } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    const copy = await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active", "B's copy");
+    expect(copy!.remote!.kinds).toContain(REMOTE_KINDS.withdrawWaiting);
+    await until(() => agentTexts(b, session.id), (t) => t.includes("FAKE: 第一句"), "B has A's items");
+
+    await b.service.sessions.sendMessage(session.id, "[[busy: 15000]]");
+    await until(() => items(a, session.id).some((i) => i.type === "tool" && i.status === "running"), Boolean, "A's command running");
+    await b.service.sessions.sendMessage(session.id, "打错了");
+    const row = await until(() => items(b, session.id).find((i) => i.type === "user" && i.text === "打错了" && i.delivery === "waiting"), Boolean, "B's copy says it waits");
+    // A's session is Codex here: A refuses (turn/steer handed it over already), and B hears why.
+    await expect(b.service.sessions.withdrawWaiting(session.id, row!.id)).rejects.toThrow("撤不回");
+    // A that takes it back: B's call is A's withdrawWaiting, with A's ids.
+    const taken = vi.spyOn(a.service.sessions, "withdrawWaiting").mockResolvedValue(undefined);
+    await b.service.sessions.withdrawWaiting(session.id, row!.id);
+    expect(taken).toHaveBeenCalledWith(session.id, row!.id);
+    taken.mockRestore();
+    await a.service.sessions.interrupt(session.id);
+
+    // An older A (says no such kind): refused here before anything is sent.
+    const { kinds: _kinds, ...older } = b.store.getTask(task.id)!.remote!;
+    b.store.updateTask(task.id, { remote: older });
+    await expect(b.service.sessions.withdrawWaiting(session.id, row!.id)).rejects.toThrow(`A-PC 上的 Studio 要更新到 ${REMOTE_WITHDRAW_SINCE} 或更新的版本，才能从这台电脑撤回消息`);
+  }, 60_000);
+});
+
 describe("remote files between two Hosts (step 3)", () => {
   it("B fetches a granted task's files from A, keeps them by task, asks again with what it has, and throws them away with the copy", async () => {
     const { a, b, toB } = await paired();
@@ -1144,6 +1173,7 @@ describe("what a remote copy takes of this computer's API (remoteCopy, 2026-11-0
         "forward POST /api/sessions/:id/interrupt",
         "forward POST /api/sessions/:id/items/:itemId/send-now",
         "forward POST /api/sessions/:id/items/:itemId/resend",
+        "forward POST /api/sessions/:id/items/:itemId/withdraw",
         "forward POST /api/sessions/:id/questions/:itemId/answer",
         "forward POST /api/tasks/:id/sessions",
         "forward POST /api/tasks/:id/archive",

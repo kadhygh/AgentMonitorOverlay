@@ -74,20 +74,22 @@
     {
       "id": "studio.sessions",
       "label": "会话：发消息、收件箱、子会话",
-      "aliases": ["session", "SessionsFeature", "新会话", "NewSessionDialog", "拖拽排序", "会话顺序", "rank", "会话收件箱", "SessionInbox", "立即发送", "子会话", "session_start", "session_send", "消息投递", "@子会话", "subsession", "选会话", "建在哪", "sessionpick", "会话名换行"],
+      "aliases": ["session", "SessionsFeature", "新会话", "NewSessionDialog", "拖拽排序", "会话顺序", "rank", "会话收件箱", "SessionInbox", "立即发送", "撤回", "withdrawWaiting", "子会话", "session_start", "session_send", "消息投递", "@子会话", "subsession", "选会话", "建在哪", "sessionpick", "会话名换行"],
       "category": "host",
-      "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、停止；agent 和 Studio 自己往会话里送的东西（中转回复、值守、传话）统一走会话收件箱；session_start 开的子会话和 @ 子会话的设定（setup）。具体怎么跑交给 runtime。",
+      "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、撤回、停止；agent 和 Studio 自己往会话里送的东西（中转回复、值守、传话）统一走会话收件箱；session_start 开的子会话和 @ 子会话的设定（setup）。具体怎么跑交给 runtime。",
       "steps": [
         "新的「往会话里送一句话」的来源：走 SessionInbox，不要直接调 runtime 发送（人停下的会话要先压着，见 message-delivery 方案）。",
         "子会话的默认设定：sessions/setups.ts（kv subsession-setup:），界面在 设置 → 子会话。",
         "会话列表的顺序（拖拽排序，2026-11-17）：Session.rank 定同一层里的先后（没有 rank 的按 createdAt 排在后面，所以新会话在最后），buildSessionTree / compareSessions 按它排，列表和 agent 的 session_tree 都跟着；保存走 PUT /api/tasks/:id/session-order → TasksFeature.orderSessions（只认同一层，用 sessionSiblings 找层，只写 rank 列、不动 updatedAt）。远程副本转给被控端 rt.order（RemoteTaskSnapshot.order，REMOTE_ORDER_SINCE），被控端的 session 推送把 rank 带回。界面：SessionTree 的 TreeLevel（拖放、Alt ↑/↓）。Focus 不跟这个顺序。",
         "新会话（2026-11-17）：任务页的「新会话」是弹窗 NewSessionDialog（名称、第一句话、模型、强度、审批、预设、MCP），远程副本用同一个；每个新会话都走 TasksFeature.startSession：名称截到 100 字，MCP 只校验这次要的（mcp.chooseFor，base {}），再把任务最近一个会话的选择垫在下面。可选的 MCP 由 GET /api/mcp/offer 给（McpFeature.offer）。",
         "选会话 / 新建会话的零件（2026-11-26，ui/src/sessionpick/）：rows.ts 列会话和任务、搜索框的规则（按任务名、会话名、项目、专题；贴「复制会话引用」、会话 id、任务编号由 protocol 的 pastedRef 认）；SearchList 是列表 + 搜索框；PlacePicker 是「建在哪」（新任务的项目、专题、任务名，或已有任务）；SessionSetup 是新会话那一套（NewSessionDialog 也用它）；SessionPicker 把「已有 / 就用现在这个 / 新开」拼起来，versions.ts 是各处的版本（转到我的会话、开这一方的主控、协作主控版）。新的用处：选一个版本或写一个 PickerVersion，useSessionPicker + SessionPickerFields 放进自己的弹窗，picker.picked() 给出 sessionId 或 NewSessionTarget（Host 的 handoff/accept 收 start）。",
-        "会话名带换行（2026-11-26）：自动取名走 protocol 的 titleFromText（四个 runtime 和 createTask 的任务名）；显示会话名的地方用 nameLine 只取第一行。"
+        "会话名带换行（2026-11-26）：自动取名走 protocol 的 titleFromText（四个 runtime 和 createTask 的任务名）；显示会话名的地方用 nameLine 只取第一行。",
+        "撤回等待送达的消息（R3-5，2026-12-03）：SessionsFeature.withdrawWaiting → runtime 的 withdraw（Claude 发 CLI 的 cancel_async_message；DSH、Gemini 从 Studio 自己的 live.queue 拿掉；Codex 没有，turn/steer 一发就交出去了，界面上也不给按钮）。行标 withdrawn；界面在 Transcript 的 DeliveryLine，文字回输入框走 takeBack.ts 的 typedText。远程副本走 answerSession 的 rt.withdraw-waiting（REMOTE_WITHDRAW_SINCE）。agent 发的（收件箱里 held 的）由发的一方撤回，不走这里。"
       ],
       "anchors": [
         { "label": "SessionsFeature", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "export class SessionsFeature" },
         { "label": "会话收件箱", "path": "studio/packages/host/src/features/sessions/inbox.ts", "anchor": "export class SessionInbox" },
+        { "label": "撤回等待送达的消息", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "async withdrawWaiting" },
         { "label": "子会话设定", "path": "studio/packages/host/src/features/sessions/setups.ts", "anchor": "export function checkSetups" },
         { "label": "session_start 等工具", "path": "studio/packages/host/src/features/sessions/mcp.ts", "anchor": "session_start" },
         { "label": "对话区", "path": "studio/packages/ui/src/chat/Transcript.tsx", "anchor": "export const Transcript" },

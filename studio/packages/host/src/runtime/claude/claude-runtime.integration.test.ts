@@ -255,6 +255,25 @@ describe("ClaudeRuntime", () => {
     expect(items(s.id).find((i) => i.type === "tool")).toMatchObject({ status: "failed" });
   }, 120_000);
 
+  // 撤回 (R3-5, 2026-12-03): the CLI's cancel_async_message takes it out of its queue; the turn goes on, the model never reads it.
+  it("撤回: a waiting message is taken out of the CLI's queue; the turn goes on and the model never reads it", async () => {
+    const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[slow]]" });
+    await until(() => status(s.id) === "running" && items(s.id).some((i) => i.type === "agent"), "slow reply started");
+    await runtime.sendMessage(s.id, "typo take me back");
+    await runtime.sendMessage(s.id, "keep me");
+    await until(() => userItem(s.id, "typo take me back")?.delivery === "waiting" && userItem(s.id, "keep me")?.delivery === "waiting", "both waiting", 5000);
+    expect(await runtime.withdraw(s.id, userItem(s.id, "typo take me back")!.id)).toBe(true);
+    expect(userItem(s.id, "typo take me back")!.delivery).toBe("withdrawn");
+    await until(() => agentTexts(s.id).includes("MOCK: keep me") && status(s.id) === "idle", "the other one answered");
+    // The slow turn was not cut, and only the one kept reached the model.
+    expect(slowWords(s.id)).toBe(40);
+    expect(mock.requests.some((r) => JSON.stringify(r.body.messages).includes("typo take me back"))).toBe(false);
+    expect(userItem(s.id, "typo take me back")!.delivery).toBe("withdrawn");
+    expect(items(s.id).some((i) => i.type === "error")).toBe(false);
+    // Read already: nothing to take back.
+    expect(await runtime.withdraw(s.id, userItem(s.id, "keep me")!.id)).toBe(false);
+  }, 120_000);
+
   it("停止 with a message waiting: the turn stops and the waiting message runs next (as the CLI's esc does)", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[slow]]" });
     await until(() => status(s.id) === "running" && items(s.id).some((i) => i.type === "agent"), "slow reply started");

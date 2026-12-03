@@ -44,8 +44,15 @@ interface TranscriptProps {
   onJump(sessionId: string): void;
   /** A turn the drawn window must include (the place 后退 goes back to). */
   keepTurn?: string;
-  /** 立即发送 a message still waiting, or 重新发送 one never read (2026-11-02); absent: no buttons (read only). */
-  onDelivery?(itemId: string, action: DeliveryAction): void;
+  /**
+   * 立即发送 a message still waiting, or 重新发送 one never read (2026-11-02), or 撤回 a waiting one of the person's
+   * (R3-5, 2026-12-03); absent: no buttons (read only).
+   */
+  onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean> | void;
+  /** 撤回 is offered under the person's waiting messages (R3-5): not in a Codex session (turn/steer, cannot be recalled). */
+  canWithdraw?: boolean;
+  /** 撤回 greyed, and why: a remote task whose computer's Studio is too old to take it from this one. */
+  withdrawOff?: string;
   /**
    * 立即发送 was asked and the turn has not given way yet (2026-11-03, 问题 #16: the turn can take a while to stop, and
    * the row still read 「等待送达 · 立即发送」 as if the send had not gone): waiting messages say it is being interrupted.
@@ -70,10 +77,10 @@ interface TranscriptProps {
   review?: ReviewView;
 }
 
-export type DeliveryAction = "now" | "resend";
+export type DeliveryAction = "now" | "resend" | "withdraw";
 
 /** onDelivery for the person's messages, however deep in the turns they are drawn. */
-const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"]; givingWay: boolean; waitsForSubagents: boolean; sendNowOff?: string; idle?: boolean }>({ onDelivery: undefined, givingWay: false, waitsForSubagents: false });
+const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"]; givingWay: boolean; waitsForSubagents: boolean; sendNowOff?: string; idle?: boolean; canWithdraw?: boolean; withdrawOff?: string }>({ onDelivery: undefined, givingWay: false, waitsForSubagents: false });
 /**
  * onFork for each turn's footer. `claude`: a Claude turn from before fork points (none recorded) can only be forked
  * when it is the latest (plans/done/session-fork.md), so the older ones show no button.
@@ -93,10 +100,10 @@ function TranscriptBody(props: TranscriptProps) {
   );
 }
 
-function TranscriptInner({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, onDelivery, givingWay = false, waitsForSubagents = false, sendNowOff, review }: TranscriptProps) {
+function TranscriptInner({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, onDelivery, givingWay = false, waitsForSubagents = false, sendNowOff, canWithdraw = false, withdrawOff, review }: TranscriptProps) {
   // No turn runs (2026-11-15): a held message then waits for the person — they stopped the session or are writing in it.
   const idle = !!session && !inTurn(session.status);
-  const delivery = useMemo(() => ({ onDelivery, givingWay, waitsForSubagents, idle, ...(sendNowOff ? { sendNowOff } : {}) }), [onDelivery, givingWay, waitsForSubagents, idle, sendNowOff]);
+  const delivery = useMemo(() => ({ onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) }), [onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, sendNowOff, withdrawOff]);
   const sessionRunning = session?.status === "running" || session?.status === "awaiting-approval" || session?.status === "awaiting-answer";
   const segments = useMemo(() => buildTranscript(items, sessionRunning), [items, sessionRunning]);
   const reviewCtx = review ?? null;
@@ -378,7 +385,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
   if (from)
     return (
       <OriginMessage itemId={item.id} origin={from.origin} body={from.body}>
-        {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} />}
+        {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} own={false} />}
       </OriginMessage>
     );
   const { text: own, refs: annotations } = splitAnnotationRefs(sent);
@@ -426,7 +433,7 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
           </span>
         )}
       </div>
-      {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} />}
+      {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} own />}
     </div>
   );
 }
@@ -435,16 +442,17 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
  * 立即发送 (2026-11-02): a message sent while the model worked and not read yet (Claude: after its next tool call or at
  * the turn's end; Codex: at its next step), or one whose process went before reading it.
  */
-function DeliveryLine({ itemId, delivery, withPerson }: { itemId: string; delivery: NonNullable<Extract<SessionItem, { type: "user" }>["delivery"]>; withPerson: boolean }) {
-  const { onDelivery, givingWay, waitsForSubagents, sendNowOff, idle } = useContext(DeliveryContext);
-  const [asked, setAsked] = useState(false);
-  useEffect(() => setAsked(false), [delivery]);
-  // 撤回 (2026-11-25, 本机的事项): the sender took it back while it was still queued; the model never read it.
+function DeliveryLine({ itemId, delivery, withPerson, own }: { itemId: string; delivery: NonNullable<Extract<SessionItem, { type: "user" }>["delivery"]>; withPerson: boolean; own: boolean }) {
+  const { onDelivery, givingWay, waitsForSubagents, sendNowOff, idle, canWithdraw, withdrawOff } = useContext(DeliveryContext);
+  const [asked, setAsked] = useState<DeliveryAction | null>(null);
+  useEffect(() => setAsked(null), [delivery]);
+  // 撤回 (2026-11-25, 本机的事项): the sender took it back while it was still queued; the model never read it. The
+  // person's own (R3-5, 2026-12-03): they took it back from under 等待送达.
   if (delivery === "withdrawn")
     return (
       <div className="msg-delivery withdrawn" data-testid="msg-delivery" data-delivery="withdrawn">
-        <span className="msg-delivery-state" title="发它的会话在它送进去之前撤回了，模型没有读到这条">
-          × 已撤回（发的一方收回了，没送进会话）
+        <span className="msg-delivery-state" title={own ? "你在模型读到之前撤回了这条，模型不会读到它；文字已放回输入框" : "发它的会话在它送进去之前撤回了，模型没有读到这条"}>
+          {own ? "× 已撤回（模型没读到）" : "× 已撤回（发的一方收回了，没送进会话）"}
         </span>
       </div>
     );
@@ -455,7 +463,7 @@ function DeliveryLine({ itemId, delivery, withPerson }: { itemId: string; delive
   const forPerson = held && !!idle;
   const waiting = delivery === "waiting" || held;
   // 问题 #16: once 立即发送 is under way (this button, or Ctrl+Enter in the composer) the row says so until it is read.
-  const interrupting = delivery === "waiting" && (asked || givingWay);
+  const interrupting = delivery === "waiting" && (asked === "now" || givingWay);
   const forSubagents = delivery === "waiting" && waitsForSubagents;
   // 2026-11-08: went in right behind the person's message after a pause; read next by itself, so no 立即发送 (it would
   // cut off the person's own turn). Ctrl+Enter in the composer still makes the turn give way.
@@ -483,14 +491,32 @@ function DeliveryLine({ itemId, delivery, withPerson }: { itemId: string; delive
           type="button"
           className="msg-delivery-btn"
           data-testid={waiting ? "send-now" : "resend"}
-          disabled={asked || (waiting && !!sendNowOff)}
+          disabled={!!asked || (waiting && !!sendNowOff)}
           title={waiting && sendNowOff ? sendNowOff : forPerson ? "不等了，现在就送进去：模型会马上开始读这条" : held ? "不等这一轮结束，现在就送进去：会打断当前这一步，让模型马上读到这条" : waiting ? "打断当前这一步，让模型马上读到这条（Ctrl+Enter 发送也是这样）" : "把这条消息再发一次"}
           onClick={() => {
-            setAsked(true);
-            onDelivery(itemId, waiting ? "now" : "resend");
+            const action = waiting ? "now" : "resend";
+            setAsked(action);
+            onDelivery(itemId, action);
           }}
         >
           {waiting ? "立即发送" : asked ? "正在发送…" : "重新发送"}
+        </button>
+      )}
+      {/* 撤回 (R3-5, 2026-12-03, the user: 敲错了能拿回来): the person's own, still waiting; the text goes back to the composer. */}
+      {onDelivery && own && canWithdraw && delivery === "waiting" && !interrupting && !behindPerson && (
+        <button
+          type="button"
+          className="msg-delivery-btn"
+          data-testid="withdraw-waiting"
+          disabled={!!asked || !!withdrawOff}
+          title={withdrawOff ?? "模型还没读到这条：撤回后它不会读到，文字放回输入框，改好再发"}
+          onClick={() => {
+            setAsked("withdraw");
+            // Not taken back (refused, or the Host could not be reached): the button is there again.
+            void onDelivery(itemId, "withdraw")?.then((ok) => !ok && setAsked(null));
+          }}
+        >
+          {asked === "withdraw" ? "正在撤回…" : "撤回"}
         </button>
       )}
       {onDelivery && waiting && sendNowOff && !interrupting && !behindPerson && (

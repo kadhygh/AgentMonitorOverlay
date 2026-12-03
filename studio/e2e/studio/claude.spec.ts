@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { StateSnapshot, Workspace } from "@amo-studio/protocol";
 import { forkLatest, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
@@ -8,6 +8,14 @@ import { forkLatest, launchStudio, screenshot, type Studio } from "../support/st
 // own data dir (its claude-home is Studio's CLAUDE_CONFIG_DIR). No model budget.
 
 let studio: Studio | undefined;
+
+/** The same shot in the dark theme (R3-5's 撤回 is drawn in both). */
+async function darkShot(page: Page, shoot: () => Promise<unknown>): Promise<void> {
+  const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await shoot();
+  await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
+}
 
 test.afterEach(async () => {
   await studio?.close();
@@ -81,6 +89,27 @@ test("a Claude session: approve a command, queue a message, branch, follow a sub
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: right now", { timeout: 30_000 });
   await expect(page.getByRole("button", { name: "发送" })).toBeVisible();
   await screenshot(studio.app, "send-now", "send-now-02-after", page);
+
+  // 撤回 (R3-5, 2026-12-03): a waiting message is taken back before the model reads it; its words go back to the composer.
+  await composer.fill("[[slow]]");
+  await composer.press("Enter");
+  await expect(page.getByRole("button", { name: "排队" })).toBeVisible({ timeout: 30_000 });
+  await composer.fill("typo take me back");
+  await page.getByRole("button", { name: "排队" }).click();
+  const queued = page.getByTestId("msg-delivery").last();
+  await expect(queued).toHaveAttribute("data-delivery", "waiting", { timeout: 10_000 });
+  await expect(queued.getByTestId("withdraw-waiting")).toHaveText("撤回");
+  await screenshot(studio.app, "send-now", "send-now-03-withdraw", page);
+  await darkShot(page, () => screenshot(studio!.app, "send-now", "send-now-03-withdraw-dark", page));
+  await queued.getByTestId("withdraw-waiting").click();
+  await expect(queued).toHaveAttribute("data-delivery", "withdrawn");
+  await expect(queued).toContainText("已撤回（模型没读到）");
+  await expect(composer).toHaveValue("typo take me back");
+  await screenshot(studio.app, "send-now", "send-now-04-withdrawn", page);
+  await darkShot(page, () => screenshot(studio!.app, "send-now", "send-now-04-withdrawn-dark", page));
+  await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("msg-agent").filter({ hasText: "MOCK: typo take me back" })).toHaveCount(0);
+  await composer.fill("");
 
   // Branch: a new Claude session under this one, which carries the context.
   await forkLatest(page);

@@ -56,6 +56,7 @@ export { askedQuestions, describeToolUse, retryReason } from "./tool-use.js";
 // - a message sent while a turn runs waits at the CLI: it is folded into the turn after its next tool call, or runs as
 //   the next turn (CLI 2.1.304; checked 2026-11-02 against the mock). command_lifecycle says when the model got it
 //   (`delivery` on the user item); 立即发送 makes the turn give way to it (sendNow; not `priority: "now"`, see deliver);
+//   撤回 takes it out of the CLI's queue before the model reads it (withdraw, cancel_async_message; R3-5, 2026-12-03);
 // - interrupt() ends the turn with error_during_execution, treated as "interrupted"; the query goes on, and messages
 //   still waiting run right after (as the CLI's "esc to interrupt and send");
 // - one query can produce several results (a background subagent's notification starts another turn);
@@ -399,15 +400,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const live = this.live.get(sessionId);
     const uuid = live ? [...live.undelivered].find(([, id]) => id === itemId)?.[0] : undefined;
     if (!live || !uuid || !live.running) return;
-    // Pressed right after sending: the CLI may still be taking the message in (it would find nothing waiting).
-    if (!live.atCli.has(uuid)) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, 3000);
-        live.onAtCli.set(uuid, () => (clearTimeout(timer), resolve()));
-      });
-      live.onAtCli.delete(uuid);
-      if (!live.undelivered.has(uuid) || !live.running || live.finished) return;
-    }
+    if (!(await this.atCli(live, uuid)) || !live.running) return;
     live.givingWay = true;
     const request = (live.q as unknown as { request?: (r: Record<string, unknown>) => Promise<{ response?: { send_now?: unknown } } | undefined> }).request;
     try {
@@ -425,6 +418,52 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.emit("log", `send now failed for ${sessionId}: ${String(err)}`);
       throw Object.assign(new Error(`没能立即发送：${firstLine(err)}`), { code: "conflict" });
     }
+  }
+
+  /**
+   * Pressed right after sending: the CLI may still be taking the message in (it would find nothing waiting), so this
+   * waits for its `queued` lifecycle, at most 3 s. false: it is not waiting any more (read, or the process went).
+   */
+  private async atCli(live: Live, uuid: string): Promise<boolean> {
+    if (live.atCli.has(uuid)) return true;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      live.onAtCli.set(uuid, () => (clearTimeout(timer), resolve()));
+    });
+    live.onAtCli.delete(uuid);
+    return live.undelivered.has(uuid) && !live.finished;
+  }
+
+  /**
+   * 撤回 a waiting message (R3-5, 2026-12-03, the user: 敲错了能拿回来): the CLI's cancel_async_message drops it from its
+   * queue by uuid (SDK 0.3.304's CLI answers {cancelled}); the running turn goes on. false: the CLI no longer had it in
+   * its queue — the model got it (folded into the turn after a tool call, or the turn it opens has started).
+   */
+  async withdraw(sessionId: Id, itemId: Id): Promise<boolean> {
+    this.writable(sessionId);
+    const live = this.live.get(sessionId);
+    const uuid = live ? [...live.undelivered].find(([, id]) => id === itemId)?.[0] : undefined;
+    if (!live || !uuid || !(await this.atCli(live, uuid))) return false;
+    const request = (live.q as unknown as { request?: (r: Record<string, unknown>) => Promise<{ response?: { cancelled?: unknown } } | undefined> }).request;
+    if (typeof request !== "function") throw Object.assign(new Error("这个 Claude 不能撤回消息"), { code: "bad_request" });
+    live.withdrawing.add(uuid);
+    let cancelled: boolean;
+    try {
+      const answer = await request.call(live.q, { subtype: "cancel_async_message", message_uuid: uuid });
+      cancelled = answer?.response?.cancelled === true;
+    } catch (err) {
+      this.emit("log", `withdraw failed for ${sessionId}: ${String(err)}`);
+      throw Object.assign(new Error(`没能撤回：${firstLine(err)}`), { code: "conflict" });
+    } finally {
+      live.withdrawing.delete(uuid);
+    }
+    this.emit("log", `${sessionId}: withdraw -> ${cancelled}`);
+    if (!cancelled) return false;
+    // Its `cancelled` lifecycle may come before this answer (then the row is withdrawn already) or not at all.
+    live.undelivered.delete(uuid);
+    live.atCli.delete(uuid);
+    this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, "withdrawn") : it));
+    return true;
   }
 
   /**

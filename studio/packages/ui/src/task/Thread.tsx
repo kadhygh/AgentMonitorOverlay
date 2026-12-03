@@ -35,7 +35,7 @@ import { annotationAt, annotationRect, flashAnnotation, highlightsSupported, use
 import { READ_HERE_EVENT } from "../lib/scrollPin.js";
 import { checkDrawnAfterSend } from "../chat/drawnCheck.js";
 import { readPlaceOf, restoreReadPlace, type ReadPlace } from "./readPlace.js";
-import { unansweredPrompt } from "./takeBack.js";
+import { typedText, unansweredPrompt } from "./takeBack.js";
 import type { AnnotationRefs } from "../review/annotationRefs.js";
 import { pendingQuestion } from "../chat/questions/flow.js";
 import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
@@ -90,8 +90,11 @@ interface ThreadProps {
   /** `subsessions`: the 子会话设定 the message names (2026-11-05). */
   onSend(text: string, attachments: string[], now?: boolean, subsessions?: SubsessionSetup[]): Promise<boolean>;
   onInterrupt(): void;
-  /** 立即发送 a waiting message / 重新发送 one never read (the buttons under it). */
-  onDelivery?(itemId: string, action: DeliveryAction): void;
+  /** 立即发送 a waiting message / 重新发送 one never read / 撤回 a waiting one (the buttons under it); true once done. */
+  onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean> | void;
+  /** 撤回 under the person's waiting messages (R3-5): not for Codex; greyed with `withdrawOff` on an older remote computer. */
+  canWithdraw?: boolean;
+  withdrawOff?: string;
   /** 分支 from a turn (the icon under its reply); absent where the session cannot be forked. */
   onFork?(turnId: string): void;
   /** 远程分支 (2026-11-12): a copy's runtime on the other computer, and why its 分支 is greyed (Transcript's). */
@@ -136,7 +139,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote }: ThreadProps) {
+export function Thread({ link, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -449,10 +452,24 @@ export function Thread({ link, presets, session, firstMessage, profile, profiles
   // Kept the same between keystrokes, as the Transcript is drawn again only when its props change (2026-10-20).
   const halt = useRef(askHalt);
   halt.current = askHalt;
+  const itemsNow = useRef(items);
+  itemsNow.current = items;
+  const draftTo = useRef(setDraft);
+  draftTo.current = setDraft;
   const deliver = useCallback(
     (itemId: string, action: DeliveryAction) => {
       if (action === "now") halt.current("now");
-      onDelivery?.(itemId, action);
+      const done = onDelivery?.(itemId, action);
+      if (action !== "withdraw" || !done) return done;
+      // 撤回 (R3-5, 2026-12-03, the user: 敲错了能拿回来): the words go back into the composer, ahead of what is there, as 停止's.
+      const it = itemsNow.current.find((x) => x.id === itemId);
+      const back = it?.type === "user" ? typedText(it.text) : "";
+      return done.then((ok) => {
+        if (ok && back) draftTo.current((d) => (d.trim() ? `${back}
+
+${d}` : back));
+        return ok;
+      });
     },
     [onDelivery],
   );
@@ -703,7 +720,7 @@ ${d}` : back));
               <QuestionSeatContext.Provider value={seat}>
                 {/* A remote session's approvals grey while its computer is away (or the grant is gone): they are checked again there. */}
                 <SubagentStatusContext.Provider value={subagentStatus}>
-                  <Transcript session={session} items={items} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={onJump} keepTurn={initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver, ...(sendNowOff ? { sendNowOff } : {}) } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} {...(onFork && !readOnly && !blocked ? { onFork, ...(forkRuntime ? { forkRuntime } : {}), ...(forkOff ? { forkOff } : {}) } : {})} {...(review ? { review } : {})} />
+                  <Transcript session={session} items={items} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={onJump} keepTurn={initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} {...(onFork && !readOnly && !blocked ? { onFork, ...(forkRuntime ? { forkRuntime } : {}), ...(forkOff ? { forkOff } : {}) } : {})} {...(review ? { review } : {})} />
                 </SubagentStatusContext.Provider>
               </QuestionSeatContext.Provider>
             </AttachLink.Provider>

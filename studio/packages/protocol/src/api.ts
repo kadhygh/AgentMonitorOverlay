@@ -1105,6 +1105,11 @@ export interface HostRoutes
   "POST /api/sessions/:id/items/:itemId/send-now": { req: void; res: { ok: true } };
   /** 重新发送 a message its process never read (delivery `unsent`): the same item goes again. */
   "POST /api/sessions/:id/items/:itemId/resend": { req: void; res: { mode: "start" | "steer" | "queue" } };
+  /**
+   * 撤回 a message of the person's still waiting (R3-5, 2026-12-03): the model will not read it, its row says 已撤回.
+   * Refused (conflict) once the model got it, and for a Codex session (its waiting message is at app-server already).
+   */
+  "POST /api/sessions/:id/items/:itemId/withdraw": { req: void; res: { ok: true } };
   /** Claude (stage 15): stop the session's loop, or switch going on by itself after a usage limit (Session.wake). */
   "POST /api/sessions/:id/wake": { req: { stopLoop: true } | { autoContinue: boolean }; res: Session };
   /**

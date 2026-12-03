@@ -691,6 +691,26 @@ describe("DSH runtime", () => {
     expect(replies(await items(host, session.id))[0]).toMatch(/^ENDPOINT base= key=sk-typed model=\["deepseek-official","deepseek-v4-flash"\]$/);
   });
 
+  it("撤回 a waiting message (R3-5, 2026-12-03): it leaves Studio's queue, the others go on after the turn; once read it cannot be taken back", async () => {
+    const host = await boot();
+    const s = await start(host, "[[slow]]");
+    await until(() => items(host, s.id), (l) => l.some((i) => i.type === "tool"));
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "打错了" });
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "留下我" });
+    const typo = userRow(await items(host, s.id), "打错了")!;
+    expect(typo.delivery).toBe("waiting");
+    await call(host, "POST", `/api/sessions/${s.id}/items/${typo.id}/withdraw`);
+    expect(userRow(await items(host, s.id), "打错了")?.delivery).toBe("withdrawn");
+    expect(await status(host, s.id)).toBe("running");
+    await call(host, "POST", `/api/sessions/${s.id}/interrupt`);
+    await until(() => items(host, s.id), (l) => replies(l).includes("MOCK-DSH: 留下我"));
+    await idle(host, s.id);
+    const list = await items(host, s.id);
+    expect(replies(list).some((r) => r.includes("打错了"))).toBe(false);
+    expect(userRow(list, "打错了")?.delivery).toBe("withdrawn");
+    await expect(call(host, "POST", `/api/sessions/${s.id}/items/${userRow(list, "留下我")!.id}/withdraw`)).rejects.toThrow(/409.*撤不回/);
+  });
+
   it("立即发送 and Ctrl+Enter: the running turn gives way and the waiting message goes at once (2026-11-04)", async () => {
     const host = await boot();
     const s = await start(host, "[[slow]]");

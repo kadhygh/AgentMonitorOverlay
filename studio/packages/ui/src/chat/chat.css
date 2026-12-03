@@ -116,6 +116,8 @@
 /* 立即发送 (2026-11-02): under a message the model has not read yet (or never will), what it is and what to do. */
 .msg-delivery { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--chat-caption); }
 .msg-delivery.unsent .msg-delivery-state { color: var(--chat-warn); }
+/* 撤回 (R3-5, 2026-12-03): the person's bubble the model never read, faded so it does not read as said. */
+.msg-user-row:has(> .msg-delivery.withdrawn) > .msg-user { opacity: 0.5; }
 /* 问题 #16: 立即发送 under way — the turn may take a few seconds to give way; the line breathes so it reads as working. */
 .msg-delivery.interrupting .msg-delivery-state { color: var(--chat-brand); animation: msg-delivery-pulse 1.4s ease-in-out infinite; }
 @keyframes msg-delivery-pulse { 50% { opacity: 0.45; } }

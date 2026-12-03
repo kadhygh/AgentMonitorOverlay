@@ -267,6 +267,20 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.conn.notify("session/cancel", { sessionId: live.acpId });
   }
 
+  /**
+   * 撤回 a waiting message (R3-5, 2026-12-03): Studio holds it until the turn ends (Gemini never saw it), so it only
+   * leaves the queue. false: not in the queue any more — it went to Gemini with the next turn.
+   */
+  async withdraw(sessionId: Id, itemId: Id): Promise<boolean> {
+    this.writable(sessionId);
+    const live = this.live.get(sessionId);
+    const at = live ? live.queue.findIndex((q) => q.itemId === itemId) : -1;
+    if (!live || at < 0) return false;
+    live.queue.splice(at, 1);
+    this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, "withdrawn") : it));
+    return true;
+  }
+
   async resend(sessionId: Id, itemId: Id, images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     const session = this.writable(sessionId);
     const it = this.store.getItem(itemId);

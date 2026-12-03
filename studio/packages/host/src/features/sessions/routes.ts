@@ -32,6 +32,8 @@ export function sessionsRoutes(service: HostService): Route[] {
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.
     route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params }) => (await service.sessions.sendNow(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),
     route("POST /api/sessions/:id/items/:itemId/resend", ({ params }) => service.sessions.resend(params.id!, params.itemId!), { remoteCopy: "forward" }),
+    // 撤回 a waiting message (R3-5, 2026-12-03): on a copy, done on A.
+    route("POST /api/sessions/:id/items/:itemId/withdraw", async ({ params }) => (await service.sessions.withdrawWaiting(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),
     route("POST /api/sessions/:id/wake", ({ params, body }) => service.sessions.setWakeChoice(params.id!, body)),
     // 打字时不插队 (2026-11-15): the composer says it was touched; the inbox holds what comes meanwhile (inbox.ts, typed).
     route("POST /api/sessions/:id/typing", ({ params, body }) => (service.sessions.inbox.typed(params.id!, (body as { active?: unknown } | null)?.active !== false), { ok: true })),

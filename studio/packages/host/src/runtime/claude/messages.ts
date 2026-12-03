@@ -220,7 +220,8 @@ export class ClaudeMessages {
     live.undelivered.delete(uuid);
     live.atCli.delete(uuid);
     live.onAtCli.get(uuid)?.();
-    const delivery = m.state === "cancelled" ? "unsent" : undefined;
+    // 撤回 (R3-5): cancelled because the person took it back, not lost.
+    const delivery = m.state === "cancelled" ? (live.withdrawing.has(uuid) ? "withdrawn" : "unsent") : undefined;
     this.core.updateItem(itemId, (it) => (it.type === "user" && it.delivery ? withDelivery(it, delivery) : it));
   }
 
