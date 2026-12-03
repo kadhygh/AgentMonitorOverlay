@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { programLaunch } from "./packed.js";
-import { fakeAcpAgent, fakeAgyAgent, MOCK_MODEL_CATALOG, removeTempDir, startMockAnthropic, startMockModel, type ClaudeMockServer, type MockModelServer } from "@amo-studio/testkit";
+import { fakeAcpAgent, fakeAgyAgent, keepStudioPort, MOCK_MODEL_CATALOG, removeTempDir, startMockAnthropic, startMockModel, type ClaudeMockServer, type MockModelServer } from "@amo-studio/testkit";
 
 // Launch helper for Studio end-to-end tests: temp data dir, hidden window, attached Host on an ephemeral port, and by
 // default the mock model as the only model (no budget, no real Codex home).
@@ -66,8 +66,17 @@ export async function launchStudio(
   // slow it outlives the app, so app.close() (which waits for those pipes to close) hung for the whole 90 s afterEach
   // timeout. The same switch as server-manager.test.ts.
   writeFileSync(join(codexHome, "config.toml"), "[features]\nplugins = false\n");
-  const mock = options.mockModel === false ? null : await startMockModel();
-  const claudeMock = options.mockModel === false ? null : await startMockAnthropic();
+  // A Host on a port the spec names (nav-order.spec.ts reopens Studio at its first Host's address, 2026-12-03 R3-8): the
+  // mocks below take theirs in this worker's slice of the spare range, and must not take that one first.
+  const fixedPort = Number(options.env?.AMO_STUDIO_PORT);
+  const letGo = fixedPort > 0 ? keepStudioPort(fixedPort) : () => undefined;
+  const [mock, claudeMock] = await (async (): Promise<[MockModelServer | null, ClaudeMockServer | null]> => {
+    try {
+      return options.mockModel === false ? [null, null] : [await startMockModel(), await startMockAnthropic()];
+    } finally {
+      letGo();
+    }
+  })();
   const mockEnv: Record<string, string> = mock
     ? {
         AMO_STUDIO_TEST_PROVIDER_URL: mock.baseUrl,

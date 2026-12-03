@@ -6,8 +6,11 @@
 // The relay specs load the client's content from release/relay/client (what the service hands out), which npm run
 // build leaves alone: an older copy fails them by the dozen (12-01: 10 relay specs failed on an 11-25 copy, the
 // 11-26/27 relay-ui features missing). relay-ui also takes code from ui and relay, so it is rebuilt each time rather
-// than judged by dates (about half a minute in a run of half an hour); skipped only when no relay spec can run.
+// than judged by dates (about half a minute in a full run of about ten); skipped only when no relay spec can run.
 // Only built here (scripts/relay-release.mjs), nothing is published.
+//
+// With 4 workers (e2e/playwright.config.ts) and one retry unless --retries is given (2026-12-03, R3-8, the user): a test
+// that failed and passed on its retry is listed as flaky at the end, and is told apart as AGENTS.md says.
 
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -29,6 +32,11 @@ export function relayMayRun(args) {
   return true;
 }
 
+/** The arguments with --retries=1 added, unless they name --retries themselves. */
+export function withRetries(args) {
+  return args.some((a) => /^--retries(=|$)/.test(a)) ? args : [...args, "--retries=1"];
+}
+
 /** The shell joins the arguments as they are: one with a space (--grep "两个 词") is quoted. */
 const quoted = (a) => (/[\s&|<>^()"]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
 
@@ -42,7 +50,7 @@ function main(args) {
   run("npm", ["run", "build"]);
   if (relayMayRun(args)) run("npm", ["run", "relay:release"]);
   else console.log("\n(这次跑不到 relay 的 spec，不构建中转客户端)");
-  run("npx", ["playwright", "test", "-c", "e2e/playwright.config.ts", ...args]);
+  run("npx", ["playwright", "test", "-c", "e2e/playwright.config.ts", ...withRetries(args)]);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));

@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
-import { listenInStudioRange, noteHandedOut, portsInTurn, STUDIO_SPARE_PORTS, standInPort } from "./ports.js";
+import { keepStudioPort, listenInStudioRange, noteHandedOut, portsInTurn, STUDIO_SPARE_PORTS, standInPort, workerPortRange } from "./ports.js";
 
 describe("standInPort", () => {
   it("is a port of the spare range that none of the servers the test talks to has, given as urls or numbers", () => {
@@ -55,5 +55,33 @@ describe("listenInStudioRange", () => {
     const other = createServer();
     expect(await listenInStudioRange(other)).not.toBe(held);
     await Promise.all([holder, other].map((s) => new Promise((r) => s.close(r))));
+  });
+
+  it("passes over ports kept for later (nav-order.spec.ts reopens Studio on its first Host's port, 2026-12-03)", async () => {
+    const [lo, hi] = workerPortRange();
+    const letGo = Array.from({ length: hi - lo + 1 }, (_, i) => keepStudioPort(lo + i));
+    await expect(listenInStudioRange(createServer())).rejects.toThrow(/no free port/);
+    expect(() => standInPort()).toThrow(/stand-in/);
+    for (const f of letGo.slice(0, -1)) f();
+    expect(standInPort()).toBe(hi - 1);
+    letGo.at(-1)!();
+    expect(standInPort()).toBe(hi);
+  });
+});
+
+describe("workerPortRange", () => {
+  it("cuts the range into one slice per e2e worker, the last taking what is left; the whole range outside e2e", () => {
+    const range = [100, 149] as const;
+    const at = (index: string | undefined, slots: string | undefined) => workerPortRange({ TEST_PARALLEL_INDEX: index, AMO_TEST_PORT_SLOTS: slots }, range);
+    expect(at("0", "4")).toEqual([100, 111]);
+    expect(at("1", "4")).toEqual([112, 123]);
+    expect(at("3", "4")).toEqual([136, 149]);
+    // More workers than slices (a --workers given past the config): they share, as before.
+    expect(at("5", "4")).toEqual([112, 123]);
+    expect(at("0", "1")).toEqual(range);
+    expect(at(undefined, "4")).toEqual(range);
+    expect(at("0", undefined)).toEqual(range);
+    expect(at("x", "4")).toEqual(range);
+    expect(workerPortRange({})).toEqual(STUDIO_SPARE_PORTS);
   });
 });

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { listenInStudioRange, removeTempDir, startFakePlatformServer, STUDIO_SPARE_PORTS, type FakePlatformServer } from "@amo-studio/testkit";
+import { listenInStudioRange, removeTempDir, startFakePlatformServer, workerPortRange, type FakePlatformServer } from "@amo-studio/testkit";
 import { programLaunch } from "../support/packed.js";
 import { screenshot, studioRoot } from "../support/studio.js";
 
@@ -1061,8 +1061,9 @@ const server = http.createServer((req, res) => {
     send(404, { error: { code: "not_found", message: "no route" } });
   });
 });
-// A free port of the spare range as listenInStudioRange takes one (this runs as its own process, without testkit).
-const [lo, count] = [${STUDIO_SPARE_PORTS[0]}, ${STUDIO_SPARE_PORTS[1] - STUDIO_SPARE_PORTS[0] + 1}];
+// A free port of this worker's part of the spare range as listenInStudioRange takes one (this runs as its own process,
+// without testkit).
+const [lo, count] = [${workerPortRange()[0]}, ${workerPortRange()[1] - workerPortRange()[0] + 1}];
 const first = Math.floor(Math.random() * count);
 let tries = 0;
 server.on("error", (e) => {

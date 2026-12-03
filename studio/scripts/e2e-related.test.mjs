@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { classesOf, relatedSpecs, routePatterns, specUsesId, testIdsOf, toolNamesOf } from "./e2e-related.mjs";
-import { relayMayRun } from "./e2e-full.mjs";
+import { relayMayRun, withRetries } from "./e2e-full.mjs";
 import { LoadBook, parseSample } from "./e2e-load-reporter.mjs";
 import { testsOf, totals, withLoad } from "./e2e-timings.mjs";
 
@@ -97,6 +97,13 @@ describe("e2e-full", () => {
     expect(relayMayRun(["e2e/studio/nav-history.spec.ts", "--workers=2"])).toBe(false);
     expect(relayMayRun(["e2e/relay/cowork.spec.ts"])).toBe(true);
     expect(relayMayRun(["e2e\\relay\\refs.spec.ts:81"])).toBe(true);
+  });
+
+  it("retries once unless --retries is given", () => {
+    expect(withRetries([])).toEqual(["--retries=1"]);
+    expect(withRetries(["--project=studio"])).toEqual(["--project=studio", "--retries=1"]);
+    expect(withRetries(["--retries=0"])).toEqual(["--retries=0"]);
+    expect(withRetries(["--retries", "2"])).toEqual(["--retries", "2"]);
   });
 });
 

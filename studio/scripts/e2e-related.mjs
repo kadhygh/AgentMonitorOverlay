@@ -12,12 +12,14 @@
 //   node scripts/e2e-related.mjs [--base <ref>] [--run] [--no-build] [--why]
 //
 // Without --base: what is not committed yet (and new files). --base master: also what the branch committed since it
-// left master. --run builds (unless --no-build) and runs them at below-normal priority; --why says why each was picked.
+// left master. --run builds (unless --no-build) and runs them at below-normal priority, 4 workers and one retry; --why
+// says why each was picked.
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { constants, setPriority } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { withRetries } from "./e2e-full.mjs";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -236,7 +238,10 @@ function main(argv) {
   // The relay specs load the client from release/relay/client, which npm run build leaves alone: a copy older than
   // relay-ui fails them (2026-12-01: 10 relay specs failed on an 11-25 copy after the 11-26/27 features).
   const relayClient = specs.some((s) => s.project === "relay") ? [["npm", ["run", "relay:release"]]] : [];
-  const steps = [...(argv.includes("--no-build") ? [] : [["npm", ["run", "build"]], ...relayClient]), ["npx", ["playwright", "test", "-c", "e2e/playwright.config.ts", ...specs.map((s) => s.path)]]];
+  // Workers as the config says (4; fewer when fewer files) and one retry, as npm run e2e (2026-12-03, R3-8): the few
+  // specs a change picks are the ones it most needs to see, and a test that only passed on its retry is still listed as
+  // flaky at the end, to be told apart as AGENTS.md says rather than read as a pass.
+  const steps = [...(argv.includes("--no-build") ? [] : [["npm", ["run", "build"]], ...relayClient]), ["npx", ["playwright", "test", "-c", "e2e/playwright.config.ts", ...withRetries(specs.map((s) => s.path))]]];
   const next = () => {
     const step = steps.shift();
     if (!step) return;
