@@ -1,0 +1,11 @@
+/* 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): its head (title, the opener's switches, ×) over the page's frame. */
+.desk-win { height: 100vh; display: flex; flex-direction: column; background: var(--panel); color: var(--text); }
+.desk-win-head { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; height: 36px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--divider); background: var(--panel-raised); }
+.desk-win-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.desk-win-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
+.desk-win-btn:hover { background: var(--chip); color: var(--text); }
+.desk-win-btn.on { border-color: var(--border-strong); background: var(--chip); color: var(--text); font-weight: 600; }
+.desk-win-btn.icon { width: 30px; padding: 0; }
+.desk-win-btn.icon:hover { background: var(--error); color: #fff; }
+.desk-win-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.desk-win-empty { flex: 1; display: grid; place-items: center; padding: 24px; color: var(--text-dim); font-size: var(--fs-sm); text-align: center; }

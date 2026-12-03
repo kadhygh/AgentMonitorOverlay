@@ -1,5 +1,7 @@
 import type { HostService } from "../../service.js";
+import { HostError } from "../../core/shared.js";
 import { route, type Route, obj } from "../../http/route.js";
+import { readHtmlAnywhere } from "./windows.js";
 
 /** The HTTP routes of 工作台 (see protocol/src/api.ts for each route's request and response; plans/desk.md). */
 export function deskRoutes(service: HostService): Route[] {
@@ -10,6 +12,11 @@ export function deskRoutes(service: HostService): Route[] {
     route("POST /api/desk/task", ({ body }) => service.desk.markTask(obj(body))),
     route("GET /api/desk/file", ({ query }) => service.desk.readFile(query.get("path"))),
     route("PUT /api/desk/file", ({ body }) => service.desk.writeFile(obj(body))),
+    // 工作台窗口 (R3-6): an HTML file anywhere on this computer, read-only, for a window to show (windows.ts).
+    route("GET /api/desk/html", ({ query }) => {
+      if (!service.desk.enabled()) throw new HostError("bad_request", "工作台没有打开：在 设置 → 测试功能 里打开「工作台」");
+      return readHtmlAnywhere(query.get("path"), query.get("known") ?? undefined);
+    }),
     route("GET /api/desk/list", ({ query }) => service.desk.list(query.get("dir") ?? "")),
     route("POST /api/desk/say", ({ body }) => service.desk.say(obj(body))),
     route("GET /api/desk/squads", () => service.desk.squadsView()),

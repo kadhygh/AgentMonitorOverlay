@@ -1085,6 +1085,8 @@ export interface HostRoutes
   "GET /api/desk/file": { req: void; res: import("./desk.js").DeskFile };
   "PUT /api/desk/file": { req: { path: string; text: string }; res: import("./desk.js").DeskFile };
   "GET /api/desk/list": { req: void; res: import("./desk.js").DeskEntry[] };
+  /** 工作台窗口 (R3-6): an absolute .html / .htm anywhere, read-only (?path=…&known=<mtime>: text null when unchanged). */
+  "GET /api/desk/html": { req: void; res: { path: string; text: string | null; mtime: number } };
   /** The page's 「对主控说」: into the 工作台 task's latest main session. */
   "POST /api/desk/say": { req: { text: string }; res: { sessionId: Id } };
   /** 小队 (R3-4): the live ones and the templates in 小队模板/ (a broken one with its error). */

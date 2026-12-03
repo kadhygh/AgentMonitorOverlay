@@ -20,10 +20,14 @@ export type DeskFrameMessage = { type: "desk.call"; id: number; op: { op: string
 
 /**
  * Runs inside the frame, before the page's own scripts (text, so plain syntax and nothing from outside). `window.amo`:
- * read / write / list / say / open answer promises; on("files" | "amo", fn) hears the workbench's desk.event.
+ * read / write / list / say / open answer promises; on("files" | "amo" | "window", fn) hears the workbench's desk.event.
+ * amo.window (工作台窗口, R3-6 2026-12-03, plans/desk-windows.md): open / close / focus / update / list / self, asked of
+ * the shell by the workbench (desk/windows/shell.ts); "window" events say a window opened, closed or changed.
  */
 const BRIDGE = `(function () {
-  var seq = 0, waits = {}, subs = { files: [], amo: [] };
+  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [] };
+  function done() {}
+  function wid(id) { return id === undefined || id === null ? null : String(id); }
   function ask(op) {
     return new Promise(function (ok, no) {
       var id = ++seq;
@@ -37,6 +41,14 @@ const BRIDGE = `(function () {
     list: function (d) { return ask({ op: "list", dir: d ? String(d) : "" }); },
     say: function (t) { return ask({ op: "say", text: String(t) }).then(function () {}); },
     open: function (t, s) { return ask({ op: "open", taskId: String(t), sessionId: s ? String(s) : null }).then(function () {}); },
+    window: {
+      open: function (o) { return ask({ op: "win.open", spec: o }); },
+      close: function (id) { return ask({ op: "win.close", id: wid(id) }).then(done); },
+      focus: function (id) { return ask({ op: "win.focus", id: wid(id) }).then(done); },
+      update: function (id, p) { if (id && typeof id === "object") { p = id; id = null; } return ask({ op: "win.update", id: wid(id), patch: p || {} }).then(done); },
+      list: function () { return ask({ op: "win.list" }); },
+      self: function () { return ask({ op: "win.self" }); }
+    },
     on: function (name, fn) { (subs[name] = subs[name] || []).push(fn); }
   };
   addEventListener("message", function (e) {
@@ -48,7 +60,8 @@ const BRIDGE = `(function () {
       if (m.ok) w.ok(m.value); else w.no(new Error(m.error));
     } else if (m.type === "desk.event") {
       var list = subs[m.event] || [];
-      for (var i = 0; i < list.length; i++) { try { list[i](m.paths || []); } catch (err) { console.error(err); } }
+      var arg = m.event === "window" ? m.data : m.paths || [];
+      for (var i = 0; i < list.length; i++) { try { list[i](arg); } catch (err) { console.error(err); } }
     } else if (m.type === "desk.theme") {
       for (var k in m.vars) document.documentElement.style.setProperty(k, m.vars[k]);
     }

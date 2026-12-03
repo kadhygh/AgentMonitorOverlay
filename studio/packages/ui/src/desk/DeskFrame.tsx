@@ -4,38 +4,63 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
+import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./windows/shell.js";
 
 /**
- * page.html in its frame, answering the frame's window.amo and passing on what changed in the folder and in AMO. A file
- * of its own (12-03, plans/desk-windows.md) so the 工作台窗口 can show their HTML in the same frame with the same amo.
+ * An HTML page of the 工作台 in its frame, answering the frame's window.amo and passing on what changed in the folder,
+ * in AMO and in its windows: page.html on the 工作台 page, and (R3-6, 12-03, plans/desk-windows.md) the page of a
+ * 工作台窗口 (`windowId`), whose `path` is the 工作台 folder's or an absolute path anywhere on this computer — the same
+ * sandbox, the same amo. A file of its own so both use this one.
  */
-export function DeskFrame({ link, info, onOpen }: { link: HostLink; info: DeskInfo; onOpen(taskId: string, sessionId?: string): void }) {
+export function DeskFrame({ link, info, onOpen, path = "page.html", windowId, onTitle }: { link: HostLink; info: DeskInfo; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
+  // Inside the 工作台 folder: read there, and loaded again when it changes; outside: read-only, looked at again when the
+  // window gets the focus (the Host watches only the 工作台 folder).
+  const rel = deskRelative(info.folder, path);
+  const mtime = useRef<number | null>(null);
   const load = useCallback(() => {
-    call(link, "GET /api/desk/file", {}, undefined, { path: "page.html" })
+    const read =
+      rel !== null
+        ? call(link, "GET /api/desk/file", {}, undefined, { path: rel })
+        : call(link, "GET /api/desk/html", {}, undefined, { path, ...(mtime.current !== null ? { known: String(mtime.current) } : {}) });
+    read
       .then((f) => {
-        setHtml(f.text);
+        mtime.current = f.mtime;
+        if (f.text !== null) setHtml(f.text);
         setError("");
       })
-      .catch((err) => setError(err instanceof HostApiError ? err.message : String(err)));
-  }, [link]);
+      .catch((err) => {
+        if (windowId && err instanceof HostApiError && err.code === "not_found") return setError(`这个文件不在了：${path}`);
+        setError(err instanceof HostApiError ? err.message : String(err));
+      });
+  }, [link, rel, path, windowId]);
   useEffect(load, [load, info.folder]);
   useEffect(() => onHostReconnect(load), [load]);
+  useEffect(() => {
+    if (rel !== null) return;
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, [rel, load]);
   const doc = useMemo(() => (html === null ? null : deskFrameDoc(html, whiteboardTheme())), [html]);
+  const titled = useRef(onTitle);
+  titled.current = onTitle;
+  useEffect(() => {
+    if (html !== null) titled.current?.(htmlTitle(html));
+  }, [html]);
 
   const post = (m: unknown) => frame.current?.contentWindow?.postMessage(m, "*");
   useEffect(
     () =>
       onHostEvent((e) => {
         if (e.type !== "desk.changed" || !e.paths.length) return;
-        const { page, files, amo } = deskEvents(e.paths);
-        if (page) return load();
+        const { files, amo } = deskEvents(e.paths);
+        if (rel !== null && e.paths.includes(rel)) return load();
         if (files.length) post({ type: "desk.event", event: "files", paths: files });
         if (amo) post({ type: "desk.event", event: "amo", paths: [] });
       }),
-    [load],
+    [load, rel],
   );
   // 深浅色 switched while the page is open: its variables follow (as a 白板 page's do).
   useEffect(() => {
@@ -43,6 +68,13 @@ export function DeskFrame({ link, info, onOpen }: { link: HostLink; info: DeskIn
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => mo.disconnect();
   }, []);
+  // Windows opened, closed, changed (the person pinned one, closed one): amo.on("window").
+  useEffect(() => deskWinShell()?.onEvent((data) => post({ type: "desk.event", event: "window", data })), []);
+  // The 工作台 page gone (another page, page.html loaded again): the windows it opened and did not pin go with it.
+  useEffect(() => {
+    if (windowId || doc === null) return;
+    return () => void deskWinShell()?.pageGone();
+  }, [windowId, doc]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -64,20 +96,45 @@ export function DeskFrame({ link, info, onOpen }: { link: HostLink; info: DeskIn
       else if (op.op === "open") {
         onOpen(str(op.taskId), str(op.sessionId) || undefined);
         answer(Promise.resolve(null));
-      } else answer(Promise.reject(new Error(`amo 没有 ${String(op.op)}`)));
+      } else if (op.op.startsWith("win.")) answer(windowOp(link, info.folder, op));
+      else answer(Promise.reject(new Error(`amo 没有 ${String(op.op)}`)));
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [link, onOpen]);
+  }, [link, onOpen, info.folder]);
 
   return (
     <div className="desk-frame">
       {error && (
-        <div className="desk-error" role="alert">
+        <div className="desk-error" role="alert" data-testid="desk-frame-error">
           {error}
         </div>
       )}
-      {doc !== null && <iframe ref={frame} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title="工作台页面" data-testid="desk-frame" />}
+      {doc !== null && <iframe ref={frame} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
     </div>
   );
+}
+
+/** amo.window.*: checked here, the file looked for, then asked of the shell (which checks it all again). */
+async function windowOp(link: HostLink, folder: string, op: { op: string; [k: string]: unknown }): Promise<unknown> {
+  const shell = deskWinShell();
+  if (!shell) throw new Error("这里开不了窗口：要在 AMO Studio 里（浏览器里打开的界面没有窗口）");
+  const id = typeof op.id === "string" ? op.id : null;
+  if (op.op === "win.open") {
+    const { path } = checkOpen(op.spec);
+    const rel = deskRelative(folder, path);
+    // There and readable, before a window opens on nothing.
+    await (rel !== null ? call(link, "GET /api/desk/file", {}, undefined, { path: rel }) : call(link, "GET /api/desk/html", {}, undefined, { path }));
+    return unwrap(shell.open(op.spec));
+  }
+  if (op.op === "win.close") return unwrap(shell.close(id));
+  if (op.op === "win.focus") return unwrap(shell.focus(id ?? ""));
+  if (op.op === "win.update") {
+    const patch = op.patch as { path?: unknown } | undefined;
+    if (patch && typeof patch.path === "string") checkOpen({ path: patch.path });
+    return unwrap(shell.update(id, op.patch));
+  }
+  if (op.op === "win.list") return unwrap(shell.list());
+  if (op.op === "win.self") return unwrap(shell.self());
+  throw new Error(`amo.window 没有 ${op.op.slice(4)}`);
 }

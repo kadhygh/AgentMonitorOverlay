@@ -123,6 +123,8 @@ declare global {
         state(): Promise<{ pinned: boolean }>;
         toChat(itemId?: string): Promise<void>;
       };
+      /** 工作台窗口 (R3-6, 2026-12-03): amo.window.* in the shell (desk/windows/shell.ts wraps it); absent in older preloads. */
+      deskWin?: import("../desk/windows/shell.js").DeskWinShell;
       /** One window drag's summary, for logs/resize-trace.log (Electron). */
       trace?(summary: unknown): void;
       windowControls?: {

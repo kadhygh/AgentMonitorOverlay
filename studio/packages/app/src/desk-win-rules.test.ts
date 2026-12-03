@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { askedSize, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
+import { placeDeskWin, type DisplayInfo } from "./placement.js";
+
+// 工作台窗口 (R3-6, 2026-12-03, plans/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
+
+const W = (n: number) => ({ n });
+
+describe("desk windows: what a page may ask", () => {
+  it("pin, top not written are off; controls not written are none (AMO gives no defaults)", () => {
+    const s = openSpec({ id: "report", path: "views/report.html" }, "page");
+    expect(s).toEqual({ id: "report", kind: "html", path: "views/report.html", pin: false, top: false, controls: [], opener: "page" });
+    const t = openSpec({ id: "r", path: "C:\\x\\a.HTM", pin: true, top: true, controls: ["top", "pin", "top", "nope"], title: " 周\n报 ", width: 520.4, height: 640, args: { week: 49 } }, "w1");
+    expect(t).toMatchObject({ pin: true, top: true, controls: ["top", "pin"], title: "周 报", width: 520, height: 640, args: { week: 49 }, opener: "w1" });
+  });
+
+  it("refuses a bad id, AMO's own ids, a file that is not HTML, args too big or not JSON", () => {
+    expect(() => openSpec({ id: "a b", path: "a.html" }, "page")).toThrow(DeskWinError);
+    expect(() => openSpec({ id: "_lead", path: "a.html" }, "page")).toThrow("下划线");
+    expect(() => openSpec({ id: "x".repeat(61), path: "a.html" }, "page")).toThrow(DeskWinError);
+    expect(() => openSpec({ id: "a", path: "a.js" }, "page")).toThrow(".html");
+    expect(() => openSpec({ id: "a" }, "page")).toThrow("path");
+    expect(() => openSpec({ id: "a", path: "a.html", args: { s: "x".repeat(70_000) } }, "page")).toThrow("args 太大");
+    const loop: Record<string, unknown> = {};
+    loop.self = loop;
+    expect(() => openSpec({ id: "a", path: "a.html", args: loop }, "page")).toThrow("JSON");
+    expect(() => openSpec({ id: "a", session: "s-1" }, "page")).toThrow("会话窗口");
+  });
+
+  it("without an id, the path names the window", () => {
+    expect(openSpec({ path: "views/report.html" }, "page").id).toBe("views-report.html");
+    expect(openSpec({ path: "C:\\Users\\me\\周报.html" }, "page").id).toBe("C-Users-me-.html");
+  });
+
+  it("update changes only what it writes", () => {
+    const s = openSpec({ id: "r", path: "a.html", title: "甲", pin: true, args: { a: 1 } }, "page");
+    expect(updateSpec(s, { top: true })).toMatchObject({ path: "a.html", title: "甲", pin: true, top: true, args: { a: 1 } });
+    const u = updateSpec(s, { title: "", args: null, controls: ["pin"] });
+    expect(u.title).toBeUndefined();
+    expect(u.args).toBeUndefined();
+    expect(u.controls).toEqual(["pin"]);
+    expect(() => updateSpec(s, { path: "a.txt" })).toThrow(DeskWinError);
+  });
+
+  it("opened again under the same id: the new content; the person's pin stays unless the call writes one", () => {
+    const pinned = { ...openSpec({ id: "r", path: "a.html", title: "甲", controls: ["pin"] }, "page"), pin: true };
+    const raw = { id: "r", path: "b.html" };
+    const next = reopenSpec(pinned, raw, openSpec(raw, "page"));
+    expect(next).toMatchObject({ path: "b.html", pin: true, top: false, controls: ["pin"] });
+    expect(next.title).toBeUndefined();
+    const raw2 = { id: "r", path: "b.html", pin: false, controls: [] };
+    expect(reopenSpec(pinned, raw2, openSpec(raw2, "page"))).toMatchObject({ pin: false, controls: [] });
+  });
+
+  it("sizes between the smallest and the work area", () => {
+    expect(askedSize({ width: 100, height: 5000 }, { width: 520, height: 640 }, { width: 1920, height: 1040 })).toEqual({ width: 280, height: 1040 });
+    expect(askedSize({}, { width: 520, height: 640 }, { width: 1920, height: 1040 })).toEqual({ width: 520, height: 640 });
+  });
+});
+
+describe("desk windows: the set", () => {
+  it("one window per id; pin plays no part in reuse", () => {
+    const set = new DeskWinSet<{ n: number }>();
+    const a = W(1);
+    set.added(a, openSpec({ id: "r", path: "a.html" }, "page"));
+    expect(set.get("r")?.win).toBe(a);
+    set.changed("r", { ...set.get("r")!.spec, pin: true });
+    expect(set.get("r")?.win).toBe(a);
+    expect(set.get("other")).toBeUndefined();
+    expect(set.idOf(a)).toBe("r");
+    expect(set.list()).toEqual([{ id: "r", kind: "html", path: "a.html", title: "", pin: true, top: false, opener: "page" }]);
+  });
+
+  it("at most 12 open, and an opener's 5 new windows in 10 seconds", () => {
+    const set = new DeskWinSet<{ n: number }>();
+    for (let i = 0; i < DESK_WIN_BURST; i++) set.mayOpen("page", 1000);
+    expect(() => set.mayOpen("page", 2000)).toThrow("10 秒内");
+    expect(() => set.mayOpen("w1", 2000)).not.toThrow();
+    expect(() => set.mayOpen("page", 11_500)).not.toThrow();
+    const many = new DeskWinSet<{ n: number }>();
+    for (let i = 0; i < DESK_WIN_MAX; i++) many.added(W(i), openSpec({ id: `w${i}`, path: "a.html" }, `o${i}`));
+    expect(() => many.mayOpen("page", 0)).toThrow("最多 12");
+  });
+
+  it("keeps only pinned windows to open again; the person's × lets one go, AMO closing it does not", () => {
+    const set = new DeskWinSet<{ n: number }>();
+    set.added(W(1), { ...openSpec({ id: "a", path: "a.html", width: 600 }, "page"), pin: true });
+    set.added(W(2), openSpec({ id: "b", path: "b.html" }, "page"));
+    expect(set.file().open.map((s) => s.id)).toEqual(["a"]);
+    expect(set.file().open[0]!.width).toBeUndefined();
+    set.removed("a", true);
+    set.removed("b", true);
+    expect(set.file().open.map((s) => s.id)).toEqual(["a"]);
+    expect(set.toRestore().map((s) => s.id)).toEqual(["a"]);
+    const again = new DeskWinSet<{ n: number }>(readDeskWinFile(JSON.parse(JSON.stringify(set.file()))));
+    expect(again.toRestore().map((s) => s.id)).toEqual(["a"]);
+    again.added(W(3), again.toRestore()[0]!);
+    expect(again.toRestore()).toEqual([]);
+    again.removed("a", false);
+    expect(again.file().open).toEqual([]);
+  });
+
+  it("bounds by id, the 200 last used", () => {
+    const set = new DeskWinSet<{ n: number }>();
+    for (let i = 0; i < DESK_WIN_BOUNDS_MAX + 5; i++) set.setBounds(`w${i}`, { x: i, y: 0, width: 300, height: 300 });
+    set.setBounds("w5", { x: 55, y: 0, width: 300, height: 300 });
+    const ids = Object.keys(set.file().bounds);
+    expect(ids).toHaveLength(DESK_WIN_BOUNDS_MAX);
+    expect(ids).not.toContain("w0");
+    expect(ids).toContain("w5");
+    expect(ids.at(-1)).toBe("w5");
+  });
+
+  it("reading the file leaves out what is broken", () => {
+    const f = readDeskWinFile({
+      bounds: { ok: { x: 1, y: 2, width: 300, height: 200 }, "bad id": { x: 1, y: 2, width: 3, height: 4 }, half: { x: 1 } },
+      open: [{ id: "a", path: "a.html", pin: true }, { id: "b", path: "b.txt", pin: true }, { id: "c", path: "c.html", pin: false }, { id: "_lead", path: "x.html", pin: true }, "junk", null],
+    });
+    expect(Object.keys(f.bounds)).toEqual(["ok"]);
+    expect(f.open.map((s) => s.id)).toEqual(["a"]);
+    expect(readDeskWinFile("nonsense")).toEqual({ version: 1, bounds: {}, open: [] });
+  });
+});
+
+describe("desk windows: placement", () => {
+  const primary: DisplayInfo = { id: 1, scaleFactor: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
+  it("first beside the workbench, then where it was left, stepping off one already there", () => {
+    const main = { x: 100, y: 70, width: 1200, height: 800 };
+    expect(placeDeskWin(null, { width: 520, height: 640 }, main, [primary])).toEqual({ x: 1308, y: 126, width: 520, height: 640 });
+    expect(placeDeskWin({ x: 300, y: 200, width: 400, height: 300 }, { width: 520, height: 640 }, main, [primary])).toEqual({ x: 300, y: 200, width: 400, height: 300 });
+    expect(placeDeskWin(null, { width: 520, height: 640 }, main, [primary], [{ x: 1308, y: 126, width: 520, height: 640 }])).toEqual({ x: 1336, y: 154, width: 520, height: 640 });
+    // Left on a display unplugged since: placed afresh.
+    expect(placeDeskWin({ x: 5000, y: 200, width: 400, height: 300 }, { width: 520, height: 640 }, main, [primary]).x).toBe(1308);
+  });
+});

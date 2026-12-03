@@ -1,0 +1,149 @@
+/// <reference lib="dom" />
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type ElectronApplication, type Frame, type Page } from "@playwright/test";
+import type { DeskInfo, Session, Task } from "@amo-studio/protocol";
+import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+
+// 工作台窗口 (R3-6 第 1 批, 2026-12-03, plans/desk-windows.md): the 工作台 page opens windows of its own with
+// amo.window.* — an HTML of the 工作台 folder or anywhere on this computer, in the same sandbox with the same amo. One
+// window per id (same id = that window, shown with what this call gives); pin / top / controls not written are off /
+// none; × always. The page going closes what it opened and did not pin; pinned windows come back after a restart.
+// (Tests: the windows are off-screen and never focused, so "a press back in AMO puts an unpinned one away" is not
+// covered here.)
+
+let studio: Studio | undefined;
+
+test.afterEach(async () => {
+  await studio?.close();
+  studio = undefined;
+});
+
+/** The 工作台 page's window, as its frame sees it (cast inside each evaluate: nothing outside is sent along). */
+type DeskPage = { heard: unknown[]; amo?: { window: Record<string, (...a: unknown[]) => Promise<unknown>> } };
+
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>工作台</title></head><body><h1>工作台</h1>
+<script>window.heard = []; amo.on("window", function (e) { window.heard.push(e); });</script></body></html>`;
+const REPORT = `<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body style="font-family: sans-serif; padding: 12px">
+<h2 style="color: var(--text)">周报</h2><p id="self">…</p>
+<script>amo.window.self().then(function (s) { document.getElementById("self").textContent = JSON.stringify(s); });</script></body></html>`;
+const OUTSIDE = `<!doctype html><html><head><meta charset="utf-8"><title>项目里的报告</title></head><body><p id="hi">在工作台外面</p></body></html>`;
+
+const deskWins = (app: ElectronApplication) => app.windows().filter((w) => w.url().includes("#desk-win"));
+const winOf = (app: ElectronApplication, id: string) => deskWins(app).find((w) => w.url().endsWith(`#desk-win?id=${encodeURIComponent(id)}`));
+
+async function deskFrame(page: Page): Promise<Frame> {
+  const handle = await page.locator('[data-testid="desk-frame"]').elementHandle();
+  const f = await handle!.contentFrame();
+  await f!.waitForFunction(() => !!(window as unknown as DeskPage).amo && Array.isArray((window as unknown as DeskPage).heard));
+  return f!;
+}
+
+async function darkShot(page: Page, shoot: () => Promise<unknown>): Promise<void> {
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await shoot();
+  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+}
+
+test("工作台窗口: the page opens HTML windows by id; pin, top and the head's switches are the opener's; pinned ones come back after a restart", async () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const folder = join(root, "AMO 工作台");
+  const env = { AMO_STUDIO_DESK_DIR: folder };
+  studio = await launchStudio({ root, env });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await studio.api("POST", "/api/desk/task", { taskId: task.id });
+  await studio.api("PUT", "/api/desk/file", { path: "page.html", text: PAGE });
+  await studio.api("PUT", "/api/desk/file", { path: "views/report.html", text: REPORT });
+  mkdirSync(join(root, "project"));
+  const outside = join(root, "project", "report.html");
+  writeFileSync(outside, OUTSIDE);
+
+  let { page, app } = studio;
+  await page.getByTestId("nav-desk").click();
+  let f = await deskFrame(page);
+
+  // Opened: a window of its own, its title the one given; inside, the same amo (self() has its args).
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win") });
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "report", path: "views/report.html", title: "第 49 周", controls: ["pin", "top"], args: { week: 49 } }))).toEqual({ id: "report", reused: false });
+  const report = await opening;
+  await expect(report.getByTestId("desk-win-title")).toHaveText("第 49 周");
+  await expect(report.frameLocator('[data-testid="desk-frame"]').locator("#self")).toHaveText(JSON.stringify({ id: "report", args: { week: 49 }, pin: false, top: false }));
+  await expect(report.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "false");
+  await expect(report.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "false");
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.self!())).toEqual({ id: "page" });
+
+  // The same id again: that window, nothing more opened, with what this call gives (no title: the page's own).
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "report", path: "views/report.html", args: { week: 50 } }))).toEqual({ id: "report", reused: true });
+  await expect(report.getByTestId("desk-win-title")).toHaveText("周报");
+  await expect(report.frameLocator('[data-testid="desk-frame"]').locator("#self")).toContainText('"week":50');
+  expect(deskWins(app)).toHaveLength(1);
+
+  // Another id: a new window. An HTML outside the 工作台 (absolute path); no controls written: only ×.
+  const second = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=ext") });
+  expect(await f.evaluate((p) => (window as unknown as DeskPage).amo!.window.open!({ id: "ext", path: p }), outside)).toEqual({ id: "ext", reused: false });
+  const ext = await second;
+  await expect(ext.getByTestId("desk-win-title")).toHaveText("项目里的报告");
+  await expect(ext.frameLocator('[data-testid="desk-frame"]').locator("#hi")).toHaveText("在工作台外面");
+  await expect(ext.getByTestId("desk-win-pin")).toHaveCount(0);
+  await expect(ext.getByTestId("desk-win-top")).toHaveCount(0);
+  await expect(ext.getByTestId("desk-win-close")).toBeVisible();
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.list!())).toEqual([
+    { id: "report", kind: "html", path: "views/report.html", title: "", pin: false, top: false, opener: "page" },
+    { id: "ext", kind: "html", path: outside, title: "", pin: false, top: false, opener: "page" },
+  ]);
+
+  // Refused, with words for the page: AMO's own ids, not HTML, a file not there.
+  const refused = (spec: unknown) => f.evaluate((s) => (window as unknown as DeskPage).amo!.window.open!(s).then(() => "opened", (e: Error) => e.message), spec);
+  expect(await refused({ id: "_lead", path: "views/report.html" })).toContain("下划线开头的 id 留给 AMO");
+  expect(await refused({ id: "x", path: "page.js" })).toContain("只能开 .html");
+  expect(await refused({ id: "x", path: "views/gone.html" })).toContain("工作台里没有 views/gone.html");
+  expect(deskWins(app)).toHaveLength(2);
+
+  // The person pins it in its head; the page hears; update() from the page sets 置顶.
+  await report.getByTestId("desk-win-pin").click();
+  await expect(report.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => f.evaluate(() => (window as unknown as DeskPage).heard)).toContainEqual({ type: "changed", id: "report", pin: true, top: false });
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.update!("report", { top: true }));
+  await expect(report.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "true");
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("#desk-win?id=report"))!.isAlwaysOnTop())).toBe(true);
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.update!("report", { top: false }));
+  await expect(report.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "false");
+  await screenshot(app, "studio", "desk-windows-html", report, "desk-win");
+  await darkShot(report, () => screenshot(app, "studio", "desk-windows-html-dark", report, "desk-win"));
+
+  // The page goes (another page): what it opened and did not pin goes with it; the pinned one stays.
+  await page.getByTestId("scope-all").click();
+  await expect.poll(() => deskWins(app).length).toBe(1);
+  expect(winOf(app, "report")).toBeTruthy();
+
+  // Quitting: the pinned one is written down, in the data folder; started again, it comes back (not focused).
+  await studio.close({ keepData: true });
+  studio = undefined;
+  const kept = JSON.parse(readFileSync(join(root, "data", "desk-windows.json"), "utf8")) as { version: number; open: Array<{ id: string; pin: boolean }> };
+  expect(kept.version).toBe(1);
+  expect(kept.open.map((s) => [s.id, s.pin])).toEqual([["report", true]]);
+  studio = await launchStudio({ root, env });
+  ({ page, app } = studio);
+  await expect.poll(() => winOf(app, "report")?.url() ?? "", { timeout: 30_000 }).toContain("#desk-win?id=report");
+  const back = winOf(app, "report")!;
+  await expect(back.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
+  await expect(back.frameLocator('[data-testid="desk-frame"]').locator("#self")).toContainText('"pin":true');
+
+  // The person's × lets it go: not back next time.
+  await back.getByTestId("desk-win-close").click();
+  await expect.poll(() => deskWins(app).length).toBe(0);
+  await expect.poll(() => (JSON.parse(readFileSync(join(root, "data", "desk-windows.json"), "utf8")) as { open: unknown[] }).open).toEqual([]);
+
+  // 测试功能「工作台」 off: every window goes, the record stays.
+  await page.getByTestId("nav-desk").click();
+  f = await deskFrame(page);
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "keep", path: "views/report.html", pin: true }));
+  await expect.poll(() => deskWins(app).length).toBe(1);
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: [] });
+  await expect.poll(() => deskWins(app).length).toBe(0);
+  // (Written a moment after a change.)
+  await expect.poll(() => (JSON.parse(readFileSync(join(root, "data", "desk-windows.json"), "utf8")) as { open: Array<{ id: string }> }).open.map((s) => s.id)).toEqual(["keep"]);
+});
