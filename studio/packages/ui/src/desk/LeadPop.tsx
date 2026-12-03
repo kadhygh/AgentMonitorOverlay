@@ -1,18 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { taskLeadIn, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
-import { HostApiError, type HostLink } from "../host/client.js";
-import { useSettings } from "../settings/useSettings.js";
-import { useOpenDecisions } from "../collab/DecisionPanel.js";
-import { copyStatus, useRemote } from "../remote/remote.js";
-import { showToast } from "../lib/toast.js";
+import type { HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { SESSION_LOOK, needsPerson, taskStatus } from "../lib/status.js";
-import { openViewer } from "../viewer/open.js";
 import { IconX } from "../chat/icons.js";
-import { SessionThread, sessionRuntime, useSessionData } from "../task/SessionThread.js";
-import { ForkDialog } from "../task/ForkDialog.js";
+import { PopThread } from "../task/PopThread.js";
 import { PopMenu, below, type Anchor } from "../task/TaskHead.js";
-import type { PreviewTarget } from "../files/FileLinks.js";
 import type { View } from "../shell/views.js";
 
 // 主控弹窗 (工作台, 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's conversation in a window of its own inside Studio,
@@ -20,7 +13,7 @@ import type { View } from "../shell/views.js";
 // 相当于我可以随时和你聊). It floats, is moved by its head and sized by its edges, and keeps where it was. Not pinned it
 // goes on Esc or a press outside it; pinned it stays until 收起. Only a shell: the conversation, the composer and the
 // approval / question / decision cards are the task page's own SessionThread (the user: 核心逻辑和显示…都应该用通用的
-// 逻辑，不然的话要改多份儿), wired as 脉络's 会话弹窗 window wires it (tracks/RoundApp.tsx). The 主控 task stays a task: the
+// 逻辑，不然的话要改多份儿), wired by PopThread (task/PopThread.tsx), shared with the 工作台窗口. The 主控 task stays a task: the
 // list opens its task page, a second door onto the same sessions.
 
 const KEY = "amo.desk.lead";
@@ -303,82 +296,28 @@ function LeadPop({ link, state, task, pinned, onPin, onClose, setView }: { link:
         </PopMenu>
       )}
       <div className="desk-lead-body thread-col">
-        {session ? <LeadThread key={session.id} link={link} state={state} task={task} session={session} onPick={pick} setView={setView} /> : <div className="placeholder">主控任务还没有会话：到任务页开一个。</div>}
+        {session ? (
+          <PopThread
+            key={session.id}
+            link={link}
+            state={state}
+            task={task}
+            session={session}
+            // A session of the 主控 task: shown here; another task's (one it handed work to): that task's page.
+            onJump={(id) => {
+              const to = state.sessions.find((s) => s.id === id);
+              if (to?.taskId === task.id && to.kind !== "sub") pick(id);
+              else if (to?.taskId) setView({ kind: "task", taskId: to.taskId, sessionId: id, nav: Date.now() });
+            }}
+            onForked={(s) => pick(s.id)}
+          />
+        ) : (
+          <div className="placeholder">主控任务还没有会话：到任务页开一个。</div>
+        )}
       </div>
       {["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((d) => (
         <div key={d} className={`desk-lead-edge ${d}`} onMouseDown={(e) => drag(e, d)} aria-hidden />
       ))}
     </div>
-  );
-}
-
-/** The session's conversation: the task page's SessionThread, wired as 脉络's 会话弹窗 wires it. */
-function LeadThread({ link, state, task, session, onPick, setView }: { link: HostLink; state: StateSnapshot; task: Task; session: Session; onPick(id: string): void; setView(view: View): void }) {
-  const settings = useSettings(link);
-  const remote = useRemote(link);
-  const copy = copyStatus(task, remote);
-  const decisions = useOpenDecisions(link);
-  const data = useSessionData(link, session.id);
-  const [busy, setBusy] = useState(false);
-  const showError = (text: string) => showToast({ text, error: true });
-  async function run<T>(fn: () => Promise<T>): Promise<void> {
-    setBusy(true);
-    try {
-      await fn();
-    } catch (err) {
-      showError(err instanceof HostApiError ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const [forking, setForking] = useState<string | null>(null);
-  const forkRuntime = sessionRuntime(task, session);
-  return (
-    <>
-      <SessionThread
-        link={link}
-        task={task}
-        session={session}
-        sessions={state.sessions}
-        tasks={state.tasks}
-        workspaces={state.workspaces}
-        topics={state.topics}
-        profiles={state.profiles}
-        settings={settings}
-        copy={copy}
-        data={data}
-        decisions={decisions}
-        busy={busy}
-        run={run}
-        onError={showError}
-        // A session of the 主控 task: shown here; another task's (one it handed work to): that task's page.
-        onJump={(id) => {
-          const to = state.sessions.find((s) => s.id === id);
-          if (to?.taskId === task.id && to.kind !== "sub") onPick(id);
-          else if (to?.taskId) setView({ kind: "task", taskId: to.taskId, sessionId: id, nav: Date.now() });
-        }}
-        onForkTurn={(_sessionId, turnId) => setForking(turnId)}
-        // No side column here: the viewer shows the file (its changes, when the link was to a diff).
-        onPreview={(t: PreviewTarget) => {
-          const ws = t.file.workspaceId ?? session.workspaceId;
-          openViewer({ path: t.file.path, workspaceId: ws, sessionId: session.id, ...(t.line ? { line: t.line, ...(t.endLine ? { endLine: t.endLine } : {}) } : {}), ...(t.diff ? { mode: "changes" as const } : {}) });
-        }}
-        shortView
-      />
-      {forking && (
-        <ForkDialog
-          link={link}
-          session={session}
-          profile={state.profiles.find((p) => p.id === session.profileId)}
-          turnId={forking}
-          {...(copy ? { remote: { name: copy.name, ...(forkRuntime ? { runtime: forkRuntime } : {}), mcp: !!task.remote?.mcp } } : {})}
-          onClose={() => setForking(null)}
-          onForked={(s) => {
-            setForking(null);
-            onPick(s.id);
-          }}
-        />
-      )}
-    </>
   );
 }
