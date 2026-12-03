@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { acceptDataDir, platformDataDir, readPortableConfig, removeStudioRunning, resolveDataDir, studioRunningFile, writePortableConfig, writeStudioRunning } from "./paths.js";
+import { acceptDataDir, platformDataDir, readPortableConfig, removeStudioRunning, resolveDataDir, staleSetupProfiles, studioRunningFile, writePortableConfig, writeStudioRunning } from "./paths.js";
 
 let root: string | undefined;
 afterEach(() => {
@@ -87,5 +87,13 @@ describe("studio running pointer (2026-11-05, 中转's 在 Studio 里打开)", (
     const appData = join(tmpdir(), "Roaming");
     expect(studioRunningFile({ AMO_STUDIO_TEST: "1", APPDATA: appData })).toBeNull();
     expect(studioRunningFile({ APPDATA: appData })).toBe(join(appData, "AMO Studio", "running.json"));
+  });
+});
+
+describe("staleSetupProfiles", () => {
+  it("leaves the setup profiles of processes still running (another Studio in its first-run setup) and other names", () => {
+    const names = ["amo-studio-setup-100", "amo-studio-setup-200", "amo-studio-setup-x", "amo-studio-e2e-abc", "other"];
+    expect(staleSetupProfiles(names, (pid) => pid === 200)).toEqual(["amo-studio-setup-100"]);
+    expect(staleSetupProfiles(names, () => true)).toEqual([]);
   });
 });

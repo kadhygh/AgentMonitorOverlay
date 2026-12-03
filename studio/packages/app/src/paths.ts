@@ -119,3 +119,15 @@ export function removeStudioRunning(env: Record<string, string | undefined>, pid
     // not there
   }
 }
+
+/**
+ * The first-run setup's throwaway profiles (setup.ts SETUP_TEMP_PROFILE, `amo-studio-setup-<pid>`) that can go: those
+ * whose process is gone. 2026-12-03 (R3-7, e2e in parallel): every start used to remove all of them, so a Studio starting
+ * while another was in its first-run setup (another test worker's portable.spec.ts) took that one's profile from under it.
+ */
+export function staleSetupProfiles(names: readonly string[], isAlive: (pid: number) => boolean): string[] {
+  return names.filter((name) => {
+    const m = /^amo-studio-setup-(\d+)$/.exec(name);
+    return !!m && !isAlive(Number(m[1]));
+  });
+}

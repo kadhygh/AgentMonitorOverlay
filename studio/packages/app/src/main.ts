@@ -9,7 +9,7 @@ import { centreIn, displayFor } from "./placement.js";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { platformDataDir, removeStudioRunning, resolveDataDir, writeStudioRunning } from "./paths.js";
+import { platformDataDir, removeStudioRunning, resolveDataDir, staleSetupProfiles, writeStudioRunning } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
 import { installNotesLink } from "./notes-link.js";
 import { findRelayExe, openInRelay } from "./relay-link.js";
@@ -610,8 +610,9 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
         });
       }
       // Throwaway profiles of earlier first-run setups (they cannot be removed while their process runs). Off the main
-      // thread, and a file still held (EBUSY) no longer ends the start (2026-10-20).
-      for (const name of safeList(tmpdir())) if (/^amo-studio-setup-\d+$/.test(name)) void rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => undefined);
+      // thread, and a file still held (EBUSY) no longer ends the start (2026-10-20). Only those whose process is gone
+      // (2026-12-03): another Studio may be in its first-run setup right now.
+      for (const name of staleSetupProfiles(safeList(tmpdir()), processAlive)) void rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => undefined);
       const link: HostLinkOptions = {
         dataDir,
         hostBin: join(studioRoot, "packages", "host", "dist", "bin.js"),
@@ -778,6 +779,16 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     console.error(`[${new Date().toISOString()}] a window's page process stopped (${details.reason}, exit ${details.exitCode})${recent.length > 3 ? "; not reloading it again" : "; reloading"}`);
     if (recent.length <= 3) contents.reload();
   });
+}
+
+/** Whether a process still runs (EPERM: it does, as another user's). */
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 function safeList(dir: string): string[] {
