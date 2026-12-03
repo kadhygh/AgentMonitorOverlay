@@ -67,12 +67,15 @@
 - **只列给项目「工作台」里的会话**，别的会话的工具表不变（批注 8 的担心）。不放进 `mcp/groups.ts` 的组，和白板的工具一样放在「按功能自己给」的名单里；调用时再查是不是主控任务的会话。
 - 没给现有的 `session_start`、`session_archive` 加跨任务参数，另起 5 个新工具：回滚时删掉 `features/desk` 和几处注册就干净。唯一改到别处的是 `sessions.startPeer` 多一个 `into`（在哪个任务里开），第一句话标「由工作台主控开启」。
 - 不能在工作台自己的项目里建任务，不能归档主控自己的任务和自己；有会话在跑的要带 `stop: true`。
+- **小队**（12-03 R3-4，方案和对外接口在 `plans/desk-squads.md`）：主控改叫**调度**，多两个只有它有的工具 `desk_squad_start`、`desk_squad_update`；小队的**领队**（任何项目的任何任务里的会话）按小队勾的能力列出上面 5 个里的几个。开出去的会话分手动 / 半自动 / 自动三档，每轮结束 Host 往 `_amo/reports/` 写一行，`_amo/squads.json` 给页面画小队。工作台页面头上的「小队」只管能力和解散。
 
 ### 回滚
 
 关测试功能即可停用（弹窗、「主控」按钮、Ctrl J 一起没有）。删代码：`host/src/features/desk/`、`ui/src/desk/`、`e2e/studio/desk.spec.ts`，再撤掉这几处注册：`features/index.ts`、`service.ts`、`core/feature.ts`、`feature-deps.test.ts`、`mcp/groups.ts`、`mcp/names.ts`、`store/kv-keys.ts`、`protocol` 的 `desk.ts` 和 `api.ts`、`sessions/service.ts` 的 `into`、界面的 `views.ts`、`lastPlace.ts`、`features.ts`、`main.tsx`、`ScopeNav`、`App.tsx`（`useDesk` / `useDeskLead` 三行、`ViewBar` 的 `lead`、`{deskLead.pop}`）、`shell/TopBar.tsx` 的 `ViewBar` 的 `lead` 参数、`NewTaskPage` 和 `newtask/view.tsx` 的 `onDesk`、`TaskList`、`listView`、`lib/taskMarks.tsx` 的 desk 和 `styles/base.css` 的那条样式。`TaskPage` 的 `narrow` 已在 12-02 删掉（弹窗不用它），`TaskPage` 回到工作台之前的样子。
 
 只撤掉换位置、搬家（R3-1）：删 `host/src/features/desk/move.ts`、`ui/src/desk/DeskFolder.tsx`，`service.ts` 的 `setFolder` 回到只记位置的样子、去掉 `keepOldFolder` 和 `moveFs`（默认位置也想退回时 `defaultFolder` 改回 `文档\AMO 工作台`；已经记进 `desk:folder` 的位置不用动），`protocol/desk.ts` 的 `DeskMove`，界面的 `ExperimentalSection.tsx`（`useDesk` 和 `DeskFolderRow` 那两行）、`SettingsDialog.tsx` 传的 `state`、`NewTaskPage.tsx` 的 `DeskWhere`、`desk.css` 末尾 `desk-folder-*`、`desk-move-*` 的样式，`desk.test.ts` 的「工作台文件夹」一组和 `desk.spec.ts` 里换位置那两段。
+
+只撤掉小队（R3-4）：见 `plans/desk-squads.md` 的「回滚（总的）」。
 
 只想退回「工作台页面里嵌对话」：撤掉主控弹窗那个提交即可（它只动 `ui/src/desk/`、`App.tsx`、`TopBar.tsx`、`listView.tsx`、`newtask/view.tsx`、`TaskPage.tsx` 和 e2e）。
 

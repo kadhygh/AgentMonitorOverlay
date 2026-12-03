@@ -18,11 +18,22 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
     {
       name: "handoff_submit",
       title: "提交交接",
-      description: "Submit a handoff summary for your own AMO task: what is done, what is left, where the relevant files are, and anything the next session must know.",
-      inputSchema: { summary: z.string() },
+      description:
+        "Submit a handoff summary for your own AMO task: what is done, what is left, where the relevant files are, and anything the next session must know. stuck: true when you cannot go on (say where and why): a session that reports back only at a handoff wakes the one that started it now.",
+      inputSchema: { summary: z.string(), stuck: z.boolean().optional() },
       readOnly: false,
       autoApprove: true,
-      run: (args) => write(caller, (c) => service.collab.addTaskNote(ownTask(c), { text: args.summary, kind: "handoff" }, c.sessionId)),
+      run: (args) =>
+        write(caller, (c) => {
+          const note = service.collab.addTaskNote(ownTask(c), { text: args.summary, kind: "handoff" }, c.sessionId);
+          // 叫醒条件 (R3-4 A3, plans/desk-squads.md): the one that started it hears of it now when it reports only at a
+          // handoff (or this one is stuck); a 小队's session leaves a line of it in _amo/reports/.
+          const stuck = args.stuck === true;
+          const summary = typeof args.summary === "string" ? args.summary : "";
+          const woke = service.sessions.reportHandoff(c.sessionId, summary, stuck);
+          service.desk.noteHandoff(c.sessionId, summary, stuck, woke);
+          return note;
+        }),
     },
     {
       name: "mailbox_send",

@@ -55,3 +55,28 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .desk-move-to .field { flex: 1; min-width: 0; }
 .desk-move-notes { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 13px; line-height: 1.6; }
 .desk-move-notes li { margin: 2px 0; }
+
+/* 小队面板 (SquadsPanel.tsx, R3-4): kept the least (批注 10) — 领队's grants, 解散, which 小队, a broken template in red. */
+.desk-squads-btn { display: inline-flex; align-items: center; gap: 5px; }
+.desk-squads-bad { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--error-text); color: var(--panel); font-size: 10px; font-weight: 700; }
+.desk-squads-modal { width: 640px; max-height: 80vh; gap: 10px; overflow: auto; }
+.desk-squads-none { color: var(--text-dim); font-size: 13px; }
+.desk-squads-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.desk-squad { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--bg); }
+.desk-squad-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.desk-squad-head .spacer { flex: 1; }
+.desk-squad-name { font-weight: 600; color: var(--text); white-space: nowrap; }
+.desk-squad-template { font: 12px var(--font-code); color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.desk-squad-confirm { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.desk-squad-lead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; font-size: 13px; color: var(--text-dim); }
+.desk-squad-lead .link-btn { height: auto; padding: 0 2px; color: var(--primary); font-size: 13px; }
+.desk-squad-warn { color: var(--error-text); }
+.desk-squad-meta { color: var(--text-faint); font-size: 12px; }
+.desk-squad-grants { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.desk-squad-grant { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
+.desk-squads-templates { display: flex; flex-direction: column; gap: 4px; }
+.desk-squads-templates ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.desk-squads-templates li { display: flex; gap: 10px; font-size: 13px; min-width: 0; }
+.desk-squads-tname { flex: none; color: var(--text); }
+.desk-squads-tnote { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.desk-squads-templates li.bad .desk-squads-tname, .desk-squads-templates li.bad .desk-squads-tnote { color: var(--error-text); white-space: normal; }

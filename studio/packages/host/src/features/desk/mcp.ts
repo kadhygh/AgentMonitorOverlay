@@ -1,29 +1,34 @@
 import { z } from "zod";
-import { writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { DESK_CAPABILITIES, REPORT_WHEN } from "@amo-studio/protocol";
+import { writeAsync, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 const startFields = {
   text: z.string().describe("its first message: enough to work on its own; name the 工作台 files it should read or write by their absolute paths"),
   model: z.string().optional().describe("a model's name or id from amo_whoami (default yours), or '<that name>/<one of its models>'"),
   effort: z.string().optional(),
   permission: z.enum(["read-only", "write", "full"]).optional().describe("yours when left out; never wider than yours"),
-  report: z.boolean().optional().describe("false: its turns do not report back to you (default true)"),
+  mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 档 (小队): manual 手动 — the person works with it directly, it tells you only at a handoff or when stuck; semi 半自动 — it asks the person itself (decision_request), tells you at a handoff or when stuck; auto 自动 — it asks you, each turn reports to you. Default: your 小队's (the 调度's: auto)"),
+  item: z.string().optional().describe("which piece of work, short (e.g. 'R5-3 · 列表筛选'): shown with its reports"),
+  report: z.union([z.boolean(), z.enum(REPORT_WHEN)]).optional().describe("when its turns wake you: each, handoff (only handoff_submit or stuck), none (true = each, false = none). Default from mode"),
 };
 
+const capability = z.enum(DESK_CAPABILITIES);
+
 /**
- * 工作台主控's tools (2026-12-02, plans/desk.md; the user, 12-01: 跨任务不用每次同意 / 还要有能够创建 archive task 和 session
- * 的功能). Only a session of the 工作台 project sees them, and only while 设置 → 测试功能 「工作台」 is on — every other
- * session's tool list stays as it was (12-01: 担心里面的工具内容太多，会抢占 mcp 的大小). The calls check the caller is a
- * session of the 工作台主控 task (desk/service.ts lead).
+ * 工作台's desk_* tools (2026-12-02, plans/desk.md; the user, 12-01: 跨任务不用每次同意 / 还要有能够创建 archive task 和
+ * session 的功能). The 调度 (the 工作台主控's sessions) is listed all of them; since R3-4 (2026-12-03, plans/desk-squads.md)
+ * a 小队's 领队 is listed those its 小队 was given (desk/service.ts toolsFor), and only the 调度 starts and changes 小队.
+ * Nobody else sees them, and nobody while 设置 → 测试功能 「工作台」 is off (12-01: 担心里面的工具内容太多，会抢占 mcp 的大小).
  */
 export function deskTools({ service, caller }: ToolContext): AmoTool[] {
   if (!service.desk.enabled()) return [];
-  if (caller && !service.desk.listedFor(caller.sessionId)) return [];
-  return [
+  const listed = caller ? service.desk.toolsFor(caller.sessionId) : null;
+  const tools: AmoTool[] = [
     {
       name: "desk_task_create",
       title: "工作台：建任务",
       description:
-        "工作台主控 only: make a task in a project (project: its name, id or folder — _amo/projects.json lists them; not the 工作台's own), with an optional description; with text, a session starts in it at once (as desk_session_start). Runs without the person's approval: decide first whether the work needs a new task or fits one already open (_amo/tasks.json).",
+        "调度, or a 领队 given it: make a task in a project (project: its name, id or folder — _amo/projects.json lists them; not the 工作台's own), with an optional description; with text, a session starts in it at once (as desk_session_start). Runs without the person's approval: decide first whether the work needs a new task or fits one already open (_amo/tasks.json).",
       inputSchema: { project: z.string(), title: z.string(), description: z.string().optional(), sessionTitle: z.string().optional(), ...startFields, text: startFields.text.optional() },
       readOnly: false,
       autoApprove: true,
@@ -33,7 +38,7 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_session_start",
       title: "工作台：在任务里开会话",
       description:
-        "工作台主控 only: start a session in any task (taskId from _amo/tasks.json). Each of its turns reports back to you as a message (report: false when not wanted). Look at _amo/sessions.json first: another session may already work in that project's folder.",
+        "调度, or a 领队 given it: start a session in any task (taskId from _amo/tasks.json) — your 队员. Its 档 (mode) decides how it goes and when it wakes you; each of its turns is written to your reports in _amo/reports/ either way. Look at _amo/sessions.json first: another session may already work in that project's folder.",
       inputSchema: { taskId: z.string(), title: z.string().optional(), ...startFields },
       readOnly: false,
       autoApprove: true,
@@ -42,7 +47,7 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "desk_message",
       title: "工作台：传话",
-      description: "工作台主控 only: a message into a session (sessionId) or a task's latest main session (taskId). It goes in at once, or once its turn is over; it is marked as from you and tells it how to answer you.",
+      description: "调度, or a 领队 given it: a message into a session (sessionId) or a task's latest main session (taskId). It goes in at once, or once its turn is over; it is marked as from you and tells it how to answer you.",
       inputSchema: { taskId: z.string().optional(), sessionId: z.string().optional(), text: z.string() },
       readOnly: false,
       autoApprove: true,
@@ -51,7 +56,7 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "desk_session_archive",
       title: "工作台：归档会话",
-      description: "工作台主控 only: archive a session of any task when its work is done (the person can unarchive it). One still in a turn is refused; stop: true stops it first.",
+      description: "调度, or a 领队 given it: archive a session of any task when its work is done (the person can unarchive it). One still in a turn is refused; stop: true stops it first.",
       inputSchema: { sessionId: z.string(), stop: z.boolean().optional() },
       readOnly: false,
       autoApprove: true,
@@ -60,13 +65,65 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "desk_task_archive",
       title: "工作台：归档任务",
-      description: "工作台主控 only: archive a task when its work is done (the person can unarchive it). Refused while its sessions run; stop: true stops them first. Never the 工作台 task itself.",
+      description: "调度, or a 领队 given it: archive a task when its work is done (the person can unarchive it). Refused while its sessions run; stop: true stops them first. Never the 工作台 task itself, nor your own.",
       inputSchema: { taskId: z.string(), stop: z.boolean().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) => writeAsync(caller, (c) => service.desk.archiveTask(c.sessionId, args)),
     },
+    {
+      name: "desk_squad_start",
+      title: "工作台：起小队",
+      description:
+        "调度 only: start a 小队 from a 小队模板 (template: its name or file in the 工作台's 小队模板/). Its 领队 is a new session — in a task (taskId), or a new task of a project (project + title) — with text as its first message; or a session already there (sessionId: it becomes the 领队, told so with text or a default line). grants: what the 领队 may do (task_create, session_start, message, session_archive, task_archive; default the template's). The 领队 gets its role in its card; the person talks to it directly.",
+      inputSchema: {
+        template: z.string(),
+        name: z.string().optional(),
+        sessionId: z.string().optional(),
+        taskId: z.string().optional(),
+        project: z.string().optional(),
+        title: z.string().optional(),
+        text: z.string().optional(),
+        sessionTitle: z.string().optional(),
+        model: z.string().optional(),
+        effort: z.string().optional(),
+        permission: z.enum(["read-only", "write", "full"]).optional(),
+        grants: z.array(capability).optional(),
+        mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 队员's default 档 (default the template's)"),
+      },
+      readOnly: false,
+      autoApprove: true,
+      run: (args) =>
+        writeAsync(caller, async (c) => {
+          const { squad, session } = await service.desk.startSquad(c.sessionId, args);
+          return { squad: { id: squad.id, name: squad.name, grants: squad.grants, mode: squad.mode, reports: squad.reports }, session: { id: session.id, title: session.title, taskId: session.taskId } };
+        }),
+    },
+    {
+      name: "desk_squad_update",
+      title: "工作台：改小队",
+      description:
+        "调度 only: change a 小队 (squadId from _amo/squads.json): grant / revoke capabilities of its 领队 (or grants: the whole set), name, mode (its 队员's default 档), lead (another session as its 领队), end: true (解散: its 领队's capabilities go; its records stay). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
+      inputSchema: {
+        squadId: z.string(),
+        grant: z.array(capability).optional(),
+        revoke: z.array(capability).optional(),
+        grants: z.array(capability).optional(),
+        name: z.string().optional(),
+        mode: z.enum(["manual", "semi", "auto"]).optional(),
+        lead: z.string().optional(),
+        end: z.boolean().optional(),
+      },
+      readOnly: false,
+      autoApprove: true,
+      run: (args) =>
+        write(caller, (c) => {
+          const s = service.desk.updateSquad(c.sessionId, args.squadId, args);
+          return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt };
+        }),
+    },
   ];
+  return listed ? tools.filter((t) => listed.has(t.name)) : tools;
 }
 
-export const DESK_TOOLS = ["desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive"] as const;
+export const DESK_TOOLS = ["desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_squad_start", "desk_squad_update"] as const;

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { experimentalEnabled, inTurn, LATEST_ITEMS, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { experimentalEnabled, inTurn, LATEST_ITEMS, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
@@ -52,6 +52,22 @@ const MAX_MESSAGE_IMAGES = 10;
 export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
 const busy = (s: Session) => inTurn(s.status);
+
+/**
+ * 叫醒条件 (R3-4 A3, 2026-12-03, plans/desk-squads.md): a session reporting back only at a handoff (handoff_submit) or
+ * when stuck — kept beside its reportTo; absent: each turn, as before.
+ */
+export const REPORT_WHEN_KEY = "report-when:";
+
+/** session_start's report: true / false as before (each / none), or one of REPORT_WHEN. */
+export function reportWhenOf(v: unknown): ReportWhen | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (v === true) return "each";
+  if (v === false) return "none";
+  const w = REPORT_WHEN.find((r) => r === v);
+  if (!w) throw new HostError("bad_request", `report must be true, false or one of: ${REPORT_WHEN.join(", ")}`);
+  return w;
+}
 
 /** Sessions: conversation, approvals, branches, archive, names and options, terminals. */
 export class SessionsFeature extends Feature<"attachments" | "collab" | "config" | "mcp" | "remote" | "review" | "tasks"> {
@@ -469,7 +485,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * `into` (工作台, 2026-12-02, plans/desk.md): another task to start it in — only the 工作台主控 asks for that
    * (features/desk, which checks the caller); its result comes back the same way.
    */
-  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }, into?: Id): Promise<Session> {
+  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }, into?: Id, opener = "工作台主控"): Promise<Session> {
     const from = this.requireSession(fromSessionId);
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
     if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
@@ -490,9 +506,12 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // For the person (2026-10-26: 「本 task 里另起一个 session，我来处理」 came out as one hung under its starter, which
     // Focus leaves to the starter): a session of the task like one they opened, not reporting back.
     const forPerson = input.forPerson === true;
-    if (forPerson && input.report === true) throw new HostError("bad_request", "forPerson 的会话是给人自己推进的，结果不回到你这里：去掉 report");
+    const when = reportWhenOf(input.report);
+    // R3-4 (2026-12-03): a 手动 队员 is the person's session that still tells its 领队 when it hands over or is stuck.
+    if (forPerson && when === "each") throw new HostError("bad_request", "forPerson 的会话是给人自己推进的，结果不回到你这里：去掉 report（要交接或卡住时告诉你，用 report: \"handoff\"）");
     // 2026-11-25 (the user 11-24: 主控和执行): its result comes back by default — as messages of the 委派事项.
-    const report = !forPerson && input.report !== false;
+    const report = forPerson ? when === "handoff" : when !== "none";
+    const onHandoff = report && when === "handoff";
     const matters = this.f.collab.matters;
     const given = input.matter !== undefined && input.matter !== null && input.matter !== "";
     if (given && forPerson) throw new HostError("bad_request", "forPerson 的会话是给人自己推进的，不进你的事项：去掉 matter");
@@ -546,20 +565,22 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     else if (groups?.length) options = { ...options, tools: { add: groups } };
     const elsewhere = workspace.id !== task.workspaceId;
     // The 委派事项 (本机的事项, 2026-11-25): opened before the session starts, so its first message can name it.
-    const matter = forPerson ? null : (existing ?? matters.open({ scopeId: task.id, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));
+    const matter = forPerson && !report ? null : (existing ?? matters.open({ scopeId: task.id, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));
     const matterLine = matter ? `你在做它的「事项 ${matter.no}」（${matter.title}）。` : "";
     const message = [
-      forPerson ? `【本任务的会话「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : across ? `【由工作台主控「${from.title || "未命名会话"}」开启】` : `【由本任务的会话「${from.title || "未命名会话"}」开启】`,
+      forPerson ? `【${across ? opener : "本任务的会话"}「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : across ? `【由${opener}「${from.title || "未命名会话"}」开启】` : `【由本任务的会话「${from.title || "未命名会话"}」开启】`,
       ...(elsewhere ? [`（你在项目「${isCommon(workspace) ? "公共目录" : workspace.name}」的文件夹 ${workspace.path} 里工作，和任务本身的项目不同。）`] : []),
       ...(remote?.note ? [remote.note] : []),
       text,
       ...(setup?.extra ? ["", `【人对这个子会话补充的话（@${setup.name}）】`, setup.extra] : []),
       "",
       forPerson
-        ? `（这个会话是同一任务里的另一个会话（${from.id}）替人通过 AMO Studio 开的，之后听人的。要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
-        : report
-          ? `（这个会话是${across ? "工作台主控" : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
-          : `（这个会话是${across ? "工作台主控" : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
+        ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）替人通过 AMO Studio 开的，之后听人的。${onHandoff ? `做完用 handoff_submit 交接、卡住了用 handoff_submit 带 stuck: true，它会收到；出错停下、碰到额度上限时也会告诉它。` : ""}要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
+        : onHandoff
+          ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}它不是每轮都收你的回复：做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），卡住了用 handoff_submit 带 stuck: true 写清卡在哪，它这时才会收到；出错停下、碰到额度上限时 Studio 也会告诉它。中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"。）`
+          : report
+            ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
+            : `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
       // Claude's read-only is plan mode (2026-11-09): its prompt ends with ExitPlanMode, which Studio declines in a
       // session opened this way (ClaudeAsks) — said up front so the result is not written twice.
       ...(!forPerson && options?.permission === PERMISSIONS.claude["read-only"] ? ["（你是以只读方式开的，用的是 Claude 的计划模式。这里没有人审批计划：做完直接把结果写成最后的回复，不要调用 ExitPlanMode。）"] : []),
@@ -581,6 +602,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       const bound = matters.update(matter.id, { bindSession: started.id, waitingOn: [sessionParty(started.id)], status: "doing" }, sessionParty(from.id));
       matters.record({ from, to: { kind: "session", sessionId: started.id }, text, via: "start", matter: bound, mode: "none", delivered: { sessionId: started.id } });
     }
+    if (onHandoff) this.store.setKv(REPORT_WHEN_KEY + started.id, "handoff");
     const session = report ? this.store.setSessionReportTo(started.id, from.id) : this.store.getSession(started.id)!;
     this.publish({ type: "session.upserted", session });
     const named = title ? await this.renameSession(session.id, title).catch(() => session) : session;
@@ -812,6 +834,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const key = `report-turn:${s.id}`;
     if (this.store.getKv(key)?.value === turn.id) return;
     this.store.setKv(key, turn.id);
+    // 叫醒条件 (R3-4 A3): one that reports only at a handoff wakes its caller for a turn only when stuck — an error, or a
+    // usage limit it now waits on; its handoff comes through reportHandoff. Stopped by the person: they are on it.
+    if (this.reportWhen(s.id) === "handoff" && !this.stuck(s, turn)) return;
     const to = s.reportTo;
     // 2026-11-25: the turn's result is a message of the 委派事项 (本机的事项) — 「内容同上」 only when what the session sent
     // there during the turn already holds its last reply (turnResult) — into the caller's inbox (2026-11-04): it goes in
@@ -821,6 +846,36 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const text = matters.turnResult(s, turn, to, matter?.id);
     if (matter && turn.state !== "interrupted") matters.update(matter.id, { waitingOn: [] }, sessionParty(s.id));
     const origin = { kind: "report" as const, from: s.title || "未命名会话", sessionId: s.id, state: turn.state === "interrupted" ? ("stopped" as const) : turn.state === "failed" ? ("failed" as const) : ("done" as const) };
+    this.postReport(s, to, text, matter, origin);
+  }
+
+  /** How a session started with session_start wakes its caller (REPORT_WHEN_KEY): each turn, or only at a handoff or when stuck. */
+  reportWhen(sessionId: Id): ReportWhen {
+    return reportWhenFor(this.store, sessionId);
+  }
+
+  /** A turn that ended stuck (R3-4 A3): an error, or a usage limit the session now waits on. */
+  stuck(s: Session, turn: Extract<SessionItem, { type: "turn" }>): boolean {
+    return turn.state === "failed" || !!s.wake?.limit;
+  }
+
+  /**
+   * handoff_submit by a session that reports back (R3-4 A3): its caller hears of it now — the handoff in full, or that it
+   * is stuck and why. One reporting each turn says it in its turn's report anyway: told only when stuck.
+   */
+  reportHandoff(sessionId: Id, summary: string, stuck: boolean): boolean {
+    const s = this.store.getSession(sessionId);
+    if (!s?.reportTo || s.archivedAt || isRemoteCopy(s)) return false;
+    if (this.reportWhen(s.id) !== "handoff" && !stuck) return false;
+    const matters = this.f.collab.matters;
+    const matter = matters.delegateOf(s.id, s.reportTo) ?? null;
+    const text = stuck ? `卡住了：\n\n${summary}` : `交接了（handoff_submit）：\n\n${summary}`;
+    this.postReport(s, s.reportTo, text, matter, { kind: "report" as const, from: s.title || "未命名会话", sessionId: s.id, state: stuck ? ("failed" as const) : ("done" as const) });
+    return true;
+  }
+
+  private postReport(s: Session, to: Id, text: string, matter: Matter | null, origin: { kind: "report"; from: string; sessionId: Id; state: "done" | "stopped" | "failed" }): void {
+    const matters = this.f.collab.matters;
     matters.post({ from: s, to: { kind: "session", sessionId: to }, text, via: "report", matter, open: { kind: "delegate", title: s.title || "派活" }, mode: "auto", origin }).catch(() => {
       // The caller is gone or archived: the report is still kept in the 委派事项 (only recorded: nowhere to put it in).
       try {
@@ -831,6 +886,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     });
   }
 }
+
+/** The wake rule a session was started with (REPORT_WHEN_KEY). */
+export const reportWhenFor = (store: { getKv(key: string): { value: string } | undefined }, sessionId: Id): ReportWhen => (store.getKv(REPORT_WHEN_KEY + sessionId)?.value === "handoff" ? "handoff" : "each");
 
 /** session_start's permission levels, as each runtime's own permission option. */
 const PERMISSION_LEVELS = ["read-only", "write", "full"] as const;

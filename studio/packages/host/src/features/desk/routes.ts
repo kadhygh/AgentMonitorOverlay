@@ -12,5 +12,10 @@ export function deskRoutes(service: HostService): Route[] {
     route("PUT /api/desk/file", ({ body }) => service.desk.writeFile(obj(body))),
     route("GET /api/desk/list", ({ query }) => service.desk.list(query.get("dir") ?? "")),
     route("POST /api/desk/say", ({ body }) => service.desk.say(obj(body))),
+    route("GET /api/desk/squads", () => service.desk.squadsView()),
+    route("PATCH /api/desk/squads/:id", ({ params, body }) => {
+      service.desk.updateSquad(null, params.id, obj(body));
+      return service.desk.squadsView();
+    }),
   ];
 }

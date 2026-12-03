@@ -1087,6 +1087,10 @@ export interface HostRoutes
   "GET /api/desk/list": { req: void; res: import("./desk.js").DeskEntry[] };
   /** The page's 「对主控说」: into the 工作台 task's latest main session. */
   "POST /api/desk/say": { req: { text: string }; res: { sessionId: Id } };
+  /** 小队 (R3-4): the live ones and the templates in 小队模板/ (a broken one with its error). */
+  "GET /api/desk/squads": { req: void; res: import("./desk.js").DeskSquads };
+  /** The 小队 panel: what its 领队 may do (grants, the whole set), or 解散 (end: true; its grants go, its records stay). */
+  "PATCH /api/desk/squads/:id": { req: { grants?: import("./desk.js").DeskCapability[]; end?: boolean }; res: import("./desk.js").DeskSquads };
   "POST /api/sessions/:id/whiteboard/notes": { req: { nodeId?: string; x?: number; y?: number; quote?: string; text: string }; res: import("./whiteboard.js").WhiteboardData };
   "PUT /api/sessions/:id/whiteboard/notes/:noteId": { req: { text?: string; closed?: boolean }; res: import("./whiteboard.js").WhiteboardData };
   "DELETE /api/sessions/:id/whiteboard/notes/:noteId": { req: void; res: import("./whiteboard.js").WhiteboardData };

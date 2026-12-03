@@ -6,6 +6,7 @@ import { whiteboardTheme } from "../whiteboard/frame.js";
 import type { View } from "../shell/views.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
 import { openDeskLead } from "./LeadPop.js";
+import { SquadsButton } from "./SquadsPanel.js";
 import { useDesk } from "./useDesk.js";
 
 /**
@@ -36,6 +37,7 @@ export function DeskPage({ link, state, setView }: { link: HostLink; state: Stat
             {info.folder}
           </code>
           <span className="spacer" />
+          <SquadsButton link={link} onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "desk" } })} />
           <button type="button" className="btn-ghost small" onClick={openDeskLead} title="和主控对话（任何页面都可以按 Ctrl J 或点「+ 新任务」旁边的「主控」）" data-testid="desk-chat-open">
             主控对话
           </button>

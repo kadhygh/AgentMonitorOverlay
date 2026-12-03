@@ -2,12 +2,20 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, experimentalEnabled, inTurn, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type HostEvent, type Id, type Session, type Task } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, type DeskCapability, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type Session, type Task } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
 import { deskSnapshot } from "./snapshot.js";
 import { isDesk, moveFolder, realFs, targetProblem, within, type MoveFs } from "./move.js";
+import { SquadKeeper } from "./squads.js";
+import { modeOf, SEED_TEMPLATES } from "./templates.js";
+import { leadCard, memberCard, squadLedBy, squadPlace, type SquadRecord } from "../../core/squads.js";
+import { recordRole } from "../../core/role.js";
+import { isGroup, noteLoaded } from "../../mcp/groups.js";
+
+/** The 调度's own tools (R3-4): starting a 小队 and changing one. Never a 领队's. */
+export const DISPATCH_TOOLS = ["desk_squad_start", "desk_squad_update"] as const;
 
 /** Where the person put the folder (absent: the default). */
 export const DESK_FOLDER_KEY = "desk:folder";
@@ -44,6 +52,15 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   private commitTimer: NodeJS.Timeout | null = null;
   private changed = new Set<string>();
   private committing: Promise<void> = Promise.resolve();
+
+  /** 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): templates, records, reports, _amo/squads.json. */
+  readonly squads = new SquadKeeper({
+    store: () => this.store,
+    folder: () => this.folder(),
+    ready: () => this.enabled() && this.info().ready,
+    changed: () => this.scheduleSnapshot(),
+    log: (line) => this.log(line),
+  });
 
   enabled(): boolean {
     return experimentalEnabled(this.f.config.experimentalFeatures(), "desk");
@@ -174,6 +191,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       const text = readFileSync(rules, "utf8");
       if (text.includes(from)) writeFileSync(rules, text.split(from).join(to));
     }
+    this.squads.repath();
     this.lastSnapshot.clear();
     this.writeSnapshot();
     this.startWatching();
@@ -211,6 +229,11 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       [".gitignore", GITIGNORE],
     ];
     for (const [name, text] of seed) if (!existsSync(join(folder, name))) writeFileSync(join(folder, name), text);
+    if (!existsSync(join(folder, ".git"))) {
+      // The two 小队模板 a new 工作台 starts with (R3-4); one set up before gets them when the 小队 panel first opens.
+      mkdirSync(join(folder, "小队模板"), { recursive: true });
+      for (const [name, text] of SEED_TEMPLATES) if (!existsSync(join(folder, "小队模板", name))) writeFileSync(join(folder, "小队模板", name), text);
+    }
     this.writeSnapshot();
     if (!existsSync(join(folder, ".git"))) {
       await this.git(["init", "-q"]);
@@ -308,8 +331,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   // ---- the 工作台主控's cross-task work (mcp.ts; the user, 12-01: 跨任务不用每次同意)
 
   /**
-   * Whether a session is listed the desk tools: a main session of the 工作台 project. By project, not by task: the task's
-   * first session asks for its tools before the new-task page has marked the task (markTask comes after it is made).
+   * Whether a session is listed the 调度's desk tools: a main session of the 工作台 project. By project, not by task: the
+   * task's first session asks for its tools before the new-task page has marked the task (markTask comes after it is made).
    */
   listedFor(sessionId: Id): boolean {
     const s = this.store.getSession(sessionId);
@@ -317,17 +340,50 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return !!s && !!ws && s.workspaceId === ws && s.kind !== "sub";
   }
 
-  /** The caller, when it is a session of the 工作台主控 task. */
+  /**
+   * The desk_* tools a session is listed (A2, R3-4): the 调度 all of them; a 小队's 领队 those its 小队 was given (the
+   * person ticks them in the 小队 panel, the 调度 adds them with desk_squad_update); everyone else none.
+   */
+  toolsFor(sessionId: Id): Set<string> {
+    if (!this.enabled()) return new Set();
+    if (this.listedFor(sessionId)) return new Set([...DESK_CAPABILITIES.map((c) => DESK_CAPABILITY_TOOL[c]), ...DISPATCH_TOOLS]);
+    const s = this.store.getSession(sessionId);
+    const squad = s && s.kind !== "sub" && !s.archivedAt ? squadLedBy(this.store, sessionId) : null;
+    return new Set(squad ? squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]) : []);
+  }
+
+  /** The caller, when it is a session of the 工作台主控 task: the 调度. */
   lead(sessionId: Id): Session {
     this.requireEnabled();
     const s = this.store.getSession(sessionId);
     const taskId = this.taskId();
-    if (!s || !taskId || s.taskId !== taskId || s.kind === "sub") throw new HostError("bad_request", "只有工作台主控（工作台任务里的会话）能用 desk_* 工具");
+    if (!s || !taskId || s.taskId !== taskId || s.kind === "sub") throw new HostError("bad_request", "只有调度（工作台主控，工作台任务里的会话）能用这个工具");
     return s;
   }
 
-  async createTask(fromId: Id, input: { project?: unknown; title?: unknown; description?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; sessionTitle?: unknown }): Promise<{ task: Task; session: Session | null }> {
-    this.lead(fromId);
+  /**
+   * The caller of a desk_* tool (A2): the 调度 (squad null), or a 小队's 领队 given this capability. Refused otherwise,
+   * saying where it is given.
+   */
+  caller(sessionId: Id, capability: DeskCapability): { session: Session; squad: SquadRecord | null } {
+    this.requireEnabled();
+    const s = this.store.getSession(sessionId);
+    const taskId = this.taskId();
+    if (s && taskId && s.taskId === taskId && s.kind !== "sub") return { session: s, squad: null };
+    const squad = s && s.kind !== "sub" ? squadLedBy(this.store, sessionId) : null;
+    if (!s || !squad) throw new HostError("bad_request", "只有调度（工作台主控）和给了这项能力的小队领队能用 desk_* 工具");
+    if (!squad.grants.includes(capability)) throw new HostError("bad_request", `小队「${squad.name}」的领队没有「${DESK_CAPABILITY_LABEL[capability]}」这项能力：找调度补（desk_squad_update），或者人在工作台的小队面板里勾上`);
+    return { session: s, squad };
+  }
+
+  /** A session of the 调度's task (a 领队 may not archive it). */
+  private isDispatch(sessionId: Id): boolean {
+    const taskId = this.taskId();
+    return !!taskId && this.store.getSession(sessionId)?.taskId === taskId;
+  }
+
+  async createTask(fromId: Id, input: { project?: unknown; title?: unknown; description?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; sessionTitle?: unknown; mode?: unknown; item?: unknown }): Promise<{ task: Task; session: Session | null }> {
+    this.caller(fromId, "task_create");
     if (typeof input.project !== "string" || !input.project.trim()) throw new HostError("bad_request", "project is required: a project's name, id or folder (_amo/projects.json lists them)");
     const workspace = this.f.sessions.workspaceByRef(input.project);
     if (workspace.id === this.workspaceId()) throw new HostError("bad_request", "工作台自己的项目里不另建任务：派活去别的项目");
@@ -336,22 +392,38 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     let { task } = await this.f.tasks.createTask({ title, workspaceId: workspace.id });
     if (typeof input.description === "string" && input.description.trim()) task = this.f.tasks.updateTask(task.id, { description: input.description });
     const text = typeof input.text === "string" ? input.text.trim() : "";
-    const session = text ? await this.startSession(fromId, { taskId: task.id, text, model: input.model, effort: input.effort, permission: input.permission, report: input.report, title: input.sessionTitle }) : null;
+    const session = text ? await this.startSession(fromId, { taskId: task.id, text, model: input.model, effort: input.effort, permission: input.permission, report: input.report, title: input.sessionTitle, mode: input.mode, item: input.item }, "task_create") : null;
     return { task: this.requireTask(task.id), session };
   }
 
-  async startSession(fromId: Id, input: { taskId?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; title?: unknown }): Promise<Session> {
-    const from = this.lead(fromId);
+  /**
+   * A session in any task, sent off by the 调度 or a 领队 — its 队员 (R3-4): `mode` 手动 / 半自动 / 自动 decides how it
+   * goes (manual: the person's session, telling its starter at a handoff; semi: at a handoff or when stuck; auto: each
+   * turn), `item` which piece of work it is. Its 小队 part goes at the head of its first message (its role card is made
+   * before it joins) and it is told no more of it.
+   */
+  async startSession(fromId: Id, input: { taskId?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; title?: unknown; mode?: unknown; item?: unknown }, as: DeskCapability = "session_start"): Promise<Session> {
+    const { session: from, squad } = this.caller(fromId, as);
     if (typeof input.taskId !== "string") throw new HostError("bad_request", "taskId is required");
     const task = this.requireTask(input.taskId);
     if (task.archivedAt) throw new HostError("read_only", `任务「${task.title}」已归档`);
     if (task.remote) throw new HostError("bad_request", "远程任务的会话在它自己的电脑上开");
-    const { taskId: _t, ...rest } = input;
-    return this.f.sessions.startPeer(from.id, rest, task.id);
+    const given = input.mode !== undefined && input.mode !== null && input.mode !== "";
+    const mode = given ? modeOf(input.mode) : squad ? squad.mode : "auto";
+    if (!mode) throw new HostError("bad_request", "mode 只能是 manual / semi / auto（手动 / 半自动 / 自动）");
+    const item = typeof input.item === "string" && input.item.trim() ? input.item.trim().slice(0, 120) : null;
+    const text = typeof input.text === "string" ? input.text : "";
+    const report = input.report !== undefined && input.report !== null && input.report !== "" ? input.report : mode === "auto" ? undefined : "handoff";
+    const { taskId: _t, mode: _m, item: _i, ...rest } = input;
+    const card = memberCard(this.store, squad, { mode, item });
+    const session = await this.squads.starting(from.id, () => this.f.sessions.startPeer(from.id, { ...rest, text: text ? `${card}\n\n---\n\n${text}` : text, ...(report !== undefined ? { report } : {}), ...(mode === "manual" ? { forPerson: true } : {}) }, task.id, squad ? `小队「${squad.name}」的领队` : "调度"));
+    this.squads.join(session.id, { squad: squad?.id ?? DISPATCH_SQUAD, mode, item });
+    recordRole(this.host, session.id);
+    return session;
   }
 
   async message(fromId: Id, input: { taskId?: unknown; sessionId?: unknown; text?: unknown }): Promise<{ sessionId: Id; mode: string }> {
-    const from = this.lead(fromId);
+    const { session: from, squad } = this.caller(fromId, "message");
     const text = typeof input.text === "string" ? input.text.trim() : "";
     if (!text) throw new HostError("bad_request", "text is required");
     let target: Session | undefined;
@@ -361,16 +433,17 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (!target) throw new HostError("not_found", "找不到要传话的会话（任务还没有会话时，用 desk_session_start 开一个）");
     if (target.archivedAt) throw new HostError("read_only", `会话「${target.title}」已归档`);
     if (target.id === from.id) throw new HostError("bad_request", "不用给自己传话");
-    const { mode } = await this.f.sessions.sendMessage(target.id, `【工作台主控「${from.title || "工作台"}」传话：要回复它，用 mailbox_send 给会话 ${from.id}】\n${text}`);
+    const { mode } = await this.f.sessions.sendMessage(target.id, `【${squad ? `小队「${squad.name}」的领队` : "工作台主控"}「${from.title || "工作台"}」传话：要回复它，用 mailbox_send 给会话 ${from.id}】\n${text}`);
     return { sessionId: target.id, mode };
   }
 
   async archiveSession(fromId: Id, input: { sessionId?: unknown; stop?: unknown }): Promise<Session[]> {
-    const from = this.lead(fromId);
+    const { session: from, squad } = this.caller(fromId, "session_archive");
     if (typeof input.sessionId !== "string") throw new HostError("bad_request", "sessionId is required");
     const s = this.store.getSession(input.sessionId);
     if (!s) throw new HostError("not_found", `没有会话 ${input.sessionId}`);
     if (s.id === from.id) throw new HostError("bad_request", "不能归档你自己");
+    if (squad && this.isDispatch(s.id)) throw new HostError("bad_request", "调度的会话由人或调度自己归档");
     if (s.archivedAt) throw new HostError("bad_request", `会话「${s.title}」已经归档了`);
     if (inTurn(s.status)) {
       if (input.stop !== true) throw new HostError("conflict", `会话「${s.title || s.id}」还在跑（${s.status}）：等它做完，或者带 stop: true 停掉再归档`);
@@ -380,10 +453,11 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   }
 
   async archiveTask(fromId: Id, input: { taskId?: unknown; stop?: unknown }): Promise<Task> {
-    this.lead(fromId);
+    const { session: from } = this.caller(fromId, "task_archive");
     if (typeof input.taskId !== "string") throw new HostError("bad_request", "taskId is required");
     const task = this.requireTask(input.taskId);
     if (task.id === this.taskId()) throw new HostError("bad_request", "不能归档工作台主控自己的任务");
+    if (task.id === from.taskId) throw new HostError("bad_request", "不能归档你自己所在的任务");
     if (task.archivedAt) throw new HostError("bad_request", `任务「${task.title}」已经归档了`);
     const moving = this.store.listSessions({ taskId: task.id }).filter((s) => !s.archivedAt && inTurn(s.status));
     if (moving.length) {
@@ -391,6 +465,150 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       for (const s of moving) await this.f.sessions.interrupt(s.id).catch(() => undefined);
     }
     return this.f.tasks.archiveTask(task.id);
+  }
+
+  // ---- 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md)
+
+  /** The 小队 panel and GET /api/desk/squads: the live ones and the templates (a 工作台 set up before gets the two first). */
+  squadsView(): DeskSquads {
+    this.requireEnabled();
+    this.squads.seed();
+    return this.squads.view();
+  }
+
+  /**
+   * desk_squad_start (the 调度): a 小队 from a template, its 领队 a new session — in a task (taskId), or in a new task of a
+   * project (project + title) — or a session already there (sessionId: 设为领队). A new 领队 is the person's session
+   * (they talk to it directly; the user 12-03: 用户可以直接找某个领队), not reporting to the 调度.
+   */
+  async startSquad(fromId: Id, input: { template?: unknown; name?: unknown; sessionId?: unknown; taskId?: unknown; project?: unknown; title?: unknown; text?: unknown; sessionTitle?: unknown; model?: unknown; effort?: unknown; permission?: unknown; grants?: unknown; mode?: unknown }): Promise<{ squad: SquadRecord; session: Session }> {
+    const from = this.lead(fromId);
+    this.squads.seed();
+    const template = this.squads.template(input.template);
+    const name = typeof input.name === "string" && input.name.trim() ? input.name.trim().slice(0, 60) : template.name;
+    const grants = input.grants === undefined || input.grants === null ? template.tools : this.squads.capabilities(input.grants);
+    const modeGiven = input.mode !== undefined && input.mode !== null && input.mode !== "";
+    const mode = modeGiven ? modeOf(input.mode) : template.mode;
+    if (!mode) throw new HostError("bad_request", "mode 只能是 manual / semi / auto（手动 / 半自动 / 自动）");
+    const text = typeof input.text === "string" ? input.text.trim() : "";
+    const groups = template.groups.filter(isGroup);
+    let session: Session;
+    if (typeof input.sessionId === "string" && input.sessionId) {
+      const s = this.store.getSession(input.sessionId);
+      if (!s) throw new HostError("not_found", `没有会话 ${input.sessionId}`);
+      if (s.archivedAt) throw new HostError("read_only", `会话「${s.title}」已归档`);
+      if (s.kind === "sub" || !s.taskId) throw new HostError("bad_request", "领队要是任务里的主会话");
+      if (this.isDispatch(s.id)) throw new HostError("bad_request", "调度自己不当领队");
+      const led = squadLedBy(this.store, s.id);
+      if (led) throw new HostError("conflict", `会话「${s.title}」已经是小队「${led.name}」的领队`);
+      const squad = this.squads.add({ template, name, mode, grants, leadSessionId: s.id });
+      if (groups.length) noteLoaded(this.host, s.id, groups);
+      this.squads.event(squad.id, "squad", { event: "started", by: from.id, lead: s.id, grants: squad.grants, mode });
+      // Its card's 小队 part comes with this message (the role update), and on every compaction after.
+      await this.f.sessions.sendMessage(s.id, text || `【调度把你设为小队「${name}」的领队】先读角色卡里小队那一节（amo_whoami），看看你们的区域和回报，再接着做。`);
+      session = this.store.getSession(s.id)!;
+      return { squad: this.squads.require(squad.id), session };
+    }
+    if (!text) throw new HostError("bad_request", "text is required: what the new 领队 is to do first (or sessionId: make a session already there the 领队)");
+    let taskId: Id;
+    if (typeof input.taskId === "string" && input.taskId) taskId = this.requireTask(input.taskId).id;
+    else {
+      if (typeof input.project !== "string" || !input.project.trim() || typeof input.title !== "string" || !input.title.trim()) throw new HostError("bad_request", "where the 领队 works: taskId, or project and title (a new task), or sessionId");
+      const workspace = this.f.sessions.workspaceByRef(input.project);
+      if (workspace.id === this.workspaceId()) throw new HostError("bad_request", "工作台自己的项目里不另建任务：领队开在别的项目里");
+      taskId = (await this.f.tasks.createTask({ title: input.title.trim().slice(0, 200), workspaceId: workspace.id })).task.id;
+    }
+    const task = this.requireTask(taskId);
+    if (task.archivedAt) throw new HostError("read_only", `任务「${task.title}」已归档`);
+    if (task.remote) throw new HostError("bad_request", "远程任务的会话在它自己的电脑上开");
+    const draft = this.squads.draft({ template, name, mode, grants });
+    const start = (permission: unknown, effort: unknown) =>
+      this.f.sessions.startPeer(
+        from.id,
+        {
+          text: `${leadCard(draft)}\n\n---\n\n${text}`,
+          model: input.model ?? template.model ?? undefined,
+          effort,
+          permission,
+          title: typeof input.sessionTitle === "string" && input.sessionTitle.trim() ? input.sessionTitle : `${name} · 领队`,
+          forPerson: true,
+          ...(groups.length ? { tools: groups } : {}),
+        },
+        task.id,
+        "调度",
+      );
+    // A template's permission and effort are defaults: wider than the 调度's own permission (never allowed), the 领队
+    // gets the 调度's; an effort its model has not, the model's default. What the 调度 wrote itself is refused as usual.
+    let permission = input.permission ?? template.permission ?? undefined;
+    let effort = input.effort ?? template.effort ?? undefined;
+    for (;;) {
+      try {
+        session = await this.squads.starting(from.id, () => start(permission, effort));
+        break;
+      } catch (err) {
+        if (!(err instanceof HostError)) throw err;
+        if (input.permission === undefined && permission !== undefined && /不能比你宽/.test(err.message)) permission = undefined;
+        else if (input.effort === undefined && effort !== undefined && /思考强度|effort 只能是/.test(err.message)) effort = undefined;
+        else throw err;
+      }
+    }
+    const squad = this.squads.add({ template, name, mode, grants, leadSessionId: session.id });
+    recordRole(this.host, session.id);
+    this.squads.event(squad.id, "squad", { event: "started", by: from.id, lead: session.id, grants: squad.grants, mode });
+    return { squad, session };
+  }
+
+  /**
+   * desk_squad_update (the 调度) and the 小队 panel (the person, `by` null): what its 领队 may do — the whole set
+   * (grants), or some given (grant) or taken (revoke) — its name, its 队员's default 档, another 领队, or 解散 (end).
+   * The 调度 needs no one's word for it (the user took the suggestion, 12-03): every change is a line of its reports.
+   */
+  updateSquad(by: Id | null, id: unknown, input: { grants?: unknown; grant?: unknown; revoke?: unknown; name?: unknown; mode?: unknown; lead?: unknown; end?: unknown }): SquadRecord {
+    this.requireEnabled();
+    if (by) this.lead(by);
+    const squad = this.squads.require(id);
+    const who = by ?? "person";
+    if (input.end === true) {
+      const ended = this.squads.patch(squad.id, { endedAt: new Date().toISOString(), grants: [] });
+      this.squads.event(squad.id, "squad", { event: "ended", by: who });
+      return ended;
+    }
+    let grants = squad.grants;
+    if (input.grants !== undefined && input.grants !== null) grants = this.squads.capabilities(input.grants);
+    if (input.grant !== undefined && input.grant !== null) grants = [...new Set([...grants, ...this.squads.capabilities(input.grant)])];
+    if (input.revoke !== undefined && input.revoke !== null) {
+      const off = this.squads.capabilities(input.revoke);
+      grants = grants.filter((c) => !off.includes(c));
+    }
+    const change: Parameters<SquadKeeper["patch"]>[1] = {};
+    if (DESK_CAPABILITIES.filter((c) => grants.includes(c)).join() !== squad.grants.join()) change.grants = grants;
+    if (typeof input.name === "string" && input.name.trim()) change.name = input.name.trim().slice(0, 60);
+    if (input.mode !== undefined && input.mode !== null && input.mode !== "") {
+      const mode = modeOf(input.mode);
+      if (!mode) throw new HostError("bad_request", "mode 只能是 manual / semi / auto（手动 / 半自动 / 自动）");
+      change.mode = mode;
+    }
+    if (typeof input.lead === "string" && input.lead) {
+      const s = this.store.getSession(input.lead);
+      if (!s || s.archivedAt || s.kind === "sub" || !s.taskId) throw new HostError("bad_request", `会话 ${input.lead} 不能当领队：要是没归档的、任务里的主会话`);
+      if (this.isDispatch(s.id)) throw new HostError("bad_request", "调度自己不当领队");
+      const led = squadLedBy(this.store, s.id);
+      if (led && led.id !== squad.id) throw new HostError("conflict", `会话「${s.title}」已经是小队「${led.name}」的领队`);
+      change.leadSessionId = s.id;
+    }
+    if (!Object.keys(change).length) return squad;
+    const next = this.squads.patch(squad.id, change);
+    if (change.grants) this.squads.event(squad.id, "grant", { by: who, before: squad.grants, after: next.grants });
+    if (change.leadSessionId) this.squads.event(squad.id, "squad", { event: "lead", by: who, before: squad.leadSessionId, lead: next.leadSessionId });
+    if (change.name || change.mode) this.squads.event(squad.id, "squad", { event: "changed", by: who, ...(change.name ? { name: next.name } : {}), ...(change.mode ? { mode: next.mode, label: SQUAD_MODE_LABEL[next.mode] } : {}) });
+    return next;
+  }
+
+  /** handoff_submit by a session (collab's tool): a 小队's session leaves a line of it (A3). */
+  noteHandoff(sessionId: Id, summary: string, stuck: boolean, woke: boolean): void {
+    if (!this.enabled()) return;
+    const s = this.store.getSession(sessionId);
+    if (s && squadPlace(this.store, s.id)) this.squads.handoff(s, summary, stuck, woke);
   }
 
   // ---- keeping the folder
@@ -401,6 +619,15 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     this.host.on("event", (e: HostEvent) => {
       if (e.type === "settings.updated") return this.startWatching();
       if (e.type === "task.upserted" || e.type === "session.upserted" || e.type === "workspace.upserted" || e.type === "topic.upserted" || e.type === "workspace.removed") this.scheduleSnapshot();
+      // 小队 (R3-4): a 领队's session_start in its own task makes a 队员 too; a turn of a 小队's session ended → a line.
+      if (e.type === "session.upserted" && this.enabled()) {
+        try {
+          if (this.squads.adopt(e.session)) recordRole(this.host, e.session.id);
+          this.squads.turnEnded(e.session);
+        } catch (err) {
+          this.log(`desk: 小队 report of ${e.session.id}: ${String(err)}`);
+        }
+      }
     });
     this.startWatching();
   }
@@ -426,7 +653,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   writeSnapshot(): string[] {
     const dir = join(this.folder(), DESK_SNAPSHOT_DIR);
     mkdirSync(dir, { recursive: true });
-    const files = deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles });
+    const files = { ...deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles }), "squads.json": this.squads.snapshot() };
     const changed: string[] = [];
     for (const [name, value] of Object.entries(files)) {
       const { generatedAt: _at, ...rest } = value as { generatedAt?: string };
@@ -478,6 +705,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       this.changed.clear();
       if (!paths.length) return;
       this.publish({ type: "desk.changed", paths });
+      this.squads.reload(paths);
       this.scheduleCommit(paths);
     }, FILES_DELAY);
     this.filesTimer.unref?.();

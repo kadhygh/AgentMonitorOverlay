@@ -1,0 +1,147 @@
+import { createHash } from "node:crypto";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DeskCapability, type Id, type SquadMode } from "@amo-studio/protocol";
+import type { Store } from "../store/store.js";
+import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
+
+// 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md; the user: 调度 / 领队 / 队员, 一个领队加上它的队员叫一个小队): the
+// records, kept in the Host's kv (not in the 工作台 folder: what a 领队 may do is a permission, and any session that can
+// write the folder could otherwise give itself more), and the part of a session's role card they make. Here in core and
+// on the store alone, as cowork.ts's cards are: the role card (guide/role.ts) and its updates (core/role.ts) read it
+// without reaching into the desk feature, which writes it (features/desk/squads.ts).
+
+export const SQUADS_KEY = "desk:squads";
+export const SQUAD_MEMBERS_KEY = "desk:squad-members";
+export const SQUAD_LAST_KEY = "desk:squad-last";
+
+export interface SquadRecord {
+  id: Id;
+  name: string;
+  /** Its 小队模板, relative to the 工作台 folder. */
+  template: string;
+  /** The 队员's default 档 (a 领队 may give another per 队员). */
+  mode: SquadMode;
+  /** What its 领队 may do (A2): desk_* tools, one each. */
+  grants: DeskCapability[];
+  /** AMO tool groups its 领队 has from the start. */
+  groups: string[];
+  leadSessionId: Id;
+  /** The template's texts as last read well: the card is built from these, so a template broken later keeps the last good. */
+  leadText: string;
+  memberText: Partial<Record<SquadMode, string>>;
+  /** Absolute: its area in the 工作台 (records), and its folder of reports (_amo/reports/<id>). */
+  area: string | null;
+  reports: string;
+  createdAt: string;
+  endedAt: string | null;
+}
+
+export interface SquadMemberRecord {
+  squad: Id;
+  mode: SquadMode;
+  /** Which piece of work, as its 领队 named it (e.g. 「R3-4 · 小队方案」). */
+  item: string | null;
+  since: string;
+}
+
+/** A session's last turn as written to the reports (for _amo/squads.json). */
+export interface SquadLastTurn {
+  at: string;
+  turn: number;
+  state: string;
+}
+
+function readJson<T>(store: Store, key: string, fallback: T): T {
+  try {
+    const raw = store.getKv(key)?.value;
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export const deskOn = (store: Store): boolean => readJson<unknown[]>(store, EXPERIMENTAL_FEATURES_KEY, []).includes("desk");
+export const readSquads = (store: Store): SquadRecord[] => readJson<SquadRecord[]>(store, SQUADS_KEY, []);
+export function writeSquads(store: Store, list: SquadRecord[]): void {
+  store.setKv(SQUADS_KEY, JSON.stringify(list));
+}
+export const readMembers = (store: Store): Record<Id, SquadMemberRecord> => readJson<Record<Id, SquadMemberRecord>>(store, SQUAD_MEMBERS_KEY, {});
+export function writeMembers(store: Store, map: Record<Id, SquadMemberRecord>): void {
+  store.setKv(SQUAD_MEMBERS_KEY, JSON.stringify(map));
+}
+export const readLast = (store: Store): Record<Id, SquadLastTurn> => readJson<Record<Id, SquadLastTurn>>(store, SQUAD_LAST_KEY, {});
+
+/** The live 小队 a session leads. */
+export const squadLedBy = (store: Store, sessionId: Id): SquadRecord | null => readSquads(store).find((s) => !s.endedAt && s.leadSessionId === sessionId) ?? null;
+
+/**
+ * Where a session stands in the 小队 while 工作台 is on: 领队 of one, 队员 of one (DISPATCH_SQUAD: the 调度's), or
+ * neither. A 队员 of a 小队 since 解散 is in none.
+ */
+export function squadPlace(store: Store, sessionId: Id): { role: "lead"; squad: SquadRecord } | { role: "member"; squad: SquadRecord | null; member: SquadMemberRecord } | null {
+  if (!deskOn(store)) return null;
+  const led = squadLedBy(store, sessionId);
+  if (led) return { role: "lead", squad: led };
+  const member = readMembers(store)[sessionId];
+  if (!member) return null;
+  if (member.squad === DISPATCH_SQUAD) return { role: "member", squad: null, member };
+  const squad = readSquads(store).find((s) => s.id === member.squad && !s.endedAt);
+  return squad ? { role: "member", squad, member } : null;
+}
+
+/** What each 档 means to a 队员, before what its template adds (A3's wake rules are these). */
+export const MODE_DUTY: Record<SquadMode, string> = {
+  manual: "人会直接在这个会话里和你一起推进，细节听人的，不用每件事都去问领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。",
+  semi: "要人拍板的事用 decision_request 直接问人，不经过领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
+  auto: "有问题先用 mailbox_send 问领队，不直接问人：超出领队交代的范围的，由领队去问人。你每一轮做完，最后的回复都会自动转给领队。",
+};
+
+const LEAD_DUTY =
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）：开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员找你，每轮叫醒你）；档位由人提需求时说，你可以给建议。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
+
+/** The 小队 part of a session's role card; null: not in one. */
+export function squadCard(store: Store, sessionId: Id): string | null {
+  const place = squadPlace(store, sessionId);
+  if (!place) return null;
+  return place.role === "lead" ? leadCard(place.squad) : memberCard(store, place.squad, place.member);
+}
+
+/** A 领队's part (also the head of its first message, written before the session exists). */
+export function leadCard(s: SquadRecord): string {
+  const has = DESK_CAPABILITIES.filter((c) => s.grants.includes(c));
+  const lacks = DESK_CAPABILITIES.filter((c) => !s.grants.includes(c));
+  const lines = [
+    `## 小队「${s.name}」：你是领队`,
+    "",
+    LEAD_DUTY,
+    "",
+    `- 你能用的派活工具：${has.length ? has.map((c) => `${DESK_CAPABILITY_LABEL[c]}（desk_${c}）`).join("、") : "还没有"}${lacks.length ? `；没有 ${lacks.map((c) => DESK_CAPABILITY_LABEL[c]).join("、")}：要用时请调度补，或者人在工作台的小队面板里勾上` : ""}`,
+    `- 队员默认的档：${SQUAD_MODE_LABEL[s.mode]}（${s.mode}）`,
+    ...(s.area ? [`- 你们在工作台里的区域（记录写这里）：${s.area}`] : []),
+    `- 回报：你的队员每一轮结束，Studio 都往 ${s.reports} 里当天的 .jsonl 写一行（不经过模型，不一定叫醒你）；交接、卡住、能力的改动也在里面。先看 _amo/squads.json 里各队员最后一轮的时间和状态，要细节再读那一天的文件。`,
+    `- 模板：${s.template}（改模板找调度；改了你的角色卡跟着变）`,
+  ];
+  if (s.leadText.trim()) lines.push("", s.leadText.trim());
+  return lines.join("\n");
+}
+
+/** A 队员's part (`squad` null: the 调度's). */
+export function memberCard(store: Store, squad: SquadRecord | null, member: Pick<SquadMemberRecord, "mode" | "item">): string {
+  const leadId = squad?.leadSessionId ?? null;
+  const leadTitle = leadId ? (store.getSession(leadId)?.title || "领队").split("\n")[0] : null;
+  const lines = [
+    squad ? `## 小队「${squad.name}」：你是队员（档位：${SQUAD_MODE_LABEL[member.mode]}）` : `## 你是调度派出去的队员（档位：${SQUAD_MODE_LABEL[member.mode]}）`,
+    "",
+    squad ? `领队是会话「${leadTitle}」（${leadId}）。${member.item ? `这件事：${member.item}。` : ""}` : `派你的是调度（工作台主控），下面说的「领队」就是它。${member.item ? `这件事：${member.item}。` : ""}`,
+    MODE_DUTY[member.mode],
+    "不要改工作台（调度和领队的文件夹）里的东西，除非派活时写明了要你改哪个文件。",
+  ].filter(Boolean);
+  const extra = squad?.memberText[member.mode]?.trim();
+  if (extra) lines.push("", extra);
+  return lines.join("\n");
+}
+
+/** What the card's 小队 part is now, short (core/role.ts's stamp: told again when it changes). */
+export function squadStamp(store: Store, sessionId: Id): string {
+  const card = squadCard(store, sessionId);
+  return card ? createHash("sha1").update(card).digest("hex").slice(0, 16) : "";
+}

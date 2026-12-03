@@ -137,14 +137,14 @@ describe("工作台", () => {
   it("lets the 主控 make tasks, start sessions in them, pass a word on and archive — and nobody else", async () => {
     const { lead, deskTask } = await ready();
     const worker = await service.tasks.addSession(work.id, { profileId: "p-ds" });
-    await expect(service.desk.createTask(worker.id, { project: "alpha", title: "x" })).rejects.toThrow(/只有工作台主控/);
+    await expect(service.desk.createTask(worker.id, { project: "alpha", title: "x" })).rejects.toThrow(/只有调度/);
     await expect(service.desk.createTask(lead.id, { project: "工作台", title: "x" })).rejects.toThrow(/工作台自己的项目/);
 
     const { task, session } = await service.desk.createTask(lead.id, { project: "alpha", title: "加一种掉落", description: "掉落表加金币", text: "先读 README", report: false });
     expect(task).toMatchObject({ workspaceId: alpha.id, title: "加一种掉落", description: "掉落表加金币" });
     expect(session).toMatchObject({ taskId: task.id, startedBy: lead.id });
     const first = store.listItems(session!.id).find((i) => i.type === "user");
-    expect(first && first.type === "user" ? first.text : "").toContain("【由工作台主控「");
+    expect(first && first.type === "user" ? first.text : "").toContain("【由调度「");
 
     const other = await service.desk.startSession(lead.id, { taskId: work.id, text: "看看数值", report: false });
     expect(other).toMatchObject({ taskId: work.id, startedBy: lead.id });

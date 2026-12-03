@@ -1,6 +1,7 @@
 import { taskLeadIn, type Id, type Session, type Task, type Topic } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { coworkCards } from "./cowork.js";
+import { squadCard, squadStamp } from "./squads.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -100,6 +101,8 @@ interface RoleStamp {
   cowork?: Array<{ id: string; title: string; role: string }>;
   /** 任务主控 (2026-11-25). Absent in stamps from before: counted as not, so the task's 主控 hears its card once. */
   taskLead?: boolean;
+  /** 小队 (R3-4, 2026-12-03): its 小队 part of the card, hashed (core/squads.ts); absent or "": in none. */
+  squad?: string;
 }
 
 const stampKey = (sessionId: Id) => `role-stamp:${sessionId}`;
@@ -112,6 +115,7 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
     description: f.task?.description ?? "",
     cowork: f.sessionId ? coworkCards(host.store, f.sessionId).map((c) => ({ id: c.coworkId, title: c.title, role: c.role })) : [],
     taskLead: f.taskLead,
+    squad: f.sessionId ? squadStamp(host.store, f.sessionId) : "",
   };
 }
 
@@ -188,6 +192,11 @@ function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStam
     const lead = s?.taskId ? taskLeadOf(host.store, s.taskId) : null;
     const name = lead ? (host.store.getSession(lead)?.title || "会话").split("\n")[0] : null;
     lines.push(`你不再是这个任务的主控${name ? `（现在是会话「${name}」，${lead}）` : ""}：执行会话的结果、别的任务的来信交给它。`);
+  }
+  // 小队 (R3-4): made a 领队 or 队员, its grants or 档 changed, its template changed, or out of it — the whole part again.
+  if ((before.squad ?? "") !== (now.squad ?? "")) {
+    const card = squadCard(host.store, sessionId);
+    lines.push(card ? `你在小队里的角色有变化，现在是这样（amo_whoami 随时可以再看）：\n\n${card}` :"你不在小队里了（小队解散了，或者你被移出了）：照人和派活的会话说的做。");
   }
   if (before.description !== now.description) lines.push(now.description ? `任务说明改成了：${oneLine(now.description, 600)}` : "任务说明删掉了。");
   lines.push(...coworkChanges(host, sessionId, before.cowork ?? [], now.cowork ?? []));

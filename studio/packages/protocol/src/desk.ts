@@ -80,3 +80,57 @@ export type DeskBridgeEvent =
   | { event: "files"; paths: string[] }
   /** AMO changed (tasks, sessions, projects): the snapshot in _amo/ is being rewritten. */
   | { event: "amo" };
+
+// ---- 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md) ------------------------------------------------------------
+// The user 12-03: 调度 (the 工作台主控) / 领队 (leads one direction, across projects) / 队员 (the sessions it sends off);
+// a 领队 and its 队员 are a 小队. 小队是干活的思路，不是写死的权限框: what a 领队 may do is ticked per 小队 (grants).
+
+/** 三档介入 (the user 12-03: 手动 / 半自动 / 自动), as ids in files and the API; SQUAD_MODE_LABEL for people. */
+export const SQUAD_MODES = ["manual", "semi", "auto"] as const;
+export type SquadMode = (typeof SQUAD_MODES)[number];
+export const SQUAD_MODE_LABEL: Record<SquadMode, string> = { manual: "手动", semi: "半自动", auto: "自动" };
+
+/** What a 领队 may be given: one desk_* tool each (A2). The 调度 has all of them. */
+export const DESK_CAPABILITIES = ["task_create", "session_start", "message", "session_archive", "task_archive"] as const;
+export type DeskCapability = (typeof DESK_CAPABILITIES)[number];
+export const DESK_CAPABILITY_LABEL: Record<DeskCapability, string> = { task_create: "建任务", session_start: "开会话", message: "传话", session_archive: "归档会话", task_archive: "归档任务" };
+export const DESK_CAPABILITY_TOOL: Record<DeskCapability, string> = { task_create: "desk_task_create", session_start: "desk_session_start", message: "desk_message", session_archive: "desk_session_archive", task_archive: "desk_task_archive" };
+
+/**
+ * When a session that reports back wakes the one it reports to (A3): each turn (as before), only at a handoff
+ * (handoff_submit) or when stuck, or never (the turns are still written to _amo/reports/ for a 小队's sessions).
+ */
+export const REPORT_WHEN = ["each", "handoff", "none"] as const;
+export type ReportWhen = (typeof REPORT_WHEN)[number];
+
+/** The 工作台's folder of 小队模板 (one Markdown file each); _amo/reports/ under DESK_SNAPSHOT_DIR. */
+export const SQUAD_TEMPLATE_DIR = "小队模板";
+export const DESK_REPORTS_DIR = "reports";
+/** The 调度's own 队员 (sessions it started with desk_*): listed as a 小队 of this id in _amo/squads.json and reports/. */
+export const DISPATCH_SQUAD = "desk";
+
+/** A 小队模板 as read from its file (`error`: why it cannot be used; the rest then as far as it was read). */
+export interface SquadTemplateInfo {
+  /** Relative to the 工作台 folder, e.g. 小队模板/AMO 维护.md. */
+  file: string;
+  name: string;
+  brief: string;
+  error: string | null;
+}
+
+/** A 小队 as the 工作台's 小队 panel and GET /api/desk/squads show it. */
+export interface SquadView {
+  id: Id;
+  name: string;
+  template: string;
+  mode: SquadMode;
+  grants: DeskCapability[];
+  lead: { sessionId: Id; title: string; taskId: Id | null; task: string | null; project: string | null; archived: boolean };
+  members: number;
+  createdAt: string;
+}
+
+export interface DeskSquads {
+  squads: SquadView[];
+  templates: SquadTemplateInfo[];
+}

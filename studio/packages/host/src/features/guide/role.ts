@@ -2,6 +2,7 @@ import { isCommon, type Id, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, taskLeadCard, taskLeadOf, type RoleFacts } from "../../core/role.js";
 import { coworkCards } from "../../core/cowork.js";
+import { squadCard } from "../../core/squads.js";
 import { sessionGroups, TOOL_GROUPS, type ToolsSubject } from "../../mcp/groups.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
@@ -51,6 +52,10 @@ function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): 
     if (f.task.description) lines.push(`- 任务说明：${oneLine(f.task.description, 400)}`);
   }
   if (ws) lines.push(`- 项目：${isCommon(ws) ? "公共目录（未指定项目）" : ws.name}（${ws.path}）`);
+  // 小队 (R3-4, 2026-12-03, plans/desk-squads.md): a 领队's or 队员's part, in the card rather than the first message so a
+  // compaction keeps it.
+  const squad = f.sessionId ? squadCard(service.store, f.sessionId) : null;
+  if (squad) lines.push("", squad, "");
   if (f.topic) {
     lines.push(`- 专题：${f.topic.title}（${f.topic.id}）${f.topic.description ? ` — ${oneLine(f.topic.description, 200)}` : ""}`);
     const tasks = service.store.listTasks().filter((t) => t.topicId === f.topic!.id && !t.archivedAt);
