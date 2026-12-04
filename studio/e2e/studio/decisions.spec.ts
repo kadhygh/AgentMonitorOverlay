@@ -63,9 +63,13 @@ test("agents ask for decisions; the person answers on the task page and in Focus
   const opened = app.waitForEvent("window");
   await page.getByRole("button", { name: /^Focus/ }).click();
   const focus = await opened;
-  await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 1");
+  // Two things need the person: the question, and the session that asked it, its turn over (完成待审核, as 掉落表拆分's
+  // below). Focus loads the open decisions with a request of their own after the state, so for a moment it says
+  // 「需要你 1」; waiting for that moment caught 「需要你 2」 first in 2 of 3 full runs with 4 workers (2026-12-04, R3-9).
   const ask = focus.getByTestId("focus-decision");
   await expect(ask).toContainText("旧键名保留多久？");
+  await expect(focus.getByTestId("focus-entry").filter({ hasText: "配置键统一" })).toContainText("完成待审核");
+  await expect(focus.getByTestId("focus-needs")).toHaveText("需要你 2");
   await screenshot(app, "stage-5", "S5-04-focus-decision", focus, "focus");
   await expect(ask.getByLabel("决定")).toHaveCount(0);
   await ask.getByRole("button", { name: "在工作台回答" }).click();

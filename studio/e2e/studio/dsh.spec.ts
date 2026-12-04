@@ -40,7 +40,9 @@ test("a DSH session: approval card, a message waits for the turn, no fork or ter
   await screenshot(studio.app, "studio", "inbox-held", page);
   await card.getByRole("button", { name: "批准" }).click();
   await expect(card).toContainText("已批准");
-  await expect(page.getByTestId("msg-agent").filter({ hasText: "DONE New-Item notes.md" })).toBeVisible({ timeout: 30_000 });
+  // The first: the mail goes in saying how the last reply began (「最后的回复开头：「DONE New-Item notes.md」」), and the
+  // fake DSH's reply to it repeats it — with that turn over already, two replies held the words (R3-9, 2026-12-04).
+  await expect(page.getByTestId("msg-agent").filter({ hasText: "DONE New-Item notes.md" }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("msg-agent").last()).toContainText("记得跑一下测试", { timeout: 30_000 });
   await expect(page.getByTestId("msg-delivery")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "发送" })).toBeVisible({ timeout: 30_000 });

@@ -136,9 +136,14 @@ test("B forks a remote task's session from its first turn: made on A, shown on B
   const claudeRow = rows.filter({ hasText: "Claude 会话" });
   await claudeRow.click({ timeout: 30_000 });
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 30_000 });
+  // Each [[slow]] goes in once A's turn before it is over: its reply shows a moment before the turn ends, and a [[slow]]
+  // sent then waited behind it — 「running」 was that turn's, and two messages waited (R3-9, 2026-12-04: 4 of 28 runs
+  // with 4 workers).
+  const claudeStatus = async () => (await a.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === claude.id)?.status;
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("idle");
   await composer.fill("[[slow]]");
   await composer.press("Enter");
-  await expect.poll(async () => (await a.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === claude.id)?.status, { timeout: 30_000 }).toBe("running");
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("running");
   await composer.fill("插一句");
   await composer.press("Enter");
   const waiting = page.getByTestId("msg-delivery");
@@ -151,9 +156,10 @@ test("B forks a remote task's session from its first turn: made on A, shown on B
   expect((await replies(a, claude.id)).some((t) => t.includes("MOCK: 插一句"))).toBe(true);
 
   // 撤回 from B (R3-5, 2026-12-03): taken out of A's queue before A's model reads it; B's composer gets the words back.
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("idle");
   await composer.fill("[[slow]]");
   await composer.press("Enter");
-  await expect.poll(async () => (await a.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === claude.id)?.status, { timeout: 30_000 }).toBe("running");
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("running");
   await composer.fill("撤回这句");
   await composer.press("Enter");
   const typo = page.getByTestId("msg-delivery");
@@ -162,7 +168,7 @@ test("B forks a remote task's session from its first turn: made on A, shown on B
   await expect(typo).toHaveAttribute("data-delivery", "withdrawn", { timeout: 30_000 });
   await expect(composer).toHaveValue("撤回这句");
   await composer.fill("");
-  await expect.poll(async () => (await a.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === claude.id)?.status, { timeout: 30_000 }).toBe("idle");
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("idle");
   expect((await replies(a, claude.id)).some((t) => t.includes("撤回这句"))).toBe(false);
 
   // An older Studio on A (its snapshot has no fork nor sendNow): B greys 分支 and 立即发送, saying what A has to update
@@ -195,7 +201,7 @@ test("B forks a remote task's session from its first turn: made on A, shown on B
   await claudeRow.click();
   await composer.fill("[[slow]]");
   await composer.press("Enter");
-  await expect.poll(async () => (await a.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === claude.id)?.status, { timeout: 30_000 }).toBe("running");
+  await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("running");
   await composer.fill("再插一句");
   await composer.press("Enter");
   const greyed = page.getByTestId("msg-delivery").last();

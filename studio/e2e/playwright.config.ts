@@ -31,12 +31,14 @@ process.env.AMO_TEST_PORT_SLOTS ??= String(workersAsked(process.argv));
 export default defineConfig({
   // One folder per program (2026-10-23): `--project notes` runs the 便签's alone; support/ holds the launch helpers.
   projects: [
+    // The long files that run one test after another first (R3-9, 2026-12-04): platform.spec.ts (1.3 min) and
+    // relay.spec.ts (1 min) run last had the end of a full run to themselves, one worker busy for its last 1–1.5 min.
+    { name: "platform", testDir: "./platform" },
+    // At most 2 at once (2026-12-03): a relay test runs several clients, 2–6.5 GB each.
+    { name: "relay", testDir: "./relay", workers: 2 },
     { name: "studio", testDir: "./studio" },
     { name: "notes", testDir: "./notes" },
     { name: "reviewer", testDir: "./reviewer" },
-    // At most 2 at once (2026-12-03): a relay test runs several clients, 2–6.5 GB each.
-    { name: "relay", testDir: "./relay", workers: 2 },
-    { name: "platform", testDir: "./platform" },
   ],
   timeout: 90_000,
   workers: WORKERS,
