@@ -158,7 +158,10 @@ describe("DSH clone setting", () => {
     writeFileSync(join(app, "resources", "app.asar"), "");
     expect(await call<DshStatus>("PUT", "/api/dsh", { desktopPath: app })).toMatchObject({ desktopChosen: app, desktop: { path: app, from: "chosen" } });
     expect(await call<DshStatus>("PUT", "/api/dsh", { desktopPath: null })).toMatchObject({ desktopChosen: null });
-  });
+    // 2026-12-04 (自动打包 0.9.112 停在单测): it starts a Host and each PUT of a clone runs `git log` in it (0.3 s
+    // each here, 1.1–1.6 s for the test), yet it had vitest's 5 s; it timed out twice in a row in the full run while the
+    // machine was busy. 20 s as the other Host-starting tests.
+  }, 20_000);
 });
 
 describe("DSH source (2026-10-26)", () => {
