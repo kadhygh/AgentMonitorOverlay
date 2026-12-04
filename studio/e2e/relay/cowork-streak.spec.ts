@@ -280,3 +280,54 @@ test("协作 12-04: what my AI dealt with leaves 要你看 and folds under it; a
   expect((await jie.cowork(cw.id)).cowork.matters!.find((x) => x.id === m.id)!.waitingOn).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+// R3-19 (2026-12-04): asked a question, my AI answered the asker there first — the 事项 waits on the asker now, and the
+// question read 「叫你来看」 with no 「在问你」 row and no answer box. It is 等你回答 until I answer it. Light and dark.
+test("协作 12-04: a question to me stays 等你回答 after my AI answered the asker in it", async () => {
+  test.setTimeout(180_000);
+  store.register("程序阿强", "pw-1234", "程序");
+  store.register("策划阿芳", "pw-1234", "策划");
+  const qiang = new relay.RelayClient(server.url, store.login("程序阿强", "pw-1234").key);
+  const fang = new relay.RelayClient(server.url, store.login("策划阿芳", "pw-1234").key);
+  const qiangLead = "studio:d_qiang:s-lead";
+  const fangLead = "studio:d_fang:s-lead";
+  const via = (conv: string) => ({ kind: "ai", client: "AMO Studio", conv }) as const;
+  const cw = await qiang.createCowork({ title: "宝箱掉落", goal: "第 2 关宝箱的掉落表。", members: ["策划阿芳"] });
+  await qiang.joinCoworkAgent(cw.id, qiangLead, "掉落代码", { role: "lead" });
+  await fang.joinCoworkAgent(cw.id, fangLead, "掉落文档", { role: "lead" });
+  const q = await qiang.askCowork(cw.id, { to: "策划阿芳", title: "金宝箱掉几件", body: "掉落表里金宝箱没写件数。", question: true, questions: [{ text: "金宝箱掉几件", options: ["2 件", "3 件"], recommend: "3 件" }], via: via(qiangLead) });
+  // 阿芳's AI answers the asker first (what it knows, not her word): the 事项 waits on 阿强's AI now.
+  await fang.postCowork(cw.id, { threadId: q.thread!.id, body: "文档里银宝箱是 2 件，金的我去问阿芳", replyTo: q.message!.seq, via: via(fangLead) });
+  expect((await fang.cowork(cw.id)).cowork.matters!.find((x) => x.id === q.thread!.id)).toMatchObject({ status: "waiting", waitingOn: [`agent:${qiangLead}`] });
+
+  const { app, page: F } = await launch("策划阿芳", "AFANG-PC");
+  await size(app, 1280, 800);
+  await theme(F, "light");
+  await F.locator(".rail-item", { hasText: "协作" }).click();
+  await F.locator(".cowork-row", { hasText: "宝箱掉落" }).click();
+  await expect(F.locator(".cowork-view .head-title")).toHaveText("宝箱掉落");
+  const strip = F.locator(".cw-askstrip");
+  await expect(strip.locator(".cw-askrow")).toHaveCount(1);
+  await expect(strip.locator(".cw-askrow")).toContainText("等你回答");
+  await expect(strip.locator(".cw-askrow")).toContainText("金宝箱掉几件");
+  await expect(F.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 1");
+  await F.locator(".cowork-view .page-head .cw-look-btn").click();
+  await expect(F.locator(".cw-lookpanel .cw-lookrow .cw-look")).toHaveText(["等你回答"]);
+  await F.locator(".cowork-view .page-head .cw-look-btn").click();
+  await strip.getByRole("button", { name: "回答" }).click();
+  const w = mwin(F, "金宝箱掉几件");
+  const box = w.getByRole("region", { name: "等你回答" });
+  await expect(box.locator(".cw-confirm-head")).toContainText("程序阿强的主控 问你");
+  await expect(w.locator(".cw-matter-talk")).toContainText("金的我去问阿芳");
+  await noSideOverflow(F);
+  await shot(app, "S11-question-after-my-ai");
+  await theme(F, "dark");
+  await shot(app, "S11-question-after-my-ai-dark");
+  await theme(F, "light");
+  // She answers: it goes.
+  await box.getByRole("radio", { name: /3 件/ }).click();
+  await box.getByRole("button", { name: "回答", exact: true }).click();
+  await expect(strip).toHaveCount(0);
+  await expect(F.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 0");
+  expect(pageErrors).toEqual([]);
+});

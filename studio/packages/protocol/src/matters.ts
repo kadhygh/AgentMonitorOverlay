@@ -931,8 +931,13 @@ const WAIT_TEXT: Record<MatterWaitReason, (seq: number | null) => string> = {
   studio: () => "你的 AI 在 Studio 里问你",
 };
 
-/** A participant's 待我处理, newest first: what pendingFor's rules (PendingKind) find in these 事项 and messages. */
-export function pendingFor(party: Party, scope: MatterScope, scopeId: string, matters: readonly Matter[], messages: readonly PendingMessage[], opts: { now?: number; paused?: readonly PausedThread[]; ended?: boolean } = {}): PendingItem[] {
+/**
+ * A participant's 待我处理, newest first: what pendingFor's rules (PendingKind) find in these 事项 and messages. `asks`: each
+ * 事项's open asks (MatterState.asks, by its id), where the caller has them — a question asked of me that is still open is
+ * then what the 事项 asks of me, whatever it waits on now (R3-19, 2026-12-04: my AI answered the asker first, the 事项 waited
+ * on the asker, and the question card read 「叫你来看」). Without them: its latest wait, as before.
+ */
+export function pendingFor(party: Party, scope: MatterScope, scopeId: string, matters: readonly Matter[], messages: readonly PendingMessage[], opts: { now?: number; paused?: readonly PausedThread[]; ended?: boolean; asks?: ReadonlyMap<string, readonly MatterOpenAsk[]> } = {}): PendingItem[] {
   const byId = new Map(matters.map((m) => [m.id, m]));
   const agent = party.startsWith("agent:");
   // An ended 协作 asks nothing of its people any more (2026-11-27, plans/cowork.md「11-27」第 3 条: 「苦无棋子修改」 ended with
@@ -943,13 +948,14 @@ export function pendingFor(party: Party, scope: MatterScope, scopeId: string, ma
   const paused = agent ? [] : (opts.paused ?? []).filter((p) => p.to.includes(party));
   for (const m of matters) {
     if (m.status === "closed" || (agent && m.limited)) continue;
+    const asked = opts.asks?.get(m.id)?.filter((a) => a.reason === "ask" && a.to.includes(party)).at(-1);
     // Asked in their Studio session (2026-11-26): the card is there; 中转 does not call them for it too.
     if (m.waitingOn.includes(party) && m.waitingWhy?.reason === "studio") {
       // nothing: their AI asked them in Studio
     } else if (m.waitingOn.includes(party) && m.waitingWhy?.reason === "limit") {
       // its 「AI 暂停了」 item below (opts.paused): put away with 看一下再说, it is not 等你 either
-    } else if (m.waitingOn.includes(party)) {
-      const w = m.waitingWhy;
+    } else if (asked || m.waitingOn.includes(party)) {
+      const w = asked ? { reason: asked.reason, by: asked.by, at: asked.at, seq: asked.seq } : m.waitingWhy;
       const since = w?.at ?? [...m.history].reverse().find((h) => h.to === m.status)?.at ?? m.updatedAt;
       const reason = w?.reason ?? "manual";
       items.push({ kind: "waiting", scope, scopeId, ...of(m), seq: null, seqs: w?.seq != null ? [w.seq] : [], since, why: { by: w?.by ?? null, at: since, reason, text: WAIT_TEXT[reason](w?.seq ?? null) }, text: `事项 ${m.no} · ${oneLine(m.title)}` });

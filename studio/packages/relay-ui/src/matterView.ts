@@ -149,7 +149,9 @@ export function lookItems(items: readonly PendingItem[], matters: readonly Matte
     const m = byId.get(i.matter);
     if (!m || m.status === "closed") continue;
     const row = per.get(m.id) ?? { kind: "matter" as const, look: "look" as LookKind, matter: m, since: i.since, seqs: [], why };
-    if (i.kind === "waiting" && m.status === "confirm") row.look = asksAnswer(m) ? "answer" : "confirm";
+    // A question still open on me (why "ask") is 等你回答 even when the 事项 waits on someone else now (R3-19, 2026-12-04: my
+    // AI answered the asker first, and it read 「叫你来看」).
+    if (i.kind === "waiting" && (m.status === "confirm" || i.why?.reason === "ask")) row.look = asksAnswer(m) ? "answer" : "confirm";
     if (i.kind === "paused" && row.look === "look") row.look = "paused";
     if (i.seq !== null && !row.seqs.includes(i.seq)) row.seqs.push(i.seq);
     if (i.since >= row.since) row.why = why ?? row.why;

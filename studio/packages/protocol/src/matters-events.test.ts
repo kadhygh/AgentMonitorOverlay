@@ -215,6 +215,23 @@ describe("pendingFor", () => {
     expect(pendingFor(WANG, "cowork", "t_c", [limited], []).map((i) => i.kind)).toEqual(["waiting"]);
   });
 
+  it("a question still open on me is what the 事项 asks of me when the caller gives its asks, whatever it waits on now (R3-19)", () => {
+    // W's AI asks 老李 (cowork_ask); 老李's AI answers W first: the 事项 waits on W, the question to 老李 is still open.
+    let s = deriveMatter([{ kind: "open", at: 1, by: W, status: "confirm", to: [LI], seq: 3 }])!;
+    s = applyMatterEvent(s, matterMessageEvent(s, { by: L, seq: 4, at: 2, replyToAuthor: W, side: LI }));
+    expect(s).toMatchObject({ status: "waiting", waitingOn: [W], waitingWhy: { reason: "address" } });
+    const m = matter({ status: s.status, waitingOn: s.waitingOn, waitingWhy: s.waitingWhy });
+    const asks = new Map([["t_m1", s.asks]]);
+    const waiting = (p: typeof LI, withAsks: boolean) => pendingFor(p, "cowork", "t_c", [m], [], withAsks ? { asks } : {}).map((i) => [i.kind, i.why.reason, i.why.by, i.since, i.seqs]);
+    expect(waiting(LI, true)).toEqual([["waiting", "ask", W, 1, [3]]]);
+    expect(waiting(W, true)).toEqual([["waiting", "address", L, 2, [4]]]);
+    // Without them (the Host's own 事项): its latest wait, as before.
+    expect(waiting(LI, false)).toEqual([]);
+    // Answered by 老李: gone.
+    s = applyMatterEvent(s, matterMessageEvent(s, { by: LI, seq: 5, at: 3 }));
+    expect(pendingFor(LI, "cowork", "t_c", [matter({ status: s.status, waitingOn: s.waitingOn, waitingWhy: s.waitingWhy })], [], { asks: new Map([["t_m1", s.asks]]) })).toEqual([]);
+  });
+
   it("久没动静 goes to its side's 主控 only", () => {
     const quiet = matter({ status: "doing", lastEventAt: 0 });
     expect(pendingFor(L, "cowork", "t_c", [quiet], [], { now: MATTER_QUIET_MS }).map((i) => [i.kind, i.why.by, i.why.text])).toEqual([["quiet", null, "在做，超过 2 小时没有动静"]]);

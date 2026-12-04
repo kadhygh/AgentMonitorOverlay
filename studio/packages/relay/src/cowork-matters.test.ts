@@ -1060,6 +1060,28 @@ describe("我的 AI 处理过的不再叫我", () => {
     expect(await receiptOf(wang, q.thread!.id, q.message!.seq, personParty("策划小王"))).not.toMatchObject({ state: "handled" });
   });
 
+  // R3-19 (2026-12-04): the question card read 「叫你来看」 once my AI had answered the asker there — the 事项 waited on the
+  // asker then, and its latest wait was all the list looked at.
+  it("a question asked of me stays 等你回答 until I answer it, whoever speaks in its 事项 after", async () => {
+    const { wang, li, id } = await team();
+    const q = await li.askCowork(id, { to: "策划小王", title: "要不要加音效", body: "穿透时加不加音效？", via: ai(LI_AI) });
+    const waiting = async () => (await mine(wang, id)).items.filter((i) => i.kind === "waiting").map((i) => [i.matter, i.why.reason, i.why.by, i.since]);
+    const asked = await waiting();
+    expect(asked).toEqual([[q.thread!.id, "ask", agentParty(LI_AI), expect.any(Number)]]);
+    // My AI answers the asker: the 事项 waits on the asker now, the question to me is still open.
+    await wang.postCowork(id, { threadId: q.thread!.id, body: "我觉得要加，等小王定", replyTo: q.message!.seq, via: ai(WANG_AI) });
+    expect((await wang.cowork(id)).cowork.matters!.find((x) => x.id === q.thread!.id)).toMatchObject({ status: "waiting", waitingOn: [agentParty(LI_AI)] });
+    expect(await waiting()).toEqual(asked);
+    // The asker's AI @-s me there again: still the question, not 「@ 了你」.
+    await li.postCowork(id, { threadId: q.thread!.id, body: "小王你看呢？", mentions: ["策划小王"], via: ai(LI_AI) });
+    expect(await waiting()).toEqual(asked);
+    // Nobody else's list gets it.
+    expect((await mine(li, id)).items.filter((i) => i.kind === "waiting" && i.why.reason === "ask")).toEqual([]);
+    // I answer: it goes.
+    await wang.postCowork(id, { threadId: q.thread!.id, body: "加" });
+    expect(await waiting()).toEqual([]);
+  });
+
   it("「事项 N 关了」 goes to a person only when no AI of theirs is in the 协作", async () => {
     const { wang, li, id } = await team();
     await wang.leaveCoworkAgent(id, WANG_AI);

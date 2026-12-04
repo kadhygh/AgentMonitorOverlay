@@ -96,6 +96,13 @@ describe("事项 as the 中转 client reads them", () => {
     expect(waitsInStudio(matter(5, { status: "closed", waitingWhy: { reason: "studio", by: "agent:d_wang:" } }))).toBe(false);
   });
 
+  it("a question still open on me is 等你回答 whatever the 事项 waits on now (R3-19, 2026-12-04: my AI answered the asker first)", () => {
+    const why = (reason: "ask" | "address") => ({ by: "agent:d_sun:" as const, at: 1, reason, text: "" });
+    const ms = [matter(1, { status: "waiting", owner: "agent:d_sun:", waitingOn: ["agent:d_sun:"], waitingWhy: { reason: "address", by: "agent:d_wang:", at: 2, seq: 9 } }), matter(2, { status: "waiting", owner: "agent:d_sun:", waitingOn: ["person:小王"] })];
+    const rows = lookItems([item({ kind: "waiting", matter: "t_1", since: 1, why: why("ask") }), item({ kind: "message", matter: "t_1", seq: 7, since: 1 }), item({ kind: "waiting", matter: "t_2", since: 2, why: why("address") })], ms);
+    expect(rows.map((r) => (r.kind === "matter" ? [r.matter.no, r.look] : null))).toEqual([[1, "answer"], [2, "look"]]);
+  });
+
   it("tells what waits on others, and lists the open ones with 等人确认 first", () => {
     expect(waitsOnOthers(matter(1, { waitingOn: ["agent:x"] }), "小王")).toBe(true);
     expect(waitsOnOthers(matter(1, { waitingOn: ["person:小王"] }), "小王")).toBe(false);

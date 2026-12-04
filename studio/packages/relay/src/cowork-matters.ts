@@ -24,6 +24,7 @@ import {
   type MatterChange,
   type MatterEvent,
   type MatterKind,
+  type MatterOpenAsk,
   type MatterState,
   type MatterStatus,
   type Party,
@@ -748,7 +749,7 @@ export class CoworkMatters {
       if (extra.supersededBy !== undefined) pm.supersededBy = extra.supersededBy;
       return pm;
     };
-    const items = pendingFor(party, "cowork", coworkId, matters, rows.map(asPending), { now: this.now(), ...this.pendingExtra(coworkId, party) });
+    const items = pendingFor(party, "cowork", coworkId, matters, rows.map(asPending), { now: this.now(), ...this.pendingExtra(coworkId, party), asks: this.openAsks(coworkId) });
     const key = pendingKey(items);
     const had = this.db.prepare("SELECT key, version FROM cowork_pending WHERE cowork_id = ? AND party = ?").get(coworkId, party) as Row | undefined;
     let version = had ? Number(had.version) : 1;
@@ -760,6 +761,13 @@ export class CoworkMatters {
     const out: PendingList & { coworkId: string } = { coworkId, party, items, version };
     if (party.startsWith("person:")) out.byAgent = this.byAgent(coworkId, party, matters, asPending);
     return out;
+  }
+
+  /** Each open 事项's open asks (MatterState.asks), for pendingFor: a question still open on someone stays theirs to answer
+   * when something later is what the 事项 waits on (R3-19, 2026-12-04). Not sent to clients. */
+  private openAsks(coworkId: string): Map<string, MatterOpenAsk[]> {
+    const rows = this.db.prepare("SELECT * FROM cowork_matters WHERE cowork_id = ? AND status <> 'closed'").all(coworkId) as Row[];
+    return new Map(rows.map((r) => [String(r.id), this.state(r).asks]));
   }
 
   /**
