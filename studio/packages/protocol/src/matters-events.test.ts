@@ -101,6 +101,25 @@ describe("status from events", () => {
     expect(applyMatterEvent(s, matterMessageEvent(s, { by: L, seq: 9, at: 2 }))).toMatchObject({ status: "confirm", waitingOn: [LI] });
   });
 
+  it("side (R3-14, 2026-12-04): a person's AI answers what the person was @-ed for there — not a question, a hand-set wait or anyone else's", () => {
+    const atLi = run(open, { kind: "address", at: 2, by: W, seq: 5, to: [LI] });
+    expect(atLi).toMatchObject({ status: "waiting", waitingOn: [LI] });
+    // 老李's AI says something there: answered, and replying to the asker sets no new wait on it.
+    const ev = matterMessageEvent(atLi, { by: L, seq: 6, at: 3, replyToAuthor: W, side: LI });
+    expect(ev).toEqual({ kind: "say", at: 3, by: L, seq: 6, side: LI });
+    expect(applyMatterEvent(atLi, ev)).toMatchObject({ status: "doing", waitingOn: [] });
+    // Another side's AI, or one without side (the Host's own 事项, an older service): still waits on 老李.
+    expect(applyMatterEvent(atLi, matterMessageEvent(atLi, { by: W, seq: 6, at: 3, side: WANG }))).toMatchObject({ waitingOn: [LI] });
+    expect(applyMatterEvent(atLi, matterMessageEvent(atLi, { by: L, seq: 6, at: 3 }))).toMatchObject({ waitingOn: [LI] });
+    // A question (ask) or a hand-set wait is the person's own.
+    const asked = run({ kind: "open", at: 1, by: W, status: "confirm", to: [LI] });
+    expect(applyMatterEvent(asked, matterMessageEvent(asked, { by: L, seq: 9, at: 2, side: LI }))).toMatchObject({ status: "confirm", waitingOn: [LI] });
+    const manual = run(open, { kind: "manual", at: 2, by: W, to: [LI] });
+    expect(applyMatterEvent(manual, matterMessageEvent(manual, { by: L, seq: 9, at: 3, side: LI }))).toMatchObject({ waitingOn: [LI] });
+    // A person's own message carries no side.
+    expect(matterMessageEvent(atLi, { by: LI, seq: 7, at: 3, side: LI })).toEqual({ kind: "say", at: 3, by: LI, seq: 7 });
+  });
+
   it("推送 → 已推送; passing verification → 待核对, failing → 在做; 已验 by hand; 结论 → 关闭, and it stays closed", () => {
     const pushed = run(open, { kind: "bind", at: 2, by: L }, { kind: "push", at: 3, by: LW, commits: ["3f2a91c"] });
     expect(pushed).toMatchObject({ status: "pushed", commits: ["3f2a91c"] });

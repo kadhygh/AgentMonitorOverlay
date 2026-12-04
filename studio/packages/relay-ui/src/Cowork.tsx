@@ -10,7 +10,7 @@ import { FilesList, FileViewer, PickFiles, useThreadFiles, useUpload } from "./F
 import { FloatTabs, FloatWindow, useFloats } from "./Floats.js";
 import { ListRow, ListSection, SideBlock, SidePanel, useSidePanel } from "./Layout.js";
 import { Markdown } from "./Markdown.js";
-import { asksAnswer, lookItems, LOOK_WORD, MATTER_CLS, matterLabel, matterState, mattersOf, openLine, partyText, pausedAgents, pendingSeqs, waitsInStudio, type LookItem } from "./matterView.js";
+import { agentHandledRows, asksAnswer, lookItems, LOOK_WORD, MATTER_CLS, matterLabel, matterState, mattersOf, openLine, partyText, pausedAgents, pendingSeqs, waitsInStudio, type LookItem } from "./matterView.js";
 import { errorText, useMessages } from "./Messages.js";
 import { EMPTY_COWORK_DATA, useSession, type Session } from "./session.js";
 import { copyRef, openMenu, openStudio, studioWhere, type MenuItem } from "./RefChips.js";
@@ -57,7 +57,9 @@ function unreadOf(session: Session, c: CoworkListItem) {
   const g = st.threads.find((t) => t.id === c.id);
   const unread = (g?.unread ?? 0) > 0;
   const mine = lookItems(st.pending[c.id]?.items ?? [], mattersOf(c)).length;
-  const atMe = st.mentions.find((m) => ids.has(m.threadId)) ?? null;
+  // 「[@我]」 only while it is still mine (2026-12-04, R3-14): an @ my AI answered is not.
+  const mineSeqs = new Set((st.pending[c.id]?.items ?? []).map((i) => i.seq));
+  const atMe = st.mentions.find((m) => ids.has(m.threadId) && (!st.pendingOk || mineSeqs.has(m.seq))) ?? null;
   return { unread, fresh: unread && !g?.readSeq, mine, atMe };
 }
 
@@ -420,6 +422,8 @@ export function LookPanel({ className, onClose, onNotice, onMatter }: { classNam
   const { looks, openMatter, cowork, session, toast } = ctx;
   const show = useDisplayName();
   const [busy, setBusy] = useState(false);
+  // What my own AI dealt with (2026-12-04, R3-14, the user: 折起来、不计数): there to look back at, asking nothing.
+  const byAgent = agentHandledRows(useSession(session).pending[cowork.id]?.byAgent);
   // What only asks to be seen (知会, @, 回你, 「事项 N 关了」, a stop): all at once (2026-11-27, plans/cowork.md「11-27」第 3 条,
   // 「一键都看过了」). What waits for my answer or confirmation stays: that needs me to answer.
   const notices = looks.filter((l): l is Extract<LookItem, { kind: "notice" }> => l.kind === "notice");
@@ -456,7 +460,7 @@ export function LookPanel({ className, onClose, onNotice, onMatter }: { classNam
           收起
         </button>
       </div>
-      {!looks.length && <div className="muted tiny cw-lookpanel-empty">没有等你的。有事项等你确认、或叫你来看结果时会列在这里。</div>}
+      {!looks.length && <div className="muted tiny cw-lookpanel-empty">没有等你的。有事项等你确认、或叫你来看结果时会列在这里。{byAgent.length ? "你的 AI 处理过的在下面。" : ""}</div>}
       {looks.map((l) =>
         l.kind === "matter" ? (
           <button key={l.matter.id} type="button" className={`cw-lookrow ${l.look}`} data-matter={l.matter.id} onClick={() => (onMatter ?? openMatter)(l.matter.id)}>
@@ -501,6 +505,26 @@ export function LookPanel({ className, onClose, onNotice, onMatter }: { classNam
             )}
           </div>
         ),
+      )}
+      {byAgent.length > 0 && (
+        <details className="cw-lookpanel-agent">
+          <summary title="@ 你、回你的消息，你的 AI 已经回了或标了处理了，不用你再看；知会你的、要你确认或回答的不会算在这里">
+            你的 AI 处理了 {byAgent.length} 条（近 3 天）
+          </summary>
+          {byAgent.map((r) => (
+            <button key={`a${r.seq}`} type="button" className="cw-lookrow agent" data-seq={r.seq} onClick={() => (r.matter ? (onMatter ?? openMatter)(r.matter) : onNotice(r.seq))}>
+              <span className="cw-lookrow-top">
+                <span className="cw-look agent">
+                  {r.where} · {r.word}
+                </span>
+                <span className="muted tiny">
+                  #{r.seq} · {partyText(r.by, cowork.agents, show)} {timeText(r.at)} 处理
+                </span>
+              </span>
+              <span className="cw-lookrow-text">{r.text}</span>
+            </button>
+          ))}
+        </details>
       )}
     </div>
   );

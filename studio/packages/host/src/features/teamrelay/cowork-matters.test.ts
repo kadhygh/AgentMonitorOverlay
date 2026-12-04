@@ -105,6 +105,8 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(card).toContain("你的角色：主控");
     expect(card).toContain("「策划小王」这一方在协作「穿透」里的**主控**");
     expect(card).toContain("转述之前要核对");
+    // R3-14 (a service at COWORK_ATTENTION_VERSION): what it answers for its person goes from their 要你看.
+    expect(card).toContain("策划小王 在中转「要你看」里的那一条就跟着消了");
     // amo_whoami gives the card too.
     expect(roleCard(service, lead.id)).toContain("协作「穿透」");
     expect(roleCard(service, lead.id)).toContain("里的角色：主控");

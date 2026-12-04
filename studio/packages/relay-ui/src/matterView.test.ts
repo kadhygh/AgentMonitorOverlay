@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { boundsOf, cardFor, edgeArrow, HUNG_LINE_H, layoutMatters, MATTER_CARD, splitBoard } from "./matterBoard.js";
-import { asksAnswer, basisOf, confirmParts, isQuiet, lookItems, matterState, mattersOf, myLooks, noticeOf, openLine, partyText, sideText, sinceState, waitsInStudio, waitsOnOthers } from "./matterView.js";
+import { agentHandledRows, asksAnswer, basisOf, confirmParts, isQuiet, lookItems, matterState, mattersOf, myLooks, noticeOf, openLine, partyText, sideText, sinceState, waitsInStudio, waitsOnOthers } from "./matterView.js";
 import { matterHosts, type BoardItem, type CoworkAgent, type CoworkSession, type Matter, type Message, type PendingItem } from "./shared.js";
 
 const matter = (no: number, f: Partial<Matter> = {}): Matter => ({ id: `t_${no}`, scope: "cowork", scopeId: "c", no, kind: "work", title: `事 ${no}`, owner: "person:小王", side: "小王", lead: null, status: "doing", waitingOn: [], bindings: { sessions: [], tasks: [], commits: [] }, blocker: null, dependsOn: [], gate: null, conclusion: null, history: [{ at: 1, by: "person:小王", from: null, to: "doing" }], waitingWhy: null, lastEventAt: 1, limited: false, place: null, placeVersion: 0, createdAt: 1, updatedAt: 1, version: 1, ...f });
@@ -166,5 +166,22 @@ describe("the 事项 on the board, computed", () => {
     const a = edgeArrow({ x: -400, y: 300 }, { w: 800, h: 600 })!;
     expect(a).toEqual({ x: 24, y: 300, angle: 180 });
     expect(boundsOf([{ x: 0, y: 0, w: 10, h: 10 }, { x: -5, y: 20, w: 10, h: 10 }])).toEqual({ x: -5, y: 0, w: 15, h: 30 });
+  });
+});
+
+describe("你的 AI 处理了 (R3-14)", () => {
+  it("lists the service's byAgent as rows: where, what, which AI, when; nothing without a message or an AI", () => {
+    const base = { scope: "cowork", scopeId: "t_c", matterTitle: null, matterStatus: null, seqs: [], why: { by: null, at: 1, reason: "mention", text: "" } } as const;
+    const items: PendingItem[] = [
+      { ...base, kind: "mention", matter: null, matterNo: null, seq: 7, since: 1, text: "#7 小王，穿透几个？", handledBy: "agent:studio:d_w:s-lead", handledAt: 5 },
+      { ...base, kind: "reply", matter: "t_m", matterNo: 3, seq: 9, since: 2, text: "#9 好", handledBy: "agent:studio:d_w:s-lead" },
+      { ...base, kind: "waiting", matter: "t_m", matterNo: 3, seq: null, since: 2, text: "事项 3 · x" },
+      { ...base, kind: "mention", matter: null, matterNo: null, seq: 11, since: 3, text: "#11 x" },
+    ];
+    expect(agentHandledRows(items)).toEqual([
+      { seq: 7, matter: null, where: "群聊", word: "@ 你", text: "小王，穿透几个？", by: "agent:studio:d_w:s-lead", at: 5 },
+      { seq: 9, matter: "t_m", where: "事项 3", word: "回你", text: "好", by: "agent:studio:d_w:s-lead", at: 2 },
+    ]);
+    expect(agentHandledRows(undefined)).toEqual([]);
   });
 });

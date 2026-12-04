@@ -217,3 +217,66 @@ test("协作 11-27: 进度 not called for, 要你看 jumps and 都看过了, 还
   await shot(app, "S09-ended-no-number");
   expect(pageErrors).toEqual([]);
 });
+
+// R3-14 (2026-12-04, plans/cowork-attention.md, the user: 「大部分情况我都和我这边的 agent 处理完了」): what my own AI dealt
+// with is not mine to look at — an @ it answered (replyTo), one it marked 处理了, an @ in a 事项 it then spoke in. Folded
+// under 要你看 as 「你的 AI 处理了 N 条（近 3 天）」, not counted; a 知会 to me is still mine. Light and dark.
+test("协作 12-04: what my AI dealt with leaves 要你看 and folds under it; a 知会 stays", async () => {
+  test.setTimeout(180_000);
+  store.register("程序阿杰", "pw-1234", "程序");
+  store.register("策划阿敏", "pw-1234", "策划");
+  const jie = new relay.RelayClient(server.url, store.login("程序阿杰", "pw-1234").key);
+  const min = new relay.RelayClient(server.url, store.login("策划阿敏", "pw-1234").key);
+  const jieLead = "studio:d_jie:s-lead";
+  const minLead = "studio:d_min:s-lead";
+  const via = (conv: string) => ({ kind: "ai", client: "AMO Studio", conv }) as const;
+  const cw = await jie.createCowork({ title: "机关碰撞", goal: "第 4 关的机关碰撞体积。", members: ["策划阿敏"] });
+  await jie.joinCoworkAgent(cw.id, jieLead, "碰撞代码", { role: "lead" });
+  await min.joinCoworkAgent(cw.id, minLead, "关卡文档", { role: "lead" });
+  const a1 = await min.postCowork(cw.id, { body: "@程序阿杰 滚石的碰撞半径用多少？", mentions: ["程序阿杰"], via: via(minLead) });
+  const a2 = await min.postCowork(cw.id, { body: "@程序阿杰 尖刺要不要算掉血？", mentions: ["程序阿杰"], via: via(minLead) });
+  await min.postCowork(cw.id, { body: "第 4 关的机关数量从 5 个改成 4 个，跟你说一声。", notice: ["程序阿杰"], via: via(minLead) });
+  const m = (await min.openMatter(cw.id, { title: "摆锤的判定", body: "摆锤按扇形判定", via: via(minLead) })).matter;
+  await min.postCowork(cw.id, { threadId: m.id, body: "@程序阿杰 摆锤扇形是 60 度还是 90 度？", mentions: ["程序阿杰"], via: via(minLead) });
+  expect((await jie.coworkPending({ coworkId: cw.id })).lists[0]!.items.map((i) => i.kind).sort()).toEqual(["mention", "mention", "mention", "notice", "waiting"]);
+  // 阿杰 settles them with his AI in Studio; it answers one, marks one, speaks in the 事项.
+  await jie.postCowork(cw.id, { body: "滚石半径 0.6 米（阿杰定的）", replyTo: a1.message!.seq, basis: { kind: "confirmed", person: "程序阿杰", at: Date.now() }, via: via(jieLead) });
+  await jie.markCowork(cw.id, { mark: "handled", seqs: [a2.message!.seq], via: via(jieLead) });
+  await jie.postCowork(cw.id, { threadId: m.id, body: "按 90 度做（阿杰定的）", basis: { kind: "confirmed", person: "程序阿杰", at: Date.now() }, via: via(jieLead) });
+  expect((await jie.coworkPending({ coworkId: cw.id })).lists[0]!.items.map((i) => i.kind)).toEqual(["notice"]);
+
+  const { app, page: A } = await launch("程序阿杰", "AJIE-PC");
+  await size(app, 1280, 800);
+  await theme(A, "light");
+  await A.locator(".rail-item", { hasText: "协作" }).click();
+  const row = A.locator(".cowork-row", { hasText: "机关碰撞" });
+  await expect(row).toContainText("[要你看 1]");
+  await expect(row).not.toContainText("[@我]");
+  // (One item: the row's number would open it directly; the panel is the head's 要你看.)
+  await row.click();
+  await A.locator(".cowork-view .page-head .cw-look-btn").click();
+  const look = A.locator(".cw-lookpanel");
+  await expect(look.locator(".cw-lookrow:not(.agent)")).toHaveCount(1);
+  await expect(look.locator(".cw-lookrow.notice")).toContainText("机关数量从 5 个改成 4 个");
+  // The fold: closed at first, not counted.
+  const fold = look.locator(".cw-lookpanel-agent");
+  await expect(fold.locator("summary")).toHaveText("你的 AI 处理了 3 条（近 3 天）");
+  await expect(A.locator(".cowork-view .page-head .cw-look-btn")).toHaveText("要你看 1");
+  await expect(fold.locator(".cw-lookrow.agent").first()).toBeHidden();
+  await fold.locator("summary").click();
+  await expect(fold.locator(".cw-lookrow.agent")).toHaveCount(3);
+  await expect(fold.locator(".cw-lookrow.agent", { hasText: "滚石的碰撞半径" })).toContainText("群聊 · @ 你");
+  await expect(fold.locator(".cw-lookrow.agent", { hasText: "滚石的碰撞半径" })).toContainText("处理");
+  await expect(fold.locator(".cw-lookrow.agent", { hasText: "摆锤扇形" })).toContainText("事项 1 · @ 你");
+  await noSideOverflow(A);
+  await shot(app, "S10-look-agent-handled");
+  await theme(A, "dark");
+  await shot(app, "S10-look-agent-handled-dark");
+  await theme(A, "light");
+  // A row opens where it was: the 群聊 message.
+  await fold.locator(".cw-lookrow.agent", { hasText: "滚石的碰撞半径" }).click();
+  await expect(A.locator(`.msg[data-seq="${a1.message!.seq}"]`)).toBeInViewport();
+  // The 事项 no longer waits on 阿杰: his AI answered.
+  expect((await jie.cowork(cw.id)).cowork.matters!.find((x) => x.id === m.id)!.waitingOn).toEqual([]);
+  expect(pageErrors).toEqual([]);
+});

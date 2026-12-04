@@ -189,7 +189,7 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await expect(box).toHaveValue("");
   const mine = A.locator(".msg.mine", { hasText: "FireTimer 的起转段我加好了" });
   // Its 回执 (2026-11-25, in place of the trail): one line, each recipient on hover — 小王's AI 排队 → 送到 → 处理了 (its reply).
-  const toWangAi = mine.locator(".cw-rc-row", { hasText: "策划小王的主控" });
+  const toWangAi = mine.locator(".cw-rc-row").filter({ has: A.locator("b", { hasText: /^策划小王的主控$/ }) });
   await expect(mine.locator(".cw-rc-sum")).toContainText("排队");
   await expect(toWangAi).toHaveClass(/st-queued/);
   // 小王's Studio takes it (its session's turn is over), then the AI answers it.
@@ -200,6 +200,8 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await wangStudio.reportCoworkAgents([{ mark: wangAi, state: "busy" }]);
   await wangStudio.postCowork(cw.id, { kind: "text", body: "可以，起转 0.8 秒；满速段我按每秒 20 发配，过热从第 6 秒开始。", replyTo: inbox.items[0]!.message.seq, via: viaWang });
   await expect(toWangAi).toHaveClass(/st-handled/);
+  // 小王 himself: his AI answered it, so his is 处理了 too, saying by whom (2026-12-04, R3-14).
+  await expect(mine.locator(".cw-rc-row").filter({ has: A.locator("b", { hasText: /^策划小王$/ }) })).toContainText("处理了（策划小王的主控）");
   await expect(mine.locator(".cw-rc-sum")).toContainText("处理了");
   const reply = A.locator(".msg.by-ai", { hasText: "起转 0.8 秒" });
   await expect(reply.locator(".cw-reply-to")).toHaveText("↳ 回 程序老李");
@@ -319,15 +321,12 @@ test("协作: @ another's AI from queue to reply, an AI's @ at once, 事项 wind
   await expect(first.locator(".cw-conclusion")).toContainText("回落 1.2 秒线性");
   await expect(B.locator(".cw-decisions")).toContainText("回落 1.2 秒线性");
   // 老李 closed 小王's 事项 (the close box started ticked: it was a 请人确认, so the conclusion is a 口径). 小王's side is told
-  // (2026-11-25, plans/collab-agent-spec.md 「v6 之后定的」): 「事项 1 关了」 in his 要你看 until he has seen it.
+  // (2026-11-25, plans/collab-agent-spec.md 「v6 之后定的」): 「事项 1 关了」 — to his 主控 only, he has an AI in the 协作
+  // (2026-12-04, R3-14 plans/cowork-attention.md: a closing is progress), so not in his 要你看.
+  await expect.poll(async () => (await wangStudio.coworkPending({ coworkId: cw.id, party: `agent:${wangAi}` })).lists[0]!.items.map((i) => i.kind)).toContain("closed");
   const lookB = B.locator(".cowork-view .page-head .cw-look-btn");
   await lookB.click();
-  const closedRow = B.locator(".cw-look-drop .cw-lookrow.notice", { hasText: "关了" });
-  await expect(closedRow.locator(".cw-look")).toHaveText("事项 1 · 关了");
-  await expect(closedRow).toContainText("回落 1.2 秒线性");
-  await shot(wang.app, "C09-matter-closed-told");
-  await closedRow.getByRole("button", { name: "看过了" }).click();
-  await expect(closedRow).toHaveCount(0);
+  await expect(B.locator(".cw-look-drop .cw-lookrow", { hasText: "关了" })).toHaveCount(0);
   await lookB.click();
   expect(ask.thread?.id).toBeTruthy();
   await shot(li.app, "C09-matter-closed");

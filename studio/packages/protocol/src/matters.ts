@@ -400,6 +400,10 @@ export interface MatterEvent {
   /** say / address / answer: an AI recording its own person's answer (basis confirmed by them): it answers what was asked
    * of that person in Studio too. */
   for?: Party;
+  /** say / address / answer by an AI: the person it speaks for (its owner, 2026-12-04 R3-14 plans/cowork-attention.md).
+   * What that person was @-ed or replied to for there (an "address" wait) is answered by it too: their AI answered. A
+   * question, a 闸门, a hand-set wait still wait on the person. */
+  side?: Party;
   note?: string;
 }
 
@@ -458,7 +462,7 @@ export function applyMatterEvent(s: MatterState | null, e: MatterEvent): MatterS
   const person = e.by.startsWith("person:");
   // Whoever says something in it has answered what was asked of them there.
   const answered = () => {
-    next.asks = next.asks.map((a) => ({ ...a, to: a.to.filter((p) => p !== e.by && !(a.reason === "studio" && p === e.for)) })).filter((a) => a.to.length > 0);
+    next.asks = next.asks.map((a) => ({ ...a, to: a.to.filter((p) => p !== e.by && !(a.reason === "studio" && p === e.for) && !(a.reason === "address" && p === e.side)) })).filter((a) => a.to.length > 0);
   };
   const ask = (reason: MatterWaitReason, to: Party[], st: "waiting" | "confirm") => {
     const who = to.filter((p) => p !== e.by);
@@ -584,16 +588,19 @@ export function deriveMatter(events: readonly MatterEvent[]): MatterState | null
  * that reply answers something that author asked of me there (then it only answers: otherwise every answer would set the
  * 事项 waiting on the one who asked). A person answering what they were asked to confirm is an "answer".
  */
-export function matterMessageEvent(s: Pick<MatterState, "asks"> | null, m: { by: Party; seq: number; at: number; mentions?: readonly Party[]; replyToAuthor?: Party | null; for?: Party | null }): MatterEvent {
+export function matterMessageEvent(s: Pick<MatterState, "asks"> | null, m: { by: Party; seq: number; at: number; mentions?: readonly Party[]; replyToAuthor?: Party | null; for?: Party | null; side?: Party | null }): MatterEvent {
   const asks = s?.asks ?? [];
   const to = new Set<Party>(m.mentions ?? []);
-  if (m.replyToAuthor && !asks.some((a) => a.by === m.replyToAuthor && a.to.includes(m.by))) to.add(m.replyToAuthor);
+  // An AI answering what its person was @-ed for (side, 2026-12-04) answers it, as the person would: no new wait on the asker.
+  const mine = (a: MatterOpenAsk) => a.to.includes(m.by) || (!!m.side && a.reason === "address" && a.to.includes(m.side));
+  if (m.replyToAuthor && !asks.some((a) => a.by === m.replyToAuthor && mine(a))) to.add(m.replyToAuthor);
   to.delete(m.by);
   // An AI recording its person's answer (2026-11-26): that person's Studio ask is answered with it.
   const forP = m.for && asks.some((a) => a.reason === "studio" && a.to.includes(m.for!)) ? { for: m.for } : {};
-  if (to.size) return { kind: "address", at: m.at, by: m.by, seq: m.seq, to: [...to], ...forP };
+  const sideP = m.side && m.by.startsWith("agent:") ? { side: m.side } : {};
+  if (to.size) return { kind: "address", at: m.at, by: m.by, seq: m.seq, to: [...to], ...forP, ...sideP };
   const answers = (m.by.startsWith("person:") && asks.some((a) => (a.reason === "ask" || a.reason === "limit") && a.to.includes(m.by))) || !!forP.for;
-  return { kind: answers ? "answer" : "say", at: m.at, by: m.by, seq: m.seq, ...forP };
+  return { kind: answers ? "answer" : "say", at: m.at, by: m.by, seq: m.seq, ...forP, ...sideP };
 }
 
 // ---- messages: receipts and marks
@@ -613,10 +620,13 @@ export interface Receipt {
   handledAt: number | null;
   /** handled by closing the 事项 (not marked by the recipient). */
   byClose?: boolean;
+  /** A person's: handled by their own AI (its mark), which answered it or marked it 处理了 (2026-12-04, R3-14
+   * plans/cowork-attention.md): not in their 要你看 any more, listed under 「你的 AI 处理了」. */
+  byAgent?: string;
 }
 
 /** Move a receipt forward (never back): to `state` at `at`, filling earlier steps it skipped. */
-export function advanceReceipt(r: Receipt, state: ReceiptState, at: number, byClose = false): Receipt {
+export function advanceReceipt(r: Receipt, state: ReceiptState, at: number, byClose = false, byAgent?: string): Receipt {
   if (RECEIPT_ORDER[state] <= RECEIPT_ORDER[r.state]) return r;
   const next: Receipt = { ...r, state };
   if (RECEIPT_ORDER[state] >= 1 && next.deliveredAt === null) next.deliveredAt = at;
@@ -624,6 +634,7 @@ export function advanceReceipt(r: Receipt, state: ReceiptState, at: number, byCl
   if (state === "handled") {
     next.handledAt = at;
     if (byClose) next.byClose = true;
+    if (byAgent) next.byAgent = byAgent;
   }
   return next;
 }
@@ -873,6 +884,9 @@ export interface PendingItem {
   text: string;
   /** The whole message, for an @ of me, a reply to me and a 知会 (the wake-up message quotes them in full). */
   body?: string;
+  /** In PendingList.byAgent: which of my AIs dealt with it (its party) and when. */
+  handledBy?: Party;
+  handledAt?: number;
 }
 
 /** A participant's list: GET /api/pending (the service, one 协作 or all mine) and the Host's patrol read it the same way. */
@@ -881,7 +895,14 @@ export interface PendingList {
   items: PendingItem[];
   /** The service's: goes up whenever this list's content changes (pendingKey changed), so a caller compares one number. */
   version: number;
+  /** A person's (2026-12-04, R3-14): what would be here but their own AI dealt with it, the last BY_AGENT_DAYS days,
+   * newest first, at most BY_AGENT_MAX — shown folded under 要你看, not counted. Missing from older services. */
+  byAgent?: PendingItem[];
 }
+
+/** How far back, and how many, PendingList.byAgent goes (the user 12-04: 「你的 AI 处理了 N 条（近 3 天）」). */
+export const BY_AGENT_DAYS = 3;
+export const BY_AGENT_MAX = 20;
 
 /** The Host's patrol (the user 11-24: 每 2 分钟, wakes a 主控 only when its list changed, with only what changed). */
 export const PATROL_MS = 2 * 60_000;

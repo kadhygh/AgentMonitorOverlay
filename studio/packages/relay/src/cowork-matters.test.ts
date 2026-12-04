@@ -274,7 +274,8 @@ describe("回执和待我处理", () => {
     expect(after.version).toBeGreaterThan(wangList.version);
     await expect.poll(() => of(wangEvents, "pending").filter((e) => e.party === agentParty(WANG_AI)).at(-1)?.version).toBe(after.version);
     // Closing the 事项 (2026-11-25): the closing side's are 处理了, by closing; the other side's unseen ones stay as they
-    // are, and its 主控 and person get 「事项 1 关了」 instead, until they have seen it.
+    // are, and its 主控 gets 「事项 1 关了」 instead, until it has seen it — not its person, who has an AI in it (2026-12-04,
+    // R3-14: a closing is progress).
     const opening = (await li.messages(m.id)).messages[0]!.seq;
     await li.patchMatter(id, m.id, { status: "closed", via: ai(LI_AI) });
     const msgs = (await li.messages(m.id)).messages;
@@ -282,18 +283,15 @@ describe("回执和待我处理", () => {
     expect(msgs.find((x) => x.seq === opening)!.receipts!.find((r) => r.party === agentParty(WANG_AI))).toMatchObject({ state: "delivered" });
     const line = msgs.find((x) => x.closed)!;
     expect(line).toMatchObject({ kind: "event", closed: true, body: "事项 1「穿透判定」关了：（没写结论）" });
-    expect(line.receipts!.map((r) => r.party).sort()).toEqual([agentParty(WANG_AI), personParty("策划小王")].sort());
+    expect(line.receipts!.map((r) => r.party)).toEqual([agentParty(WANG_AI)]);
     const wangClosed = (await wang.coworkPending({ coworkId: id, party: agentParty(WANG_AI) })).lists[0]!.items;
     expect(wangClosed.map((i) => [i.kind, i.matter, i.seq])).toEqual([["closed", m.id, line.seq]]);
-    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items.map((i) => i.kind)).toEqual(["closed"]);
+    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
     expect((await li.coworkPending({ coworkId: id, party: agentParty(LI_AI) })).lists[0]!.items).toEqual([]);
     // Seen (the agent reads; the person marks it 看过了): gone.
     await li.coworkFeed(id, 0, LI_AI);
     await wang.markCowork(id, { mark: "seen", seqs: [line.seq], via: ai(WANG_AI) });
     expect((await wang.coworkPending({ coworkId: id, party: agentParty(WANG_AI) })).lists[0]!.items).toEqual([]);
-    await wang.markCowork(id, { mark: "seen", seqs: [line.seq] });
-    expect((await wang.coworkPending({ coworkId: id })).lists[0]!.items).toEqual([]);
-    expect((await wang.messages(m.id)).messages.find((x) => x.closed)!.receipts!.find((r) => r.party === personParty("策划小王"))).toMatchObject({ state: "handled" });
   });
 
   it("counts an @ in the 群聊 until handled, a reply to it handles it, and a long poll answers when the list changes", async () => {
@@ -695,12 +693,12 @@ describe("事项归做的那一方、闸门、执行的收件", () => {
     await expect(wang.concludeCowork(id, m.id, "做完了", ai(WANG_AI))).rejects.toMatchObject({ status: 403 });
     await expect(wang.joinCoworkAgent(id, WANG_W, "抢着做", { role: "worker", matter: m.id })).rejects.toMatchObject({ status: 403, message: expect.stringContaining("执行由那方的主控开") });
     await wang.postCowork(id, { threadId: m.id, body: "默认值 10", agentMentions: [LI_AI], via: ai(WANG_AI) });
-    // Its own side staffs and closes it; 小王's side is told.
+    // Its own side staffs and closes it; 小王's side is told — his 主控 (not him since 2026-12-04, R3-14).
     await li.joinCoworkAgent(id, LI_W, "写代码", { role: "worker", matter: m.id });
     await li.patchMatter(id, m.id, { conclusion: "上限从 config/rate.json 读", via: ai(LI_AI) });
     const items = async (c: RelayClient, party: Party) => (await c.coworkPending({ coworkId: id, party })).lists[0]!.items.filter((i) => i.matter === m.id).map((i) => i.kind);
     expect(await items(wang, agentParty(WANG_AI))).toEqual(["closed"]);
-    expect(await items(wang, personParty("策划小王"))).toEqual(["closed"]);
+    expect(await items(wang, personParty("策划小王"))).toEqual([]);
     expect(await items(li, agentParty(LI_AI))).toEqual([]);
     // A word from the one who asked after it closed leaves it closed (the 2026-11-25 run: 小王's AI answering 「关了」 reopened it).
     await wang.postCowork(id, { threadId: m.id, body: "核过了，谢谢", agentMentions: [LI_AI], via: ai(WANG_AI) });
@@ -992,5 +990,85 @@ describe("11-27：AI 暂停看得见、能清；结束的协作不挂数字", ()
     expect((await wang.coworkPending({})).lists.find((l) => l.coworkId === id)!.items).toEqual([]);
     await wang.updateCowork(id, { ended: false });
     expect(await mine()).toEqual(["mention"]);
+  });
+});
+
+// R3-14 (2026-12-04, plans/cowork-attention.md, the user: 「大部分情况我都和我这边的 agent 处理完了」): what a person's own AI
+// dealt with is not theirs to look at any more; what asks the person themselves still is.
+describe("我的 AI 处理过的不再叫我", () => {
+  const mine = async (c: RelayClient, id: string) => (await c.coworkPending({ coworkId: id })).lists[0]!;
+  const receiptOf = async (c: RelayClient, threadId: string, seq: number, party: Party) => (await c.messages(threadId)).messages.find((x) => x.seq === seq)!.receipts!.find((r) => r.party === party);
+
+  it("群聊: an @ of me goes when my AI answers it (replyTo) or marks it 处理了 — not the other side's AI, not a 「进度」 of mine; listed under byAgent", async () => {
+    const { wang, li, id } = await team();
+    const at = await li.postCowork(id, { body: "小王，穿透 2 个还是 3 个？", mentions: ["策划小王"] });
+    expect((await mine(wang, id)).items.map((i) => [i.kind, i.seq])).toEqual([["mention", at.message!.seq]]);
+    // The other side's AI answering is not my AI answering; my AI's progress line answers nobody.
+    await li.postCowork(id, { body: "我先按 2 个做", replyTo: at.message!.seq, via: ai(LI_AI) });
+    await wang.postCowork(id, { body: "进度：文档在改", via: ai(WANG_AI) });
+    expect((await mine(wang, id)).items.map((i) => i.seq)).toEqual([at.message!.seq]);
+    expect((await mine(wang, id)).byAgent).toEqual([]);
+    const answer = await wang.postCowork(id, { body: "2 个，已和小王确认", replyTo: at.message!.seq, basis: { kind: "confirmed", person: "策划小王", at: Date.now() }, via: ai(WANG_AI) });
+    const after = await mine(wang, id);
+    expect(after.items).toEqual([]);
+    expect(after.byAgent!.map((i) => [i.kind, i.seq, i.handledBy])).toEqual([["mention", at.message!.seq, agentParty(WANG_AI)]]);
+    expect(await receiptOf(li, id, at.message!.seq, personParty("策划小王"))).toMatchObject({ state: "handled", byAgent: WANG_AI });
+    expect(answer.message!.seq).toBeGreaterThan(at.message!.seq);
+
+    // cowork_mark 处理了 by my AI: the same.
+    const at2 = await li.postCowork(id, { body: "小王，图标也换吗？", mentions: ["策划小王"] });
+    await wang.markCowork(id, { mark: "handled", seqs: [at2.message!.seq], via: ai(WANG_AI) });
+    expect((await mine(wang, id)).items).toEqual([]);
+    expect((await mine(wang, id)).byAgent!.map((i) => i.seq)).toEqual([at2.message!.seq, at.message!.seq]);
+  });
+
+  it("stays mine: a 知会 to me (my own AI's too), and nothing of someone else's is touched", async () => {
+    const { wang, li, zhou, id } = await team();
+    await wang.addCoworkMembers(id, ["美术小周"]);
+    const n = await li.postCowork(id, { body: "射速表改了，要你看一眼", notice: ["策划小王"], mentions: ["策划小王", "美术小周"] });
+    const own = await wang.postCowork(id, { body: "这条要你自己看", notice: ["策划小王"], via: ai(WANG_AI) });
+    await wang.postCowork(id, { body: "看过了", replyTo: n.message!.seq, handled: [own.message!.seq], via: ai(WANG_AI) });
+    // (n @-s me as well: it is listed as the @.)
+    expect((await mine(wang, id)).items.map((i) => [i.kind, i.seq])).toEqual([
+      ["notice", own.message!.seq],
+      ["mention", n.message!.seq],
+    ]);
+    expect((await mine(wang, id)).byAgent).toEqual([]);
+    // 小周 has no AI here: her @ is still hers.
+    expect((await mine(zhou, id)).items.map((i) => [i.kind, i.seq])).toEqual([["mention", n.message!.seq]]);
+  });
+
+  it("事项: my AI saying something there answers an @ of me — the 事项 stops waiting on me; a question asked of me still waits", async () => {
+    const { wang, li, id } = await team();
+    const m = (await li.openMatter(id, { title: "穿透判定", body: "改碰撞层", via: ai(LI_AI) })).matter;
+    const at = await li.postCowork(id, { threadId: m.id, body: "小王，穿透要算召唤物吗？", mentions: ["策划小王"], via: ai(LI_AI) });
+    const now = async () => (await wang.cowork(id)).cowork.matters!.find((x) => x.id === m.id)!;
+    expect(await now()).toMatchObject({ status: "waiting", waitingOn: [personParty("策划小王")], waitingWhy: { reason: "address" } });
+    expect((await mine(wang, id)).items.map((i) => i.kind).sort()).toEqual(["mention", "waiting"]);
+    // My AI answers without naming the message: in a 事项 that is enough. It does not set the 事项 waiting on the asker.
+    await wang.postCowork(id, { threadId: m.id, body: "算，召唤物也穿透", basis: { kind: "confirmed", person: "策划小王", at: Date.now() }, via: ai(WANG_AI) });
+    expect(await now()).toMatchObject({ status: "doing", waitingOn: [] });
+    expect((await mine(wang, id)).items).toEqual([]);
+    expect((await mine(wang, id)).byAgent!.map((i) => [i.kind, i.seq])).toEqual([["mention", at.message!.seq]]);
+
+    // A question to me (cowork_ask): mine until I answer, whatever my AI says there.
+    const q = await li.askCowork(id, { to: "策划小王", title: "要不要加音效", body: "穿透时加不加音效？", via: ai(LI_AI) });
+    await wang.postCowork(id, { threadId: q.thread!.id, body: "我觉得要加", replyTo: q.message!.seq, via: ai(WANG_AI) });
+    const left = await mine(wang, id);
+    // (The 事项 now waits on the asker — the AI's reply addresses it, as before —, but the question to me is still open.)
+    expect(left.items.map((i) => [i.kind, i.seq])).toContainEqual(["message", q.message!.seq]);
+    expect(await receiptOf(wang, q.thread!.id, q.message!.seq, personParty("策划小王"))).not.toMatchObject({ state: "handled" });
+  });
+
+  it("「事项 N 关了」 goes to a person only when no AI of theirs is in the 协作", async () => {
+    const { wang, li, id } = await team();
+    await wang.leaveCoworkAgent(id, WANG_AI);
+    const m = (await li.openMatter(id, { title: "穿透判定", body: "x", via: ai(LI_AI) })).matter;
+    await li.postCowork(id, { threadId: m.id, body: "小王看下", mentions: ["策划小王"], via: ai(LI_AI) });
+    await wang.postCowork(id, { threadId: m.id, body: "好" });
+    await li.patchMatter(id, m.id, { status: "closed", conclusion: "穿透 2 个", via: ai(LI_AI) });
+    const line = (await li.messages(m.id)).messages.find((x) => x.closed)!;
+    expect(line.receipts!.map((r) => r.party)).toEqual([personParty("策划小王")]);
+    expect((await mine(wang, id)).items.map((i) => i.kind)).toEqual(["closed"]);
   });
 });

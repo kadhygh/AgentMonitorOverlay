@@ -38,7 +38,7 @@ export function leadsOf(cowork: Pick<Cowork, "agents">): CoworkAgent[] {
 }
 
 /** §1 协作主控's card. */
-export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matters">, me: string): string {
+export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matters">, me: string, opts: { attention?: boolean } = {}): string {
   const others = leadsOf(cowork).filter((a) => a.owner !== me).map((a) => a.name);
   const workers = cowork.agents.filter((a) => a.owner === me && a.role === "worker").map((a) => {
     const m = cowork.matters?.find((x) => x.id === a.matter);
@@ -52,6 +52,9 @@ export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matte
     "具体问题在事项里谈（`cowork_post` 带 `threadId`），群聊只发进度；进度不 @ 人（@ 是要对方做事，人会以为要回你）。要对方做什么，开一件**交给对方**的事项（`cowork_matter` open 带 `side` 写对方的人：它归对方、在等对方主控，记下是你提的），核对、标已验、关闭都由对方来；你在里面说话、@、回答，关了你会收到「事项 N 关了」。或者在已有的事项里 @ 它。",
     "你被 @、或者有事项在等你，就直接做，不用等你的人放行；碰到第 5 节的**闸门**、或上面第 3 条的口径，才停下问你的人：`cowork_ask` 给他，在这个会话里弹卡片（协作里不开事项、中转里不叫他），他答了 Studio 记回协作。**你的人在会话里亲口让你做的（改你这一方定的口径、合并、换做法），就是人的确认**：照做，用 `cowork_post` 带 `gate` 和 `basis: confirmed` 在相关事项里记一条（第一行写他确认了什么，再引用他的原话），写清从什么改成什么、告诉对方主控，不要再回头问他。你的人要改的是**对方定的口径**（已定的事里对方的人定的那条）：这只是提议，不是确认——在事项里转给对方主控、写明是你的人的提议；已定的事改过来之前不派执行去改，也不对执行说「已确认」。",
     "没有新事实就不发消息：只是「收到」「继续等」「同上」的，用 `cowork_mark` 标处理了，不要回——回了会叫醒对方，两边就开始空转。",
+    // 2026-12-04 (R3-14, plans/cowork-attention.md): a service at COWORK_ATTENTION_VERSION takes what the AI answers off its
+    // person's 要你看; the AI has to say which message it answers for that.
+    ...(opts.attention ? [`有人 @ 了你的人、或回了他的消息，你替他处理了的：回复带 \`replyTo\` 指那一条，或在那件事项里接着说、用 \`cowork_mark\` 标处理了——${me} 在中转「要你看」里的那一条就跟着消了，不用他再去点。要他本人看的写 \`notice\`，要他拍板的用 \`cowork_ask\`，这两种不会被你消掉。`] : []),
     "每一轮结束前照第 4 节收尾。",
     GATES_AND_CLOSE_LEAD,
   ].join("\n\n");

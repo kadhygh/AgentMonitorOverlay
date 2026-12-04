@@ -481,7 +481,7 @@ function ReceiptLine({ m }: { m: Message }) {
             <b>{partyText(r.party, cowork.agents, show)}</b>
             <span>
               {RECEIPT_STATE_LABEL[r.state]}
-              {r.byClose ? "（事项关了）" : ""} · {timeText(at(r))}
+              {r.byClose ? "（事项关了）" : r.byAgent ? `（${partyText(`agent:${r.byAgent}`, cowork.agents, show)}）` : ""} · {timeText(at(r))}
             </span>
           </span>
         ))}

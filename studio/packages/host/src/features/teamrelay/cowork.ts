@@ -1,5 +1,5 @@
 import { inTurn, nameLine, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
-import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_ASK_VERSION, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, COWORK_RETRACT_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
+import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_ASK_VERSION, COWORK_ATTENTION_VERSION, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, COWORK_RETRACT_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { noteCoworkKnown } from "../../core/role.js";
 import { HostError, isRemoteCopy, MAX_QUESTION_CHARS } from "../../core/shared.js";
@@ -86,6 +86,12 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
   readonly pendingCounts = new Map<string, number>();
 
   // ---- what the service can do
+
+  /** The version as last read (0: not read yet), for what has to be said at once (a role card). */
+  knownVersion(): number {
+    const server = this.teamLink.login()?.account.server;
+    return server ? (this.versions.get(server)?.v ?? 0) : 0;
+  }
 
   /** The service's 协作 version (0 when unknown: signed out or unreachable), read again every 5 minutes. */
   async version(): Promise<number> {
@@ -213,7 +219,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       const lead = c.agents.find((x) => x.role === "lead" && x.owner === a.owner);
       if (m) return `${head}\n\n${workerCard(c, lead?.name ?? `${me} 这一方的主控`, m)}${goal}${repo}`;
     }
-    if (a?.role === "lead") return `${head}\n\n${leadCard(c, me)}${goal}${repo}\n\n工具：cowork_read（看全局：角色、开着的事项、已定的事、待你处理）、cowork_post、cowork_matter（开、改、关事项）、cowork_ask（要人拍板）、cowork_mark（标处理了）、cowork_retract、cowork_board、cowork_note；派执行用 session_start 带 matter。`;
+    if (a?.role === "lead") return `${head}\n\n${leadCard(c, me, { attention: this.knownVersion() >= COWORK_ATTENTION_VERSION })}${goal}${repo}\n\n工具：cowork_read（看全局：角色、开着的事项、已定的事、待你处理）、cowork_post、cowork_matter（开、改、关事项）、cowork_ask（要人拍板）、cowork_mark（标处理了）、cowork_retract、cowork_board、cowork_note；派执行用 session_start 带 matter。`;
     return `${head}\n\n${unassignedCard(c, me)}${goal}${repo}`;
   }
 

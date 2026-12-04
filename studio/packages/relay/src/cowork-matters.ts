@@ -15,6 +15,8 @@ import {
   pendingFor,
   pendingKey,
   personParty,
+  BY_AGENT_DAYS,
+  BY_AGENT_MAX,
   statusFromSession,
   type GateKind,
   type Matter,
@@ -27,6 +29,7 @@ import {
   type Party,
   type PausedThread,
   type PendingList,
+  type PendingItem,
   type PendingMessage,
   type Receipt,
   type ReceiptState,
@@ -208,6 +211,9 @@ export class CoworkMatters {
     if (!cols.includes("from_side")) db.exec("ALTER TABLE cowork_matters ADD COLUMN from_side TEXT;");
     // 2026-11-26 (plans/cowork.md「11-26 定」c): the 事项 a small one is about — drawn as a line on that one's card.
     if (!cols.includes("about")) db.exec("ALTER TABLE cowork_matters ADD COLUMN about TEXT;");
+    // 2026-12-04 (R3-14, plans/cowork-attention.md): a person's receipt handled by their own AI (its mark).
+    const rcols = (db.prepare("PRAGMA table_info(cowork_receipts)").all() as Row[]).map((r) => String(r.name));
+    if (!rcols.includes("by_agent")) db.exec("ALTER TABLE cowork_receipts ADD COLUMN by_agent TEXT;");
     this.migrate();
   }
 
@@ -439,7 +445,8 @@ export class CoworkMatters {
     for (const s of sides) {
       if (s === mine) continue;
       if (leads[s]) to.push(agentParty(leads[s]!));
-      if (people.has(s)) to.push(personParty(s));
+      // Their 主控 hears of it (2026-12-04, R3-14: a closing is progress, 「进度不叫人」); a person whose side has none is told.
+      if (people.has(s) && !leads[s]) to.push(personParty(s));
     }
     if (!to.length) return;
     const who = parseParty(e.by);
@@ -507,6 +514,7 @@ export class CoworkMatters {
       handledAt: r.handled_at == null ? null : Number(r.handled_at),
     };
     if (Number(r.by_close) === 1) out.byClose = true;
+    if (r.by_agent != null) out.byAgent = String(r.by_agent);
     return out;
   }
 
@@ -516,16 +524,16 @@ export class CoworkMatters {
   }
 
   private writeReceipt(seq: number, r: Receipt): void {
-    this.db.prepare("UPDATE cowork_receipts SET state = ?, delivered_at = ?, seen_at = ?, handled_at = ?, by_close = ? WHERE seq = ? AND party = ?").run(r.state, r.deliveredAt, r.seenAt, r.handledAt, r.byClose ? 1 : 0, seq, r.party);
+    this.db.prepare("UPDATE cowork_receipts SET state = ?, delivered_at = ?, seen_at = ?, handled_at = ?, by_close = ?, by_agent = ? WHERE seq = ? AND party = ?").run(r.state, r.deliveredAt, r.seenAt, r.handledAt, r.byClose ? 1 : 0, r.byAgent ?? null, seq, r.party);
     this.touchedNow.receipts.add(seq);
   }
 
   /** Moves one receipt forward; returns it when it moved. */
-  advance(seq: number, party: Party, state: ReceiptState, byClose = false): Receipt | null {
+  advance(seq: number, party: Party, state: ReceiptState, byClose = false, byAgent?: string): Receipt | null {
     const row = this.db.prepare("SELECT * FROM cowork_receipts WHERE seq = ? AND party = ?").get(seq, party) as Row | undefined;
     if (!row) return null;
     const was = this.receiptOf(row);
-    const next = advanceReceipt(was, state, this.now(), byClose);
+    const next = advanceReceipt(was, state, this.now(), byClose, byAgent);
     if (next === was) return null;
     this.writeReceipt(seq, next);
     this.touchedNow.coworks.add(String(row.cowork_id));
@@ -562,9 +570,14 @@ export class CoworkMatters {
       // An AI writing down its own person's answer (basis confirmed by them, 2026-11-26): what it asked them in Studio is
       // answered.
       const own = message.via.kind === "ai" && message.basis?.kind === "confirmed" && message.basis.person === message.author ? personParty(message.author) : null;
-      this.apply(matter.id, matterMessageEvent(this.state(r), { by: author, seq: message.seq, at, mentions, replyToAuthor: replied ? authorParty(replied) : null, for: own }));
+      const owner = message.via.kind === "ai" ? this.ownerOf(coworkId, author) : null;
+      this.apply(matter.id, matterMessageEvent(this.state(r), { by: author, seq: message.seq, at, mentions, replyToAuthor: replied ? authorParty(replied) : null, for: own, side: owner ? personParty(owner) : null }));
       if (message.commits?.length) this.apply(matter.id, { kind: "push", at, by: author, seq: message.seq, commits: message.commits });
       if (message.verify) this.apply(matter.id, { kind: "verify", at, by: author, seq: message.seq, passed: message.verify.passed, ...(message.verify.how ? { note: message.verify.how } : {}) });
+      // An AI saying something in a 事项 has answered for its person there (2026-12-04, R3-14): what came to the person in
+      // it before is theirs no more — the rule 「whoever says something in it has answered what was asked of them there」,
+      // for the person the AI speaks for. Not in the 群聊: a 「进度」 there answers nobody's @.
+      if (message.via.kind === "ai") this.agentHandled(coworkId, author, { threadId: message.threadId, upTo: message.seq - 1 });
     }
     return this.receipts(message.seq);
   }
@@ -597,6 +610,42 @@ export class CoworkMatters {
   handledInThread(threadId: string, party: Party, upTo: number): void {
     const rows = this.db.prepare("SELECT seq FROM cowork_receipts WHERE thread_id = ? AND party = ? AND seq <= ? AND state <> 'handled'").all(threadId, party, upTo) as Row[];
     for (const r of rows) this.advance(Number(r.seq), party, "handled");
+    const cw = this.db.prepare("SELECT cowork_id FROM cowork_receipts WHERE thread_id = ? LIMIT 1").get(threadId) as Row | undefined;
+    if (cw) this.agentHandled(String(cw.cowork_id), party, { threadId, upTo });
+  }
+
+  /**
+   * An AI dealt with these messages — answered one (replyTo), marked them 处理了, said something after them in a 事项 (2026-12-04,
+   * R3-14, plans/cowork-attention.md, the user: 「大部分情况我都和我这边的 agent 处理完了」): its owner's receipts for them are
+   * 处理了 too, noted `byAgent`. Not what asks the person themselves (ownerKeeps). A person's own marks: nothing here.
+   */
+  agentHandled(coworkId: string, agent: Party, which: number[] | { threadId: string; upTo: number }): void {
+    if (!agent.startsWith("agent:")) return;
+    const owner = this.ownerOf(coworkId, agent);
+    if (!owner) return;
+    const me = personParty(owner);
+    const rows = Array.isArray(which)
+      ? which.length
+        ? (this.db.prepare(`SELECT seq FROM cowork_receipts WHERE cowork_id = ? AND party = ? AND state <> 'handled' AND seq IN (${which.map(() => "?").join(",")})`).all(coworkId, me, ...which) as Row[])
+        : []
+      : (this.db.prepare("SELECT seq FROM cowork_receipts WHERE thread_id = ? AND party = ? AND seq <= ? AND state <> 'handled'").all(which.threadId, me, which.upTo) as Row[]);
+    const mark = agent.slice(6);
+    for (const r of rows) {
+      const seq = Number(r.seq);
+      if (!this.ownerKeeps(owner, seq)) this.advance(seq, me, "handled", false, mark);
+    }
+  }
+
+  /** What stays the person's own even when their AI dealt with it: a 知会 to them (their own AI's too: the one way it calls
+   * them in the 协作), a 「事项 N 关了」 line, and anything in a 事项 that waits on them for more than an @ (a question, a 闸门,
+   * a hand-set wait, the AIs' limit). */
+  private ownerKeeps(owner: string, seq: number): boolean {
+    const msg = this.store.messageBySeq(seq);
+    if (!msg) return true;
+    if (msg.closed || msg.notice?.includes(owner)) return true;
+    const r = this.row(msg.threadId);
+    if (r && String(r.status) !== "closed" && this.state(r).asks.some((a) => a.reason !== "address" && a.to.includes(personParty(owner)))) return true;
+    return false;
   }
 
   /** `party` has seen these messages (an agent's read of the feed). */
@@ -632,6 +681,8 @@ export class CoworkMatters {
       const moved = this.advance(seq, party, noticed ? "handled" : mark);
       if (moved) out.push({ threadId: String(r.thread_id), seq, receipt: moved });
     }
+    // An AI's 处理了 is its owner's too (agentHandled; pushed with the rest of what changed, not in this answer to the AI).
+    if (who?.kind === "agent" && mark === "handled") this.agentHandled(coworkId, party, matterId ? { threadId: matterId, upTo: upTo ?? Number.MAX_SAFE_INTEGER } : (seqs ?? []));
     return out;
   }
 
@@ -673,7 +724,7 @@ export class CoworkMatters {
     const matters = this.list(coworkId);
     const rows = this.db.prepare("SELECT r.*, m.thread_id AS m_thread, m.author, m.via, m.body, m.extra, m.created_at AS m_at FROM cowork_receipts r JOIN messages m ON m.seq = r.seq WHERE r.cowork_id = ? AND r.party = ? AND r.state <> 'handled' ORDER BY r.seq").all(coworkId, party) as Row[];
     const matterIds = new Set(matters.map((m) => m.id));
-    const messages: PendingMessage[] = rows.map((r) => {
+    const asPending = (r: Row): PendingMessage => {
       const extra = json<Partial<Message>>(r.extra, {});
       const via = json<Via>(r.via, { kind: "person" });
       const pm: PendingMessage = {
@@ -696,8 +747,8 @@ export class CoworkMatters {
       if (extra.withdrawnAt !== undefined) pm.withdrawnAt = extra.withdrawnAt;
       if (extra.supersededBy !== undefined) pm.supersededBy = extra.supersededBy;
       return pm;
-    });
-    const items = pendingFor(party, "cowork", coworkId, matters, messages, { now: this.now(), ...this.pendingExtra(coworkId, party) });
+    };
+    const items = pendingFor(party, "cowork", coworkId, matters, rows.map(asPending), { now: this.now(), ...this.pendingExtra(coworkId, party) });
     const key = pendingKey(items);
     const had = this.db.prepare("SELECT key, version FROM cowork_pending WHERE cowork_id = ? AND party = ?").get(coworkId, party) as Row | undefined;
     let version = had ? Number(had.version) : 1;
@@ -706,7 +757,31 @@ export class CoworkMatters {
       version += 1;
       this.db.prepare("UPDATE cowork_pending SET key = ?, version = ? WHERE cowork_id = ? AND party = ?").run(key, version, coworkId, party);
     }
-    return { coworkId, party, items, version };
+    const out: PendingList & { coworkId: string } = { coworkId, party, items, version };
+    if (party.startsWith("person:")) out.byAgent = this.byAgent(coworkId, party, matters, asPending);
+    return out;
+  }
+
+  /**
+   * What would be in a person's 待我处理 but their own AI dealt with it (Receipt.byAgent), the last BY_AGENT_DAYS days, newest
+   * first, at most BY_AGENT_MAX (2026-12-04, R3-14): the same pendingFor, over those receipts as they were before. Not in
+   * the version (pendingKey): nothing in it asks anything of the person.
+   */
+  private byAgent(coworkId: string, party: Party, matters: Matter[], asPending: (r: Row) => PendingMessage): PendingItem[] {
+    const rows = this.db.prepare("SELECT r.*, m.thread_id AS m_thread, m.author, m.via, m.body, m.extra, m.created_at AS m_at FROM cowork_receipts r JOIN messages m ON m.seq = r.seq WHERE r.cowork_id = ? AND r.party = ? AND r.state = 'handled' AND r.by_agent IS NOT NULL AND r.handled_at >= ? ORDER BY r.handled_at DESC LIMIT ?").all(coworkId, party, this.now() - BY_AGENT_DAYS * 86_400_000, BY_AGENT_MAX * 3) as Row[];
+    if (!rows.length) return [];
+    const who = new Map(rows.map((r) => [Number(r.seq), { by: agentParty(String(r.by_agent)), at: Number(r.handled_at) }]));
+    const before = rows.map((r) => {
+      const pm = asPending(r);
+      const r0 = pm.receipts![0]!;
+      pm.receipts = [{ ...r0, state: r0.seenAt === null ? "delivered" : "seen", handledAt: null }];
+      return pm;
+    });
+    return pendingFor(party, "cowork", coworkId, matters, before)
+      .filter((i) => i.seq !== null && who.has(i.seq))
+      .map((i) => ({ ...i, handledBy: who.get(i.seq!)!.by, handledAt: who.get(i.seq!)!.at }))
+      .sort((a, b) => b.handledAt! - a.handledAt!)
+      .slice(0, BY_AGENT_MAX);
   }
 
   /** The version a participant's list had when last computed (0: never). */

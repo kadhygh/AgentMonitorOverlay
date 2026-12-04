@@ -174,7 +174,7 @@ export class Session {
     const me = `person:${this.me.name}`;
     try {
       const r = await this.client.coworkPending(coworkId ? { coworkId } : {});
-      const mine = Object.fromEntries(r.lists.filter((l) => l.party === me).map((l) => [l.coworkId, { party: l.party, items: l.items, version: l.version } as PendingList]));
+      const mine = Object.fromEntries(r.lists.filter((l) => l.party === me).map((l) => [l.coworkId, { party: l.party, items: l.items, version: l.version, ...(l.byAgent ? { byAgent: l.byAgent } : {}) } as PendingList]));
       this.set({ pending: coworkId ? { ...this.state.pending, [coworkId]: mine[coworkId] ?? { party: me as PendingList["party"], items: [], version: 0 } } : mine, pendingOk: true });
     } catch (err) {
       if (err instanceof RelayClientError && err.status === 404) this.set({ pendingOk: false });

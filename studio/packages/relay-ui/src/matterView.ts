@@ -161,6 +161,23 @@ export function lookItems(items: readonly PendingItem[], matters: readonly Matte
   return [...rows, ...notices.sort((a, b) => b.since - a.since)];
 }
 
+/** A row of 「你的 AI 处理了」 (2026-12-04, R3-14 plans/cowork-attention.md): what would have been mine to look at, which of
+ * my AIs dealt with it and when. */
+export interface AgentHandledRow {
+  seq: number;
+  matter: string | null;
+  where: string;
+  word: string;
+  text: string;
+  by: string;
+  at: number;
+}
+
+/** PendingList.byAgent (the service's, newest first) as rows; folded under 要你看, never counted. */
+export function agentHandledRows(items: readonly PendingItem[] | undefined): AgentHandledRow[] {
+  return (items ?? []).flatMap((i) => (i.seq !== null && i.handledBy ? [{ seq: i.seq, matter: i.matter, where: i.matterNo ? `事项 ${i.matterNo}` : "群聊", word: NOTICE_WORD[i.kind] ?? "给你", text: i.text.replace(/^#\d+\s*/, ""), by: i.handledBy, at: i.handledAt ?? i.since }] : []));
+}
+
 /**
  * A thread's AI-to-AI run as the service sends it (Cowork.streaks: AGENT_STREAK_SHOW or more), with what is left before it
  * stops; null when it is not shown (2026-11-27).

@@ -1045,7 +1045,10 @@ export class CoworkStore {
       if (res.limit) this.limitReached(coworkId, out.thread, out.message, res.limit);
       // 处理了 with the reply (the user 11-24: AI 随回复标): what it answers, what it names, or (true) all to it here.
       if (replyTo) this.matters.advance(replyTo, party, "handled");
-      if (Array.isArray(p.handled)) for (const s of p.handled.slice(0, 200)) if (typeof s === "number") this.matters.advance(s, party, "handled");
+      const named = Array.isArray(p.handled) ? p.handled.slice(0, 200).filter((s): s is number => typeof s === "number") : [];
+      for (const s of named) this.matters.advance(s, party, "handled");
+      // An AI's answer is its person's too (2026-12-04, R3-14 plans/cowork-attention.md): what it names is 处理了 for them.
+      if (via.kind === "ai") this.matters.agentHandled(coworkId, party, [...(replyTo ? [replyTo] : []), ...named]);
       if (p.handled === true) this.matters.handledInThread(threadId, party, out.message.seq - 1);
       let superseded: SupersedeResult | undefined;
       if (supersedes) {

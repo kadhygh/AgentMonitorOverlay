@@ -31,7 +31,7 @@ import type { Message, NewMessage, NewQuestion, Question, Thread, Via } from "./
 export * from "@amo-studio/protocol/matters";
 
 /** /api/health's `cowork`: this set of calls' version (missing on a service from before it). */
-export const COWORK_VERSION = 6;
+export const COWORK_VERSION = 7;
 /** A service whose `cowork` is at least this has 事项, receipts, roles and 待我处理 (the section 「事项」 below). */
 export const COWORK_MATTERS_VERSION = 2;
 /**
@@ -97,6 +97,14 @@ export const AGENT_STREAK_SHOW = 15;
  * reads none of it.
  */
 export const COWORK_STREAK_VERSION = 6;
+/**
+ * At least this (2026-12-04, R3-14 plans/cowork-attention.md): what a person's own AI answered (replyTo), marked 处理了, or
+ * said something after in a 事项 is 处理了 for the person too (Receipt.byAgent) — 知会 to them, questions and 闸门 asked of
+ * them, a hand-set wait and an AI's own @ of its person excepted; an @ answered by their AI no longer keeps a 事项 waiting
+ * on them (MatterEvent.side); 「事项 N 关了」 goes to a person only when no AI of theirs is in the 协作; a person's
+ * PendingList has `byAgent`. A Studio tells its 主控 to reply with replyTo to what its person was @-ed for.
+ */
+export const COWORK_ATTENTION_VERSION = 7;
 /** A long poll on /api/cowork-inbox waits at most this long. */
 export const COWORK_INBOX_MAX_WAIT = 10 * 60_000;
 
