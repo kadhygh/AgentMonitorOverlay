@@ -333,6 +333,30 @@ describe("小队 第二批", () => {
     await expect(service.desk.startSession(lead.id, { taskId: work.id, workspace: "没有这个项目", text: "x" })).rejects.toThrow(/project 没有这个项目 not found/);
   }, 30_000);
 
+  it("a 队员 that is its task's 主控 by the routing gets one line for it, not the 任务主控's card (R3-16)", async () => {
+    const { dispatch } = await ready();
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    await service.desk.startSquad(dispatch.id, { template: "AMO 维护", sessionId: lead.id, text: "开工" });
+    await idle(lead.id);
+    // 手动: opened for the person (no startedBy), the first session of a new task — its 主控 by the routing.
+    const { task, session } = await service.desk.createTask(lead.id, { project: "alpha", title: "R9-2 · 和人一起看", text: "和人一起看列表", mode: "manual" });
+    const member = session!;
+    await idle(member.id);
+    expect(store.getTask(task.id)?.leadSessionId ?? null).toBeNull();
+    expect(roleCard(service, member.id)).toContain("这个任务里别的执行会话的结果、别的任务给这个任务的来信，会先交到你这里");
+    expect(roleCard(service, member.id)).not.toContain("的**主控**");
+    // Its first message (its instructions were made before it joined) says what does not count.
+    expect(userTexts(member.id)[0]).toContain("角色卡开头写的「执行」，或者说你是这个任务的「任务主控」的那段，都不算：你是小队队员");
+    // Its role update when it becomes a task's 主控 is the line too.
+    recordRole(service, member.id);
+    const raw = JSON.parse(store.getKv(`role-stamp:${member.id}`)!.value);
+    store.setKv(`role-stamp:${member.id}`, JSON.stringify({ ...raw, taskLead: false }));
+    const update = roleUpdate(service, member.id).lines.join("\n");
+    expect(update).toContain("会先交到你这里");
+    expect(update).not.toContain("的**主控**");
+  }, 30_000);
+
   it("a 队员's question says its 小队 and 哪件事, is written to the reports when asked and answered, and wakes no 领队", async () => {
     const { dispatch, folder } = await ready();
     const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });

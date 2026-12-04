@@ -140,6 +140,19 @@ export const SQUAD_ROLE: Record<"lead" | "member", { name: string; duty: string 
   member: { name: "小队队员", duty: "你是小队的队员：专注做好派给你的这件事。有问题找谁、怎么交接，照下面「小队」那一节和你的档位做，和别处说的不一样时以那一节为准。不要去改别的任务的内容。" },
 };
 
+/**
+ * R3-16 (the 领队 took C, 12-04): a Claude session's instructions are made before it joins (startPeer starts it, then
+ * desk marks it), so their head can still say 执行 — and the 任务主控 when it is the first session of a new task (its
+ * startedBy not set yet). The 小队 part says those do not count. Starting it marked is for when the start changes anyway.
+ */
+const MEMBER_FIRST = "角色卡开头写的「执行」，或者说你是这个任务的「任务主控」的那段，都不算：你是小队队员，照这一节做。";
+
+/**
+ * What a 队员 that is its task's 主控 by the routing (a 手动 队员, forPerson, first in a new task) is told instead of the
+ * 任务主控's card (R3-16): only that, its duty being its 小队 part's. The routing is as before.
+ */
+export const MEMBER_TASK_LEAD = "这个任务里别的执行会话的结果、别的任务给这个任务的来信，会先交到你这里（按路由你是这个任务的任务主控）；你要做的照下面小队那一节。";
+
 /** The 小队 part of a session's role card; null: not in one. */
 export function squadCard(store: Store, sessionId: Id): string | null {
   const place = squadPlace(store, sessionId);
@@ -173,6 +186,7 @@ export function memberCard(store: Store, squad: SquadRecord | null, member: Pick
   const lines = [
     squad ? `## 小队「${squad.name}」：你是队员（档位：${SQUAD_MODE_LABEL[member.mode]}）` : `## 你是调度派出去的队员（档位：${SQUAD_MODE_LABEL[member.mode]}）`,
     "",
+    MEMBER_FIRST,
     squad ? `领队是会话「${leadTitle}」（${leadId}）。${member.item ? `这件事：${member.item}。` : ""}` : `派你的是调度（工作台主控），下面说的「领队」就是它。${member.item ? `这件事：${member.item}。` : ""}`,
     MODE_DUTY[member.mode],
     "不要改工作台（调度和领队的文件夹）里的东西，除非派活时写明了要你改哪个文件。",

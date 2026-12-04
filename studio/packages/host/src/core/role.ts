@@ -1,7 +1,7 @@
 import { taskLeadIn, type Id, type Session, type Task, type Topic } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { coworkCards } from "./cowork.js";
-import { squadCard, squadStamp } from "./squads.js";
+import { MEMBER_TASK_LEAD, squadCard, squadPlace, squadStamp } from "./squads.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -189,7 +189,9 @@ function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStam
   const inSquad = !!squadCard(host.store, sessionId);
   if (now.taskLead && !before.taskLead) {
     const task = host.store.getSession(sessionId)?.taskId ? host.store.getTask(host.store.getSession(sessionId)!.taskId!) : undefined;
-    if (task) lines.push(`你现在是这个任务的主控${inSquad ? `（${task.leadSessionId === sessionId ? "小队的领队是它所在任务的主控，Studio 把你设成了这个任务的主控" : "没人指定时，任务主控是任务里最早由人开的、还没归档的会话"}）` : ""}。${taskLeadCard(task)}`);
+    // A 队员 is told only what it means for it (R3-16), not the 任务主控's card.
+    const member = squadPlace(host.store, sessionId)?.role === "member";
+    if (task) lines.push(`你现在是这个任务的主控${inSquad ? `（${task.leadSessionId === sessionId ? "小队的领队是它所在任务的主控，Studio 把你设成了这个任务的主控" : "没人指定时，任务主控是任务里最早由人开的、还没归档的会话"}）` : ""}。${member ? MEMBER_TASK_LEAD : taskLeadCard(task)}`);
   } else if (!now.taskLead && before.taskLead) {
     const s = host.store.getSession(sessionId);
     const lead = s?.taskId ? taskLeadOf(host.store, s.taskId) : null;
