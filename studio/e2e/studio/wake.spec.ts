@@ -26,10 +26,12 @@ function writeWake(dataDir: string, sessionId: string, wake: SessionWake): void 
 }
 
 /**
- * The task, after a relaunch. Studio comes back to the place left (shell/lastPlace.ts, in localStorage), but whether the
- * task page reached the disk before the app closed is chance here (2026-12-04, R3-18: 2 relaunches in 24 came back to it,
- * flushStorageData on quit or from the test did not make it sure; this test failed twice in six full runs, 30 s without a
- * task-card): opened from the board, or there already.
+ * The task, after a relaunch: opened from the board, or there already. Studio comes back to the place left
+ * (shell/lastPlace.ts), in the window's localStorage, which belongs to the origin; each launch here has a Host on a new
+ * port (AMO_STUDIO_PORT=0), so a relaunch comes back to it only when it happens to get the port it was left at (2026-12-04,
+ * R3-20; this test failed twice in six full runs, 30 s without a task-card). Studio itself keeps one port (47900): at the
+ * same port 24 relaunches in 24 came back. Not relaunched at the same port here: a Host there, started right after the
+ * last one closed, now and then could not listen on it (EADDRINUSE, 3 relaunches in 96).
  */
 async function openTask(page: Page): Promise<void> {
   const back = page.getByRole("button", { name: "返回看板" });
