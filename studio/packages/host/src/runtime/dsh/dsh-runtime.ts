@@ -295,7 +295,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const fit = fitMcp(extra.specs, init.mcp);
       skipped = fit.skipped;
       const created = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...list] }));
-      this.remember(created.configOptions, profile);
+      this.remember(created.configOptions, profile, conn);
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
@@ -580,7 +580,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       conn = this.spawn(probe, profile, "workspace-write", "check");
       const init = await this.initialize(conn);
       const created = await conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd: probe, mcpServers: [] }, 60_000);
-      this.remember(created.configOptions, profile);
+      this.remember(created.configOptions, profile, conn);
       await conn.request("session/close", { sessionId: created.sessionId }, 30_000).catch(() => undefined);
       return { protocolVersion: init.protocolVersion, models: created.configOptions ? this.modelsOf(profile, created.configOptions).length : 0 };
     } finally {
@@ -639,7 +639,9 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (patch) args.push("--patch", patch);
     const logFile = join(this.options.dir, "logs", `${label}.log`);
     rotateLog(logFile);
-    return new AcpConnection({ command, args, cwd, env, logFile }, (method, params) => this.onRequest(method, params));
+    const conn = new AcpConnection({ command, args, cwd, env, logFile }, (method, params) => this.onRequest(method, params));
+    this.spawnedOn.set(conn, this.optionsKey(profile));
+    return conn;
   }
 
   /**
@@ -675,7 +677,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
         skipped = fit.skipped;
         const token = this.options.identities?.tokenFor(session.id);
         const resumed = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...list] }));
-        this.remember(resumed.configOptions, this.profile(session.profileId));
+        this.remember(resumed.configOptions, this.profile(session.profileId), conn);
       } catch (err) {
         conn.kill();
         throw this.explain(err);
@@ -1059,12 +1061,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       const value = dshModelValue(opts.model, this.cachedOptions(profile));
       const r = await live.conn.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId: live.acpId, configId: DSH_MODEL_OPTION, value });
       live.applied.model = opts.model;
-      this.remember(r.configOptions, profile);
+      this.remember(r.configOptions, profile, live.conn);
     }
     if (opts.effort && opts.effort !== live.applied.effort) {
       const r = await live.conn.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", { sessionId: live.acpId, configId: DSH_EFFORT_OPTION, value: opts.effort });
       live.applied.effort = opts.effort;
-      this.remember(r.configOptions, profile);
+      this.remember(r.configOptions, profile, live.conn);
     }
   }
 
@@ -1196,9 +1198,15 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /** Keeps what DSH offers, for the pickers; not from a channel with its own catalog (that is not DSH's own list). */
-  private remember(config: ConfigOption[] | undefined, profile: ModelProfile | null): void {
-    if (config?.length && !(profile && this.ownModels(profile))) this.store.setKv(this.optionsKey(profile), JSON.stringify(config));
+  private remember(config: ConfigOption[] | undefined, profile: ModelProfile | null, conn: AcpConnection): void {
+    // Under the sign-in the process was started on, not the one chosen now: 设置 switched from the key to the account
+    // while a probe ran, and the key's models were kept as the account's — none of the account's listed until the next
+    // check (2026-12-04, R3-9: dsh.spec.ts「signs in with the DSH desktop app's account」, 6 of 8 with 4 at once).
+    if (config?.length && !(profile && this.ownModels(profile))) this.store.setKv(this.spawnedOn.get(conn) ?? this.optionsKey(profile), JSON.stringify(config));
   }
+
+  /** The options key (optionsKey) of the sign-in each process was started on. */
+  private readonly spawnedOn = new WeakMap<AcpConnection, string>();
 
   /** Where the options DSH offers are kept: on the desktop app's account they are other models than with a key. */
   private optionsKey(profile: ModelProfile | null): string {

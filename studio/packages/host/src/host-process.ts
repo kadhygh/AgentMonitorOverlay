@@ -21,6 +21,7 @@ import type { McpLaunch } from "./runtime/mcp-launch.js";
 import type { McpServerSpec } from "@amo-studio/protocol";
 import { amoApprovalNote, amoInstructions, amoToolsFor, listedTools, type AmoTool } from "./mcp/tools.js";
 import { amoToolsStale } from "./mcp/amo-mcp.js";
+import { nextListing } from "./mcp/slim.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
 import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
@@ -305,6 +306,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         }
       },
       amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),
+      amoToolsListed: (sessionId, ms): Promise<boolean> => nextListing(sessionId, ms),
     });
     await step("claude");
     // Managed Claude sessions keep their transcripts in Studio's own config dir, unless the person chose the local login

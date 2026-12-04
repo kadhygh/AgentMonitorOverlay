@@ -61,7 +61,10 @@ describe("CodexRuntime", () => {
   it("loads a thread again before a turn when its AMO tools are out of date: unsubscribed, unloaded, resumed (AMO MCP 瘦身, 2026-11-26)", async () => {
     let stale = false;
     const asked: string[] = [];
-    const own = new CodexRuntime({ store, servers, profiles: PROFILES, amoToolsStale: (id) => (asked.push(id), stale) });
+    // The client lists again a moment after resume answers: the turn waits for that (R3-9).
+    let callsWhenListed = -1;
+    const amoToolsListed = () => new Promise<boolean>((r) => setTimeout(() => ((callsWhenListed = methods().length), r(true)), 50));
+    const own = new CodexRuntime({ store, servers, profiles: PROFILES, amoToolsStale: (id) => (asked.push(id), stale), amoToolsListed });
     // A thread with no turn yet cannot be resumed (no rollout): not even asked.
     const s = await own.startSession({ taskId, topicId: null, profileId: "p-ds", workspace });
     const fake = servers.fakes.get("p-ds")!;
@@ -81,6 +84,7 @@ describe("CodexRuntime", () => {
     await own.sendMessage(s.id, "three");
     await until(() => lastAgent(s.id)?.markdown === "FAKE: three" && idle(s.id)(), "third turn");
     expect(methods().slice(at)).toEqual(["thread/unsubscribe", "thread/resume", "turn/start"]);
+    expect(methods().slice(at, callsWhenListed)).toEqual(["thread/unsubscribe", "thread/resume"]);
     expect(session(s.id).runtimeRef).toBe(s.runtimeRef);
   });
 

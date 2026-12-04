@@ -675,6 +675,20 @@ describe("DSH runtime", () => {
     await expect(call(host, "POST", "/api/tasks", { title: "没登录", workspaceId: s.workspaceId, firstSession: { profileId: "dsh-deepseek", text: "hi" } })).rejects.toThrow(/桌面版还没有登录 DeepSeek 账号/);
   });
 
+  it("keeps the models a check found under the sign-in it started on: switched to the account while it ran, the account's are still found (R3-9, 2026-12-04)", async () => {
+    const appHome = join(root, "desktop-home");
+    mkdirSync(appHome);
+    writeFileSync(join(appHome, ".credentials.yaml"), "version: 1\nrecords:\n  deepseek-account-platform/default:\n    kind: grant\n");
+    process.env.DSH_HOME = appHome;
+    const host = await boot();
+    // A key is saved: the first check runs on the key; 设置 switches to the account before DSH answers it.
+    const onKey = call<ProfileChoices>(host, "GET", "/api/profiles/dsh-deepseek/choices");
+    await call<DshStatus>(host, "PUT", "/api/dsh", { auth: "account" });
+    expect((await onKey).models.map((m) => m.id)).not.toContain("deepseek-account/deepseek-flash");
+    const choices = await call<ProfileChoices>(host, "GET", "/api/profiles/dsh-deepseek/choices");
+    expect(choices.models.map((m) => m.id)).toEqual(["deepseek-account/deepseek-flash", "deepseek-account/deepseek-v4-pro"]);
+  });
+
   it("an API key typed in 设置 is saved and given to DSH; 「API Key」 without one says so (2026-11-03)", async () => {
     process.env.DSH_HOME = join(root, "no-desktop-app");
     const host = await boot({ credentials: new StaticCredentialReader({}) });

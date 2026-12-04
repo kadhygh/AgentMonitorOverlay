@@ -55,8 +55,36 @@ const TRIED = new Map<Id, string>();
 
 const keyOf = (names: readonly string[]): string => [...names].sort().join(",");
 
+/** Who waits for a client to list again (nextListing). */
+const WAITING = new Map<string, Set<() => void>>();
+
 export function noteListed(key: string, names: readonly string[]): void {
   LISTED.set(key, [...names]);
+  const waiting = WAITING.get(key);
+  WAITING.delete(key);
+  for (const done of waiting ?? []) done();
+}
+
+/**
+ * True once the client of `key` lists its tools next, false after `ms` without. Codex's thread/resume can answer before
+ * its app-server has listed the AMO tools again: a turn started at once went out on the old list now and then — a group
+ * just loaded missing from it (2026-12-04, R3-9: 2 of 12 runs of desk-windows.spec.ts with 4 workers, the list ~10 ms
+ * after turn/start).
+ */
+export function nextListing(key: string, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (listed: boolean) => {
+      clearTimeout(timer);
+      WAITING.get(key)?.delete(heard);
+      resolve(listed);
+    };
+    const heard = () => done(true);
+    const timer = setTimeout(() => done(false), ms);
+    timer.unref?.();
+    let set = WAITING.get(key);
+    if (!set) WAITING.set(key, (set = new Set()));
+    set.add(heard);
+  });
 }
 
 export const listedFor = (key: string): readonly string[] | undefined => LISTED.get(key);

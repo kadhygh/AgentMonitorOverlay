@@ -28,6 +28,8 @@ export { describePlan, describeReview, describeTool, inputQuestions } from "./de
 
 /** How long an unsubscribed thread is waited for to unload (thread/closed) before it is resumed anyway. */
 const AMO_RELOAD_WAIT_MS = 5_000;
+/** How long a resumed thread's turn waits for its client to list the AMO tools again (amoToolsListed). */
+const AMO_RELIST_WAIT_MS = 5_000;
 
 /** What the runtime needs from the server manager; CodexServerManager satisfies it, tests can fake it. */
 export interface CodexServers {
@@ -68,6 +70,8 @@ export interface CodexRuntimeOptions {
    * (its state changed since the app-server listed them). Asked only when the thread can be reloaded; true counts as tried.
    */
   amoToolsStale?: (sessionId: Id) => boolean;
+  /** Resolves true once the session's client lists its AMO tools next, false after `ms` without (mcp/slim.ts nextListing). */
+  amoToolsListed?: (sessionId: Id, ms: number) => Promise<boolean>;
   /** What an AMO tool call the person is asked to approve would change (AmoTool.approvalNote), for the card. */
   approvalNote?: (sessionId: Id, toolName: string, args: Record<string, unknown>) => string | undefined;
 }
@@ -735,7 +739,12 @@ export class CodexRuntime extends RuntimeBase {
       const gone = (await handle.client.request("thread/unsubscribe", { threadId })) as { status?: string } | undefined;
       // notSubscribed / notLoaded: resumed all the same (it subscribes this client again, or loads it).
       if (gone?.status === "unsubscribed") await closed;
+      // The turn waits for the new list too: resume can answer before the app-server has listed the tools again, and
+      // a turn started at once then went out on the old one (2026-12-04, R3-9; more often since resume skips the turns,
+      // R3-11: canvas-mini-focus.spec.ts 5 of 24 with 4 workers, 0 of 24 before).
+      const listed = this.options.amoToolsListed?.(session.id, AMO_RELIST_WAIT_MS);
       await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(session.id), ...this.permissions(session.options) });
+      if (listed && !(await listed)) this.emit("log", `AMO tools of ${session.id}: not listed again within ${AMO_RELIST_WAIT_MS} ms of thread/resume`);
     } catch (err) {
       this.emit("log", `AMO tools of ${session.id} not listed anew: ${String(err)}`);
     } finally {

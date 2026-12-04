@@ -17,7 +17,7 @@ import { createAmoMcpServer, listedNames } from "./amo-mcp.js";
 import { GIVEN_AS_BEFORE, sessionGroups, TOOL_GROUPS } from "./groups.js";
 import { McpIdentities } from "./identity.js";
 import { AUTO_APPROVED_WRITE_TOOLS, PROMPTED_WRITE_TOOLS } from "./names.js";
-import { listedFor, listStale, noteListed, resetListed } from "./slim.js";
+import { listedFor, listStale, nextListing, noteListed, resetListed } from "./slim.js";
 import { textOf, toolContext } from "./tool-kit.js";
 import { amoToolsFor } from "./tools.js";
 
@@ -220,6 +220,14 @@ describe("tool groups", () => {
     expect(listStale("s-x", ["a"])).toBe(true);
     noteListed("s-x", ["a"]);
     expect(listStale("s-x", ["a"])).toBe(false);
+  });
+
+  it("tells who waits when a session's client lists next, or that it did not in time (Codex's resume, R3-9)", async () => {
+    const next = nextListing("s-y", 1_000);
+    noteListed("s-other", ["a"]);
+    noteListed("s-y", ["a", "b"]);
+    expect(await next).toBe(true);
+    expect(await nextListing("s-y", 20)).toBe(false);
   });
 
   it("keeps what each kind of session is given under its limit (bytes as agy caches them, after slim.ts)", async () => {
