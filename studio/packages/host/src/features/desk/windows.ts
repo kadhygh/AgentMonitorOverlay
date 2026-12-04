@@ -85,8 +85,12 @@ export async function askWindows(service: FeatureHost<"desk">, sessionId: Id, op
  * window_open's arguments → amo.window.open's: `path` absolute (a relative one from the caller's project, as view_open),
  * an HTML file there; `session` a session there and not archived. The shell checks the rest (id, sizes, args).
  */
-export function windowSpec(service: FeatureHost, sessionId: Id, args: Record<string, unknown>): Record<string, unknown> {
-  const { focus: _focus, path, session, ...rest } = args;
+export function windowSpec(service: FeatureHost<"desk">, sessionId: Id, args: Record<string, unknown>): Record<string, unknown> {
+  const { focus: _focus, path, session, trust, ...rest } = args;
+  // R3-17 (the user 12-04): the page of a window outside the 工作台 folder may change the 工作台 and speak for the person
+  // only when the 调度 or a 领队 says so; the shell takes the workbench's word for it.
+  if (trust === true && !service.desk.mayTrustWindows(sessionId)) throw new HostError("bad_request", "只有调度、领队能给窗口 trust（让工作台以外的页面改工作台的文件、替人对调度说话）；不写 trust，窗口照样开，页面能读、能传话");
+  if (trust === true) rest.trust = true;
   const hasPath = typeof path === "string" && path.trim() !== "";
   const hasSession = typeof session === "string" && session !== "";
   if (hasPath === hasSession) throw new HostError("bad_request", "要给 path（一个 .html 文件）或 session（一个会话的 id），只给一个");
@@ -120,7 +124,9 @@ export function windowTools({ service, caller }: ToolContext): AmoTool[] {
       description:
         "Open a window in front of the person (测试功能「工作台」): an HTML file (path: absolute, or relative to your project's folder) or a session's conversation (session: its id). " +
         "id: the same id shows this in that window again (reuse), another id opens one more (default: from the path / session). pin keeps it when they go back to AMO and after a restart; top puts it over every program; controls: the switches its head shows (none when left out; × always). " +
-        "args: JSON for the page (amo.window.self().args). It does not take their keyboard unless focus. Answers { id, opened }, or that AMO is not open and nothing showed.",
+        "args: JSON for the page (amo.window.self().args). It does not take their keyboard unless focus. " +
+        "An HTML file outside the 工作台 folder gets a restricted amo: it reads and sends, but amo.write and amo.say are refused; trust: true lifts that (the 调度 and 领队 only — only for a page you know). " +
+        "Answers { id, opened }, or that AMO is not open and nothing showed.",
       inputSchema: {
         id: z.string().optional(),
         path: z.string().optional(),
@@ -133,6 +139,7 @@ export function windowTools({ service, caller }: ToolContext): AmoTool[] {
         controls: controls.optional(),
         args: z.record(z.string(), z.unknown()).optional(),
         focus: z.boolean().optional(),
+        trust: z.boolean().optional(),
       },
       readOnly: false,
       autoApprove: true,

@@ -31,6 +31,12 @@ export interface DeskWinSpec {
   opener: string;
   /** Opened by a session (the `window` tool group, batch 3): its name, shown in the head as where the window came from. */
   by?: string;
+  /**
+   * R3-17 (the user 12-04): an HTML page outside the 工作台 folder gets the full amo — write, say — only with this, given
+   * by the 工作台 page or (window_open) the 调度 or a 领队; without it, it reads and sends but cannot change the 工作台 or
+   * speak for the person. Pages in the 工作台 folder are the 工作台's own and get the full amo either way.
+   */
+  trust?: boolean;
 }
 
 /** What a window is, as the page lists it (amo.window.list()). */
@@ -44,6 +50,7 @@ export interface DeskWinInfo {
   top: boolean;
   opener: string;
   by?: string;
+  trust?: boolean;
 }
 
 export const DESK_WIN_ID = /^[A-Za-z0-9_.-]{1,60}$/;
@@ -63,6 +70,9 @@ export const TITLE_MAX = 80;
 export const MIN_SIZE = { width: 280, height: 200 };
 
 const HTML = /\.html?$/i;
+
+/** Said when someone else than the 工作台 page, the 调度 or a 领队 gives a window trust (R3-17). */
+export const TRUST_REFUSED = "只有工作台页面、调度、领队能给窗口 trust（让工作台以外的页面改工作台的文件、替人对调度说话）";
 
 /** A refusal said to the page (Chinese: the page's author reads it in its console or shows it). */
 export class DeskWinError extends Error {}
@@ -138,11 +148,19 @@ function shown(o: Record<string, unknown>): { kind: "html"; path: string } | { k
   return hasSession ? { kind: "session", session: sessionId(o.session) } : { kind: "html", path: htmlPath(o.path) };
 }
 
+/** `trust: true` asked: kept for an HTML window when the one asking may give it (R3-17), refused when it may not. */
+function trustOf(o: Record<string, unknown>, kind: DeskWinSpec["kind"], mayTrust: boolean): { trust?: true } {
+  if (o.trust !== true) return {};
+  if (!mayTrust) throw new DeskWinError(TRUST_REFUSED);
+  return kind === "html" ? { trust: true } : {};
+}
+
 /**
  * amo.window.open's argument as the page gave it → the spec (checked here as the window's page checked it before:
- * the shell trusts no page). Throws DeskWinError with words for the page.
+ * the shell trusts no page). Throws DeskWinError with words for the page. `mayTrust`: only the 工作台 page ("page")
+ * gives trust; a window, whatever it shows, does not (R3-17).
  */
-export function openSpec(raw: unknown, opener: string): DeskWinSpec {
+export function openSpec(raw: unknown, opener: string, mayTrust = opener === "page"): DeskWinSpec {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const what = shown(o);
   const id = o.id === undefined || o.id === null || o.id === "" ? (what.kind === "html" ? defaultId(what.path) : `session-${what.session}`.slice(0, 60)) : openerId(o.id);
@@ -161,6 +179,7 @@ export function openSpec(raw: unknown, opener: string): DeskWinSpec {
     ...(width !== undefined ? { width } : {}),
     ...(height !== undefined ? { height } : {}),
     opener,
+    ...trustOf(o, what.kind, mayTrust),
   };
 }
 
@@ -169,7 +188,8 @@ export function openSpec(raw: unknown, opener: string): DeskWinSpec {
  * it names): as a page's open, opened by "session:<id>" and marked with its name. `by` never comes from a page.
  */
 export function agentSpec(raw: unknown, by: { session: string; name: string }): DeskWinSpec {
-  const spec = openSpec(raw, `${AGENT_OPENER}${sessionId(by.session)}`);
+  // trust: the Host let only the 调度 or a 领队 ask for it (features/desk/windows.ts), and only the workbench asks here.
+  const spec = openSpec(raw, `${AGENT_OPENER}${sessionId(by.session)}`, true);
   const name = cleanTitle(by.name);
   return name ? { ...spec, by: name } : spec;
 }
@@ -183,8 +203,11 @@ export function defaultId(path: string): string {
   return id || "window";
 }
 
-/** amo.window.update's patch over a spec (path, title, args, pin, top, controls; only what is written). */
-export function updateSpec(spec: DeskWinSpec, raw: unknown): DeskWinSpec {
+/**
+ * amo.window.update's patch over a spec (path, title, args, pin, top, controls, trust; only what is written). Another
+ * path or a session drops trust unless the patch gives it again (R3-17: trust was given for that page).
+ */
+export function updateSpec(spec: DeskWinSpec, raw: unknown, mayTrust = false): DeskWinSpec {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const next: DeskWinSpec = { ...spec };
   if (spec.kind === "lead" && (o.path !== undefined || o.session !== undefined)) throw new DeskWinError("主控对话的窗口只能换钉住、置顶");
@@ -193,12 +216,16 @@ export function updateSpec(spec: DeskWinSpec, raw: unknown): DeskWinSpec {
     next.kind = "html";
     next.path = htmlPath(o.path);
     delete next.session;
+    if (next.path !== spec.path) delete next.trust;
   }
   if (o.session !== undefined) {
     next.kind = "session";
     next.session = sessionId(o.session);
     delete next.path;
+    delete next.trust;
   }
+  if (o.trust === false) delete next.trust;
+  else if (o.trust !== undefined) Object.assign(next, trustOf(o, next.kind, mayTrust));
   if (o.title !== undefined) {
     const t = cleanTitle(o.title);
     if (t) next.title = t;
@@ -229,7 +256,7 @@ export function reopenSpec(spec: DeskWinSpec, raw: unknown, asked: DeskWinSpec):
 }
 
 export function infoOf(s: DeskWinSpec): DeskWinInfo {
-  return { id: s.id, kind: s.kind, ...(s.path !== undefined ? { path: s.path } : {}), ...(s.session !== undefined ? { session: s.session } : {}), title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener, ...(s.by ? { by: s.by } : {}) };
+  return { id: s.id, kind: s.kind, ...(s.path !== undefined ? { path: s.path } : {}), ...(s.session !== undefined ? { session: s.session } : {}), title: s.title ?? "", pin: s.pin, top: s.top, opener: s.opener, ...(s.by ? { by: s.by } : {}), ...(s.trust ? { trust: true } : {}) };
 }
 
 /** The 主控对话 window (AMO's own): both switches shown, pin and top as the person left them last time. */
@@ -266,7 +293,8 @@ export function readDeskWinFile(raw: unknown): DeskWinFile {
         const rec = s as Record<string, unknown>;
         if (typeof rec.id !== "string" || !DESK_WIN_ID.test(rec.id)) continue;
         const opener = typeof rec.opener === "string" && rec.opener ? rec.opener : "page";
-        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : opener.startsWith(AGENT_OPENER) ? agentSpec(rec, { session: opener.slice(AGENT_OPENER.length), name: typeof rec.by === "string" ? rec.by : "" }) : openSpec(rec, opener);
+        // trust comes back only where its opener could give it (the page, a session through the Host); a window's never.
+        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : opener.startsWith(AGENT_OPENER) ? agentSpec(rec, { session: opener.slice(AGENT_OPENER.length), name: typeof rec.by === "string" ? rec.by : "" }) : openSpec(opener === "page" ? rec : { ...rec, trust: undefined }, opener);
         if (!spec) continue;
         if (spec.pin && !open.some((x) => x.id === spec.id)) open.push(spec);
       } catch {

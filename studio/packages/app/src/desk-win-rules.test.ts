@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentSpec, askedSize, cleanMessage, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec } from "./desk-win-rules.js";
+import { agentSpec, askedSize, cleanMessage, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, leadSpec, openSpec, readDeskWinFile, reopenSpec, TRUST_REFUSED, updateSpec } from "./desk-win-rules.js";
 import { placeDeskWin, type DisplayInfo } from "./placement.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
@@ -78,6 +78,36 @@ describe("desk windows: what a page may ask", () => {
     // Kept for a restart with its mark; a page's record claiming one is not given it.
     const file = readDeskWinFile({ open: [{ ...s, id: "weekly" }, { id: "p", kind: "html", path: "a.html", pin: true, opener: "page", by: "冒充" }] });
     expect(file.open.map((x) => [x.id, x.opener, x.by])).toEqual([["weekly", "session:s-1", "写周报"], ["p", "page", undefined]]);
+  });
+
+  it("trust (R3-17): only the 工作台 page gives it, to an HTML window; a window cannot; another page or a session drops it", () => {
+    const page = "C:\\x\\r.html";
+    const t = openSpec({ id: "r", path: page, trust: true }, "page");
+    expect(t).toMatchObject({ id: "r", path: page, trust: true });
+    expect(infoOf(t)).toMatchObject({ trust: true });
+    expect(openSpec({ id: "r", path: page }, "page")).not.toHaveProperty("trust");
+    expect(infoOf(openSpec({ id: "r", path: page }, "page"))).not.toHaveProperty("trust");
+    // A window (whatever it shows) asking: refused, with words saying who may.
+    expect(() => openSpec({ id: "r2", path: page, trust: true }, "report")).toThrow(TRUST_REFUSED);
+    expect(() => openSpec({ id: "r2", path: page, trust: true }, "report")).toThrow(DeskWinError);
+    // A session's conversation has no page to trust.
+    expect(openSpec({ id: "s", session: "s-1", trust: true }, "page")).not.toHaveProperty("trust");
+    // window_open: the Host checked it was the 调度 or a 领队.
+    expect(agentSpec({ path: page, trust: true }, { session: "s-1", name: "调度" })).toMatchObject({ trust: true });
+    // update: kept for the same page, dropped for another or a session, given again only by the page.
+    expect(updateSpec(t, { title: "周报" })).toMatchObject({ trust: true });
+    expect(updateSpec(t, { path: "C:\\x\\other.html" })).not.toHaveProperty("trust");
+    expect(updateSpec(t, { session: "s-1" })).not.toHaveProperty("trust");
+    expect(updateSpec(t, { trust: false })).not.toHaveProperty("trust");
+    const plain = openSpec({ id: "r", path: page }, "page");
+    expect(() => updateSpec(plain, { trust: true })).toThrow(TRUST_REFUSED);
+    expect(updateSpec(plain, { trust: true }, true)).toMatchObject({ trust: true });
+    expect(updateSpec(plain, { path: "C:\\x\\other.html", trust: true }, true)).toMatchObject({ path: "C:\\x\\other.html", trust: true });
+    // Opened again under its id by a window: what this call gives, so no trust.
+    expect(reopenSpec(t, { id: "r", path: page }, openSpec({ id: "r", path: page }, "report"))).not.toHaveProperty("trust");
+    // After a restart: where its opener could give it (the page, a session through the Host); a window's record never.
+    const file = readDeskWinFile({ open: [{ ...t, pin: true }, { id: "w", kind: "html", path: page, pin: true, opener: "report", trust: true }, agentSpec({ id: "a", path: page, pin: true, trust: true }, { session: "s-1", name: "调度" })] });
+    expect(file.open.map((x) => [x.id, x.trust === true])).toEqual([["r", true], ["w", false], ["a", true]]);
   });
 
   it("send: JSON of at most 256 KB, as it arrives", () => {

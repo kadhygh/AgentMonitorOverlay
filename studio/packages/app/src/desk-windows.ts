@@ -245,7 +245,8 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     const e = set.get(name);
     if (!e) throw new DeskWinError(`没有开着的窗口 ${name}`);
     const before = e.spec;
-    const next = updateSpec(before, patch);
+    // trust given or kept only by the 工作台 page (R3-17).
+    const next = updateSpec(before, patch, opener === "page");
     set.changed(name, next);
     if (next.top !== before.top) applyTop(e.win, next.top);
     sendSpec(e.win, next, next.path !== before.path || JSON.stringify(next.args) !== JSON.stringify(before.args));
@@ -262,7 +263,7 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     const opener = openerOf(event);
     if (opener === "page") return { id: "page" };
     const s = set.get(opener)!.spec;
-    return { id: s.id, args: s.args ?? null, pin: s.pin, top: s.top };
+    return { id: s.id, args: s.args ?? null, pin: s.pin, top: s.top, trust: s.trust === true };
   });
   // The window's own page, loading: what it shows.
   handle("amo:deskwin-spec", (event) => {

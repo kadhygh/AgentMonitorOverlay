@@ -16,6 +16,8 @@ export interface DeskWinSpec {
   opener: string;
   /** Opened by a session (window_open): its name, shown in the head. */
   by?: string;
+  /** R3-17: an HTML page outside the 工作台 folder may write and say (given by the 工作台 page, the 调度 or a 领队). */
+  trust?: boolean;
   n: number;
   /** Sent because its page is to load again (opened again under its id, a new path or args). */
   reload?: boolean;
@@ -77,6 +79,21 @@ export function deskRelative(folder: string, path: string): string | null {
   if (!p.startsWith(`${root}\\`)) return null;
   return path.slice(folder.replace(/[\\/]+$/, "").length + 1).replace(/\\/g, "/");
 }
+
+/**
+ * Whether a window's page gets the restricted amo (R3-17, the user 12-04): an HTML page outside the 工作台 folder not
+ * given trust — anything on this computer, downloaded or from another project, must not change the 工作台 (page.html,
+ * the 区域's records) nor speak to the 调度 as the person. It reads, lists, opens tasks, opens windows and sends.
+ */
+export function restrictedWindow(folder: string, spec: Pick<DeskWinSpec, "kind" | "path" | "trust">): boolean {
+  return spec.kind === "html" && !!spec.path && deskRelative(folder, spec.path) === null && spec.trust !== true;
+}
+
+/** What a restricted window's page is told when it calls write or say. */
+export const RESTRICTED_OPS: Record<string, string> = {
+  write: "这个窗口里的页面不在工作台文件夹里，不能改工作台的文件：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
+  say: "这个窗口里的页面不在工作台文件夹里，不能替人对调度说话：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
+};
 
 /** amo.window.open's argument, checked as far as the workbench can before the shell checks it all. */
 export function checkOpen(raw: unknown): { path: string } | { session: string } {

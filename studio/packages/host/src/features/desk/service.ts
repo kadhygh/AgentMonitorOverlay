@@ -376,6 +376,17 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return { session: s, squad };
   }
 
+  /**
+   * Who may give a window trust (window_open trust: true, R3-17, the user 12-04): the 调度 and a live 小队's 领队 — those
+   * the person already lets change the 工作台 and act in its name. Any other session may open windows, not trusted ones.
+   */
+  mayTrustWindows(sessionId: Id): boolean {
+    if (!this.enabled()) return false;
+    const s = this.store.getSession(sessionId);
+    if (!s || s.kind === "sub" || s.archivedAt) return false;
+    return this.isDispatch(s.id) || !!squadLedBy(this.store, s.id);
+  }
+
   /** A session of the 调度's task (a 领队 may not archive it). */
   private isDispatch(sessionId: Id): boolean {
     const taskId = this.taskId();

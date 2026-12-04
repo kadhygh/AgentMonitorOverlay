@@ -5,14 +5,17 @@ import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
 import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./windows/shell.js";
+import { deskCall } from "./frameCall.js";
 
 /**
  * An HTML page of the 工作台 in its frame, answering the frame's window.amo and passing on what changed in the folder,
  * in AMO and in its windows: page.html on the 工作台 page, and (R3-6, 12-03, plans/done/desk-windows.md) the page of a
  * 工作台窗口 (`windowId`), whose `path` is the 工作台 folder's or an absolute path anywhere on this computer — the same
- * sandbox, the same amo. A file of its own so both use this one.
+ * sandbox, the same amo. A file of its own so both use this one. `restricted` (R3-17, windows/shell.ts restrictedWindow):
+ * a window's page outside the 工作台 folder not given trust — write and say refused here, where its calls arrive (the
+ * frame reaches the Host only through these messages).
  */
-export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void }) {
+export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle, restricted = false }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void; restricted?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -94,20 +97,20 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
           (value) => post({ type: "desk.result", id: m.id, ok: true, value }),
           (err) => post({ type: "desk.result", id: m.id, ok: false, error: err instanceof Error ? err.message : String(err) }),
         );
-      const str = (v: unknown) => (typeof v === "string" ? v : "");
-      if (op.op === "read") answer(call(link, "GET /api/desk/file", {}, undefined, { path: str(op.path) }));
-      else if (op.op === "write") answer(call(link, "PUT /api/desk/file", {}, { path: str(op.path), text: str(op.text) }));
-      else if (op.op === "list") answer(call(link, "GET /api/desk/list", {}, undefined, { dir: str(op.dir) }));
-      else if (op.op === "say") answer(call(link, "POST /api/desk/say", {}, { text: str(op.text) }));
-      else if (op.op === "open") {
-        onOpen(str(op.taskId), str(op.sessionId) || undefined);
-        answer(Promise.resolve(null));
-      } else if (op.op.startsWith("win.")) answer(windowOp(link, info.folder, sessionsNow.current, op));
-      else answer(Promise.reject(new Error(`amo 没有 ${String(op.op)}`)));
+      answer(
+        deskCall(op, restricted, {
+          read: (path) => call(link, "GET /api/desk/file", {}, undefined, { path }),
+          write: (path, text) => call(link, "PUT /api/desk/file", {}, { path, text }),
+          list: (dir) => call(link, "GET /api/desk/list", {}, undefined, { dir }),
+          say: (text) => call(link, "POST /api/desk/say", {}, { text }),
+          open: onOpen,
+          win: (o) => windowOp(link, info.folder, sessionsNow.current, o),
+        }),
+      );
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [link, onOpen, info.folder]);
+  }, [link, onOpen, info.folder, restricted]);
 
   return (
     <div className="desk-frame">

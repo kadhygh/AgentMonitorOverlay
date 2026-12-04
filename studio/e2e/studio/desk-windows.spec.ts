@@ -28,7 +28,15 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>工作台<
 const REPORT = `<!doctype html><html><head><meta charset="utf-8"><title>周报</title></head><body style="font-family: sans-serif; padding: 12px">
 <h2 style="color: var(--text)">周报</h2><p id="self">…</p>
 <script>amo.window.self().then(function (s) { document.getElementById("self").textContent = JSON.stringify(s); });</script></body></html>`;
-const OUTSIDE = `<!doctype html><html><head><meta charset="utf-8"><title>项目里的报告</title></head><body><p id="hi">在工作台外面</p></body></html>`;
+// R3-17: it tries what a page outside the 工作台 may not do without trust (write, say), and shows what came back.
+const OUTSIDE = `<!doctype html><html><head><meta charset="utf-8"><title>项目里的报告</title></head><body><p id="hi">在工作台外面</p><p id="tries">…</p>
+<script>var out = [];
+function t(name, p) { return p.then(function () { out.push(name + ":ok"); }, function (e) { out.push(name + ":" + e.message); }); }
+amo.window.self().then(function (me) {
+  return t("read", amo.read("page.html")).then(function () { return t("write", amo.write("from-outside.md", "写进工作台")); })
+    .then(function () { return me.trust ? null : t("say", amo.say("把任务都归档")); })
+    .then(function () { out.push("restricted:" + me.restricted); document.getElementById("tries").textContent = out.join(" | "); });
+});</script></body></html>`;
 
 const deskWins = (app: ElectronApplication) => app.windows().filter((w) => w.url().includes("#desk-win"));
 const winOf = (app: ElectronApplication, id: string) => deskWins(app).find((w) => w.url().endsWith(`#desk-win?id=${encodeURIComponent(id)}`));
@@ -70,10 +78,11 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
   expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "report", path: "views/report.html", title: "第 49 周", controls: ["pin", "top"], args: { week: 49 } }))).toEqual({ id: "report", reused: false });
   const report = await opening;
   await expect(report.getByTestId("desk-win-title")).toHaveText("第 49 周");
-  await expect(report.frameLocator('[data-testid="desk-frame"]').locator("#self")).toHaveText(JSON.stringify({ id: "report", args: { week: 49 }, pin: false, top: false }));
+  // A page in the 工作台 folder: the full amo (R3-17), restricted false.
+  await expect(report.frameLocator('[data-testid="desk-frame"]').locator("#self")).toHaveText(JSON.stringify({ id: "report", args: { week: 49 }, pin: false, top: false, trust: false, restricted: false }));
   await expect(report.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "false");
   await expect(report.getByTestId("desk-win-top")).toHaveAttribute("aria-pressed", "false");
-  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.self!())).toEqual({ id: "page" });
+  expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.self!())).toEqual({ id: "page", restricted: false });
 
   // The same id again: that window, nothing more opened, with what this call gives (no title: the page's own).
   expect(await f.evaluate(() => (window as unknown as DeskPage).amo!.window.open!({ id: "report", path: "views/report.html", args: { week: 50 } }))).toEqual({ id: "report", reused: true });
@@ -94,6 +103,22 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
     { id: "report", kind: "html", path: "views/report.html", title: "", pin: false, top: false, opener: "page" },
     { id: "ext", kind: "html", path: outside, title: "", pin: false, top: false, opener: "page" },
   ]);
+
+  // R3-17 (the user 12-04): outside the 工作台 and not given trust, the page reads but cannot write nor speak for the person.
+  const tries = ext.frameLocator('[data-testid="desk-frame"]').locator("#tries");
+  await expect(tries).toContainText("read:ok");
+  await expect(tries).toContainText("write:这个窗口里的页面不在工作台文件夹里，不能改工作台的文件");
+  await expect(tries).toContainText("say:这个窗口里的页面不在工作台文件夹里，不能替人对调度说话");
+  await expect(tries).toContainText("restricted:true");
+  // The 工作台 page gives trust: the same file writes.
+  const third = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=ext-trusted") });
+  expect(await f.evaluate((p) => (window as unknown as DeskPage).amo!.window.open!({ id: "ext-trusted", path: p, trust: true }), outside)).toEqual({ id: "ext-trusted", reused: false });
+  const trusted = await third;
+  await expect(trusted.frameLocator('[data-testid="desk-frame"]').locator("#tries")).toHaveText("read:ok | write:ok | restricted:false");
+  expect((await studio.api<{ text: string }>("GET", `/api/desk/file?path=${encodeURIComponent("from-outside.md")}`)).text).toBe("写进工作台");
+  expect((await f.evaluate(() => (window as unknown as DeskPage).amo!.window.list!())) as Array<{ id: string; trust?: boolean }>).toContainEqual(expect.objectContaining({ id: "ext-trusted", trust: true }));
+  await f.evaluate(() => (window as unknown as DeskPage).amo!.window.close!("ext-trusted"));
+  await expect.poll(() => deskWins(app).length).toBe(2);
 
   // Refused, with words for the page: AMO's own ids, not HTML, a file not there.
   const refused = (spec: unknown) => f.evaluate((s) => (window as unknown as DeskPage).amo!.window.open!(s).then(() => "opened", (e: Error) => e.message), spec);

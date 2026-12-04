@@ -625,7 +625,7 @@
         "改页面能调的（amo.window.*）：桥在 ui/src/desk/frame.ts 的 BRIDGE（ES5 文本），外层在 ui/src/desk/DeskFrame.tsx 的 windowOp（先查参数、看文件在不在，再问壳）；界面这边的检查和壳的类型在 ui/src/desk/windows/shell.ts。frame.test.ts 在 node 的 vm 里跑桥。",
         "改窗口的头和里面：ui/src/desk/windows/DeskWindowApp.tsx（#desk-win?id=…，main.tsx 里分流；按 kind 分 HTML / SessionWindow / LeadWindow，共用的开关和 × 在 WinHead.tsx）和 windows.css（类名 desk-win-）；主控对话的开关在 desk-windows.ts 的 amo:deskwin-lead 和 LeadPop.tsx 的 useDeskLead；恢复和关掉测试功能时全关在 windows/useDeskWindows.ts（App.tsx 调）。",
         "会话的工具组 window：Host 在 features/desk/windows.ts（windowTools、windowSpec 把相对路径按调用者项目算成绝对路径、askWindows 发 desk.window 事件并等 POST /api/desk/windows/ack 最多 3 秒）；组在 mcp/groups.ts，不问人在 mcp/names.ts；界面收事件、问壳、回执在 ui/src/desk/windows/useDeskWindows.ts；壳在 desk-windows.ts 的 amo:deskwin-agent（开的一方 session:<id>，desk-win-rules.ts 的 agentSpec，头上的来源标记 WinHead.tsx 的 WinBy）。传话在 desk-windows.ts 的 amo:deskwin-send（cleanMessage 256 KB），页面在不在由 DeskFrame 的 pageHere / pageGone 告诉壳。",
-        "工作台外面的 HTML：Host 的 GET /api/desk/html（features/desk/windows.ts 的 readHtmlAnywhere，只认 .html/.htm、2 MB、带 known=mtime 时没变就不回内容）；窗口拿到焦点时再看一眼。",
+        "工作台外面的 HTML：Host 的 GET /api/desk/html（features/desk/windows.ts 的 readHtmlAnywhere，只认 .html/.htm、2 MB、带 known=mtime 时没变就不回内容）；窗口拿到焦点时再看一眼。这类页面默认是受限的桥（R3-17）：amo.write、amo.say 被拒，规则在 ui/src/desk/frameCall.ts 的 deskCall（frameCall.test.ts），哪些窗口受限是 windows/shell.ts 的 restrictedWindow；trust: true 放开，谁能给在 desk-win-rules.ts 的 openSpec / updateSpec（只有 opener page）和 Host 的 windowSpec（service.ts 的 mayTrustWindows：调度、领队）。",
         "端到端：e2e/studio/desk-windows.spec.ts（测试模式下窗口在屏幕外、不抢焦点，所以「点回 AMO 收起」没有覆盖）；截图 screenshots/studio/desk-windows-*.png，support 的窗口种类是 desk-win。"
       ],
       "anchors": [

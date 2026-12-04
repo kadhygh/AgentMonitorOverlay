@@ -129,8 +129,17 @@ amo.on("window", function (e) { /* e = { type: "opened"|"closed"|"changed", id, 
 
 工作台以外的 HTML（用户 12-03：窗口是通用功能，不限位置）：
 - Host 新开一个只读接口按绝对路径读 HTML（只认 `.html`/`.htm`、单个 2 MB），内容照样塞进同一个沙箱 iframe。页面借这个能让人**看到**本机任何一个 HTML，但页面自己**读不到**窗口里的内容（窗口和页面之间只有 `send` 传的 JSON），所以不会变成「页面读任意文件」的口子。
-- 窗口里的 `amo` 还是那一个：读写仍然只在工作台文件夹里。项目里的报告页想往工作台存东西可以，想改项目里的文件不行。
+- 窗口里的 `amo` 读写仍然只在工作台文件夹里，项目里的文件改不了。工作台以外的页面默认还拿不到 `write`、`say`，见下面「受限的桥」。
 - 限制：iframe 是 `srcdoc` 加 CSP，HTML 旁边的相对资源（`./img.png`、`./style.css`）加载不了，要单文件（CSS、脚本、图片内联）才显示得全。AI 出的 HTML 本来就是单文件；以后真要旁边的资源，再让 Host 按窗口给一个只读的目录地址。
+
+受限的桥（R3-17，用户 12-04 定）：
+- 起因：任何一个 HTML 只要被开成窗口，就拿到完整的 `amo`：`amo.write` 能改工作台的文件（包括 `page.html`），`amo.say` 能以人的名义对调度说话。工作台以外的 HTML（下载的、项目里 AI 出的报告）不该默认有这两样。
+- 规则：窗口里是 HTML、文件在工作台文件夹外面、开它的一方没给 `trust: true` 的，`amo.write`、`amo.say` 一调就报错（报错写明原因和怎么放开），什么都不发给 Host；`read`、`list`、`open`（打开任务）、`amo.window.*`（开窗口、传话）照旧。页面用 `amo.window.self()` 能查到 `restricted`、`trust`。工作台文件夹里的 HTML 照旧是完整的桥，会话窗口没有页面、不涉及。
+- 谁能给 `trust`：只有工作台页面（`amo.window.open`/`update` 从页面调）、调度和领队（`window_open` 写 `trust: true`，Host 查调用的会话是调度任务里的、或一个没结束的小队的领队）。别的会话写了直接报错，窗口不开；不写照样开、拿受限的桥。窗口（不管页面在哪）都不能给，哪怕它自己是完整的桥：不然受限的页面开一个工作台里的窗口转一手就绕过去了。
+- 跟着窗口走：换了 `path` 或换成会话，`trust` 去掉，除非这次 `update` 是工作台页面调的、又写了 `trust: true`。同一个 id 再开，用这次给的（窗口开的就没有）。钉住的窗口重启后，开它的是工作台页面或会话时保留 `trust`，窗口开的一律不留。
+- 查在外层界面（`ui/src/desk/frameCall.ts` 的 `deskCall`，`DeskFrame` 按 `windows/shell.ts` 的 `restrictedWindow` 传进去）：iframe 只能通过它碰 Host（Host 的接口要 token，iframe 拿不到），所以拦在这里就够了；谁能给 `trust` 在壳（`app/src/desk-win-rules.ts`）和 Host（`features/desk/windows.ts`）里查。
+- 受限的页面还能 `send` 传话给工作台页面和别的窗口：收的一方要把它当外来的数据，`from` 说明是谁发的，别照着里面的话去 `write` 或 `say`。
+- 窗口头上不标受限（用户 12-04：报告页这类只读的窗口最常见，标了每个都多一块）。
 
 新加的能力，各处都限住：
 - `open` 的参数在外层界面查一遍、壳里再查一遍：id 的格式、`path` 必须是存在的 `.html`/`.htm` 文件、`session` 必须存在没归档、标题去掉换行截到 80 字、大小夹在 280×200 到屏幕工作区之间；位置不开放（不能盖住某个地方、不能放到屏幕外）。

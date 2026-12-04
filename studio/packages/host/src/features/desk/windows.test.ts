@@ -12,6 +12,7 @@ import { amoToolsFor } from "../../mcp/tools.js";
 import { listedNames } from "../../mcp/amo-mcp.js";
 import { textOf } from "../../mcp/tool-kit.js";
 import { askWindows, readHtmlAnywhere, windowAck } from "./windows.js";
+import { writeSquads } from "../../core/squads.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): an HTML file anywhere on this computer, read-only, for a window
 // to show; and (第 3 批) the `window` tool group: a session asks, the workbench acks.
@@ -105,6 +106,35 @@ describe("desk windows: the window tool group", () => {
     await run("window_close", { id: "report" });
     expect(asked.map((e) => e.op)).toEqual(["open", "open", "list", "close"]);
     expect(asked[3]!.id).toBe("report");
+  });
+
+  it("trust (R3-17): only the 调度 and a 领队 give it; anyone else is refused before the workbench is asked", async () => {
+    const r = await run("window_open", { path: "out/report.html", trust: true });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("只有调度、领队能给窗口 trust");
+    expect(asked).toEqual([]);
+    // Without it, the window opens as before (its page gets the restricted amo, the workbench's part).
+    await run("window_open", { path: "out/report.html" });
+    expect(asked[0]!.spec).not.toHaveProperty("trust");
+
+    // The 调度: a session of the 工作台主控 task.
+    const info = await service.desk.setup();
+    const deskTask = store.createTask({ title: "工作台主控", workspaceId: info.workspaceId! });
+    const dispatch = store.createSession({ taskId: deskTask.id, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: info.workspaceId!, title: "调度", status: "idle", writer: "workbench", runtimeRef: null });
+    service.desk.markTask({ taskId: deskTask.id });
+    const path = join(root, "alpha", "out", "report.html");
+    const asDispatch = await amoToolsFor(service, { sessionId: dispatch.id }).find((t) => t.name === "window_open")!.run({ path, trust: true });
+    expect(asDispatch.isError).toBeFalsy();
+    expect(asked.at(-1)!.spec).toMatchObject({ path, trust: true });
+    // A 小队's 领队 (the caller made one), and not once its 小队 ended.
+    expect(service.desk.mayTrustWindows(caller.id)).toBe(false);
+    const squad = { id: "sq-1", name: "AMO 维护", template: "小队模板/AMO 维护.md", mode: "semi" as const, grants: [], groups: [], leadSessionId: caller.id, leadText: "", memberText: {}, area: null, reports: "", createdAt: new Date().toISOString(), endedAt: null };
+    writeSquads(store, [squad]);
+    expect(service.desk.mayTrustWindows(caller.id)).toBe(true);
+    expect((await run("window_open", { path: "out/report.html", trust: true })).error).toBe(false);
+    expect(asked.at(-1)!.spec).toMatchObject({ trust: true });
+    writeSquads(store, [{ ...squad, endedAt: new Date().toISOString() }]);
+    expect(service.desk.mayTrustWindows(caller.id)).toBe(false);
   });
 
   it("says the shell's refusal, and that nothing showed when no workbench acks within the wait", async () => {

@@ -7,7 +7,7 @@ import { experimentalOn } from "../../lib/features.js";
 import { WindowPlaceholder } from "../../shell/WindowControls.js";
 import { DeskFrame } from "../DeskFrame.js";
 import { useDesk } from "../useDesk.js";
-import { deskWinShell, unwrap, type DeskWinSpec } from "./shell.js";
+import { deskWinShell, restrictedWindow, unwrap, type DeskWinSpec } from "./shell.js";
 import { setSwitches, WinBy, WinClose, WinSwitches } from "./WinHead.js";
 import { SessionWindow } from "./SessionWindow.js";
 import { LeadWindow } from "./LeadWindow.js";
@@ -78,7 +78,7 @@ function HtmlWindow({ link, state, on, info, spec, loadN, onSet }: { link: HostL
         ) : !info ? (
           <div className="desk-win-empty">正在读取工作台…</div>
         ) : (
-          <DeskFrame key={loadN} link={link} info={info} sessions={state.sessions} path={spec.path} windowId={spec.id} onTitle={setPageTitle} onOpen={(taskId, sessionId) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}), show: true })} />
+          <DeskFrame key={loadN} link={link} info={info} sessions={state.sessions} path={spec.path} windowId={spec.id} restricted={restrictedWindow(info.folder, spec)} onTitle={setPageTitle} onOpen={(taskId, sessionId) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}), show: true })} />
         )}
       </div>
     </div>
