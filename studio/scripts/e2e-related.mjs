@@ -9,17 +9,19 @@
 // Files many pages share (protocol, the Host's core and runtimes, the shell, e2e/support…) are named as 影响面广: run the
 // full e2e for them.
 //
-//   node scripts/e2e-related.mjs [--base <ref>] [--run] [--no-build] [--why]
+//   node scripts/e2e-related.mjs [--base <ref>] [--run] [--no-build] [--no-wait] [--why]
 //
 // Without --base: what is not committed yet (and new files). --base master: also what the branch committed since it
 // left master. --run builds (unless --no-build) and runs them at below-normal priority, 4 workers and one retry; --why
-// says why each was picked.
+// says why each was picked. Another folder's e2e running: --run waits for it before the tests (scripts/e2e-lock.mjs,
+// R3-13), or with --no-wait stops.
 
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { constants, setPriority } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { withRetries } from "./e2e-full.mjs";
+import { lockArgs } from "./e2e-lock.mjs";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
@@ -229,6 +231,12 @@ function main(argv) {
   if (broad.length) console.log(`\n影响面广（改了很多页面共用的部分），合并或打包前跑一次全量 npm run e2e：\n${broad.map((f) => `  ${f}`).join("\n")}`);
   if (unmatched.length) console.log(`\n没找到用到它们的 spec（可能没有 e2e 覆盖）：\n${unmatched.map((f) => `  ${f}`).join("\n")}`);
   if (!argv.includes("--run") || !specs.length) return;
+  // One run on the machine at a time (R3-13): Playwright's global setup waits; said here before the build.
+  const { stop } = lockArgs(argv);
+  if (stop) {
+    console.error(stop);
+    process.exit(1);
+  }
   // Below normal (AGENTS.md: a normal-priority run makes the desktop lag); the build and Playwright inherit it.
   try {
     setPriority(constants.priority.PRIORITY_BELOW_NORMAL);

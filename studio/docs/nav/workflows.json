@@ -151,7 +151,8 @@
         { "label": "假 Anthropic", "path": "studio/packages/testkit/src/mock-anthropic.ts", "anchor": "export async function startMockAnthropic" },
         { "label": "假团队服务器", "path": "studio/packages/testkit/src/fake-platform-server.ts", "anchor": "export async function startFakePlatformServer" },
         { "label": "测试的端口：随机拿一个、假地址用的", "path": "studio/packages/testkit/src/ports.ts", "anchor": "export function standInPort" },
-        { "label": "不让测试写死随机端口段的检查", "path": "studio/scripts/test-ports.test.mjs", "anchor": "export function fixedSparePorts" }
+        { "label": "不让测试写死随机端口段的检查", "path": "studio/scripts/test-ports.test.mjs", "anchor": "export function fixedSparePorts" },
+        { "label": "本机同一时间只跑一套 e2e：开跑前拿的锁", "path": "studio/scripts/e2e-lock.mjs", "anchor": "export async function takeE2eLock" }
       ],
       "related": ["infra.release"],
       "next": ["studio/HANDOFF.md", "studio/plans/maintenance.md"]

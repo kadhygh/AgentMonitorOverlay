@@ -40,6 +40,8 @@ export default defineConfig({
     { name: "notes", testDir: "./notes" },
     { name: "reviewer", testDir: "./reviewer" },
   ],
+  // One run on the machine at a time (R3-13): waits while another folder's run holds the lock (scripts/e2e-lock.mjs).
+  globalSetup: "./global-setup.ts",
   timeout: 90_000,
   workers: WORKERS,
   // The JSON report (2026-12-01, the user: 全量越跑越慢): every run leaves each test's time there, and

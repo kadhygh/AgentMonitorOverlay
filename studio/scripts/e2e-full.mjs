@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // npm run e2e (2026-12-01): build, then the relay specs' client, then Playwright with the arguments given.
 //
-//   npm run e2e [-- <playwright arguments>]
+//   npm run e2e [-- [--no-wait] <playwright arguments>]
+//
+// Another folder's e2e running: the tests wait for it (one run on the machine at a time, scripts/e2e-lock.mjs, R3-13);
+// --no-wait stops instead.
 //
 // The relay specs load the client's content from release/relay/client (what the service hands out), which npm run
 // build leaves alone: an older copy fails them by the dozen (12-01: 10 relay specs failed on an 11-25 copy, the
@@ -15,6 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { lockArgs } from "./e2e-lock.mjs";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
 
@@ -46,7 +50,13 @@ function run(cmd, argv) {
   if (r.status !== 0) process.exit(r.status ?? 1);
 }
 
-function main(args) {
+function main(argv) {
+  // One run on the machine at a time (R3-13, scripts/e2e-lock.mjs): Playwright's global setup waits for it.
+  const { args, stop } = lockArgs(argv);
+  if (stop) {
+    console.error(stop);
+    process.exit(1);
+  }
   run("npm", ["run", "build"]);
   if (relayMayRun(args)) run("npm", ["run", "relay:release"]);
   else console.log("\n(这次跑不到 relay 的 spec，不构建中转客户端)");
