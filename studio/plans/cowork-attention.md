@@ -83,7 +83,7 @@ Studio 这边：人的那一份 Host 照样读（`host/features/teamrelay/cowork
 
 主控卡（`host/features/teamrelay/cowork-matters-text.ts` 的 `leadCard`）加一句：「对方 @ 你的人、你替他回了，就带 `replyTo` 指那一条，他那边的『要你看』就消了；要他本人看的写 `notice`，要他拍板的用 `cowork_ask`」。只在服务支持时出现（`COWORK_ATTENTION_VERSION = 7`，health 里报，和前面几个版本号一样）。
 
-### 6. 问你的问题不被后来的等待盖住（R3-19，12-04 领队派的）
+### 6. 问你的问题不被后来的等待盖住（R3-19，12-04 领队派的；中转服务 0.7.26 已部署）
 
 现象：对方的 AI 问你（`cowork_ask`），你还没答，你的 AI 先在那件事项里回了对方。事项的「在等谁」只看最后一个等待，于是变成在等对方；你的「要你看」里那一项从「等你回答」变成「叫你来看」，群聊上面「在问你」那一行和事项里的回答框也跟着没了（它们都认「要你看」）。
 
