@@ -72,5 +72,7 @@ describe("maint", () => {
     expect(items[2]).toMatchObject({ status: "dropped", released: {} });
     // The next build does not take it again.
     expect(mutate((r) => noteRelease(r, head, [{ ...tools[0], version: "0.9.100" }]), file)).toEqual([]);
-  });
+    // 2026-12-04 (自动打包 0.9.114 stopped on it, --retry=1 both timed out): about 15 real git runs, 1.4 s on its own,
+    // past vitest's default 5 s in the full suite at below-normal priority; same as dsh.test.ts's clone setting.
+  }, 20_000);
 });
