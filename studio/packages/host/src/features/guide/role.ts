@@ -2,7 +2,7 @@ import { isCommon, type Id, type Task } from "@amo-studio/protocol";
 import type { FeatureHost } from "../../core/feature.js";
 import { ROLE_DUTY, ROLE_NAME, roleFacts, subjectFacts, taskLeadCard, taskLeadOf, type RoleFacts } from "../../core/role.js";
 import { coworkCards } from "../../core/cowork.js";
-import { squadCard } from "../../core/squads.js";
+import { SQUAD_ROLE, squadCard, squadPlace } from "../../core/squads.js";
 import { sessionGroups, TOOL_GROUPS, type ToolsSubject } from "../../mcp/groups.js";
 
 // Who a session is in AMO (stage 16, from the stage 15 design): its role card. Claude sessions get it in their MCP
@@ -39,7 +39,10 @@ export function roleCardFor(service: CardHost, subject: ToolsSubject): string {
 
 function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): string {
   const ws = service.store.getWorkspace(f.session.workspaceId);
-  const lines: string[] = [`## 你在 AMO Studio 里的角色：${ROLE_NAME[f.role]}`, "", ROLE_DUTY[f.role], ""];
+  // A 执行 session in a 小队 is named by its place there (R3-15): its 小队 part below says what it does.
+  const place = f.sessionId && f.role === "worker" ? squadPlace(service.store, f.sessionId) : null;
+  const head = place ? SQUAD_ROLE[place.role] : { name: ROLE_NAME[f.role], duty: ROLE_DUTY[f.role] };
+  const lines: string[] = [`## 你在 AMO Studio 里的角色：${head.name}`, "", head.duty, ""];
   lines.push(`- 会话：${f.session.title || "（未命名）"}（${f.sessionId ?? "新会话"}，${f.session.runtime}）`);
   if (f.task) {
     lines.push(`- 任务：${taskName(f.task)}（${f.task.id}）· 状态 ${f.task.column}${f.task.lead ? " · 主控" : ""}`);

@@ -10,7 +10,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
-import { squadCard } from "../../core/squads.js";
+import { readMembers, squadCard } from "../../core/squads.js";
 import { recordRole, roleUpdate } from "../../core/role.js";
 import { newId } from "../../store/store.js";
 import { parseTemplate, SEED_TEMPLATES } from "./templates.js";
@@ -281,6 +281,36 @@ describe("小队 第二批", () => {
     await idle(s2.id);
     // Not in the 工作台主控's own task.
     await expect(service.desk.startSquadByPerson({ template: "通用小队", taskId: service.desk.info().taskId!, session: { profileId: "p-ds", text: "x" } })).rejects.toThrow(/工作台主控的任务里开的是调度/);
+  }, 30_000);
+
+  it("设为领队 takes in the sessions it opened before, and a 小队's 执行 sessions are named by their place there (R3-15)", async () => {
+    const { folder } = await ready();
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    expect(roleCard(service, lead.id)).toContain("你在 AMO Studio 里的角色：执行");
+    const own = await service.sessions.startPeer(lead.id, { text: "顺手看下日志", report: "handoff" });
+    const forPerson = await service.sessions.startPeer(lead.id, { text: "和人一起看", forPerson: true });
+    const gone = await service.sessions.startPeer(lead.id, { text: "看完了" });
+    for (const s of [own, forPerson, gone]) await idle(s.id);
+    await service.sessions.archivePeer(lead.id, { sessionId: gone.id });
+    recordRole(service, own.id);
+    const { squad } = await service.desk.startSquadByPerson({ template: "AMO 维护", sessionId: lead.id });
+    // Joined at once, on the 档 adopt() gives one opened later; the archived one not.
+    const members = readMembers(store);
+    expect(members[own.id]).toMatchObject({ squad: squad.id, mode: "semi" });
+    expect(members[forPerson.id]).toMatchObject({ squad: squad.id, mode: "manual" });
+    expect(members[gone.id]).toBeUndefined();
+    service.desk.writeSnapshot();
+    const json = JSON.parse(readFileSync(join(folder, "_amo", "squads.json"), "utf8"));
+    expect(json.squads[0].members.map((m: { sessionId: string }) => m.sessionId).sort()).toEqual([own.id, forPerson.id].sort());
+    // Its next message tells it.
+    expect(roleUpdate(service, own.id).lines.join("\n")).toContain("小队「AMO 维护」：你是队员（档位：半自动）");
+    // The card's head says what it is in the 小队, not 执行.
+    expect(roleCard(service, lead.id)).toContain("你在 AMO Studio 里的角色：小队领队");
+    expect(roleCard(service, lead.id)).not.toContain("角色：执行");
+    expect(roleCard(service, lead.id)).not.toContain("你是执行");
+    expect(roleCard(service, own.id)).toContain("你在 AMO Studio 里的角色：小队队员");
+    expect(roleCard(service, own.id)).not.toContain("你是执行");
   }, 30_000);
 
   it("a 队员's question says its 小队 and 哪件事, is written to the reports when asked and answered, and wakes no 领队", async () => {

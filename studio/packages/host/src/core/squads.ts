@@ -130,6 +130,16 @@ export const MODE_DUTY: Record<SquadMode, string> = {
 const LEAD_DUTY =
   "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）：开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
 
+/**
+ * The head of the role card of a 执行 session in a 小队 (R3-15, 12-04): 「你在 AMO Studio 里的角色：执行」 and its duty
+ * (ask the person with decision_request…) had a 领队 read itself as 执行 above 「你是领队」, and told an 自动 队员 the
+ * opposite of its 档. Each points to the 小队 part, which says the rest.
+ */
+export const SQUAD_ROLE: Record<"lead" | "member", { name: string; duty: string }> = {
+  lead: { name: "小队领队", duty: "你是小队的领队：收需求、派活给队员、记录，具体的活交给队员做。能用的工具、队员怎么回报、什么时候叫醒你，照下面「小队」那一节。需要人拍板用 decision_request；人让你记进度时用 task_note_add。" },
+  member: { name: "小队队员", duty: "你是小队的队员：专注做好派给你的这件事。有问题找谁、怎么交接，照下面「小队」那一节和你的档位做，和别处说的不一样时以那一节为准。不要去改别的任务的内容。" },
+};
+
 /** The 小队 part of a session's role card; null: not in one. */
 export function squadCard(store: Store, sessionId: Id): string | null {
   const place = squadPlace(store, sessionId);

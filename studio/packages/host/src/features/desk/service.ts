@@ -608,6 +608,10 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     this.leadTask(leadId);
     if (told) recordRole(this.host, leadId);
     this.squads.event(squad.id, "squad", { event: "started", by: by ?? "person", lead: leadId, grants: squad.grants, mode: spec.mode });
+    // 设为领队 (R3-15, 12-04): what it opened with session_start before (forPerson too), still there, joins now as adopt()
+    // makes one it opens later — else only that session's next change did it (the AMO 维护 领队's s-e9eb3fed, idle, never
+    // was). Not recordRole: its next message tells it its 小队 part.
+    for (const s of this.store.listSessions()) if (!s.archivedAt && s.id !== leadId) this.squads.adopt(s);
     return squad;
   }
 
