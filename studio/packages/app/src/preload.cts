@@ -60,6 +60,13 @@ electron.contextBridge.exposeInMainWorld("amo", {
     set: (on: boolean | null): Promise<unknown> => electron.ipcRenderer.invoke("amo:crash-dumps-set", on),
     open: (): Promise<string> => electron.ipcRenderer.invoke("amo:crash-dumps-open"),
   },
+  /** 启动窗口 (R3-11, start-window.ts): the Host's start as it goes, and what the person chose. */
+  start: {
+    onState: (cb: (state: unknown) => void): void => {
+      electron.ipcRenderer.on("amo:start-state", (_event: unknown, state: unknown) => cb(state));
+    },
+    act: (action: string, value?: number): void => electron.ipcRenderer.send("amo:start-act", action, value),
+  },
   /** First-run setup window of the portable build only (the handlers exist only while it is open). */
   setup: {
     info: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:setup-info"),

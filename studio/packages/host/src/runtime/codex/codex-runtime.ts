@@ -462,7 +462,7 @@ export class CodexRuntime extends RuntimeBase {
       try {
         const handle = await this.handleFor(s.profileId);
         await handle.client.request("thread/unarchive", { threadId: s.runtimeRef });
-        await handle.client.request("thread/resume", { threadId: s.runtimeRef, ...this.identityConfig(s.id), ...this.permissions(s.options) });
+        await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) });
       } catch (err) {
         this.emit("log", `thread/unarchive failed for ${s.id}: ${String(err)}`);
       }
@@ -553,7 +553,7 @@ export class CodexRuntime extends RuntimeBase {
     if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const handle = await this.handleFor(s.profileId);
     // Make sure the thread is loaded on this server so `codex --remote … resume` finds it.
-    await handle.client.request("thread/resume", { threadId: s.runtimeRef, ...this.identityConfig(s.id), ...this.permissions(s.options) }).catch(() => undefined);
+    await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) }).catch(() => undefined);
     return { url: handle.url, token: handle.token, threadId: s.runtimeRef };
   }
 
@@ -612,8 +612,10 @@ export class CodexRuntime extends RuntimeBase {
     for (const s of this.store.listSessions()) {
       if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
       try {
-        // A restarted app-server loads the thread again; only then does the identity header need setting again.
-        const r = await handle.client.request("thread/resume", { threadId: s.runtimeRef, ...this.identityConfig(s.id), ...this.permissions(s.options) });
+        // A restarted app-server loads the thread again; only then does the identity header need setting again. Without
+        // its turns (R3-11, 2026-12-04): every live thread's whole history came back, to be parsed on the Host's event
+        // loop right after it started, and only its status is read here (Studio keeps the items itself).
+        const r = await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) });
         // Turn events may have been missed while disconnected; take the status from the server's view.
         const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
         const st = this.sessionState(s.id);
@@ -733,7 +735,7 @@ export class CodexRuntime extends RuntimeBase {
       const gone = (await handle.client.request("thread/unsubscribe", { threadId })) as { status?: string } | undefined;
       // notSubscribed / notLoaded: resumed all the same (it subscribes this client again, or loads it).
       if (gone?.status === "unsubscribed") await closed;
-      await handle.client.request("thread/resume", { threadId, ...this.identityConfig(session.id), ...this.permissions(session.options) });
+      await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(session.id), ...this.permissions(session.options) });
     } catch (err) {
       this.emit("log", `AMO tools of ${session.id} not listed anew: ${String(err)}`);
     } finally {

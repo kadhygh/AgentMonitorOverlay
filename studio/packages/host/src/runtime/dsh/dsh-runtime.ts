@@ -1083,7 +1083,9 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     let filled = 0;
     for (const s of this.store.listSessions()) {
       if (s.runtime !== "dsh" || !s.runtimeRef) continue;
-      const missing = this.store.findItems(s.id, "turn").filter((t) => t.type === "turn" && t.state !== "running" && !t.decode);
+      // One session per turn of the event loop (R3-11): the Host answers meanwhile.
+      await new Promise((r) => setImmediate(r));
+      const missing =this.store.findItems(s.id, "turn").filter((t) => t.type === "turn" && t.state !== "running" && !t.decode);
       if (!missing.length) continue;
       await new Promise((r) => setTimeout(r, gapMs));
       try {

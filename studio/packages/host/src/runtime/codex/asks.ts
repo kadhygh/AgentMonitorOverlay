@@ -167,7 +167,8 @@ export class CodexAsks {
   cancelStale(): void {
     for (const s of this.core.store.listSessions()) {
       if (s.runtime !== "codex") continue;
-      for (const item of this.core.store.findItems(s.id, "question", { state: "pending" })) {
+      // From the index of items under way (R3-11): looking by type read every item of every Codex session at each start.
+      for (const item of this.core.store.listUnfinishedItems(s.id)) {
         if (item.type === "question" && item.state === "pending" && item.source !== "codex-async") this.core.updateItem(item.id, (it) => (it.type === "question" ? { ...it, state: "cancelled" } : it));
       }
     }

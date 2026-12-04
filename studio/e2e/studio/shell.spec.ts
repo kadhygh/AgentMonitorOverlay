@@ -25,6 +25,22 @@ test("starts the Host, connects the UI and never takes focus", async () => {
   expect(existsSync(file)).toBe(true);
 });
 
+// R3-11 (2026-12-04): the Host tells the shell each step of its start (the 启动窗口 shows them; e2e runs leave the window
+// out, see start-window.ts), and host.log says them with the version, so a slow start shows where it was slow.
+test("the shell hears every step of the Host's start, and host.log has them with the version", async () => {
+  studio = await launchStudio({ mockModel: false });
+  await expect(studio.page.getByTestId("host-status")).toHaveText("Host 运行中");
+  const start = await studio.app.evaluate(() => {
+    const s = (globalThis as { __amoStartWindow?: { seen: string[]; shown: boolean } }).__amoStartWindow;
+    return s ? { seen: s.seen, shown: s.shown } : null;
+  });
+  expect(start).toEqual({ seen: ["connect", "spawn", "load", "database", "credentials", "channels", "codex", "claude", "dsh", "features", "server"], shown: false });
+  const log = readFileSync(join(studio.dataDir, "host.log"), "utf8");
+  expect(log).toMatch(/AMO Studio Host (dev|\d+\.\d+\.\d+) starting \(pid \d+/);
+  expect(log).toMatch(/Host start: 准备 Claude 会话 \(claude, \+\d+\.\d\d s\)/);
+  expect(log).toMatch(/AMO Studio Host (dev|\d+\.\d+\.\d+) listening on http:\/\/127\.0\.0\.1:\d+ .*started in \d+\.\d\d s/);
+});
+
 test("stops an attached Host when the app quits in test mode", async () => {
   studio = await launchStudio({ mockModel: false });
   await expect(studio.page.getByTestId("host-status")).toHaveText("Host 运行中");

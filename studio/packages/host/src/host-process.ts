@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOST_DEFAULT_PORT, inTurn, type ModelProfile } from "@amo-studio/protocol";
+import { HOST_DEFAULT_PORT, inTurn, type HostStartStep, type ModelProfile } from "@amo-studio/protocol";
 import { startHostServer, type HostServer } from "./http/server.js";
 import { CodexRuntime, type CodexServers } from "./runtime/codex/codex-runtime.js";
 import { BUILTIN_CLAUDE_PROVIDERS, type ClaudeProviderDef } from "./runtime/claude/claude-env.js";
@@ -104,6 +104,11 @@ export interface StartHostOptions {
   /** Studio's version, for /api/health (bin.ts: AMO_STUDIO_VERSION from the shell, else "dev"). */
   version?: string;
   /**
+   * Each step of the start as it begins (R3-11, 2026-12-04): bin.ts writes it to host.log and tells the shell, whose
+   * 启动窗口 shows it. After each the Host yields once, so the message goes out before a step that holds the loop.
+   */
+  onStep?: (step: HostStartStep) => void;
+  /**
    * After POST /api/shutdown has stopped this Host (2026-10-29): bin.ts ends the process. The route is there either way;
    * without this the Host only stops (tests).
    */
@@ -198,7 +203,13 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
   let claude: ClaudeRuntime | undefined;
   let dsh: DshRuntime | undefined;
   let agy: AgyRuntime | undefined;
+  const step = async (s: HostStartStep): Promise<void> => {
+    if (!options.onStep) return;
+    options.onStep(s);
+    await new Promise((r) => setImmediate(r));
+  };
   try {
+    await step("database");
     // An earlier Host's 「asked to stop」 mark: this one has not been asked.
     rmSync(paths.exit, { force: true });
     const token = loadOrCreateToken(paths.token);
@@ -214,10 +225,12 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     const pruneStore = store;
     const pruning = setInterval(() => pruneStore.pruneEvents(EVENTS_KEPT), 60 * 60_000);
     pruning.unref();
+    await step("credentials");
     // One reader for everything, so a token saved in 设置 is what the next Claude session reads.
     const credentials = options.credentials ?? new WindowsCredentialReader();
     // All saved keys in one run that does not hold up the event loop, before anything reads one.
     if (credentials instanceof WindowsCredentialReader) await credentials.preload();
+    await step("channels");
     // The built-in profiles plus the person's own channels (设置 → 模型). The list and the provider tables are changed
     // in place when a channel is added or edited, so every runtime below sees it at once.
     const channels = new ChannelRegistry({
@@ -242,6 +255,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       omit: (p) => p.id === AGY_PROFILE_ID && !experimentalEnabled(readExperimental(liveKv), "agy"),
     });
     const profiles = channels.profiles;
+    await step("codex");
     manager = options.servers
       ? undefined
       : new CodexServerManager({
@@ -292,6 +306,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       },
       amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),
     });
+    await step("claude");
     // Managed Claude sessions keep their transcripts in Studio's own config dir, unless the person chose the local login
     // (设置 → 模型): then sessions started with it use their Claude Code login and ~/.claude.
     const localClaudeHome = options.localClaudeHome ?? localClaudeHomeOf(options.claudeBaseEnv ?? process.env);
@@ -326,6 +341,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         }
       },
     });
+    await step("dsh");
     dsh = new DshRuntime({
       store,
       profiles,
@@ -360,6 +376,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     });
     const runtime = new RuntimeRouter(store, profiles, { codex, claude, dsh, agy });
     const liveStore = store;
+    await step("features");
     const service = new HostService(store, runtime, profiles, {
       launcher: options.launcher ?? new WindowsTerminalLauncher(),
       credentials,
@@ -381,6 +398,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     });
     // The features' and the runtimes' lines (a 停止 that did not take, a message that failed or hung…) into host.log.
     service.on("log", (line) => console.log(line));
+    await step("server");
     http = await startHostServer({
       service,
       token,

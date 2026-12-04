@@ -271,9 +271,10 @@ const desktopVersions = new Map<string, { mtime: number; version: string | null 
 
 /**
  * The installed desktop app, or null: in the folder the person chose (`chosen`), the usual one, or where the registry
- * says (2026-11-02). Its version is asked once per installed build (a second or two).
+ * says (2026-11-02). Its version is asked once per installed build (a second or two); with `askVersion` false it is
+ * only what was asked before (null if never).
  */
-export function findDesktopDsh(env: NodeJS.ProcessEnv = process.env, chosen: string | null = null): DshDesktop | null {
+export function findDesktopDsh(env: NodeJS.ProcessEnv = process.env, chosen: string | null = null, askVersion = true): DshDesktop | null {
   const app = locateDshDesktop(env, chosen);
   if (!app) return null;
   const { dir, exe, cli, from } = app;
@@ -285,7 +286,7 @@ export function findDesktopDsh(env: NodeJS.ProcessEnv = process.env, chosen: str
   }
   const known = desktopVersions.get(exe);
   let version = known?.mtime === mtime ? known.version : null;
-  if (known?.mtime !== mtime) {
+  if (known?.mtime !== mtime && askVersion) {
     try {
       version = execFileSync(exe, [...DESKTOP_ARGS, cli, "--version"], { encoding: "utf8", windowsHide: true, timeout: 30_000, env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
     } catch {
@@ -312,10 +313,10 @@ export interface DshLaunch {
 }
 
 /** What DeepSeek · DSH sessions run on, or why they cannot. */
-export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): DshLaunch | { error: string } {
+export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env, askVersion = true): DshLaunch | { error: string } {
   const source = readDshSource(kv);
   if (source === "auto") {
-    const desktop = findDesktopDsh(env, readDshDesktopPath(kv));
+    const desktop = findDesktopDsh(env, readDshDesktopPath(kv), askVersion);
     if (desktop) return { kind: "desktop", path: desktop.dir, command: desktop.exe, args: [...DESKTOP_ARGS, desktop.cli], env: { ELECTRON_RUN_AS_NODE: "1" }, version: desktop.version, commit: null };
   }
   const path = readDshPath(kv);
@@ -337,7 +338,9 @@ export function resolveDsh(kv: KvStore, env: NodeJS.ProcessEnv = process.env): D
 
 /** Why sessions cannot run on DSH right now, or null when they can. */
 export function dshUnavailable(kv: KvStore, env: NodeJS.ProcessEnv = process.env): string | null {
-  const launch = resolveDsh(kv, env);
+  // Whether it is there, not its version (R3-11, 2026-12-04): asking the desktop app ran it and waited, 1.5 s of the
+  // Host's start (the model list is built before the Host answers), once per installed build.
+  const launch = resolveDsh(kv, env, false);
   return "error" in launch ? launch.error : null;
 }
 

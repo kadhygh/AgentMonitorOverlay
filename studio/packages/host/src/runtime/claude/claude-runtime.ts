@@ -552,6 +552,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     let filled = 0;
     for (const s of this.store.listSessions()) {
       if (s.runtime !== "claude" || s.kind !== "sub" || s.status === "running") continue;
+      // One session per turn of the event loop (R3-11, 2026-12-04): looking at all 292 subagents in one go held the Host
+      // 1.3 s, 20 s after it started, while the windows were loading.
+      await new Promise((r) => setImmediate(r));
       const turn = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 })[0];
       if (turn?.type !== "turn" || turn.decode) continue;
       await new Promise((r) => setTimeout(r, gapMs));
@@ -1100,7 +1103,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private recoverAfterRestart(): void {
     for (const s of this.store.listSessions()) {
       if (s.runtime !== "claude") continue;
-      // Only what was under way, picked out by SQLite (2026-10-20: every item of every session was read and parsed).
+      // Only what was under way, picked out by SQLite (2026-10-20: every item of every session was read and parsed; R3-11
+      // 2026-12-04: from an index, as the scan of every item still held the start for seconds).
       for (const item of this.store.listUnfinishedItems(s.id)) if (item.type === "question" && item.state === "pending") this.asks.cancelQuestion(item.id);
       this.settleLeftovers(s.id, { approvals: true });
       if (inTurn(s.status)) {

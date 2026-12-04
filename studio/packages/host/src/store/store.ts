@@ -24,6 +24,14 @@ export class StoreTooNewError extends Error {
   }
 }
 
+/**
+ * An item still under way: a pending approval or question, a reply streaming, a tool, command, turn or compaction
+ * running, a message the model has not read. The WHERE of the partial index items_unfinished and of listUnfinishedItems
+ * (SQLite uses the index only when the query has its condition as it is). Changing it builds the index again under a
+ * new name — the old one would be kept up to date for nothing.
+ */
+export const UNFINISHED_ITEM = "(json_extract(body, '$.state') IN ('pending', 'running') OR json_extract(body, '$.streaming') = 1 OR json_extract(body, '$.status') = 'running' OR json_extract(body, '$.delivery') = 'waiting')";
+
 export function newId(prefix: string): Id {
   return `${prefix}-${randomUUID()}`;
 }
@@ -42,6 +50,12 @@ export class Store extends DocumentStore {
     try {
       this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;");
       this.migrate();
+      // R3-11 (2026-12-04): the items still under way, indexed. Every start asks each session for them (the runtimes settle
+      // what the last Host left open), and without it SQLite read and parsed every item there is, several times: 8.5 s
+      // of a held event loop on 260 000 items (816 MB) before the Host could answer, longer from a cold disk — past the
+      // shell's 20 s on a colleague's machine. Built once (1.3 s on that database), then a few rows. Not a migration: it
+      // changes no table, so an older Studio still opens the data and keeps the index up to date without knowing it.
+      this.db.exec(`CREATE INDEX IF NOT EXISTS items_unfinished ON items(session_id, seq) WHERE ${UNFINISHED_ITEM}`);
     } catch (err) {
       // Not left open: the file stays free for the newer Studio, and the Host can exit cleanly.
       this.db.close();
@@ -615,13 +629,8 @@ export class Store extends DocumentStore {
   }
 
   listUnfinishedItems(sessionId: Id): SessionItem[] {
-    return (
-      this.db
-        .prepare(
-          `SELECT * FROM items WHERE session_id = ? AND (json_extract(body, '$.state') IN ('pending', 'running') OR json_extract(body, '$.streaming') = 1 OR json_extract(body, '$.status') = 'running' OR json_extract(body, '$.delivery') = 'waiting') ORDER BY seq`,
-        )
-        .all(sessionId) as Row[]
-    ).map(toItem);
+    // The condition is the index's, word for word: only then does SQLite use items_unfinished (store.test.ts checks).
+    return (this.db.prepare(`SELECT * FROM items WHERE session_id = ? AND ${UNFINISHED_ITEM} ORDER BY seq`).all(sessionId) as Row[]).map(toItem);
   }
 
   // Events

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Session, SessionItem } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { MIGRATIONS } from "./migrations.js";
-import { Store, StoreTooNewError } from "./store.js";
+import { Store, StoreTooNewError, UNFINISHED_ITEM } from "./store.js";
 
 const open: Store[] = [];
 const dirs: string[] = [];
@@ -202,6 +202,18 @@ describe("Store", () => {
     expect(store.findItems(main.id, "background", { taskId: "bg-1" }).map((i) => i.id)).toEqual(["b1"]);
     expect(() => store.findItems(main.id, "turn", { "a') OR 1=1 --": "x" })).toThrow(/bad item field/);
     expect(store.listUnfinishedItems(main.id).map((i) => i.id)).toEqual(["t2", "g2", "q1", "b1"]);
+    // An item that finishes leaves the index; one replaced into being under way joins it.
+    store.replaceItem({ ...store.getItem("t2")!, state: "completed" } as never);
+    store.replaceItem({ ...store.getItem("g1")!, streaming: true } as never);
+    expect(store.listUnfinishedItems(main.id).map((i) => i.id)).toEqual(["g1", "g2", "q1", "b1"]);
+  });
+
+  it("reads the items under way from their index, not every item (R3-11: 8.5 s of a Host's start on 260 000 items)", () => {
+    const store = makeStore();
+    const plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM items WHERE session_id = ? AND ${UNFINISHED_ITEM} ORDER BY seq`).all("s") as Array<{ detail: string }>;
+    expect(plan.map((p) => p.detail).join(" | ")).toContain("USING INDEX items_unfinished");
+    // Not a migration: an older Studio still opens the data (schema version unchanged by it).
+    expect(store.schemaVersion()).toBe(MIGRATIONS.length);
   });
 
   it("stores annotations, canvas and todos", () => {

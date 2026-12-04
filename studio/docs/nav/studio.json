@@ -1002,19 +1002,21 @@
     {
       "id": "app.shell",
       "label": "Studio 外壳（Electron 主进程）",
-      "aliases": ["app", "Electron", "main.ts", "托盘", "tray", "窗口", "host-link", "数据目录", "running.json", "完全退出"],
+      "aliases": ["app", "Electron", "main.ts", "托盘", "tray", "窗口", "host-link", "数据目录", "running.json", "完全退出", "启动窗口", "启动", "加载界面", "启动慢", "Host did not start"],
       "category": "app",
       "purpose": "Studio 的 Electron 主进程：连上或拉起 Host、建各窗口（主窗口、Focus、画布、书签、机器人）、托盘（× 只关窗口，完全退出连 Host 一起关）、数据目录、拉起便签和中转、写 running.json 给平台看。Studio 的 CHANGELOG 在这个包。",
       "anchors": [
         { "label": "主进程", "path": "studio/packages/app/src/main.ts" },
         { "label": "连 Host", "path": "studio/packages/app/src/host-link.ts", "anchor": "export async function connectHost" },
+        { "label": "启动窗口（Host 启动的每一步、卡住时问人）", "path": "studio/packages/app/src/start-window.ts", "anchor": "export class StartWindow" },
+        { "label": "Host 报启动步骤", "path": "studio/packages/host/src/host-process.ts", "anchor": "await step(\"database\")" },
         { "label": "数据目录和 running.json", "path": "studio/packages/app/src/paths.ts", "anchor": "studioRunningFile" },
         { "label": "拉起便签", "path": "studio/packages/app/src/notes-link.ts", "anchor": "installNotesLink" },
         { "label": "打开中转", "path": "studio/packages/app/src/relay-link.ts", "anchor": "openInRelay" },
         { "label": "改动说明", "path": "studio/packages/app/CHANGELOG.md" }
       ],
       "related": ["ui.focus", "tool.platform", "tool.notes"],
-      "next": ["studio/plans/done/remote-session.md"]
+      "next": ["studio/plans/done/start-window.md", "studio/plans/done/remote-session.md"]
     },
     {
       "id": "ui.shell",

@@ -27,6 +27,35 @@ export const HOST_DEFAULT_PORT = 47900;
  */
 export const HOST_START_FAILED = "amo:host-start-failed";
 
+/**
+ * What a starting Host tells its shell over the IPC channel each time it begins a step of its start (R3-11, 2026-12-04):
+ * the shell's 启动窗口 shows the step and how long it has taken, and gives up only when no step came for a long time —
+ * a Host whose event loop is held up cannot send the next one, so the window stays on the step that is slow.
+ */
+export const HOST_START_STEP = "amo:host-start-step";
+
+/** The steps of a Host's start, in order (host-process.ts reports them; the shell names them for the person). */
+export const HOST_START_STEPS = ["load", "database", "credentials", "channels", "codex", "claude", "dsh", "features", "server"] as const;
+export type HostStartStep = (typeof HOST_START_STEPS)[number];
+
+/** The person's words for each step (启动窗口). */
+export const HOST_START_STEP_LABELS: Record<HostStartStep, string> = {
+  load: "载入后台程序",
+  database: "打开数据库",
+  credentials: "读取保存的密钥",
+  channels: "准备模型渠道",
+  codex: "准备 Codex 会话",
+  claude: "准备 Claude 会话",
+  dsh: "准备 DeepSeek / Gemini 会话",
+  features: "准备各项功能",
+  server: "启动本地服务",
+};
+
+export interface HostStartStepMessage {
+  type: typeof HOST_START_STEP;
+  step: HostStartStep;
+}
+
 /** One turn in the 分支 dialog's list. */
 export interface ForkTurn {
   turnId: string;

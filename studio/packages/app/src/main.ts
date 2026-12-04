@@ -2,7 +2,7 @@ import { crashDumpsChoice, listCrashDumps, platformChannel, startCrashDumps } fr
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, screen, shell, Tray } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connectHost, HostStartError, keepHostAlive, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
+import { connectHost, HostStartError, keepHostAlive, startErrorText, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
 import { remoteInUse, remoteQuitNote, type RemoteState } from "@amo-studio/protocol";
 import { createFocusWindow, displays, focusResizer, letTitleDragsMove, mainBounds, pagePressed, recoverLostClicks, refitFocusWindow, rescaleFocusWindow, setFocusActivatable, ShellPrefs, UI_SCALES, uiScaleOk } from "./focus-window.js";
 import { centreIn, displayFor } from "./placement.js";
@@ -11,6 +11,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { platformDataDir, removeStudioRunning, resolveDataDir, staleSetupProfiles, writeStudioRunning } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
+import { StartWindow } from "./start-window.js";
 import { installNotesLink } from "./notes-link.js";
 import { findRelayExe, openInRelay } from "./relay-link.js";
 import { installCopyImage, installSaveFile, installWindowControls, sendMaximized, setupReviewWindows, setupViewerWindows } from "@amo-studio/reviewer";
@@ -72,6 +73,8 @@ app.setPath("userData", dataChoice.firstRun ? SETUP_TEMP_PROFILE(tmpdir()) : joi
 
 let host: HostConnection | null = null;
 let stopKeepAlive: (() => void) | null = null;
+/** 启动窗口 (R3-11): while the Host starts; closed once the workbench window shows. */
+let startWindow: StartWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let focusWindow: BrowserWindow | null = null;
 /** 拖拽调整大小: the open Focus window's resizer (focusResizer). */
@@ -621,7 +624,32 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
         attached: testMode,
         version: STUDIO_VERSION,
       };
-      host = await connectHost(link);
+      // 启动窗口 (R3-11, 2026-12-04): each step of the Host's start, waited for as long as it moves on; the person decides
+      // when to give up (it was a fixed 20 s, then the Host was killed and an English line shown).
+      startWindow = new StartWindow({
+        preload: join(here, "preload.cjs"),
+        icon: APP_ICON,
+        testMode,
+        logFile: join(dataDir, "host.log"),
+        display: !testMode || process.env.AMO_STUDIO_TEST_START_WINDOW === "1",
+        ...(process.env.AMO_STUDIO_START_STALL_MS ? { stallMs: Number(process.env.AMO_STUDIO_START_STALL_MS) } : {}),
+        ...(process.env.AMO_STUDIO_START_SLOW_MS ? { slowMs: Number(process.env.AMO_STUDIO_START_SLOW_MS) } : {}),
+      });
+      if (testMode) (globalThis as { __amoStartWindow?: StartWindow }).__amoStartWindow = startWindow;
+      for (;;) {
+        try {
+          host = await connectHost({ ...link, stallMs: null, signal: startWindow.signal, onProgress: (p) => startWindow?.progress(p) });
+          break;
+        } catch (err) {
+          if (!(err instanceof HostStartError) || err.detail.quit) throw err;
+          trace?.mark("start", `the Host did not start: ${err.message}`);
+          // Tests see the error (the window would wait for an answer nobody gives).
+          if (testMode) throw err;
+          if ((await startWindow.failed(startErrorText(err))) === "quit") throw new HostStartError(err.message, err.forPerson, { ...err.detail, quit: true });
+          startWindow.restart();
+        }
+      }
+      startWindow.ready();
       writeShellFile();
       // The Host crashed or was killed: start it again; the windows reconnect and say what happened.
       stopKeepAlive = keepHostAlive({
@@ -646,6 +674,13 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       });
       watchRemoteUse();
       mainWindow = createMainWindow(host);
+      // The 启动窗口 says 已就绪 until the workbench is on screen (or a moment, for a start into the tray).
+      const closeStart = (): void => {
+        startWindow?.close();
+        startWindow = null;
+      };
+      mainWindow.once("ready-to-show", closeStart);
+      setTimeout(closeStart, 15_000).unref();
       mainWindow.on("closed", () => {
         mainWindow = null;
         // Focus, the review and the viewer windows live with the workbench window.
@@ -721,8 +756,15 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     })
     .catch((err: unknown) => {
       console.error("AMO Studio failed to start:", err);
+      startWindow?.close();
+      startWindow = null;
       // Said to the person, not only logged (2026-10-28): the shell runs detached, and without a window it just
-      // vanished. A Host that said why in words (data of a newer Studio) is shown as it is. Tests only log.
+      // vanished. A Host that said why in words (data of a newer Studio) is shown as it is. Tests only log. Since R3-11 a
+      // Host's failure was already said in the 启动窗口; the person chose 退出 there (or stopped the start).
+      if (err instanceof HostStartError && err.detail.quit) {
+        app.exit(1);
+        return;
+      }
       if (!testMode) {
         const detail = err instanceof Error ? err.message : String(err);
         const text = err instanceof HostStartError ? (err.forPerson ?? `Studio 的后台（Host）没能启动：${detail}\n\n记录在 ${join(dataDir, "host.log")}。`) : `启动时出错：${detail}`;

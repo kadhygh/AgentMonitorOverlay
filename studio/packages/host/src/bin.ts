@@ -1,12 +1,7 @@
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HostAlreadyRunningError, startHost, type StartHostOptions } from "./host-process.js";
-import { StaticCredentialReader } from "./runtime/credentials.js";
-import { resolveNode } from "./runtime/dsh/install.js";
-import { RecordingTerminalLauncher } from "./terminal/launcher.js";
-import { StoreTooNewError } from "./store/store.js";
-import { CLAUDE_FAST_NOTE, CLAUDE_FAST_TIER } from "./runtime/claude/probe.js";
-import { HOST_START_FAILED, type HostStartFailedMessage } from "@amo-studio/protocol";
+import type { StartHostOptions } from "./host-process.js";
+import { HOST_START_FAILED, HOST_START_STEP, HOST_START_STEP_LABELS, type HostStartFailedMessage, type HostStartStep, type HostStartStepMessage } from "@amo-studio/protocol";
 
 // Command-line entry: `node packages/host/dist/bin.js`. The Electron shell starts it the same way (S1-08).
 // Env: AMO_STUDIO_DATA_DIR (default studio/.data), AMO_STUDIO_PORT (default 47900), AMO_STUDIO_UI_DIR,
@@ -20,15 +15,22 @@ import { HOST_START_FAILED, type HostStartFailedMessage } from "@amo-studio/prot
 
 const studioRoot = resolve(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const dataDir = process.env.AMO_STUDIO_DATA_DIR ?? join(studioRoot, ".data");
-
-// Asking Claude Code for its models against the mock API only times out, so the mock profiles list their own.
-const MOCK_CLAUDE_MODELS = ["mock-claude", "mock-claude-b"].map((id) => ({ id, label: id, efforts: ["low", "medium", "high", "xhigh", "max"], ...(id === "mock-claude" ? { isDefault: true, fast: { tier: CLAUDE_FAST_TIER, description: CLAUDE_FAST_NOTE } } : {}) }));
+const version = process.env.AMO_STUDIO_VERSION || "dev";
 
 const OFFLINE = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1" };
 
-function testModelOptions(): Partial<StartHostOptions> {
+/** The modules the test profiles use, loaded with the rest of the Host (after the 「载入后台程序」 step went out). */
+interface TestModules {
+  StaticCredentialReader: typeof import("./runtime/credentials.js").StaticCredentialReader;
+  resolveNode: typeof import("./runtime/dsh/install.js").resolveNode;
+  probe: typeof import("./runtime/claude/probe.js");
+}
+
+function testModelOptions({ StaticCredentialReader, resolveNode, probe }: TestModules): Partial<StartHostOptions> {
   const url = process.env.AMO_STUDIO_TEST_PROVIDER_URL;
   if (!url) return {};
+  // Asking Claude Code for its models against the mock API only times out, so the mock profiles list their own.
+  const MOCK_CLAUDE_MODELS = ["mock-claude", "mock-claude-b"].map((id) => ({ id, label: id, efforts: ["low", "medium", "high", "xhigh", "max"], ...(id === "mock-claude" ? { isDefault: true, fast: { tier: probe.CLAUDE_FAST_TIER, description: probe.CLAUDE_FAST_NOTE } } : {}) }));
   const claudeUrl = process.env.AMO_STUDIO_TEST_CLAUDE_URL;
   const dshAgent = process.env.AMO_STUDIO_TEST_DSH_AGENT;
   const agyAgent = process.env.AMO_STUDIO_TEST_AGY_AGENT;
@@ -116,14 +118,45 @@ if (process.env.AMO_STUDIO_TEST !== "1") {
   }, TICK).unref();
 }
 
+// Each step of the start, into host.log with the time since the process began, and to the shell's 启动窗口 (R3-11,
+// 2026-12-04: a colleague's Studio 0.9.110 was killed at the shell's 20 s with nothing in host.log, so where it was
+// slow was never seen). Without an IPC channel (a Host started by hand) only the log.
+const began = performance.now();
+const since = () => `${((performance.now() - began) / 1000).toFixed(2)} s`;
+// Tests (AMO_STUDIO_TEST_HOLD_START=<step>:<ms>): that step holds the event loop, as a slow one did on a colleague's
+// machine, so the 启动窗口 can be seen staying on it.
+const [holdStep, holdMs] = (process.env.AMO_STUDIO_TEST_HOLD_START ?? "").split(":");
+const reportStep = (step: HostStartStep): void => {
+  console.log(`Host start: ${HOST_START_STEP_LABELS[step]} (${step}, +${since()})`);
+  try {
+    process.send?.({ type: HOST_START_STEP, step } satisfies HostStartStepMessage);
+  } catch {
+    // The shell is gone or never listened: the log has it.
+  }
+  if (step === holdStep && Number(holdMs) > 0) setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(holdMs)));
+};
+console.log(`AMO Studio Host ${version} starting (pid ${process.pid}, Node ${process.versions.node}, data: ${dataDir})`);
+reportStep("load");
+// Everything else is loaded only now (it is most of the start in a fresh program folder: hundreds of files, scanned by
+// antivirus the first time), so 「载入后台程序」 is on screen meanwhile.
+const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { resolveNode }, { RecordingTerminalLauncher }, { StoreTooNewError }, probe] = await Promise.all([
+  import("./host-process.js"),
+  import("./runtime/credentials.js"),
+  import("./runtime/dsh/install.js"),
+  import("./terminal/launcher.js"),
+  import("./store/store.js"),
+  import("./runtime/claude/probe.js"),
+]);
+
 try {
   const host = await startHost({
     dataDir,
     ...(process.env.AMO_STUDIO_PORT ? { port: Number(process.env.AMO_STUDIO_PORT) } : {}),
     ...(process.env.AMO_STUDIO_UI_DIR ? { uiDir: process.env.AMO_STUDIO_UI_DIR } : {}),
     ...(process.env.AMO_STUDIO_DEV_ORIGIN ? { allowedOrigins: [process.env.AMO_STUDIO_DEV_ORIGIN] } : {}),
-    ...testModelOptions(),
-    version: process.env.AMO_STUDIO_VERSION || "dev",
+    ...testModelOptions({ StaticCredentialReader, resolveNode, probe }),
+    version,
+    onStep: reportStep,
     // POST /api/shutdown (完全退出, 重启 Studio) stopped it: the process ends too.
     exit: () => process.exit(0),
     // Test runs never open terminal windows (LOOP_RULES red line 7); launches are only recorded.
@@ -133,7 +166,7 @@ try {
     teamLink: {},
     remote: {},
   });
-  console.log(`AMO Studio Host listening on ${host.info.url} (data: ${dataDir})`);
+  console.log(`AMO Studio Host ${version} listening on ${host.info.url} (data: ${dataDir}; started in ${since()})`);
   reportTo = (err) => host.service.reportError(err);
   const stop = (keepServers: boolean) => {
     void host.shutdown({ keepServers }).then(() => process.exit(0));
