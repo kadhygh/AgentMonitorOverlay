@@ -33,17 +33,25 @@ test("开发界面目录: a folder without index.html is refused, a UI build is 
 
   await field.fill(dev);
   await screenshot(app, "studio", "dev-ui-settings", page);
+  // The window reloads from the folder: the strip says where the UI comes from. The strip follows the settings, so it can
+  // show on the page about to reload; the reload is waited for (2026-12-04, R3-18: the screenshot's evaluate below met
+  // 「execution context destroyed」 once in a full run).
+  const reloaded = page.waitForEvent("load");
   await dialog.getByTestId("dev-ui-use").click();
-  // The window reloads from the folder: the strip says where the UI comes from.
+  await reloaded;
   await expect(page.getByTestId("dev-ui-bar")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("dev-ui-bar")).toContainText(dev);
   expect((await studio.api<{ devUiDir: string | null }>("GET", "/api/settings")).devUiDir).toBe(dev);
   await screenshot(app, "studio", "dev-ui-bar", page);
 
+  const again = page.waitForEvent("load");
   await page.getByTestId("dev-ui-reload").click();
+  await again;
   await expect(page.getByTestId("dev-ui-bar")).toBeVisible({ timeout: 15_000 });
 
+  const back = page.waitForEvent("load");
   await page.getByTestId("dev-ui-bar-off").click();
+  await back;
   await expect.poll(async () => (await studio!.api<{ devUiDir: string | null }>("GET", "/api/settings")).devUiDir).toBeNull();
   await expect(page.getByRole("button", { name: "设置" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("dev-ui-bar")).toHaveCount(0);
