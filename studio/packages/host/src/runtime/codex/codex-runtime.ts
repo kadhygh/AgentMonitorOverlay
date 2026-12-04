@@ -283,6 +283,9 @@ export class CodexRuntime extends RuntimeBase {
     let handle: CodexServerHandle;
     try {
       handle = await this.handleFor(session.profileId);
+      // Its AMO tools too, as a turn send starts: a message steered as the turn that loaded a group ended went on with
+      // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
+      await this.reloadForAmoTools(session, handle);
       await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);

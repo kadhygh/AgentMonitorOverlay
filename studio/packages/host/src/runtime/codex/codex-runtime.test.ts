@@ -293,6 +293,22 @@ describe("CodexRuntime", () => {
     expect(items(s.id).filter((i) => i.type === "user" && i.delivery)).toEqual([]);
   });
 
+  it("a message taken on to the next turn brings the thread to its AMO tools first, as a turn sent does (R3-9)", async () => {
+    let stale = false;
+    const own = new CodexRuntime({ store, servers, profiles: PROFILES, amoToolsStale: () => stale, amoToolsListed: async () => true });
+    const s = await own.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: `[[busy: 10000]]` });
+    await until(() => items(s.id).some((i) => i.type === "tool" && i.status === "running"), "command running");
+    expect(await own.sendMessage(s.id, "after the load")).toEqual({ mode: "steer" });
+    // The running turn loaded a group meanwhile: the message it never read goes on with the new list.
+    stale = true;
+    const fake = servers.fakes.get("p-ds")!;
+    const methods = () => fake.calls.map((c) => c.method).filter((m) => m.startsWith("thread/") || m === "turn/start");
+    const at = methods().length;
+    await own.interrupt(s.id);
+    await until(() => idle(s.id)() && lastAgent(s.id)?.markdown === "FAKE: after the load", "taken on", 4000);
+    expect(methods().slice(at)).toEqual(["thread/unsubscribe", "thread/resume", "turn/start"]);
+  });
+
   it("重新发送 sends a message Codex never read as the same row", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
     await until(idle(s.id), "idle");
