@@ -38,8 +38,13 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_session_start",
       title: "工作台：在任务里开会话",
       description:
-        "调度, or a 领队 given it: start a session in any task (taskId from _amo/tasks.json) — your 队员. Its 档 (mode) decides how it goes and when it wakes you; each of its turns is written to your reports in _amo/reports/ either way. Look at _amo/sessions.json first: another session may already work in that project's folder.",
-      inputSchema: { taskId: z.string(), title: z.string().optional(), ...startFields },
+        "调度, or a 领队 given it: start a session in any task (taskId from _amo/tasks.json) — your 队员. Its 档 (mode) decides how it goes and when it wakes you; each of its turns is written to your reports in _amo/reports/ either way. workspace: another project's folder to work in (a worktree, the duty folder…), the session staying the task's — so a round's work stays in one task (yours, for a 领队) rather than a task per folder; its first message says which folder. Look at _amo/sessions.json first: another session may already work in that project's folder.",
+      inputSchema: {
+        taskId: z.string(),
+        title: z.string().optional(),
+        workspace: z.string().optional().describe("a registered project (its name, id or folder — _amo/projects.json lists them) to work in instead of the task's own; it stays a session of taskId's task. Default: the task's project"),
+        ...startFields,
+      },
       readOnly: false,
       autoApprove: true,
       run: (args) => writeAsync(caller, (c) => service.desk.startSession(c.sessionId, args)),

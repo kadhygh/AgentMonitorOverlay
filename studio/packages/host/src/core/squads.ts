@@ -128,7 +128,7 @@ export const MODE_DUTY: Record<SquadMode, string> = {
 };
 
 const LEAD_DUTY =
-  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）：开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）。活在别的目录（worktree、值守目录）时，用 desk_session_start 开在你自己的任务里（taskId 填它），workspace 填那个目录登记的项目：一轮的活都留在你的任务里，不用每个目录建一个任务。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
 
 /**
  * The head of the role card of a 执行 session in a 小队 (R3-15, 12-04): 「你在 AMO Studio 里的角色：执行」 and its duty

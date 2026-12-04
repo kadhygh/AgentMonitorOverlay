@@ -30,7 +30,7 @@ export function agentsMd(folder: string): string {
 AMO 的这几个工具只给工作台主控，用了不用人同意，做之前想清楚：
 
 - \`desk_task_create\`：在某个项目里建任务，可以带第一句话直接开会话；
-- \`desk_session_start\`：在任何一个任务里开会话（默认它交接或卡住时报回给你，带 report: each 每一轮都报）；
+- \`desk_session_start\`：在任何一个任务里开会话（默认它交接或卡住时报回给你，带 report: each 每一轮都报）；带 workspace（登记过的项目：名字、id 或路径）就在那个项目的文件夹里干活，会话还属于 taskId 那个任务，第一句话会写明在哪个文件夹：一轮的活留在一个任务里，不用每个目录建一个任务；
 - \`desk_message\`：给任何任务（它最近的会话）或会话传一句话；
 - \`desk_session_archive\`、\`desk_task_archive\`：归档会话、任务（人能在界面上取消归档）。
 

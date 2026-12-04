@@ -400,9 +400,11 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
    * A session in any task, sent off by the 调度 or a 领队 — its 队员 (R3-4): `mode` 手动 / 半自动 / 自动 decides how it
    * goes (manual: the person's session, telling its starter at a handoff; semi: at a handoff or when stuck; auto: each
    * turn), `item` which piece of work it is. Its 小队 part goes at the head of its first message (its role card is made
-   * before it joins) and it is told no more of it.
+   * before it joins) and it is told no more of it. `workspace` (R3-16, the 调度 12-04): another registered project's
+   * folder to work in, as session_start's (startPeer checks it and says so in its first message) — a round's work stays
+   * in one task instead of a task per folder.
    */
-  async startSession(fromId: Id, input: { taskId?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; title?: unknown; mode?: unknown; item?: unknown }, as: DeskCapability = "session_start"): Promise<Session> {
+  async startSession(fromId: Id, input: { taskId?: unknown; workspace?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; title?: unknown; mode?: unknown; item?: unknown }, as: DeskCapability = "session_start"): Promise<Session> {
     const { session: from, squad } = this.caller(fromId, as);
     if (typeof input.taskId !== "string") throw new HostError("bad_request", "taskId is required");
     const task = this.requireTask(input.taskId);

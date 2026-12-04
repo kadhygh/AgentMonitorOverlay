@@ -313,6 +313,26 @@ describe("小队 第二批", () => {
     expect(roleCard(service, own.id)).not.toContain("你是执行");
   }, 30_000);
 
+  it("desk_session_start's workspace: a 队员 in the 领队's own task works in another project's folder (R3-16)", async () => {
+    const { dispatch } = await ready();
+    mkdirSync(join(root, "alpha-duty"));
+    const duty = store.addWorkspace({ path: join(root, "alpha-duty"), name: "alpha-duty" });
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    await service.desk.startSquad(dispatch.id, { template: "AMO 维护", sessionId: lead.id, text: "开工" });
+    await idle(lead.id);
+    // Listed with the parameter, and the 领队 is told of it.
+    const tool = amoToolsFor(service, { sessionId: lead.id }).find((t) => t.name === "desk_session_start")!;
+    expect(Object.keys(tool.inputSchema)).toContain("workspace");
+    expect(roleCard(service, lead.id)).toMatch(/desk_session_start 开在你自己的任务里（taskId 填它），workspace 填/);
+    const member = await service.desk.startSession(lead.id, { taskId: work.id, workspace: join(root, "alpha-duty"), text: "修列表筛选", item: "R9-1 · 列表筛选" });
+    expect(member).toMatchObject({ taskId: work.id, workspaceId: duty.id });
+    expect(userTexts(member.id)[0]).toContain(`你在项目「alpha-duty」的文件夹 ${duty.path} 里工作`);
+    expect(squadCard(store, member.id)).toContain("这件事：R9-1 · 列表筛选");
+    await idle(member.id);
+    await expect(service.desk.startSession(lead.id, { taskId: work.id, workspace: "没有这个项目", text: "x" })).rejects.toThrow(/project 没有这个项目 not found/);
+  }, 30_000);
+
   it("a 队员's question says its 小队 and 哪件事, is written to the reports when asked and answered, and wakes no 领队", async () => {
     const { dispatch, folder } = await ready();
     const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
