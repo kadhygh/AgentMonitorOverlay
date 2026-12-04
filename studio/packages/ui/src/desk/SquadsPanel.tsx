@@ -35,7 +35,7 @@ export function SquadsButton({ link, onOpenTask }: { link: HostLink; onOpenTask(
   const broken = data?.templates.filter((t) => t.error).length ?? 0;
   return (
     <>
-      <button type="button" className="btn-ghost small desk-squads-btn" onClick={() => setOpen(true)} title="有哪些小队、各领队能用哪些派活工具；小队由调度起" data-testid="desk-squads-open">
+      <button type="button" className="btn-ghost small desk-squads-btn" onClick={() => setOpen(true)} title="有哪些小队、各领队能用哪些派活工具" data-testid="desk-squads-open">
         小队{data?.squads.length ? ` ${data.squads.length}` : ""}
         {broken > 0 && (
           <span className="desk-squads-bad" title={`${broken} 个小队模板坏了`}>
@@ -77,7 +77,7 @@ function SquadsDialog({ link, data, onData, onOpenTask, onClose }: { link: HostL
       <span className="modal-title" id="desk-squads-title">
         小队
       </span>
-      <span className="settings-hint">小队由调度起（在主控对话里说用哪个模板、谁当领队）。这里只管领队能用哪些派活工具，和解散；队员和回报在工作台页面上看。勾选和解散都记进这个小队的回报里。</span>
+      <span className="settings-hint">起小队：在任务页会话的「更多」里点「设为领队…」或「起小队…」，在新建任务页选「小队」，或者在主控对话里让调度起。这里只管领队能用哪些派活工具，和解散；队员和回报在工作台页面上看。勾选和解散都记进这个小队的回报里。</span>
       {!data ? (
         <span className="settings-hint">正在读取…</span>
       ) : data.squads.length === 0 ? (

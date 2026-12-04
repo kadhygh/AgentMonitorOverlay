@@ -46,6 +46,7 @@ export function SessionHead({
   onCowork,
   onCopyRef,
   taskLead,
+  squad,
   onAskFirst,
 }: {
   link: HostLink;
@@ -82,6 +83,8 @@ export function SessionHead({
   onCopyRef?(): void;
   /** 任务主控 (2026-11-25): whether this session is the task's 主控; `set` absent where it cannot be made one. */
   taskLead?: { is: boolean; set?(): void };
+  /** 小队 (R3-4 第二批, 测试功能「工作台」): 设为领队… this session, 起小队… a new one in its task; absent where not. */
+  squad?: { lead?(): void; start?(): void };
   /** 先问 (2026-11-25, Session.askFirst): absent where it cannot be switched (archived, a subagent, a remote copy). */
   onAskFirst?(on: boolean): void;
 }) {
@@ -266,6 +269,16 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
               data-testid="session-task-lead"
             >
               {taskLead.is ? "✓ 任务主控" : "设为任务主控"}
+            </button>
+          )}
+          {squad?.lead && (
+            <button type="button" role="menuitem" title="让这个会话当一个小队的领队：选小队模板和它能用的派活工具（工作台，测试功能）" onClick={pick(squad.lead)} data-testid="session-squad-lead">
+              设为领队…
+            </button>
+          )}
+          {squad?.start && (
+            <button type="button" role="menuitem" title="在这个任务里开一个新会话当小队的领队（工作台，测试功能）" onClick={pick(squad.start)} data-testid="session-squad-start">
+              起小队…
             </button>
           )}
           {!session.archivedAt && !remote && (

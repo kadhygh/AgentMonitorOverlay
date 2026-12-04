@@ -11,6 +11,8 @@ import { forkOffOf, SessionThread, sessionRuntime, useSessionData } from "./Sess
 import { revealRow } from "./revealRow.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { NewSessionDialog } from "./NewSessionDialog.js";
+import { MakeLeadDialog, SquadSessionDialog } from "../desk/SquadStart.js";
+import { useDesk } from "../desk/useDesk.js";
 import { flash } from "./ReplyNav.js";
 import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
@@ -162,6 +164,9 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // A copy (远程, 2026-11-15, the user: 我是远端操控好像看不到): its building comes from the computer it runs on (rt.tracks),
   // which an older Studio there does not answer — then the row says so instead of the switch.
   const tracksEnabled = experimentalOn(settings?.experimentalFeatures, "tracks");
+  // Not in the 工作台主控's own task: what it starts there are the 调度's 队员 (the Host refuses it too).
+  const deskInfo = useDesk(link, experimentalOn(settings?.experimentalFeatures, "desk"));
+  const deskEnabled = !!deskInfo && deskInfo.taskId !== task.id;
   // 拖拽排序 (2026-11-17): a copy's list is put in order on its own computer, which an older Studio there cannot do.
   const orderOff = !copy ? null : copy.state === "revoked" ? "授权已收回：不能再调整会话的顺序" : !task.remote?.order ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_ORDER_SINCE} 或更新的版本，才能在这台电脑上调整会话的顺序` : null;
   const tracksOff = copy && !task.remote?.kinds?.includes(REMOTE_KINDS.tracks) ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_TRACKS_SINCE} 或更新的版本，才能在这台电脑上看这个会话的脉络` : undefined;
@@ -203,6 +208,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   };
   // The 新会话 dialog (2026-11-17; before, a form in the session list), opened from 新会话 in the head.
   const [creating, setCreating] = useState(false);
+  // 人起小队 (R3-4 第二批): 设为领队… (that session) or 起小队… (a new one), from the session menu.
+  const [squading, setSquading] = useState<{ lead: string } | "new" | null>(null);
 
   async function run<T>(fn: () => Promise<T>, onDone?: (value: T) => void) {
     setBusy(true);
@@ -657,6 +664,31 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           onStart={(input) => void newSession(input)}
         />
       )}
+      {squading === "new" && (
+        <SquadSessionDialog
+          link={link}
+          task={task}
+          profiles={profiles}
+          onClose={() => setSquading(null)}
+          onStarted={(squad, s) => {
+            setSquading(null);
+            setSessionsHiddenState(false);
+            setSelected(s.id);
+            setToast({ text: `小队「${squad.name}」起好了，领队是「${s.title}」` });
+          }}
+        />
+      )}
+      {squading && squading !== "new" && own.some((s) => s.id === squading.lead) && (
+        <MakeLeadDialog
+          link={link}
+          session={own.find((s) => s.id === squading.lead)!}
+          onClose={() => setSquading(null)}
+          onDone={(squad, told) => {
+            setSquading(null);
+            setToast({ text: told ? `已设为小队「${squad.name}」的领队，角色卡和你的话一起发过去了` : `已设为小队「${squad.name}」的领队：你下次在这里发消息时，角色卡一起发过去` });
+          }}
+        />
+      )}
       {describing && <DescriptionDialog link={link} task={task} onClose={() => setDescribing(false)} />}
       {coworking && own.some((s) => s.id === coworking) && (
         <CoworkJoinDialog
@@ -731,6 +763,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onCowork: () => setCoworking(head.id) } : {})}
               {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onAskFirst: (askFirst: boolean) => void run(() => call(link, "PATCH /api/sessions/:id", { id: head.id }, { askFirst })) } : {})}
               {...(!copy ? { onCopyRef: () => void copySessionRef(link, head.id) } : {})}
+              {...(deskEnabled && !copy && !task.archivedAt && head.kind === "main" && !head.archivedAt ? { squad: { lead: () => setSquading({ lead: head.id }), start: () => setSquading("new") } } : {})}
               {...(!copy && head.kind === "main" && !head.archivedAt ? { taskLead: { is: taskLeadIn(task, sessions) === head.id, ...(!task.archivedAt ? { set: () => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { leadSessionId: head.id })) } : {}) } } : {})}
             />
           )}

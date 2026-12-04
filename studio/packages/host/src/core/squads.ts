@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DeskCapability, type Id, type SquadMode } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadMode } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -88,15 +88,47 @@ export function squadPlace(store: Store, sessionId: Id): { role: "lead"; squad: 
   return squad ? { role: "member", squad, member } : null;
 }
 
-/** What each 档 means to a 队员, before what its template adds (A3's wake rules are these). */
+/**
+ * What the person typed in a message, as stored (R3-4 第二批 a), or null: a user item with no origin (another
+ * session's, a report, mail all have one), and not one the 调度 or a 领队 put in by desk_message or 设为领队 (sent as
+ * plain messages, marked by their head: 【…传话：…】, 【调度把你设为…】).
+ */
+export function personTyped(item: SessionItem): string | null {
+  if (item.type !== "user" || item.origin || /^【[^】\n]*(传话|把你设为)/.test(item.text)) return null;
+  // What Studio added to it (a role card's change, 背景更新…) is not theirs.
+  const text = splitRoleUpdate(item.text).text.trim();
+  return text || null;
+}
+
+/** Which 小队 a session asks from (A4, DecisionRequest.squad): its name and 哪件事 (a 队员's item, else its task's title). */
+export function squadTag(store: Store, sessionId: Id): DecisionSquad | null {
+  const place = squadPlace(store, sessionId);
+  if (!place) return null;
+  const s = store.getSession(sessionId);
+  const task = s?.taskId ? store.getTask(s.taskId)?.title.split("\n")[0] ?? null : null;
+  if (place.role === "lead") return { id: place.squad.id, name: place.squad.name, item: task, role: "领队" };
+  return { id: place.squad?.id ?? DISPATCH_SQUAD, name: place.squad?.name ?? "调度", item: place.member.item ?? task, role: "队员" };
+}
+
+/** The live 小队 whose 队员 a session is, and that 小队's 领队 — for what a 领队 may do to its own 队员 (archive them). */
+export function memberOfLead(store: Store, sessionId: Id, leadId: Id): boolean {
+  const led = squadLedBy(store, leadId);
+  return !!led && deskOn(store) && readMembers(store)[sessionId]?.squad === led.id;
+}
+
+/**
+ * What each 档 means to a 队员, before what its template adds. When it wakes its 领队 is not the 档's (the user 12-04, R3-4
+ * 第二批 b: 自动 woke the 领队 every turn, too often): at a handoff or when stuck by default, each turn only when started
+ * with report: each — its first message says which (sessions/service.ts).
+ */
 export const MODE_DUTY: Record<SquadMode, string> = {
   manual: "人会直接在这个会话里和你一起推进，细节听人的，不用每件事都去问领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。",
   semi: "要人拍板的事用 decision_request 直接问人，不经过领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
-  auto: "有问题先用 mailbox_send 问领队，不直接问人：超出领队交代的范围的，由领队去问人。你每一轮做完，最后的回复都会自动转给领队。",
+  auto: "有问题先用 mailbox_send 问领队，不直接问人：超出领队交代的范围的，由领队去问人。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么）；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
 };
 
 const LEAD_DUTY =
-  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）：开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员找你，每轮叫醒你）；档位由人提需求时说，你可以给建议。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）：开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
 
 /** The 小队 part of a session's role card; null: not in one. */
 export function squadCard(store: Store, sessionId: Id): string | null {

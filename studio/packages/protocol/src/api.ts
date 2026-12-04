@@ -1124,6 +1124,8 @@ export interface HostRoutes
   "GET /api/desk/squads": { req: void; res: import("./desk.js").DeskSquads };
   /** The 小队 panel: what its 领队 may do (grants, the whole set), or 解散 (end: true; its grants go, its records stay). */
   "PATCH /api/desk/squads/:id": { req: { grants?: import("./desk.js").DeskCapability[]; end?: boolean }; res: import("./desk.js").DeskSquads };
+  /** 起小队 by the person (R3-4 第二批): the new-task page's 小队 row, a session's 起小队… / 设为领队…. */
+  "POST /api/desk/squads": { req: import("./desk.js").SquadStartInput; res: { squad: import("./desk.js").SquadView; session: Session } };
   "POST /api/sessions/:id/whiteboard/notes": { req: { nodeId?: string; x?: number; y?: number; quote?: string; text: string }; res: import("./whiteboard.js").WhiteboardData };
   "PUT /api/sessions/:id/whiteboard/notes/:noteId": { req: { text?: string; closed?: boolean }; res: import("./whiteboard.js").WhiteboardData };
   "DELETE /api/sessions/:id/whiteboard/notes/:noteId": { req: void; res: import("./whiteboard.js").WhiteboardData };

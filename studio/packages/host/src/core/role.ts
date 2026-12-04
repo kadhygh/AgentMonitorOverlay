@@ -184,14 +184,23 @@ function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStam
     lines.push(`任务被引用到了专题「${t.title}」（${t.id}）的画布上：那个专题的主控可能会给你传话，它的专题文档用 topic_docs（topic 填这个专题）读。`);
   }
   for (const t of before.refs.filter((b) => !now.refs.some((r) => r.id === b.id) && b.id !== now.topic?.id)) lines.push(`任务不再在专题「${t.title}」的画布上。`);
+  // A 小队's session is told why, and that its 小队 role stays (R3-4 第二批 d: 「你不再是这个任务的主控」 alone had the
+  // AMO 维护 领队 think someone had changed its setup — a 队员 it opened for the person had become the task's first).
+  const inSquad = !!squadCard(host.store, sessionId);
   if (now.taskLead && !before.taskLead) {
     const task = host.store.getSession(sessionId)?.taskId ? host.store.getTask(host.store.getSession(sessionId)!.taskId!) : undefined;
-    if (task) lines.push(`你现在是这个任务的主控。${taskLeadCard(task)}`);
+    if (task) lines.push(`你现在是这个任务的主控${inSquad ? `（${task.leadSessionId === sessionId ? "小队的领队是它所在任务的主控，Studio 把你设成了这个任务的主控" : "没人指定时，任务主控是任务里最早由人开的、还没归档的会话"}）` : ""}。${taskLeadCard(task)}`);
   } else if (!now.taskLead && before.taskLead) {
     const s = host.store.getSession(sessionId);
     const lead = s?.taskId ? taskLeadOf(host.store, s.taskId) : null;
     const name = lead ? (host.store.getSession(lead)?.title || "会话").split("\n")[0] : null;
-    lines.push(`你不再是这个任务的主控${name ? `（现在是会话「${name}」，${lead}）` : ""}：执行会话的结果、别的任务的来信交给它。`);
+    const task = s?.taskId ? host.store.getTask(s.taskId) : undefined;
+    const why = !lead ? "" : task?.leadSessionId === lead ? "它被设成了任务主控（人在会话菜单里设的，或者它是这里一个小队的领队）" : "没人指定时，任务主控是任务里最早由人开的、还没归档的会话（forPerson 开给人的会话也算人开的）";
+    lines.push(
+      inSquad
+        ? `这个任务的主控换成了${name ? `会话「${name}」（${lead}）` : "别的会话"}${why ? `：${why}` : ""}。这只决定这个任务里执行会话的结果和别的任务的来信先交给谁；你在小队里的角色没变，照角色卡小队那一节做。`
+        : `你不再是这个任务的主控${name ? `（现在是会话「${name}」，${lead}）` : ""}：执行会话的结果、别的任务的来信交给它。`,
+    );
   }
   // 小队 (R3-4): made a 领队 or 队员, its grants or 档 changed, its template changed, or out of it — the whole part again.
   if ((before.squad ?? "") !== (now.squad ?? "")) {

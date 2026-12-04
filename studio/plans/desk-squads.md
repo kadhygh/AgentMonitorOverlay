@@ -1,6 +1,6 @@
 # 工作台小队（desk squads）：调度 / 领队 / 队员，A1–A4 的方案（2026-12-03）
 
-> 状态：进行中。第一批（小队记录、模板文件和两份自带模板、`desk_squad_start` / `desk_squad_update`、角色卡那一节、A2、A3、最简的小队面板）12-03 做完；第二批（人在界面上起小队、A4）等用户用 AMO 维护小队跑一两天再做。出自 AMO 维护第 3 轮 R3-4（调度派给「工作台迭代」任务）。依据：工作台 `讨论/改动清单.md` 的 A1–A4、`讨论/主控分工.md`、`讨论/命名.md`、`讨论/权限.md`；AMO 这边查的是 `features/desk/`、`features/sessions/service.ts`（`startPeer`、`checkReport`）、`mcp/groups.ts`、`core/role.ts`、`features/guide/role.ts`、`features/collab/`。界面原型：`studio/out/desk-iter/squads.html`（截图 `squads.png`）。工作台本身的方案在 `plans/desk.md`。
+> 状态：进行中（两批都做完，边用边改）。第一批（小队记录、模板文件和两份自带模板、`desk_squad_start` / `desk_squad_update`、角色卡那一节、A2、A3、最简的小队面板）12-03 做完；第二批（人在界面上起小队、A4、AMO 维护领队用下来提的五条）12-04 做完，见「第二批」一节。出自 AMO 维护第 3 轮 R3-4（调度派给「工作台迭代」任务）。依据：工作台 `讨论/改动清单.md` 的 A1–A4、`讨论/主控分工.md`、`讨论/命名.md`、`讨论/权限.md`；AMO 这边查的是 `features/desk/`、`features/sessions/service.ts`（`startPeer`、`checkReport`）、`mcp/groups.ts`、`core/role.ts`、`features/guide/role.ts`、`features/collab/`。界面原型：`studio/out/desk-iter/squads.html`（截图 `squads.png`）。工作台本身的方案在 `plans/desk.md`。
 
 ## 用户定的（12-03）
 
@@ -8,7 +8,7 @@
 - **三档介入**，用户提需求时自己说，领队可以给建议：
   - **手动**：队员直接和用户聊，领队只在做完时被叫醒；
   - **半自动**：要拍板时队员直接问用户（`decision_request`），不经过领队；领队在做完或卡住时被叫醒；
-  - **自动**：队员找领队，超出事先说好范围的才由领队问用户；领队每轮都被叫醒。
+  - **自动**：队员找领队，超出事先说好范围的才由领队问用户；~~领队每轮都被叫醒~~（12-04 改：和另外两档一样，只在交接或卡住时叫醒，见下）。
 - **小队是干活的思路，不是写死的权限框**。缺什么能力，用户跟调度说，调度起小队时补；用户也可以自己起小队。
 - **领队可以开在任何项目的任何任务里**（比如直接开在 project_mining 里跨 worktree 干活），不一定在工作台文件夹里。
 - **「小队」直接包在工作台功能里**，是工作台的一部分，不在设置里另开一项（批注 7–9）。
@@ -16,6 +16,11 @@
 - **12-03 晚，方案末尾的 7 条全按建议**：模板放工作台 `小队模板/*.md`；角色说明进角色卡；调度给领队加能力不用人同意，但每次都写进回报、面板上看得到；回报留 14 天；「卡住」只认出错、额度上限、`handoff_submit` 带 `stuck: true`；先做第一批；自带模板我写框架，「AMO 维护」的具体规则由调度补（不照抄工作台的 `AMO维护/README.md`）。
 - **小队面板保持最简**（12-03，批注 10）：只做必须由 AMO 管的事 —— 勾领队的能力、解散，看得到有哪些小队，模板坏了标红。小队卡片、队员进度、回报流水交给工作台页面，读 `_amo/squads.json` 和 `_amo/reports/` 自己画；面板上不做队员列表。
 - **`_amo/` 的格式按「对外接口」定**（12-03）：工作台页面以后可能连本机别的服务，是共享工作台的雏形。格式见下面「对外接口」一节，改的时候升 `version`、只加不删。
+
+## 用户定的（12-04）
+
+- **第二批现在就做**，不等第一批先用一两天。
+- **叫醒和档位分开**（AMO 维护领队嫌自动档每轮叫醒太碎：挂一条用例、重跑一条都要报一次）：三档默认都只在交接或卡住时叫醒（出错、额度上限、`handoff_submit`，带不带 `stuck` 都算），开队员时写 `report: each` 才每轮叫醒；调度直接派的会话也一样。三档剩下的区别照旧：手动 = 人直接和队员聊；半自动 = 队员直接问人；自动 = 队员问领队，不直接问人。每一轮照样写进回报文件。
 
 ## 总的做法
 
@@ -86,8 +91,9 @@ interface SquadRecord {
 type DeskCapability = "task_create" | "session_start" | "message" | "session_archive" | "task_archive";
 ```
 
-- 调度不是小队，不在这张表里：调度 = 工作台主控任务里的会话，什么能力都有（和现在一样）。调度直接派出去的队员，记在一个特殊的小队 `"desk"` 下，回报文件照样写；它们默认是自动档（每轮叫醒调度），和以前一样。
-- 队员怎么进小队：领队（或调度）用 `desk_session_start` / `desk_task_create` 开出来的会话自动算它的队员（带 `mode`、`item`）；领队在自己任务里用 `session_start` 开的也算（看 `startedBy`，档位按它的叫醒条件算：每轮 = 自动，只在交接时 = 小队的档）。
+- 调度不是小队，不在这张表里：调度 = 工作台主控任务里的会话，什么能力都有（和现在一样）。调度直接派出去的队员，记在一个特殊的小队 `"desk"` 下，回报文件照样写；它们默认是自动档，12-04 起和别的队员一样只在交接或卡住时叫醒调度（以前每轮）。
+- 队员怎么进小队：领队（或调度）用 `desk_session_start` / `desk_task_create` 开出来的会话自动算它的队员（带 `mode`、`item`）；领队在自己任务里用 `session_start` 开的也算（看 `startedBy`，档位按它的叫醒条件算：每轮 = 自动，只在交接时 = 小队的档）；领队替人开的（`forPerson`，没有 `startedBy`，记在 KV `sessions.for-person:`）也算，手动档（12-04，第二批 c）。
+- 会话进小队时，Host 记下它此刻最后一条消息（KV `desk-report-person:<会话>`）：之前人对它说的话不补进回报。
 - 档位、叫醒条件用英文 id 存（`manual` / `semi` / `auto`，`each` / `handoff` / `none`），给人看时用中文（`SQUAD_MODE_LABEL`）；模板和工具参数里中文、英文都认。
 
 ### 会话上加的
@@ -131,11 +137,15 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 | `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended`）、`by`（调度的会话 id，或 `"person"`：人在面板上）、其他看 `event` |
 | `grant` | 能力变了 | `by`、`before`、`after` |
 
-第二批（A4）会加 `asked` / `answered`。读的一方遇到不认识的 `type` 跳过。
+| `person` | 人直接对**队员**说的话（12-04，第二批 a）：写在它这一轮的 `turn` 行前面，一条消息一行 | `squad`、`session`、`task`、`project`、`text`（原文，最多 2000 字）。不算的：别的会话发来的、回报和留言（有 `origin` 的）、调度和领队的「传话」（`【…传话：…】` 开头）、「设为领队」时那句（`【调度把你设为…】`）、Studio 附在消息后面的角色卡变化；它的第一句话（开它的人写的）也不算 |
+| `asked` | 小队里的会话用 `decision_request` 问人（A4，12-04） | `squad`、`session`、`task`、`project`、`decision`（提问的 id）、`question`、`options` |
+| `answered` | 人答了、不答了，或者它自己撤回 | `squad`、`session`、`task`、`project`、`decision`、`state`（`answered` / `declined` / `withdrawn`）、`answer?`、`reason?` |
+
+读的一方遇到不认识的 `type` 跳过。`asked` / `answered` 都不叫醒领队（`woke` 不写）。
 
 ### 提问卡片上加的（A4）
 
-- `DecisionRequest.squad?: { id: Id; name: string; item: string | null }`：问的时候从小队记录里抄上（会话后来离开小队，卡片照样标得对）。
+- `DecisionRequest.squad?: { id: Id; name: string; item: string | null; role: "领队" | "队员" }`：问的时候从小队记录里抄上（会话后来离开小队，卡片照样标得对）。调度直接派的队员：`id` 是 `"desk"`，卡片上写「调度派的队员」。
 
 ### 回报文件（A3、A4）
 
@@ -166,7 +176,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 - host：`core/squads.ts`（新：小队记录的 KV、`squadPlace`、领队和队员的那一节角色卡），`features/desk/templates.ts`（新：模板解析、两份自带模板的正文），`features/desk/squads.ts`（新：`SquadKeeper`，模板读取和种下、小队记录的增改、队员加入、回报行、`_amo/squads.json`），`features/desk/service.ts`（`desk_squad_start` / `update` 的做法、`caller` 按能力放行、开队员时带档位），`features/desk/mcp.ts`（两个新工具、开会话的三个工具加 `mode` / `item` / `report` 三选一），`features/desk/routes.ts`（`GET /api/desk/squads`、`PATCH /api/desk/squads/:id`），`features/guide/role.ts`（角色卡里小队那一节），`core/role.ts`（角色卡变了的判断带上小队）。
 - protocol：`desk.ts`（`SquadMode`、`DeskCapability`、`ReportWhen`、`SquadView`、`DeskSquads`、`SquadTemplateInfo`），`api.ts`（两条路由）。
 - ui：`desk/SquadsPanel.tsx`（新：最简的小队面板）、`desk/DeskPage.tsx`（头上的「小队」按钮）。
-- 第二批再做：`desk/SquadStart.tsx`（起小队对话框），`newtask/NewTaskPage.tsx`（「小队」一行），任务页会话菜单（「起小队… / 设为领队」）。
+- 第二批（12-04）：protocol `desk.ts`（`SquadStartInput`、`DecisionSquad`，`SquadTemplateInfo` 加 `tools`、`mode`）、`api.ts`（`POST /api/desk/squads`）；host `features/desk/service.ts`（`startSquadByPerson`，和调度的 `startSquad` 共用 `squadSpec` / `makeLead` / `squadStarted`；`leadTask`：领队当它任务的主控）；ui `desk/SquadStart.tsx`（新：模板、小队名、领队能用的三行，「设为领队」「起小队」两个对话框，新建任务页的「小队」一行），`task/SessionHead.tsx` + `task/TaskPage.tsx`（会话菜单两项），`newtask/NewTaskPage.tsx` + `newtask/draft.ts`（「小队」一行：先建空任务，再 `POST /api/desk/squads` 开领队；被拒时把空任务归档掉）。
 
 起小队时模板里的 `permission`、`effort` 只是默认：比调度自己的权限宽（不许），领队就用调度的；模型没有这个思考强度，就用模型默认的。调度自己写的照旧，不对就报错。新开的领队和队员，角色卡里小队那一节同时放在第一句话前面（Claude 的 MCP 说明在会话记录建好之前就生成了）；已有的会话设为领队时，那一节随这条消息的「角色变化」带进去。
 
@@ -174,9 +184,10 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 - **小队面板**（做了）：工作台页面头上「主控对话」旁边的「小队 N」，模板有坏的时带一个红点，点开一个对话框。每个小队一行：名字、模板、领队会话（点了打开它的任务）、项目 · 任务 · 队员默认档 · 队员数、五个能力的勾选（A2）、「解散…」（再点一次「解散」才生效）。下面是模板清单，坏了的标红写哪一行、为什么。勾选和解散都写进这个小队的回报（`by: "person"`）。截图 `screenshots/studio/desk-squads.png`、`desk-squads-dark.png`。
 - **不做**（批注 10）：队员列表、每人在干什么、最后一轮、回报流水 —— 工作台页面读 `_amo/squads.json` 和 `_amo/reports/` 自己画。
-- **起小队对话框**：选模板（显示 `brief`）、在哪（新建任务页里就是这个新任务；任务页里是这个任务）、模型、权限、能力（默认是模板写的，可以改）、第一句话。
-- **新建任务页**：工作台开着时，模型那块下面多一行「小队：不起 ▾」，选了模板，开始后第一个会话就是领队。
-- **任务页会话菜单**：「起小队…」（在这个任务里开一个新的领队会话）、「设为领队…」（把这个会话设成领队，给过渡期已经在跑的 AMO 维护领队用）。
+- **起小队对话框**（12-04 做了）：任务页会话菜单「起小队…」。模板（单选，显示 `brief`，坏的灰掉标红）、小队名（不填用模板的）、领队能用（默认按模板的 `tools` 勾好），下面是和「新会话」一样的名称、交代领队（必填）、模型、审批、MCP。开出来的会话是领队，也是这个任务的主控。截图 `desk-squad-start-dialog(-dark).png`。
+- **设为领队…**（12-04 做了）：会话菜单，对当前会话。模板、小队名、领队能用，加一句「顺带说」（可不写：不写就等人下次在对话里发消息，角色卡随那条消息进去）。它已经是领队时只说一句「已经是小队「X」的领队了」。截图 `desk-squad-lead-dialog(-dark).png`、菜单 `desk-squad-menu.png`。
+- 会话菜单里这两项只在测试功能「工作台」开着、不是远程任务的副本、任务没归档、不是工作台主控自己的任务时有（主控任务里开的是调度的队员，Host 也会拒）。
+- **新建任务页**（12-04 做了）：工作台开着、在「在这台电脑上」时，「先问」下面多一行「小队：不起 | 通用小队 | AMO 维护…」，选了模板下面出现领队能用的勾选；开始后第一个会话就是领队（角色卡在第一句话前面）。不能放进待办，接续已有会话时不显示。截图 `desk-squad-new-task(-dark).png`。
 
 测：
 
@@ -208,7 +219,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 **结论**：小队里的会话（领队、队员）每轮结束，Host 往 `_amo/reports/<小队>/<日期>.jsonl` 追加一行，不经过模型。开会话的 `report` 从开 / 关改成三选一：**每轮**（`each`，现在的样子）/ **只在交接或卡住时**（`handoff`）/ **不叫**（`none`）。文件按小队分目录、按天一个，留 14 天。
 
-- 三档和叫醒条件的对应（起队员时不写 `report`，就按档位来）：手动 → `handoff`（而且是 `forPerson`：会话像人自己开的，人直接在里面聊）；半自动 → `handoff`；自动 → `each`。
+- 起队员时不写 `report`：三档都是 `handoff`（12-04 用户定；以前自动档是 `each`）；手动档另外是 `forPerson`（会话像人自己开的，人直接在里面聊）。要每轮叫醒就写 `report: each`。
 - `report` 照旧接受 `true` / `false`（= `each` / `none`），`session_start` 和 `desk_*` 三个开会话的工具都认。`forPerson` 现在不许带 `report`，改成可以带 `handoff`（手动档要这个）。
 - **「卡住」怎么认**，满足一条就算，叫醒领队（`handoff` 档），写一行 `stuck`：
   1. 这一轮出错停了（`failed`）；
@@ -231,8 +242,9 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 **结论**：提问卡片上标「小队「AMO 维护」· R3-4 …」（弹窗和 Focus 都标），用户答完或不答，Host 往这个小队的回报文件里写一行 `answered`（问的时候写一行 `asked`），不叫醒领队。
 
-- `requestDecisionFromSession` 问的时候查这个会话是不是小队成员，是就把小队名和「哪件事」（队员的 `item`，没有就用任务名）抄进 `DecisionRequest.squad`。
-- `answerDecision`、`declineDecision` 之后写一行：问题、选项、答案（或者「没答：原因」）、谁问的。答案本身照旧回到问的那个队员。
+- `requestDecisionFromSession` 问的时候查这个会话是不是小队成员（`core/squads.ts` 的 `squadTag`），是就把小队名、角色和「哪件事」（队员的 `item`，没有就用任务名）抄进 `DecisionRequest.squad`。
+- 写行（做的时候改了地方）：不在 collab 里写，工作台听 `decision.upserted` 事件（`features/desk/service.ts` 的 `watch` → `SquadKeeper.decision`）：新开的写 `asked`，答了、不答、撤回写 `answered`；AI 改过问题（`editedAt`）不再写一行。collab 不依赖工作台这个功能。答案本身照旧回到问的那个会话。
+- 卡片上（`collab/DecisionPanel.tsx` 的 `squadLabel`）：弹窗的小标「小队「AMO 维护」· R3-4 · 等你决定」，下面写「答了发回提问的会话，也记进小队的回报（不叫醒领队）」；会话里的记录、任务页右栏「其他会话待决策」、Focus 的卡片都标「小队「X」· 哪件事」（领队问的是「小队「X」的领队 · 任务名」）。截图 `desk-squad-decision(-dark).png`。
 - 自动档的队员该问领队，这写在模板给自动档的话里，代码不拦。
 
 改哪些文件：`features/collab/service.ts`（问和答的时候各多一步）、protocol `entities.ts`（`DecisionRequest.squad`）、ui `collab/DecisionPanel.tsx` 第 69 行那个来源小标（现在写「AMO MCP · 非阻断」或协作的名字）、Focus 里的那一行、`features/desk/reports.ts`。
@@ -240,6 +252,18 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 测：单测，小队队员的问题带 `squad`、答完写一行、领队没收到消息；e2e，卡片上看得到小队名，截图。
 
 回滚：删 `squad` 字段和两处写行；卡片退回原来的小标。
+
+## 第二批：AMO 维护领队用下来提的五条（12-04）
+
+调度转来的，每条我判断怎么做，(b) 问了用户。
+
+- **(a) 领队看不到人直接对队员说的话**（它把照人的话做事的队员当成越权叫停了）：回报里写 `person` 行（见「对外接口」）；队员交接、卡住叫醒派它的会话时，消息末尾附「这段时间人直接对它说过的话（N 条）：它照这些做的，不算越权」，最多 8 条、每条一行最多 600 字，更早的写「前面还有 N 条，见它的对话」。哪些算人说的，两处一个判断（`core/squads.ts` 的 `personTyped`）；附在叫醒消息里的那部分对所有用 `session_start` 开的、交接时才叫醒的会话都管用，记到了哪一条在 KV `report-person:<会话>`。按消息的顺序（`seq`）记，不按时间：有的 runtime 把这条消息存在它那一轮的后面。
+- **(b) 自动档每轮叫醒领队太碎**：用户定了，见「用户定的（12-04）」。改了 `desk_session_start` 的默认、角色卡里三档的话、`desk_*` 工具的说明、自带模板里的一句、`seed.ts` 里调度的说明。
+- **(c) 领队归档不了它替人开的会话**：`session_archive` 放行「你小队里的队员」（`core/squads.ts` 的 `memberOfLead`），不只是自己用 `session_start` 开的；替人开的会话也算它的队员（手动档）。别人替人开的照旧拒。
+- **(d) 换任务主控时小队会话收到「你不再是这个任务的主控」**，看不懂：领队起小队（人起或调度起）时，它就是它任务的主控（人在菜单里另选过、那个会话还在的不动）；任务主控换走时，小队里的会话收到的是「这个任务的主控换成了会话「X」：……你在小队里的角色没变，照角色卡小队那一节做」，当上主控时也说明这只管任务里的结果和来信先给谁。
+- **(e) `mailbox_mark` 返回的待处理只有一行摘要**：加 `full: true`，待处理的消息给全文。改动小，就做了。
+
+验证里补的第一批「没验」：额度上限算卡住、命令输出里抓提交号（单测）。真模型下的角色卡、工具清单刷新还是没验。
 
 ## 工作量和分批
 
@@ -263,7 +287,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 ## 回滚（总的）
 
-关测试功能「工作台」即停：小队面板、角色卡里小队那一节、`desk_*` 工具、回报文件都没有了，会话照常（已经开出去、叫醒条件是「只在交接时」的会话照旧，`handoff_submit` 时叫醒）。删代码：`core/squads.ts`、`features/desk/squads.ts`、`features/desk/templates.ts`、`ui/src/desk/SquadsPanel.tsx`，以及 A1–A4 各节列的那几处。数据：KV `desk:squads`、`desk:squad-members`、`desk:squad-last`、`report-when:`、工作台里的 `小队模板/` 和 `_amo/reports/` 都可以留着。
+关测试功能「工作台」即停：小队面板、角色卡里小队那一节、`desk_*` 工具、回报文件都没有了，会话照常（已经开出去、叫醒条件是「只在交接时」的会话照旧，`handoff_submit` 时叫醒）。删代码：`core/squads.ts`、`features/desk/squads.ts`、`features/desk/templates.ts`、`ui/src/desk/SquadsPanel.tsx`，以及 A1–A4 各节列的那几处。数据：KV `desk:squads`、`desk:squad-members`、`desk:squad-last`、`report-when:`、`report-person:`、`desk-report-person:`、工作台里的 `小队模板/` 和 `_amo/reports/` 都可以留着。
 
 ## 要用户定的（带建议）—— 12-03 全按建议定了
 

@@ -80,3 +80,14 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .desk-squads-tname { flex: none; color: var(--text); }
 .desk-squads-tnote { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .desk-squads-templates li.bad .desk-squads-tname, .desk-squads-templates li.bad .desk-squads-tnote { color: var(--error-text); white-space: normal; }
+
+/* 人起小队 (R3-4 第二批, SquadStart.tsx): 设为领队… / 起小队… dialogs and the new-task page's 「小队」 row. */
+.squad-start-dialog { width: 640px; }
+.squad-start-templates { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.squad-start-template { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; min-width: 0; }
+.squad-start-template input { flex: none; align-self: center; }
+.squad-start-tname { flex: none; font-weight: 600; }
+.squad-start-tnote { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.squad-start-template.bad { cursor: default; }
+.squad-start-template.bad .squad-start-tname, .squad-start-template.bad .squad-start-tnote { color: var(--error-text); white-space: normal; }
+.draft-squad-grants { flex-wrap: wrap; gap: 6px 12px; }

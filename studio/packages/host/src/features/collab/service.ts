@@ -4,6 +4,7 @@ import { LocalMatters } from "./matters.js";
 import { LocalPendingSource } from "./pending-source.js";
 import { HostError, boundedText, MAX_NOTE_CHARS, MAX_QUESTION_CHARS, MAX_OPTION_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { squadTag } from "../../core/squads.js";
 
 /** Collaboration (stage 5): notes and handoffs, mail, decision requests, checklists. */
 export class CollabFeature extends Feature<"pending" | "sessions"> {
@@ -169,7 +170,9 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
    */
   requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[]): DecisionRequest {
     const s = this.requireSession(sessionId);
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}) };
+    // 小队 (R3-4 A4): which 小队 and 哪件事, copied now (the session may leave it before the person answers).
+    const squad = squadTag(this.store, sessionId);
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}), ...(squad ? { squad } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;

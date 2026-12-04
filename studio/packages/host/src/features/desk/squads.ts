@@ -1,10 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_TEMPLATE_DIR, isCommon, type DeskCapability, type DeskSquads, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_TEMPLATE_DIR, isCommon, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
-import { readLast, readMembers, readSquads, SQUAD_LAST_KEY, squadPlace, writeMembers, writeSquads, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
-import { reportWhenFor } from "../sessions/service.js";
+import { personTyped, readLast, readMembers, readSquads, SQUAD_LAST_KEY, squadPlace, writeMembers, writeSquads, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
+import { openedForPersonBy, reportWhenFor } from "../sessions/service.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -15,6 +15,9 @@ import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from 
 export const REPORT_DAYS = 14;
 /** The most of a reply a report line carries. */
 const REPLY_MAX = 4000;
+/** The most of what the person said, or asked and answered, a line carries. */
+const PERSON_MAX = 2000;
+const cut = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}…` : t);
 /** `git commit`'s first line: `[branch abc1234] …`, `[master (root-commit) abc1234] …`, `[detached HEAD abc1234] …`. */
 const COMMIT_LINE = /^\[[^\]\n]*? ([0-9a-f]{7,40})\] /gm;
 
@@ -66,7 +69,7 @@ export class SquadKeeper {
         const file = `${SQUAD_TEMPLATE_DIR}/${n}`;
         try {
           const template = parseTemplate(file, readFileSync(join(dir, n), "utf8"));
-          return { info: { file, name: template.name, brief: template.brief, error: null }, template };
+          return { info: { file, name: template.name, brief: template.brief, error: null, tools: template.tools, mode: template.mode }, template };
         } catch (err) {
           return { info: { file, name: n.replace(/\.md$/i, ""), brief: "", error: err instanceof Error ? err.message : String(err) }, template: null };
         }
@@ -190,6 +193,7 @@ export class SquadKeeper {
     const map = readMembers(this.store);
     map[sessionId] = { ...member, since: new Date().toISOString() };
     writeMembers(this.store, map);
+    this.personFromNow(sessionId);
     this.ctx.changed();
     const s = this.store.getSession(sessionId);
     if (s) this.turnEnded(s);
@@ -216,11 +220,15 @@ export class SquadKeeper {
    * 档 its wake rule amounts to (each turn: 自动; at a handoff: the 小队's, 半自动 when that is 自动).
    */
   adopt(s: Session): boolean {
-    if (!s.startedBy || this.holding.has(s.startedBy) || readMembers(this.store)[s.id]) return false;
-    const squad = this.live().find((q) => q.leadSessionId === s.startedBy);
+    // One it opened for the person (forPerson: no startedBy) is its 队员 too, on 手动 (R3-4 第二批: the AMO 维护 领队 could
+    // neither see nor archive those).
+    const forPerson = s.startedBy ? null : openedForPersonBy(this.store, s.id);
+    const by = s.startedBy ?? forPerson;
+    if (!by || this.holding.has(by) || readMembers(this.store)[s.id]) return false;
+    const squad = this.live().find((q) => q.leadSessionId === by);
     if (!squad) return false;
     const when = reportWhenFor(this.store, s.id);
-    const mode: SquadMode = when === "handoff" ? (squad.mode === "auto" ? "semi" : squad.mode) : "auto";
+    const mode: SquadMode = forPerson ? "manual" : when === "handoff" ? (squad.mode === "auto" ? "semi" : squad.mode) : "auto";
     this.join(s.id, { squad: squad.id, mode, item: null });
     return true;
   }
@@ -289,6 +297,10 @@ export class SquadKeeper {
     const stuck = state === "failed" || state === "limit";
     const woke = !!s.reportTo && (reportWhenFor(this.store, s.id) === "each" ? true : stuck);
     const at = turn.endedAt ?? new Date().toISOString();
+    // What the person said to it directly this turn (R3-4 第二批 a: a 领队 took a 队员 following the person for one
+    // overstepping): a line each, before the turn's.
+    // A 领队's own: the person talks to it, it knows.
+    if (place.role === "队员") for (const said of this.personSaid(s.id)) this.write(place.squad, { type: "person", at: said.at, ...this.who(s, place), text: said.text });
     this.write(place.squad, {
       type: "turn",
       at,
@@ -304,6 +316,45 @@ export class SquadKeeper {
     lastMap[s.id] = { at, turn: n, state } satisfies SquadLastTurn;
     this.store.setKv(SQUAD_LAST_KEY, JSON.stringify(lastMap));
     this.ctx.changed();
+  }
+
+  /**
+   * The person's own messages not written yet (a user item with no origin: not another session's, not a report; not its
+   * first message — that one is its starter's), each cut to PERSON_MAX. By the items' order, not the turn's times: a
+   * runtime may store the message after its turn's item, and give the turn's times to the second only.
+   */
+  private personSaid(sessionId: Id): Array<{ at: string; text: string }> {
+    const key = `desk-report-person:${sessionId}`;
+    const after = Number(this.store.getKv(key)?.value ?? "0");
+    const users = this.store.findItems(sessionId, "user");
+    const first = users[0]?.id;
+    const last = users.at(-1);
+    if (last && last.seq > after) this.store.setKv(key, String(last.seq));
+    return users.flatMap((u) => {
+      const text = u.id !== first && u.seq > after ? personTyped(u) : null;
+      return text ? [{ at: u.createdAt, text: cut(text, PERSON_MAX) }] : [];
+    });
+  }
+
+  /** From now on (a session entering a 小队): what was said to it before is not this 小队's. */
+  private personFromNow(sessionId: Id): void {
+    const [last] = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 1 });
+    if (last) this.store.setKv(`desk-report-person:${sessionId}`, String(last.seq));
+  }
+
+  /**
+   * A question of a 小队's session (A4): a line when it is asked, and one when the person answered or declined it (or the
+   * AI took it back). Its 领队 is not woken: the answer goes to the one that asked.
+   */
+  decision(d: DecisionRequest): void {
+    // Published once when asked, again when changed (改过: not written again) and when settled — nothing to keep.
+    if (!d.squad || (d.state === "open" && d.editedAt)) return;
+    const now = d.state === "open" ? "asked" : d.state;
+    const s = this.store.getSession(d.sessionId);
+    const task = d.taskId ? this.store.getTask(d.taskId) : undefined;
+    const base = { squad: d.squad.id, session: { id: d.sessionId, title: s?.title ?? null, role: d.squad.role, ...(d.squad.item ? { item: d.squad.item } : {}) }, task: task ? { id: task.id, title: task.title } : null, decision: d.id };
+    if (now === "asked") this.write(d.squad.id, { type: "asked", at: d.createdAt, ...base, question: cut(d.question, PERSON_MAX), options: d.options });
+    else this.write(d.squad.id, { type: "answered", at: d.answeredAt ?? d.withdrawnAt ?? new Date().toISOString(), ...base, question: cut(d.question.split("\n")[0] ?? "", 200), state: d.state, ...(d.answer ? { answer: cut(d.answer, PERSON_MAX) } : {}), ...(d.declineReason ? { reason: d.declineReason } : {}) });
   }
 
   /** The commits a turn made, as its commands printed them (worktrees too); best effort, never made up. */

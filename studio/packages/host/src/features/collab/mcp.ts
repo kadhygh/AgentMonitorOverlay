@@ -119,13 +119,14 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       name: "mailbox_mark",
       title: "标看过 / 处理了",
       description:
-        "Mark messages to you 处理了 (default) or seen: seqs (#7, #9...), or matter 「事项 3」 for all of it (upTo: up to that #seq). Before you end a turn, mark what you dealt with and will not answer — 「收到」 needs no reply, a reply would wake the other side. What you answered with replyTo, or after which you wrote in the same 事项, is marked already. Returns what is still 待你处理 (messages to you not 处理了, 事项 waiting on you); sent: true also lists your own messages still queued (you can withdraw or edit them with mailbox_send).",
+        "Mark messages to you 处理了 (default) or seen: seqs (#7, #9...), or matter 「事项 3」 for all of it (upTo: up to that #seq). Before you end a turn, mark what you dealt with and will not answer — 「收到」 needs no reply, a reply would wake the other side. What you answered with replyTo, or after which you wrote in the same 事项, is marked already. Returns what is still 待你处理 (messages to you not 处理了, 事项 waiting on you), each message as a line; full: true gives each in full (e.g. one still queued for you, not in your conversation yet). sent: true also lists your own messages still queued (you can withdraw or edit them with mailbox_send).",
       inputSchema: {
         seqs: z.array(z.union([z.string(), z.number()])).optional(),
         matter: z.union([z.string(), z.number()]).optional(),
         upTo: z.union([z.string(), z.number()]).optional(),
         mark: z.enum(["handled", "seen"]).optional(),
         sent: z.boolean().optional(),
+        full: z.boolean().optional(),
       },
       readOnly: false,
       autoApprove: true,
@@ -139,9 +140,12 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
           if (!session) throw new HostError("not_found", "your session is not there");
           const marking = args.seqs !== undefined || args.matter !== undefined;
           const marked = marking ? service.collab.matters.markBy(session, args) : [];
+          // full (R3-4 第二批 e, asked by the AMO 维护 领队): a message still queued is not in the conversation yet — the
+          // line alone did not let it read what it was to deal with.
+          const bodyOf = (matter: Id | null | undefined, seq: number | null | undefined) => (args.full && matter && seq ? service.store.listMailInMatter(matter).find((m) => m.seq === seq)?.text : undefined);
           return {
             ...(marking ? { marked: marked.map((n) => `#${n}`), mark: args.mark ?? "handled" } : {}),
-            pending: service.collab.matters.pendingOf(c.sessionId).map((p) => ({ kind: p.kind, matter: matterOf(p.matter ?? undefined), ...(p.seq ? { seq: p.seq } : {}), text: p.text })),
+            pending: service.collab.matters.pendingOf(c.sessionId).map((p) => ({ kind: p.kind, matter: matterOf(p.matter ?? undefined), ...(p.seq ? { seq: p.seq } : {}), text: bodyOf(p.matter, p.seq) ?? p.text })),
             ...(args.sent ? { queued: service.collab.matters.queuedFrom(c.sessionId).map((m) => ({ seq: m.seq, to: m.to, matter: matterOf(m.matter), text: m.text.slice(0, 200), at: m.createdAt })) } : {}),
           };
         }),

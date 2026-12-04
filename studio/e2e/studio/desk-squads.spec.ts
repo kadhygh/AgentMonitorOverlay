@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { DeskInfo, DeskSquads, Session, Task, Workspace } from "@amo-studio/protocol";
+import type { DecisionRequest, DeskInfo, DeskSquads, Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // The 调度 (the 工作台主控's session) starts a 小队 with desk_squad_start, making a session already there its 领队. The
@@ -106,4 +106,107 @@ test("工作台 小队: the 调度 makes a session the 领队; the panel ticks i
   await expect(open).not.toContainText("1");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+// 人起小队 (R3-4 第二批, 2026-12-04): the person starts them too — 设为领队… on the session shown, 起小队… for a new one in
+// the task, and the new-task page's 「小队」 row. A question from a 小队 says whose it is (A4).
+test("工作台 小队: the person makes a 领队 from the session menu, starts one in a task and from the new-task page; its question says which 小队", async () => {
+  test.setTimeout(240_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const folder = join(root, "AMO 工作台");
+  studio = await launchStudio({ root, env: { AMO_STUDIO_DESK_DIR: folder } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task: deskTask } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await studio.api("POST", "/api/desk/task", { taskId: deskTask.id });
+  const squads = () => studio!.api<DeskSquads>("GET", "/api/desk/squads");
+
+  // 设为领队…: on the session shown; the template's tools ticked; nothing sent until the person writes.
+  const { session: first } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "alpha 的活", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await page.getByTestId("task-card").filter({ hasText: "alpha 的活" }).click();
+  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  await page.getByTestId("session-more").click();
+  await expect(page.getByTestId("session-squad-lead")).toBeVisible();
+  await expect(page.getByTestId("session-squad-start")).toBeVisible();
+  await screenshot(app, "studio", "desk-squad-menu", page);
+  await page.getByTestId("session-squad-lead").click();
+  const lead = page.getByTestId("squad-lead-dialog");
+  await lead.locator('[data-testid="squad-start-template"][data-name="AMO 维护"]').check();
+  for (const c of ["task_create", "session_start", "message", "session_archive", "task_archive"]) await expect(lead.getByTestId(`squad-start-grant-${c}`)).toBeChecked();
+  for (const c of ["task_create", "session_archive", "task_archive"]) await lead.getByTestId(`squad-start-grant-${c}`).uncheck();
+  await screenshot(app, "studio", "desk-squad-lead-dialog", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-squad-lead-dialog-dark", page);
+  });
+  await lead.getByTestId("squad-lead-go").click();
+  await expect(lead).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.locator(".toast").filter({ hasText: "已设为小队「AMO 维护」的领队" })).toBeVisible();
+  await expect.poll(async () => (await squads()).squads.map((q) => [q.name, q.lead.sessionId, q.grants]), { timeout: 15_000 }).toEqual([["AMO 维护", first.id, ["session_start", "message"]]]);
+  // Shown again: it leads one already.
+  await page.getByTestId("session-more").click();
+  await page.getByTestId("session-squad-lead").click();
+  await expect(lead.getByTestId("squad-lead-already")).toContainText("小队「AMO 维护」的领队");
+  await page.keyboard.press("Escape");
+
+  // Its next message carries the card; it asks, and the card says from which 小队 (A4).
+  await studio.api("POST", `/api/sessions/${first.id}/messages`, { text: '[[mcp: decision_request {"question":"先修列表还是筛选？","options":["列表","筛选"]}]]' });
+  await expect.poll(async () => (await studio!.api<DecisionRequest[]>("GET", "/api/decisions?state=open")).map((d) => d.squad?.name), { timeout: 60_000 }).toEqual(["AMO 维护"]);
+  const ask = page.getByTestId("question-popup").getByTestId("question-card");
+  await expect(ask).toContainText("小队「AMO 维护」的领队 · alpha 的活");
+  await expect(ask).toContainText("记进小队的回报");
+  await screenshot(app, "studio", "desk-squad-decision", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-squad-decision-dark", page);
+  });
+  await ask.getByRole("radio", { name: /列表/ }).first().click();
+  await ask.getByRole("button", { name: "提交", exact: true }).click();
+  await expect(ask).toHaveCount(0);
+  const squadId = (await squads()).squads[0]!.id;
+  const reportDir = join(folder, "_amo", "reports", squadId);
+  const lines = () => (existsSync(reportDir) ? readdirSync(reportDir).flatMap((n) => readFileSync(join(reportDir, n), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { type: string }) : []);
+  await expect.poll(() => lines().map((l) => l.type).filter((t) => t === "asked" || t === "answered"), { timeout: 15_000 }).toEqual(["asked", "answered"]);
+
+  // 起小队…: a new session in this task, its 领队; the first message is required.
+  await page.getByTestId("session-more").click();
+  await page.getByTestId("session-squad-start").click();
+  const start = page.getByTestId("squad-start-dialog");
+  await start.locator('[data-testid="squad-start-template"][data-name="通用小队"]').check();
+  await expect(start.getByTestId("squad-start-go")).toBeDisabled();
+  await start.getByTestId("new-session-text").fill("把 alpha 的待办理一遍");
+  await start.getByTestId("squad-start-name").fill("待办小队");
+  await screenshot(app, "studio", "desk-squad-start-dialog", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-squad-start-dialog-dark", page);
+  });
+  await start.getByTestId("squad-start-go").click();
+  await expect(start).toHaveCount(0, { timeout: 60_000 });
+  await expect.poll(async () => (await squads()).squads.map((q) => q.name), { timeout: 15_000 }).toEqual(["AMO 维护", "待办小队"]);
+  const made = (await squads()).squads.find((q) => q.name === "待办小队")!;
+  expect(made.lead).toMatchObject({ title: "把 alpha 的待办理一遍", taskId: first.taskId });
+
+  // The new-task page's 「小队」 row: 不起 by default; a template picked makes the first session its 领队.
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await expect(page.getByTestId("draft-squad-none")).toHaveAttribute("aria-pressed", "true");
+  await page.locator('[data-testid="draft-squad-template"][data-name="通用小队"]').click();
+  await expect(page.getByTestId("draft-squad-grant-session_start")).toBeVisible();
+  await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
+  await page.getByRole("group", { name: "模型" }).getByTestId("model-tile").filter({ hasText: "Mock 模型" }).click();
+  await page.getByLabel("第一句话").fill("盯一下 alpha 的发版");
+  await screenshot(app, "studio", "desk-squad-new-task", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-squad-new-task-dark", page);
+  });
+  await page.getByTestId("draft-start").click();
+  await expect(page.getByTestId("task-title")).toHaveText("盯一下 alpha 的发版", { timeout: 60_000 });
+  await expect.poll(async () => (await squads()).squads.length, { timeout: 15_000 }).toBe(3);
+  const third = (await squads()).squads.find((q) => q.lead.task === "盯一下 alpha 的发版")!;
+  expect(third).toMatchObject({ name: "通用小队", lead: { project: "alpha" } });
+  const state = await studio.api<StateSnapshot>("GET", "/api/state");
+  expect(state.tasks.find((t) => t.id === third.lead.taskId)?.leadSessionId).toBe(third.lead.sessionId);
 });

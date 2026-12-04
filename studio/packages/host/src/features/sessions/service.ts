@@ -5,6 +5,7 @@ import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleUpdate } from "../../core/role.js";
+import { memberOfLead, personTyped } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
 import { tracksHint } from "../../core/tracks.js";
@@ -663,7 +664,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (typeof input.sessionId !== "string" || !input.sessionId) throw new HostError("bad_request", "sessionId is required");
     if (input.sessionId === from.id) throw new HostError("bad_request", "不能归档你自己：只能归档你用 session_start 开的会话。");
     const s = this.store.getSession(input.sessionId);
-    if (!s || s.startedBy !== from.id || s.taskId !== from.taskId) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能归档：只能归档你自己开的会话（人开的、别的会话开的、forPerson 开给人的都不行）。`);
+    // A 小队's 领队 archives its own 队员 too, those it opened for the person among them (R3-4 第二批 c: the AMO 维护 领队
+    // could only ask the person to).
+    const own = !!s && ((s.startedBy === from.id && s.taskId === from.taskId) || memberOfLead(this.store, s.id, from.id));
+    if (!s || !own) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能归档：只能归档你自己开的会话，或者你是小队领队时你小队的队员（人开的、别的会话开的、forPerson 开给人的都不行）。`);
     if (s.archivedAt) throw new HostError("bad_request", `会话 ${s.id} 已经归档了`);
     if (busy(s) && input.stop !== true) throw new HostError("conflict", `会话「${s.title || s.id}」还在跑（${s.status}），归档会打断它这一轮：等它做完再归档，或者带 stop: true 停掉它再归档。`);
     if (busy(s)) await this.interrupt(s.id).catch(() => undefined);
@@ -874,6 +878,42 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     this.postReport(s, to, text, matter, origin);
   }
 
+  /**
+   * What the person said to it directly since it last woke its caller (R3-4 第二批 a: the AMO 维护 领队 stopped a 队员 that
+   * was following the person's own words, which it had not seen). Its own messages: a user item with no origin (not
+   * another session's, not a report), not its first message (its starter's). The newest few, each on one line. By the
+   * items' order (seq), not their times: a runtime may store a message after its turn.
+   */
+  private personSince(s: Session): string {
+    const key = REPORT_PERSON_KEY + s.id;
+    const after = Number(this.store.getKv(key)?.value ?? "0") || 0;
+    const users = this.store.findItems(s.id, "user");
+    const first = users[0]?.id;
+    const last = users.at(-1);
+    if (last && last.seq > after) this.store.setKv(key, String(last.seq));
+    const said = users.flatMap((u) => {
+      const text = u.id !== first && u.seq > after ? personTyped(u) : null;
+      return text ? [{ createdAt: u.createdAt, text }] : [];
+    });
+    if (!said.length) return "";
+    const shown = said.slice(-PERSON_SHOWN);
+    const when = (iso: string) => {
+      const d = new Date(iso);
+      return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    };
+    const line = (t: string) => {
+      const one = t.trim().replace(/\s*\n\s*/g, " / ");
+      return one.length > PERSON_LINE_MAX ? `${one.slice(0, PERSON_LINE_MAX)}…` : one;
+    };
+    return [
+      "",
+      "",
+      `【这段时间人直接对它说过的话（${said.length} 条）：它照这些做的，不算越权】`,
+      ...(said.length > shown.length ? [`（前面还有 ${said.length - shown.length} 条，见它的对话）`] : []),
+      ...shown.map((u) => `- ${when(u.createdAt)}：${line(u.text)}`),
+    ].join("\n");
+  }
+
   /** How a session started with session_start wakes its caller (REPORT_WHEN_KEY): each turn, or only at a handoff or when stuck. */
   reportWhen(sessionId: Id): ReportWhen {
     return reportWhenFor(this.store, sessionId);
@@ -899,8 +939,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return true;
   }
 
-  private postReport(s: Session, to: Id, text: string, matter: Matter | null, origin: { kind: "report"; from: string; sessionId: Id; state: "done" | "stopped" | "failed" }): void {
+  private postReport(s: Session, to: Id, textIn: string, matter: Matter | null, origin: { kind: "report"; from: string; sessionId: Id; state: "done" | "stopped" | "failed" }): void {
     const matters = this.f.collab.matters;
+    const text = textIn + this.personSince(s);
     matters.post({ from: s, to: { kind: "session", sessionId: to }, text, via: "report", matter, open: { kind: "delegate", title: s.title || "派活" }, mode: "auto", origin }).catch(() => {
       // The caller is gone or archived: the report is still kept in the 委派事项 (only recorded: nowhere to put it in).
       try {
@@ -911,6 +952,15 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     });
   }
 }
+
+/** Since when the person's own messages to a session were told to its caller (personSince). */
+const REPORT_PERSON_KEY = "report-person:";
+/** How many of them, and how much of each, a report carries. */
+const PERSON_SHOWN = 8;
+const PERSON_LINE_MAX = 600;
+
+/** The session that opened this one for the person (session_start forPerson), which then has no startedBy. */
+export const openedForPersonBy = (store: { getKv(key: string): { value: string } | undefined }, sessionId: Id): Id | null => store.getKv(FOR_PERSON_KEY + sessionId)?.value || null;
 
 /** The wake rule a session was started with (REPORT_WHEN_KEY). */
 export const reportWhenFor = (store: { getKv(key: string): { value: string } | undefined }, sessionId: Id): ReportWhen => (store.getKv(REPORT_WHEN_KEY + sessionId)?.value === "handoff" ? "handoff" : "each");

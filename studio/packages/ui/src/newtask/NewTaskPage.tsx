@@ -35,6 +35,7 @@ import { experimentalOn } from "../lib/features.js";
 import { useDesk } from "../desk/useDesk.js";
 import { deskDraft, markDesk } from "../desk/newTask.js";
 import { DeskFolderRow } from "../desk/DeskFolder.js";
+import { DraftSquadRow, useSquadPick } from "../desk/SquadStart.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
@@ -85,6 +86,9 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const deskShown = experimentalOn(useSettings(link)?.experimentalFeatures ?? [], "desk");
   const desk = useDesk(link, deskShown);
   const deskMode = deskShown && side === "desk";
+  // 「小队」 (R3-4 第二批): not kept in the draft — a template may be gone or broken by the next time.
+  const squadPicker = useSquadPick(link);
+  const [squadOn, setSquadOn] = useState(false);
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
@@ -150,6 +154,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     subsession: true,
   });
 
+  const squad = deskShown && !deskMode && squadOn && !resume ? squadPicker.body() : null;
   const where = deskMode ? "在工作台文件夹里运行" : `${draft.projectId ? `在 ${projects.find((w) => w.id === draft.projectId)?.name ?? "?"} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
 
   async function submit(file: boolean) {
@@ -158,6 +163,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     if (resume && draft.pick.profileId !== CLAUDE_SUBSCRIPTION) return setError("接续已有会话只能用 Claude 订阅：先在下面选回它。");
     if (!resume && !draft.text.trim()) return setError(file ? "写一句话再放进待办。" : "写一句话再开始。");
     if (!file && !draft.pick.profileId) return setError("先选一个模型。");
+    if (file && squad) return setError("起小队的任务不能放进待办：直接开始，或者小队选「不起」。");
     if (file && !attach.empty) return setError("放进待办不带图片和文件：先移除它们，或者直接开始。");
     // A 子会话设定 lives with the session it is sent to: a filed task has none yet (2026-11-05).
     if (file && Object.entries(draft.refs ?? {}).some(([name, r]) => r.kind === "subsession" && draft.text.includes(`@${name}`))) return setError("放进待办不带子会话设定：直接开始，或者先去掉 @子会话。");
@@ -174,7 +180,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       const { mcp: _mcp, ...others } = rest.options;
       const mcp = file ? undefined : mcpToSend(mcpOffer, draft.options.mcp ?? {});
       const plain = { ...rest, options: { ...others, ...(mcp ? { mcp } : {}) }, text, ...(resume && !rest.title.trim() ? { title: resume.title } : {}) };
-      const created = await submitDraft(link, deskMode ? await deskDraft(link, plain) : plain, file, deskMode ? false : onCanvas, images, resume?.id, setups);
+      const created = await submitDraft(link, deskMode ? await deskDraft(link, plain) : plain, file, deskMode ? false : onCanvas, images, resume?.id, setups, squad ?? undefined);
       if (deskMode) {
         await markDesk(link, created.task.id);
         attach.reset();
@@ -334,6 +340,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
               <input type="checkbox" checked={!!draft.askFirst} onChange={(e) => update({ askFirst: e.target.checked })} data-testid="draft-ask-first" />
               {ASK_FIRST_LABEL}
             </label>
+            {deskShown && !resume && <DraftSquadRow picker={squadPicker} on={squadOn} onToggle={setSquadOn} busy={busy} />}
             </>
             )}
           </div>

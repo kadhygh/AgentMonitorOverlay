@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ModelProfile, Session, SessionOptions, SubsessionSetup, Task } from "@amo-studio/protocol";
+import type { ModelProfile, Session, SessionOptions, SquadStartInput, SubsessionSetup, Task } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { defaultProfile, rememberProfile, rememberWorkspace, repick } from "../lib/profiles.js";
 import { rememberPick, type ModelPick } from "../lib/recents.js";
@@ -136,11 +136,28 @@ export function useTaskDraft(profiles: readonly ModelProfile[]) {
  * with the first message (not when only filing).
  */
 /** `resumeFrom` (接续已有会话, 2026-11-05): the outside Claude session the first session goes on from; the text may be empty then. */
-export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolean, onCanvas = false, attachments: readonly string[] = [], resumeFrom?: string, subsessions?: readonly SubsessionSetup[]): Promise<{ task: Task; session: Session | null }> {
+export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolean, onCanvas = false, attachments: readonly string[] = [], resumeFrom?: string, subsessions?: readonly SubsessionSetup[], squad?: Pick<SquadStartInput, "template" | "grants" | "name">): Promise<{ task: Task; session: Session | null }> {
   const text = draftText(draft);
   // 子会话设定 named in the first message (2026-11-05): kept by the Host for the task's first session.
   const setups = subsessions ?? (draft.refs ? subSessionSetups(draft.text, new Map(Object.entries(draft.refs))) : []);
   const options: SessionOptions = { ...draft.options, ...(draft.pick.model ? { model: draft.pick.model } : {}) };
+  const firstSession = { profileId: draft.pick.profileId, ...(text ? { text } : {}), ...(Object.keys(options).length ? { options } : {}), ...(attachments.length ? { attachments: [...attachments] } : {}), ...(resumeFrom ? { resumeFrom } : {}), ...(setups.length ? { subsessions: [...setups] } : {}), ...(draft.askFirst ? { askFirst: true } : {}) };
+  // 「小队」 row (R3-4 第二批): the task first, empty, then its first session started as the 领队 (its role card ahead of
+  // the first sentence); the task goes again if that is refused, so trying once more does not leave an empty one behind.
+  if (squad && !file) {
+    const made = await call(link, "POST /api/tasks", {}, { title: draft.title.trim() || text.split("\n")[0]!.slice(0, 60), workspaceId: draft.projectId, topicId: draft.topicId });
+    try {
+      const { session } = await call(link, "POST /api/desk/squads", {}, { ...squad, taskId: made.task.id, session: firstSession });
+      rememberProfile(draft.pick.profileId);
+      rememberPick(draft.pick);
+      if (draft.projectId) rememberWorkspace(draft.projectId);
+      if (onCanvas && made.task.topicId) await call(link, "PUT /api/tasks/:id/canvas", { id: made.task.id }, { onCanvas: true });
+      return { task: made.task, session };
+    } catch (err) {
+      await call(link, "POST /api/tasks/:id/archive", { id: made.task.id }).catch(() => undefined);
+      throw err;
+    }
+  }
   const created = await call(link, "POST /api/tasks", {}, {
     ...(draft.title.trim() ? { title: draft.title.trim() } : file ? { title: text.split("\n")[0]!.slice(0, 60) } : {}),
     workspaceId: draft.projectId,
@@ -149,7 +166,7 @@ export async function submitDraft(link: HostLink, draft: TaskDraft, file: boolea
     // 放进待办 (2026-11-05): the sentence is kept on the task for its first session; it used to be cut to the title.
     ...(file
       ? { firstMessage: text }
-      : { firstSession: { profileId: draft.pick.profileId, ...(text ? { text } : {}), ...(Object.keys(options).length ? { options } : {}), ...(attachments.length ? { attachments: [...attachments] } : {}), ...(resumeFrom ? { resumeFrom } : {}), ...(setups.length ? { subsessions: [...setups] } : {}), ...(draft.askFirst ? { askFirst: true } : {}) } }),
+      : { firstSession }),
   });
   if (!file) {
     rememberProfile(draft.pick.profileId);

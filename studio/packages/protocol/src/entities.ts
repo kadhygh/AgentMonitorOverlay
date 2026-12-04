@@ -1069,6 +1069,11 @@ export interface DecisionRequest {
    * in the conversation instead).
    */
   cowork?: DecisionCowork;
+  /**
+   * 小队 (R3-4 A4, plans/desk-squads.md): the asker is a 小队's 领队 or 队员 — the card and Focus say which 小队 and 哪件事,
+   * and the asking and the answer are written to its reports (the 领队 is not woken for them).
+   */
+  squad?: import("./desk.js").DecisionSquad;
 }
 
 /** One question of a card (the 中转 question card's parts, relay Question): its first line, what to pick, the asker's pick. */

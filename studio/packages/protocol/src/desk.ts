@@ -116,6 +116,34 @@ export interface SquadTemplateInfo {
   name: string;
   brief: string;
   error: string | null;
+  /** What its 领队 is given by default, and its 队员's default 档 (R3-4 第二批: the 起小队 dialogs start from them). */
+  tools?: DeskCapability[];
+  mode?: SquadMode;
+}
+
+/**
+ * 起小队 by the person (R3-4 第二批, POST /api/desk/squads): a session already there made the 领队 (`sessionId`; told with
+ * `text` when given, else with its next message), or a new one in a task (`taskId` + `session`, its first message required).
+ */
+export interface SquadStartInput {
+  template: string;
+  name?: string;
+  grants?: DeskCapability[];
+  mode?: SquadMode;
+  sessionId?: Id;
+  text?: string;
+  taskId?: Id;
+  session?: import("./api.js").NewSessionInput;
+}
+
+/** Which 小队 a question came from (DecisionRequest.squad, A4): copied when asked, so the card stays right afterwards. */
+export interface DecisionSquad {
+  /** The 小队's id, or DISPATCH_SQUAD for the 调度's own 队员. */
+  id: Id;
+  name: string;
+  /** The 队员's 哪件事, or its task's title. */
+  item: string | null;
+  role: "领队" | "队员";
 }
 
 /** A 小队 as the 工作台's 小队 panel and GET /api/desk/squads show it. */

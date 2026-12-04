@@ -7,9 +7,9 @@ const startFields = {
   model: z.string().optional().describe("a model's name or id from amo_whoami (default yours), or '<that name>/<one of its models>'"),
   effort: z.string().optional(),
   permission: z.enum(["read-only", "write", "full"]).optional().describe("yours when left out; never wider than yours"),
-  mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 档 (小队): manual 手动 — the person works with it directly, it tells you only at a handoff or when stuck; semi 半自动 — it asks the person itself (decision_request), tells you at a handoff or when stuck; auto 自动 — it asks you, each turn reports to you. Default: your 小队's (the 调度's: auto)"),
+  mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 档 (小队): manual 手动 — the person works with it directly, it tells you only at a handoff or when stuck; semi 半自动 — it asks the person itself (decision_request), tells you at a handoff or when stuck; auto 自动 — it asks you, not the person. Whichever 档, it wakes you only at a handoff or when stuck (report: each for every turn). Default: your 小队's (the 调度's: auto)"),
   item: z.string().optional().describe("which piece of work, short (e.g. 'R5-3 · 列表筛选'): shown with its reports"),
-  report: z.union([z.boolean(), z.enum(REPORT_WHEN)]).optional().describe("when its turns wake you: each, handoff (only handoff_submit or stuck), none (true = each, false = none). Default from mode"),
+  report: z.union([z.boolean(), z.enum(REPORT_WHEN)]).optional().describe("when its turns wake you: each, handoff (only handoff_submit or stuck), none (true = each, false = none). Default: handoff, whatever the mode"),
 };
 
 const capability = z.enum(DESK_CAPABILITIES);
