@@ -11,7 +11,9 @@
 //                                                   commit (landed on master), package, publish to the test channel, tag
 //                                                   `<tool>-v<version>`; auto = every tool `due` lists; each step is
 //                                                   shown on 问题页 (with this machine's platform login), and the issues
-//                                                   it fixed become 已发布 there
+//                                                   it fixed become 已发布 there; the 工作台's AMO 维护 items named at
+//                                                   the head of its commits get the version (desk-release.mjs; also
+//                                                   after relay-service)
 //   npm run release -- auto --if-due [--wait <min>] [--max <min>] [--retry-quiet <min>]
 //                                                   值守 item 自动打包 (2026-11-01): only the tools due by that rule (30 /
 //                                                   120 by default), or every due one when 发布打包 was clicked; silent
@@ -44,7 +46,7 @@ import { constants, setPriority, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { TOOLS, studio } from "./amo-tools.mjs";
 import { marketingVersion, releaseIos, withMarketingVersion } from "./ios-release.mjs";
-import { mutate as mutateMaint, noteRelease, recordFile as maintFile } from "./maint.mjs";
+import { noteDesk } from "./desk-release.mjs";
 
 const repo = resolve(studio, "..");
 const args = process.argv.slice(2);
@@ -380,16 +382,14 @@ async function markReleased(done, sha) {
   }
 }
 
-/** 维护记录 (scripts/maint.mjs, 2026-11-11): the items whose commits are in this build get its versions. Best effort. */
-function noteMaint(done, sha) {
-  try {
-    const tools = done.filter((p) => !p.t.ios).map((p) => ({ label: p.t.label, version: p.to, paths: p.t.paths }));
-    if (!tools.length || !existsSync(maintFile())) return;
-    const changed = mutateMaint((record) => noteRelease(record, sha, tools));
-    if (changed.length) console.log(`维护记录：${changed.map((i) => i.id).join(" ")} 记上了版本`);
-  } catch (err) {
-    console.log(`（维护记录没记上版本：${err.message}）`);
-  }
+/**
+ * What a release took out, for the 工作台's AMO 维护 items (R3-2, scripts/desk-release.mjs): the commits new in this
+ * tool's package — from its tag before this one to the release commit, those touching its paths (as `due` counts them).
+ * `prev`: that tag, taken before this release's is made; none (its first release): none.
+ */
+function wentOut(p, prev, sha) {
+  const out = prev ? git("log", "--format=%H%x09%s", `${prev}..${sha}`, "--", ...p.t.paths) : "";
+  return { tool: p.t.id, version: p.to, commits: out ? out.split("\n").map((l) => l.split("\t")).map(([c, subject]) => ({ sha: c, subject })) : [] };
 }
 
 /** auto --if-due: the master a build failed on (kept in this checkout's git folder), not tried again by itself. */
@@ -485,6 +485,7 @@ async function release(ids) {
       run("npm", ["run", "package:platform", "--", "--only", tools.map((p) => p.t.id).join(",")]);
     }
     await at("发布");
+    const prev = new Map(plan.map((p) => [p, lastTag(p.t)]));
     const done = [];
     const failed = [];
     for (const p of plan) {
@@ -501,7 +502,7 @@ async function release(ids) {
     }
     console.log(`\n已发布到测试通道：${done.map((p) => `${p.t.label} ${p.to}${p.t.ios ? "（TestFlight）" : ""}`).join("、") || "无"}`);
     await markReleased(done, sha);
-    noteMaint(done, sha);
+    await noteDesk(done.map((p) => wentOut(p, prev.get(p), sha)));
     for (const p of done.filter((d) => !d.t.ios)) console.log(`  转正式版：npm run release -- promote ${p.t.id} ${p.to}`);
     if (done.length < plan.length) {
       console.log("没发出去的下次再跑 release 会补发（版本号不再加）。");
@@ -531,8 +532,10 @@ async function publishService(w, plan, t) {
   const shell = !tag || git("diff", "--name-only", tag, sha, "--", ...shellPaths) !== "";
   run(process.execPath, [join(studio, "scripts", "relay-release.mjs"), ...(shell ? ["--shell"] : [])], { shell: false });
   run(process.execPath, [join(studio, "scripts", "relay-mac.mjs"), "deploy"], { shell: false });
+  const prev = lastTag(t);
   git("tag", tagOf(t, plan[0].to), sha);
   console.log(`\n中转服务 ${plan[0].to} 已部署，tag ${tagOf(t, plan[0].to)}`);
+  await noteDesk([wentOut(plan[0], prev, sha)]);
 }
 
 try {
