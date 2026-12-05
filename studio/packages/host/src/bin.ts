@@ -139,13 +139,14 @@ console.log(`AMO Studio Host ${version} starting (pid ${process.pid}, Node ${pro
 reportStep("load");
 // Everything else is loaded only now (it is most of the start in a fresh program folder: hundreds of files, scanned by
 // antivirus the first time), so 「载入后台程序」 is on screen meanwhile.
-const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { resolveNode }, { RecordingTerminalLauncher }, { StoreTooNewError }, probe] = await Promise.all([
+const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { resolveNode }, { RecordingTerminalLauncher }, { StoreTooNewError }, probe, { PortInUseError }] = await Promise.all([
   import("./host-process.js"),
   import("./runtime/credentials.js"),
   import("./runtime/dsh/install.js"),
   import("./terminal/launcher.js"),
   import("./store/store.js"),
   import("./runtime/claude/probe.js"),
+  import("./net.js"),
 ]);
 
 try {
@@ -188,6 +189,13 @@ try {
     // The shell shows this message as it is (host-link.ts), not only host.log; exit once it went out (2026-10-28).
     if (process.send) process.send({ type: HOST_START_FAILED, message: err.message } satisfies HostStartFailedMessage, () => process.exit(4));
     else process.exit(4);
+  } else if (err instanceof PortInUseError) {
+    // Its port taken (R3-23, 2026-12-06): said in the 启动窗口 with its 重试 / 打开记录 / 退出, not a Host left running
+    // on no port while the shell waits for it.
+    const message = `Studio 的后台没能启动：${err.message}。关掉那个程序后点「重试」。`;
+    console.error(message);
+    if (process.send) process.send({ type: HOST_START_FAILED, message } satisfies HostStartFailedMessage, () => process.exit(5));
+    else process.exit(5);
   } else {
     console.error(err);
     process.exit(1);

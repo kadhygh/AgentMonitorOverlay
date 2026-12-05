@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelProfile, Session, Task, TerminalAttach, Workspace } from "@amo-studio/protocol";
@@ -7,6 +8,7 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { HostAlreadyRunningError, hostPaths, readHostInfo, startHost, type RunningHost, type StartHostOptions } from "./host-process.js";
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
 import { TERMINAL_TOKEN_ENV } from "./service.js";
+import { listenInStudioRange, PortInUseError } from "./net.js";
 import { MIGRATIONS } from "./store/migrations.js";
 import { StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
@@ -61,6 +63,33 @@ describe("Host process", () => {
     // The lock belongs to this live process, so another start must fail rather than share the database.
     await expect(startHost({ dataDir, port: 0, profiles: PROFILES, servers: new FakeServers(PROFILES), launcher })).rejects.toBeInstanceOf(HostAlreadyRunningError);
   });
+
+  // R3-23 (2026-12-06): the fixed port now waits a moment when taken and then fails with PortInUseError. A Studio Host
+  // already running on it must still be told apart first (the lock, before the port), so a second Studio connects to it.
+  it("on a fixed port: a Host already on it is HostAlreadyRunningError at once, another program on it PortInUseError with the data dir left free", async () => {
+    const probe = createServer();
+    const port = await listenInStudioRange(probe);
+    await new Promise<void>((r) => probe.close(() => r()));
+    const host = await boot({ port });
+    expect(host.info.url).toBe(`http://127.0.0.1:${port}`);
+    const started = Date.now();
+    await expect(startHost({ dataDir, port, profiles: PROFILES, servers: new FakeServers(PROFILES), launcher })).rejects.toBeInstanceOf(HostAlreadyRunningError);
+    expect(Date.now() - started).toBeLessThan(1000);
+    await host.shutdown();
+    running.splice(running.indexOf(host), 1);
+
+    const other = createServer();
+    await new Promise<void>((r) => other.listen(port, "127.0.0.1", () => r()));
+    try {
+      const err = await startHost({ dataDir, port, profiles: PROFILES, servers: new FakeServers(PROFILES), launcher }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(PortInUseError);
+      expect((err as PortInUseError).message).toContain(`端口 ${port} 被别的程序占用`);
+      expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+      expect(readHostInfo(dataDir)).toBeNull();
+    } finally {
+      await new Promise<void>((r) => other.close(() => r()));
+    }
+  }, 15000);
 
   it("releases the lock on shutdown and keeps the token across restarts", async () => {
     const first = await boot();

@@ -54,3 +54,70 @@ export async function listenInStudioRange(server: Server, host = "127.0.0.1", ra
   }
   throw new Error(`no free port in ${lo}-${hi}`);
 }
+
+/**
+ * The Host's own port taken by another program (R3-23, 2026-12-06): before, the listen's error went uncaught and the Host
+ * stayed up listening on nothing, the shell waiting for it to time out. `holder`: that program, when it could be found.
+ */
+export class PortInUseError extends Error {
+  constructor(
+    readonly port: number,
+    readonly holder: string | null,
+  ) {
+    super(`端口 ${port} 被别的程序占用${holder ? `（${holder}）` : ""}`);
+    this.name = "PortInUseError";
+  }
+}
+
+/**
+ * Listens on `port`, a fixed one (47900, or AMO_STUDIO_PORT). Taken: tried again for `waitMs` — a Host just stopped (the
+ * platform's 重启, 重启 Studio) may not have let it go yet — then PortInUseError with the program holding it.
+ */
+export async function listenOnPort(server: Server, port: number, options: { host?: string; waitMs?: number; stepMs?: number; holderOf?: (port: number) => Promise<string | null> } = {}): Promise<void> {
+  const deadline = Date.now() + (options.waitMs ?? 2500);
+  for (;;) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error) => {
+          server.off("listening", onListening);
+          reject(err);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          resolve();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(port, options.host ?? "127.0.0.1");
+      });
+      return;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+      if (Date.now() >= deadline) throw new PortInUseError(port, await (options.holderOf ?? portHolder)(port).catch(() => null));
+      await new Promise((r) => setTimeout(r, options.stepMs ?? 250));
+    }
+  }
+}
+
+/** The program listening on `port` here (Windows: netstat, then tasklist), as 「node.exe，进程 1234」; null when not found. */
+export async function portHolder(port: number): Promise<string | null> {
+  if (process.platform !== "win32") return null;
+  const { execFile } = await import("node:child_process");
+  const run = (file: string, args: string[]) =>
+    new Promise<string>((resolve, reject) => execFile(file, args, { timeout: 2000, windowsHide: true, encoding: "utf8" }, (err, out) => (err ? reject(err) : resolve(out))));
+  const pid = listeningPid(await run("netstat", ["-ano", "-p", "tcp"]), port);
+  if (!pid) return null;
+  const name = (await run("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"]).catch(() => "")).match(/^"([^"]+)"/m)?.[1];
+  return name ? `${name}，进程 ${pid}` : `进程 ${pid}`;
+}
+
+/** The pid listening on `port` (any local address) in netstat -ano's lines, or null. */
+export function listeningPid(netstat: string, port: number): number | null {
+  for (const line of netstat.split(/\r?\n/)) {
+    const cols = line.trim().split(/\s+/);
+    if (cols[0] !== "TCP" || cols[3] !== "LISTENING" || !cols[1]?.endsWith(`:${port}`)) continue;
+    const pid = Number(cols[4]);
+    if (Number.isInteger(pid) && pid > 0) return pid;
+  }
+  return null;
+}

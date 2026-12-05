@@ -9,7 +9,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { HostErrorBody, HostEvent } from "@amo-studio/protocol";
 import { HostError, type HostService } from "../service.js";
 import { handleMcpRequest } from "../mcp/amo-mcp.js";
-import { listenInStudioRange } from "../net.js";
+import { listenInStudioRange, listenOnPort } from "../net.js";
 import { FEATURES } from "../features/index.js";
 import { isRemoteCopy, sessionMoving } from "../core/shared.js";
 import { FileReply, JsonReply, route, str, obj, type Route, type RouteContext } from "./route.js";
@@ -298,7 +298,8 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
   service.on("event", broadcast);
 
   // Port 0 (tests, e2e): a free port in Studio's range, never an arbitrary one (red line 6).
-  if (options.port) await new Promise<void>((r) => server.listen(options.port, "127.0.0.1", r));
+  // A fixed one taken: tried again a moment, then PortInUseError (R3-23), which the Host says and exits on.
+  if (options.port) await listenOnPort(server, options.port);
   else await listenInStudioRange(server);
   const port = (server.address() as AddressInfo).port;
   return {
