@@ -407,6 +407,50 @@ describe("小队 第二批", () => {
     await idle(lead.id);
   }, 30_000);
 
+  // R3-22 (2026-12-05): the AMO 维护 领队 was handed 「12-03 21:07：先修 main.ts:613…」 with a report of 12-04 — said to
+  // its 队员 a day before, under a Host that kept no mark of what it told (the mark came with R3-4 第二批); without a mark
+  // every word since the session's start went along.
+  it("what the person said goes with a report only once: a session with no mark yet starts from its last report", async () => {
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    const member = await service.sessions.startPeer(lead.id, { text: "查 e2e 慢在哪" });
+    await idle(member.id);
+    await service.sessions.sendMessage(member.id, "先修 main.ts:613，再跑一次全量");
+    await idle(member.id);
+    await until(() => userTexts(lead.id).some((t) => t.includes("先修 main.ts:613")));
+    // A Host from before the mark: the report went out, nothing noted.
+    store.deleteKv(`report-person:${member.id}`);
+    await idle(lead.id);
+    const reports = () => store.listMailFrom(member.id).filter((m) => m.via === "report");
+    const before = reports().length;
+    service.collab.sendMail(lead.id, { kind: "session", sessionId: member.id }, "接着查 R3-13");
+    await until(() => reports().length > before);
+    expect(reports().at(-1)!.text).not.toContain("先修 main.ts:613");
+    await idle(member.id);
+    await idle(lead.id);
+  }, 30_000);
+
+  it("设为领队: what the person said to a session it opened before does not go with that session's next report", async () => {
+    await ready();
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    const own = await service.sessions.startPeer(lead.id, { text: "顺手看下日志", report: "handoff" });
+    await idle(own.id);
+    await service.sessions.sendMessage(own.id, "先别提交");
+    await idle(own.id);
+    await service.desk.startSquadByPerson({ template: "AMO 维护", sessionId: lead.id });
+    expect(readMembers(store)[own.id]).toBeDefined();
+    await service.sessions.sendMessage(own.id, "可以提交了");
+    await idle(own.id);
+    service.sessions.reportHandoff(own.id, "提交了", false);
+    await until(() => userTexts(lead.id).some((t) => t.includes("提交了")));
+    const told = userTexts(lead.id).find((t) => t.includes("交接了"))!;
+    expect(told).toContain("这段时间人直接对它说过的话（1 条）");
+    expect(told).toContain("可以提交了");
+    expect(told).not.toContain("先别提交");
+    await idle(lead.id);
+  }, 30_000);
+
   it("a 领队 archives its own 队员, one it opened for the person too", async () => {
     const { dispatch } = await ready();
     const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });

@@ -16,7 +16,7 @@ import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { SessionInbox } from "./inbox.js";
 import { readSetups, rememberSetups } from "./setups.js";
 import { forkTurns, itemsThrough } from "./fork.js";
-import { newId, type SessionItemInput } from "../../store/store.js";
+import { newId, type SessionItemInput, type Store } from "../../store/store.js";
 import { FOR_PERSON_KEY } from "../collab/matters.js";
 import { isGroup, TOOL_GROUPS } from "../../mcp/groups.js";
 
@@ -886,8 +886,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   private personSince(s: Session): string {
     const key = REPORT_PERSON_KEY + s.id;
-    const after = Number(this.store.getKv(key)?.value ?? "0") || 0;
     const users = this.store.findItems(s.id, "user");
+    const marked = this.store.getKv(key)?.value;
+    const after = marked !== undefined ? Number(marked) || 0 : this.personToldBefore(s, users);
     const first = users[0]?.id;
     const last = users.at(-1);
     if (last && last.seq > after) this.store.setKv(key, String(last.seq));
@@ -912,6 +913,21 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       ...(said.length > shown.length ? [`（前面还有 ${said.length - shown.length} 条，见它的对话）`] : []),
       ...shown.map((u) => `- ${when(u.createdAt)}：${line(u.text)}`),
     ].join("\n");
+  }
+
+  /**
+   * Where personSince starts for a session with no mark yet: after its last report to its caller, or from its start when
+   * it never reported. R3-22 (2026-12-05): the mark came with R3-4 第二批, and the first report of a session started
+   * before then carried every word since its start — the AMO 维护 领队 got 「12-03 21:07：先修 main.ts:613…」 with a report
+   * of 12-04, said a day before, long dealt with. By the times here: a report has no item of the session to count by.
+   */
+  private personToldBefore(s: Session, users: SessionItem[]): number {
+    const last = this.store
+      .listMailFrom(s.id)
+      .filter((m) => m.via === "report" && m.to.kind === "session" && m.to.sessionId === s.reportTo)
+      .at(-1);
+    if (!last) return 0;
+    return users.filter((u) => u.createdAt <= last.createdAt).at(-1)?.seq ?? 0;
   }
 
   /** How a session started with session_start wakes its caller (REPORT_WHEN_KEY): each turn, or only at a handoff or when stuck. */
@@ -955,6 +971,15 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
 /** Since when the person's own messages to a session were told to its caller (personSince). */
 const REPORT_PERSON_KEY = "report-person:";
+
+/**
+ * From now on (a session joining a 小队, R3-22): what the person said to it before is not told to its caller. 设为领队
+ * takes in sessions it opened before; words said to them then were between the person and that session.
+ */
+export function personToldFromNow(store: Pick<Store, "findItems" | "setKv">, sessionId: Id): void {
+  const [last] = store.findItems(sessionId, "user", {}, { newest: true, limit: 1 });
+  if (last) store.setKv(REPORT_PERSON_KEY + sessionId, String(last.seq));
+}
 /** How many of them, and how much of each, a report carries. */
 const PERSON_SHOWN = 8;
 const PERSON_LINE_MAX = 600;

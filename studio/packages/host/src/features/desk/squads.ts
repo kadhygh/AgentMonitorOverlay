@@ -4,7 +4,7 @@ import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD,
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { personTyped, readLast, readMembers, readSquads, SQUAD_LAST_KEY, squadPlace, writeMembers, writeSquads, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
-import { openedForPersonBy, reportWhenFor } from "../sessions/service.js";
+import { openedForPersonBy, personToldFromNow, reportWhenFor } from "../sessions/service.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -336,10 +336,14 @@ export class SquadKeeper {
     });
   }
 
-  /** From now on (a session entering a 小队): what was said to it before is not this 小队's. */
+  /**
+   * From now on (a session entering a 小队): what was said to it before is not this 小队's — not in its reports, and not
+   * with its next report to its 领队 either (R3-22: 设为领队 takes in sessions it opened before).
+   */
   private personFromNow(sessionId: Id): void {
     const [last] = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 1 });
     if (last) this.store.setKv(`desk-report-person:${sessionId}`, String(last.seq));
+    personToldFromNow(this.store, sessionId);
   }
 
   /**
