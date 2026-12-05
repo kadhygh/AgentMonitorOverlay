@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,83 +87,122 @@ export async function launchStudio(
         ...(options.agy ? { AMO_STUDIO_TEST_AGY_AGENT: fakeAgyAgent().args[0]! } : {}),
       }
     : {};
-  const app = await _electron.launch({
-    ...programLaunch("app", join(studioRoot, "packages", "app", "dist", "main.js")),
-    env: {
-      ...withoutDataDir(process.env),
-      AMO_STUDIO_TEST: "1",
-      // This machine may have the DeepSeek Harness desktop app; tests set up their own DSH.
-      AMO_STUDIO_DSH_DESKTOP: "",
-      ...(options.portable ? { AMO_STUDIO_PORTABLE_DIR: options.portable.dir } : { AMO_STUDIO_DATA_DIR: dataDir }),
-      AMO_STUDIO_PORT: "0",
-      // The AMO platform's shared files (account.json, device.json…) of the test, never this machine's own: a login there
-      // would connect the test's Host to the real team server (远程, 2026-10-29).
-      AMO_HOME: join(root, "amo-home"),
-      AMO_LOCAL_HOME: join(root, "amo-local"),
-      ...mockEnv,
-      ...options.env,
-    },
-  });
-  const page = await app.firstWindow();
-  await page.waitForLoadState("domcontentloaded");
-  await page.evaluate(
-    ({ view, sidebar, focusCollapsed }) => {
-      localStorage.setItem("amo.transcriptView", view);
-      window.dispatchEvent(new CustomEvent("amo:transcript-view", { detail: view }));
-      // The task page's right column is off for people by default; most specs work in it, so it starts on here.
-      localStorage.setItem("amo.taskSidebar", sidebar ? "1" : "0");
-      localStorage.setItem("amo.focusCollapsed", focusCollapsed ? "1" : "0");
-    },
-    { view: options.transcriptView ?? "verbose", sidebar: options.taskSidebar ?? true, focusCollapsed: options.focusCollapsed ?? false },
-  );
-  // Only from the list: a relaunch that comes back to a task or the canvas stays there.
-  if ((options.home ?? "board") === "board") {
-    const tabs = page.locator(".view-tabs");
-    await expect(tabs.getByRole("button", { name: "看板", exact: true })).toBeEnabled();
-    // Saved as the place left and reloaded rather than clicked: a click would be a step that 后退 goes back over.
-    if ((await tabs.getByRole("button", { name: "列表", exact: true }).getAttribute("aria-current")) === "page") {
-      await page.evaluate(() => {
-        const saved = JSON.parse(localStorage.getItem("amo.lastPlace") ?? "{}") as { scope?: unknown };
-        localStorage.setItem("amo.lastPlace", JSON.stringify({ view: { kind: "board" }, scope: saved.scope ?? { kind: "all" } }));
-      });
-      await page.reload();
-      await expect(tabs.getByRole("button", { name: "看板", exact: true })).toHaveAttribute("aria-current", "page");
+  // A fixed port taken in the moment between the first Host letting it go and this one listening (R3-23, 2026-12-06):
+  // another folder's vitest takes free ports anywhere in 47950–47999, and once in 48 runs with three such takers it took
+  // this one (host.log: listen EADDRINUSE). Studio then says the port is taken (after waiting 2.5 s for it) and, in
+  // tests, quits; launched again, a few times, only when this launch's host.log says that port was taken — every other
+  // failure fails the test as before.
+  const hostLog = join(dataDir, "host.log");
+  const logSize = () => statSync(hostLog, { throwIfNoEntry: false })?.size ?? 0;
+  const portTaken = (from: number) => {
+    let text: string;
+    try {
+      text = readFileSync(hostLog).subarray(from).toString("utf8");
+    } catch {
+      return false;
+    }
+    return text.includes(`端口 ${fixedPort} 被别的程序占用`) || new RegExp(`EADDRINUSE[^\\n]*:${fixedPort}\\b`).test(text);
+  };
+  for (let attempt = 1; ; attempt++) {
+    const from = logSize();
+    try {
+      return await openStudio();
+    } catch (err) {
+      if (!(fixedPort > 0 && attempt < 4 && portTaken(from))) throw err;
+      console.warn(`launchStudio: port ${fixedPort} was taken by another program (host.log); launching again (${attempt})`);
+      await new Promise((r) => setTimeout(r, 1000));
     }
   }
 
-  async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
-    const info = JSON.parse(readFileSync(join(dataDir, "host.json"), "utf8")) as { url: string };
-    const token = readFileSync(join(dataDir, "host-token"), "utf8").trim();
-    const res = await fetch(`${info.url}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  async function openStudio(): Promise<Studio> {
+    const app = await _electron.launch({
+      ...programLaunch("app", join(studioRoot, "packages", "app", "dist", "main.js")),
+      env: {
+        ...withoutDataDir(process.env),
+        AMO_STUDIO_TEST: "1",
+        // This machine may have the DeepSeek Harness desktop app; tests set up their own DSH.
+        AMO_STUDIO_DSH_DESKTOP: "",
+        ...(options.portable ? { AMO_STUDIO_PORTABLE_DIR: options.portable.dir } : { AMO_STUDIO_DATA_DIR: dataDir }),
+        AMO_STUDIO_PORT: "0",
+        // The AMO platform's shared files (account.json, device.json…) of the test, never this machine's own: a login there
+        // would connect the test's Host to the real team server (远程, 2026-10-29).
+        AMO_HOME: join(root, "amo-home"),
+        AMO_LOCAL_HOME: join(root, "amo-local"),
+        ...mockEnv,
+        ...options.env,
+      },
     });
-    const data = (await res.json()) as T;
-    if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${JSON.stringify(data)}`);
-    return data;
+    try {
+      return await ready(app);
+    } catch (err) {
+      // Gone already when its port was taken (in tests Studio quits then); closed before it is launched again.
+      if (fixedPort > 0) await app.close().catch(() => undefined);
+      throw err;
+    }
   }
 
-  return {
-    app,
-    page,
-    dataDir,
-    root,
-    mock,
-    claudeMock,
-    workspace(name) {
-      const dir = join(root, "workspaces", name);
-      mkdirSync(dir, { recursive: true });
-      return dir;
-    },
-    api,
-    close: async ({ keepData = false } = {}) => {
-      await app.close();
-      await mock?.close();
-      await claudeMock?.close();
-      if (!keepData) removeTempDir(root);
-    },
-  };
+  async function ready(app: ElectronApplication): Promise<Studio> {
+    const page = await app.firstWindow();
+    await page.waitForLoadState("domcontentloaded");
+    await page.evaluate(
+      ({ view, sidebar, focusCollapsed }) => {
+        localStorage.setItem("amo.transcriptView", view);
+        window.dispatchEvent(new CustomEvent("amo:transcript-view", { detail: view }));
+        // The task page's right column is off for people by default; most specs work in it, so it starts on here.
+        localStorage.setItem("amo.taskSidebar", sidebar ? "1" : "0");
+        localStorage.setItem("amo.focusCollapsed", focusCollapsed ? "1" : "0");
+      },
+      { view: options.transcriptView ?? "verbose", sidebar: options.taskSidebar ?? true, focusCollapsed: options.focusCollapsed ?? false },
+    );
+    // Only from the list: a relaunch that comes back to a task or the canvas stays there.
+    if ((options.home ?? "board") === "board") {
+      const tabs = page.locator(".view-tabs");
+      await expect(tabs.getByRole("button", { name: "看板", exact: true })).toBeEnabled();
+      // Saved as the place left and reloaded rather than clicked: a click would be a step that 后退 goes back over.
+      if ((await tabs.getByRole("button", { name: "列表", exact: true }).getAttribute("aria-current")) === "page") {
+        await page.evaluate(() => {
+          const saved = JSON.parse(localStorage.getItem("amo.lastPlace") ?? "{}") as { scope?: unknown };
+          localStorage.setItem("amo.lastPlace", JSON.stringify({ view: { kind: "board" }, scope: saved.scope ?? { kind: "all" } }));
+        });
+        await page.reload();
+        await expect(tabs.getByRole("button", { name: "看板", exact: true })).toHaveAttribute("aria-current", "page");
+      }
+    }
+
+    async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+      const info = JSON.parse(readFileSync(join(dataDir, "host.json"), "utf8")) as { url: string };
+      const token = readFileSync(join(dataDir, "host-token"), "utf8").trim();
+      const res = await fetch(`${info.url}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      const data = (await res.json()) as T;
+      if (!res.ok) throw new Error(`${method} ${path} -> ${res.status} ${JSON.stringify(data)}`);
+      return data;
+    }
+
+    return {
+      app,
+      page,
+      dataDir,
+      root,
+      mock,
+      claudeMock,
+      workspace(name) {
+        const dir = join(root, "workspaces", name);
+        mkdirSync(dir, { recursive: true });
+        return dir;
+      },
+      api,
+      close: async ({ keepData = false } = {}) => {
+        await app.close();
+        await mock?.close();
+        await claudeMock?.close();
+        if (!keepData) removeTempDir(root);
+      },
+    };
+  }
 }
 
 /** The environment without a data dir, so a portable launch picks its own. */
