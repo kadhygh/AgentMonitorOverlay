@@ -74,8 +74,9 @@ export function parseRoundHash(hash: string): RoundAsk | null {
 }
 
 /** 到对话里看 from a window (amo:round-chat): the session and row the workbench shows, or null when it is not one. */
-export function roundChatTarget(v: unknown): { taskId: string; sessionId: string; towerFor: string; itemId?: string } | null {
-  const t = v as { taskId?: unknown; sessionId?: unknown; towerFor?: unknown; itemId?: unknown } | null;
+export function roundChatTarget(v: unknown): { taskId: string; sessionId: string; towerFor: string; itemId?: string; offset?: number } | null {
+  const t = v as { taskId?: unknown; sessionId?: unknown; towerFor?: unknown; itemId?: unknown; offset?: unknown } | null;
   if (!str(t?.taskId) || !str(t?.sessionId) || !str(t?.towerFor)) return null;
-  return { taskId: t.taskId, sessionId: t.sessionId, towerFor: t.towerFor, ...(str(t.itemId) ? { itemId: t.itemId } : {}) };
+  const offset = str(t.itemId) && typeof t.offset === "number" && Number.isFinite(t.offset) ? { offset: t.offset } : {};
+  return { taskId: t.taskId, sessionId: t.sessionId, towerFor: t.towerFor, ...(str(t.itemId) ? { itemId: t.itemId } : {}), ...offset };
 }

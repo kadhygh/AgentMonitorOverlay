@@ -86,11 +86,11 @@ export function installRoundWindows(options: RoundWindowOptions): void {
     const w = own(event.sender);
     return { pinned: !!w && set.isPinned(w) };
   });
-  ipcMain.handle("amo:round-chat", (event, itemId: unknown) => {
+  ipcMain.handle("amo:round-chat", (event, itemId: unknown, offset: unknown) => {
     const w = own(event.sender);
     const t = w && set.targetOf(w);
     if (!w || !t || mainWindow.isDestroyed()) return;
-    mainWindow.webContents.send("amo:round-chat", { taskId: t.taskId, sessionId: t.sessionId, towerFor: t.towerFor, ...(typeof itemId === "string" && itemId ? { itemId } : {}) });
+    mainWindow.webContents.send("amo:round-chat", { taskId: t.taskId, sessionId: t.sessionId, towerFor: t.towerFor, ...(typeof itemId === "string" && itemId ? { itemId, ...(typeof offset === "number" && Number.isFinite(offset) ? { offset } : {}) } : {}) });
     w.close();
     if (testMode) return;
     if (mainWindow.isMinimized()) mainWindow.restore();

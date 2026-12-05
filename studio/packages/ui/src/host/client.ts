@@ -121,7 +121,8 @@ declare global {
         onChat(cb: (target: unknown) => void): () => void;
         pin(): Promise<boolean>;
         state(): Promise<{ pinned: boolean }>;
-        toChat(itemId?: string): Promise<void>;
+        /** `offset`: how far the row's top was from the window's view top (px), for the workbench to put it there too. */
+        toChat(itemId?: string, offset?: number): Promise<void>;
       };
       /** 工作台窗口 (R3-6, 2026-12-03): amo.window.* in the shell (desk/windows/shell.ts wraps it); absent in older preloads. */
       deskWin?: import("../desk/windows/shell.js").DeskWinShell;

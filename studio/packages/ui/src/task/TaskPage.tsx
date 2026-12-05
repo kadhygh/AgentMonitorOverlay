@@ -341,11 +341,12 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   /** The building let its card go (its empty space, Esc in it): the window not pinned goes. */
   const unpickFromTower = () => towerId && void window.amo?.round?.close({ towerFor: towerId });
   // 到对话里看 in a window (it closes): that session as a plain conversation here, at the row read there.
-  const toChat = useRef<(t: { sessionId: string; towerFor: string; itemId?: string }) => void>(() => undefined);
+  const toChat = useRef<(t: { sessionId: string; towerFor: string; itemId?: string; offset?: number }) => void>(() => undefined);
   toChat.current = (t) => {
     if (t.sessionId !== t.towerFor) setSelected(t.sessionId);
     else setTowerPick((cur) => ({ ...cur, [t.sessionId]: false }));
-    if (t.itemId) window.setTimeout(() => revealRow(t.itemId!, 12), t.sessionId !== session?.id ? 400 : 60);
+    // At the distance from the top it was read at there (R3-23), else as other reveals.
+    if (t.itemId) window.setTimeout(() => revealRow(t.itemId!, 12, t.offset), t.sessionId !== session?.id ? 400 : 60);
   };
   useEffect(
     () =>

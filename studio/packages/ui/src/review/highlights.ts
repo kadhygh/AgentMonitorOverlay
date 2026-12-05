@@ -183,6 +183,25 @@ export function scrollToBox(from: Element, measure: () => DOMRect): void {
   });
 }
 
+/**
+ * How far to scroll for a box read `offset` px below a view's top elsewhere (negative: its top above it) to sit at the
+ * same distance in `view`, or null when at that distance none of it would show — the views differ in height (到对话里看:
+ * the 会话弹窗 window is taller than the workbench's conversation), then it goes where other reveals put it. Past what
+ * can be scrolled, the browser stops it at the end (2026-12-06, R3-23).
+ */
+export function offsetDelta(box: { top: number; height: number }, view: { top: number; height: number }, offset: number): number | null {
+  if (offset >= view.height || offset + box.height <= 0) return null;
+  return box.top - view.top - offset;
+}
+
+/** scrollToBox at the distance `offset` from the view's top (offsetDelta); false (nothing scrolled) when none of it would show. */
+export function scrollToOffset(from: Element, measure: () => DOMRect, offset: number): boolean {
+  const scroller = scrollParent(from);
+  if (!scroller || offsetDelta(measure(), scroller.getBoundingClientRect(), offset) === null) return false;
+  pinScroll(scroller, () => offsetDelta(measure(), scroller.getBoundingClientRect(), offset) ?? 0);
+  return true;
+}
+
 function scrollParent(el: Element): HTMLElement | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
     const y = getComputedStyle(p).overflowY;

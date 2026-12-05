@@ -177,7 +177,7 @@ electron.contextBridge.exposeInMainWorld("amo", {
     },
     pin: (): Promise<boolean> => electron.ipcRenderer.invoke("amo:round-pin"),
     state: (): Promise<{ pinned: boolean }> => electron.ipcRenderer.invoke("amo:round-state"),
-    toChat: (itemId?: string): Promise<void> => electron.ipcRenderer.invoke("amo:round-chat", itemId),
+    toChat: (itemId?: string, offset?: number): Promise<void> => electron.ipcRenderer.invoke("amo:round-chat", itemId, offset),
   },
   /**
    * 工作台窗口 (R3-6, 2026-12-03): amo.window.* of the 工作台 page (the workbench) and of the pages in these windows; the
