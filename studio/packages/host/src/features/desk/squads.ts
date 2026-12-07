@@ -1,10 +1,11 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_TEMPLATE_DIR, isCommon, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
-import { personTyped, readLast, readMembers, readSquads, SQUAD_LAST_KEY, squadPlace, writeMembers, writeSquads, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
+import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
 import { openedForPersonBy, personToldFromNow, reportWhenFor } from "../sessions/service.js";
+import { handoffOf, peopleOf, personOf, readPass } from "./people.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -127,15 +128,34 @@ export class SquadKeeper {
   }
 
   require(id: unknown): SquadRecord {
-    const s = typeof id === "string" ? readSquads(this.store).find((x) => x.id === id || x.name === id) : undefined;
-    if (!s) throw new HostError("not_found", `没有小队 ${String(id)}`);
-    if (s.endedAt) throw new HostError("bad_request", `小队「${s.name}」已经解散了`);
+    const s = this.find(id);
+    if (s.endedAt) throw new HostError("bad_request", `小队「${s.name}」已经归档了：要接着用，先恢复它`);
     return s;
   }
 
-  /** A new 小队 record (its 领队 session already known). */
-  add(input: { template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[]; leadSessionId: Id }): SquadRecord {
-    const id = newId("sq");
+  /** By id or name, archived ones too; of one name, the live one, then the one archived last. */
+  find(id: unknown): SquadRecord {
+    const all = readSquads(this.store);
+    const named = all.filter((x) => x.name === id).sort((a, b) => (b.endedAt ?? "~").localeCompare(a.endedAt ?? "~"));
+    const s = typeof id === "string" ? (all.find((x) => x.id === id) ?? named[0]) : undefined;
+    if (!s) throw new HostError("not_found", `没有小队 ${String(id)}`);
+    return s;
+  }
+
+  /** Its 领队 and 队员, wherever they are. */
+  peopleIn(squad: SquadRecord): Session[] {
+    const members = readMembers(this.store);
+    return [squad.leadSessionId, ...Object.keys(members).filter((id) => members[id]!.squad === squad.id)].flatMap((id) => this.store.getSession(id) ?? []);
+  }
+
+  /** What a template gives a 领队; nothing when it is gone or broken. */
+  templateTools(file: string): DeskCapability[] {
+    return this.templates().find((t) => t.info.file === file)?.template?.tools ?? [];
+  }
+
+  /** A new 小队 record (its 领队 session already known; `id`: the one its 领队 was started in). */
+  add(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[]; leadSessionId: Id }): SquadRecord {
+    const id = input.id ?? newId("sq");
     const folder = this.ctx.folder();
     const squad: SquadRecord = {
       id,
@@ -158,12 +178,12 @@ export class SquadKeeper {
   }
 
   /** A record before it is stored (the first message of a 领队 not started yet). */
-  draft(input: { template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[] }): SquadRecord {
+  draft(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[] }): SquadRecord {
     const folder = this.ctx.folder();
-    return { id: "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, "<小队 id>"), createdAt: "", endedAt: null };
+    return { id: input.id ?? "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, input.id ?? "<小队 id>"), createdAt: "", endedAt: null };
   }
 
-  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "mode" | "leadSessionId" | "endedAt">>): SquadRecord {
+  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants">>): SquadRecord {
     let out: SquadRecord | null = null;
     writeSquads(
       this.store,
@@ -191,12 +211,36 @@ export class SquadKeeper {
   /** A 队员 joins (its 领队, or the 调度, started it); a turn it already ended is written now. */
   join(sessionId: Id, member: Omit<SquadMemberRecord, "since">): void {
     const map = readMembers(this.store);
-    map[sessionId] = { ...member, since: new Date().toISOString() };
+    const since = new Date().toISOString();
+    map[sessionId] = { ...member, since, items: member.item ? [{ item: member.item, since }] : [] };
     writeMembers(this.store, map);
     this.personFromNow(sessionId);
     this.ctx.changed();
     const s = this.store.getSession(sessionId);
     if (s) this.turnEnded(s);
+  }
+
+  private editMember(sessionId: Id, change: (m: SquadMemberRecord) => SquadMemberRecord): void {
+    const map = readMembers(this.store);
+    const m = map[sessionId];
+    if (!m) return;
+    map[sessionId] = change(m);
+    writeMembers(this.store, map);
+    this.ctx.changed();
+  }
+
+  /**
+   * A 队员 is given its next 事项 with a message (R3-25). `later`: the message waits for the turn it is in to end, and so
+   * does the 事项 — a handoff before then is still of the one it is on.
+   */
+  give(sessionId: Id, item: string, later: boolean): void {
+    this.editMember(sessionId, (m) => (later ? { ...m, next: [...(m.next ?? []), item] } : onto(m, item)));
+  }
+
+  /** Its turn is over: what waited for that is what it is on now. */
+  settleItems(s: Session): void {
+    if (inTurnish(s) || !readMembers(this.store)[s.id]?.next?.length) return;
+    this.editMember(s.id, ({ next = [], ...m }) => next.reduce(onto, m as SquadMemberRecord));
   }
 
   /**
@@ -373,6 +417,11 @@ export class SquadKeeper {
 
   /** handoff_submit by a 小队's session (stuck or not), and whether its caller was woken. */
   handoff(s: Session, summary: string, stuck: boolean, woke: boolean): void {
+    const at = new Date().toISOString();
+    const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
+    this.store.setKv(SQUAD_HANDOFF_KEY + s.id, JSON.stringify({ at, stuck, turn: turn?.id ?? null } satisfies SquadHandoff));
+    // Stuck is not handed over.
+    if (!stuck) this.editMember(s.id, (m) => ({ ...m, items: itemsOf(m).map((x, i, all) => (i === all.length - 1 ? { ...x, handoffAt: at } : x)) }));
     const place = this.placeOf(s.id);
     if (!place) return;
     this.write(place.squad, { type: stuck ? "stuck" : "handoff", at: new Date().toISOString(), ...this.who(s, place), text: summary, woke });
@@ -385,13 +434,19 @@ export class SquadKeeper {
 
   // ---- what the panel and _amo/squads.json show
 
-  view(): DeskSquads {
-    const templates = this.ctx.ready() ? this.templates().map((t) => t.info) : [];
+  /** The live 小队 (also the state the windows get). */
+  views(): SquadView[] {
+    return this.view(false).squads;
+  }
+
+  view(withTemplates = true): DeskSquads {
+    const pass = readPass(this.store);
+    const templates = withTemplates && this.ctx.ready() ? this.templates().map((t) => t.info) : [];
     const squads: SquadView[] = this.live().map((s) => {
       const lead = this.store.getSession(s.leadSessionId);
       const task = lead?.taskId ? this.store.getTask(lead.taskId) : undefined;
       const ws = lead ? this.store.getWorkspace(lead.workspaceId) : undefined;
-      const members = Object.values(readMembers(this.store)).filter((m) => m.squad === s.id).length;
+      const members = Object.values(pass.members).filter((m) => m.squad === s.id).length;
       return {
         id: s.id,
         name: s.name,
@@ -400,10 +455,18 @@ export class SquadKeeper {
         grants: s.grants,
         lead: { sessionId: s.leadSessionId, title: lead?.title ?? "（找不到这个会话）", taskId: task?.id ?? null, task: task?.title ?? null, project: ws ? (isCommon(ws) ? "公共" : ws.name) : null, archived: !!lead?.archivedAt },
         members,
+        sessions: peopleOf(pass, s),
         createdAt: s.createdAt,
       };
     });
-    return { squads, templates };
+    return { squads, archived: this.archivedViews(), templates };
+  }
+
+  private archivedViews(): ArchivedSquad[] {
+    return readSquads(this.store)
+      .filter((s) => s.endedAt)
+      .sort((a, b) => b.endedAt!.localeCompare(a.endedAt!))
+      .map((s) => ({ id: s.id, name: s.name, archivedAt: s.endedAt!, sessions: this.store.listSessions({ squadId: s.id }).filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= s.endedAt!).length }));
   }
 
   /**
@@ -411,8 +474,14 @@ export class SquadKeeper {
    * what a page needs to draw the 小队 itself, versioned.
    */
   snapshot(at = new Date()): Record<string, unknown> {
-    const members = readMembers(this.store);
+    const pass = readPass(this.store);
+    const { members } = pass;
     const last = readLast(this.store);
+    const stands = (s: Session | undefined) => {
+      if (!s || s.archivedAt) return { state: null, stateLabel: null, folder: s ? (this.store.getWorkspace(s.workspaceId)?.path ?? null) : null, background: [], handoff: s ? handoffOf(this.store, s.id) : null };
+      const p = personOf(pass, s, "member", null);
+      return { state: p.state, stateLabel: SQUAD_STATE_LABEL[p.state], folder: p.folder, background: p.background, handoff: handoffOf(this.store, s.id) };
+    };
     const sessionOf = (id: Id) => {
       const s = this.store.getSession(id);
       const task = s?.taskId ? this.store.getTask(s.taskId) : undefined;
@@ -427,12 +496,14 @@ export class SquadKeeper {
         status: s?.status ?? null,
         archived: !!s?.archivedAt,
         lastTurn: last[id] ?? null,
+        // R3-25 第 2 批: how it stands (SQUAD_STATES, null when archived), where it works, its commands still running.
+        ...stands(s),
       };
     };
-    const membersOf = (squad: Id) =>
+    const membersOf = (squad: Id, lead: Id | null) =>
       Object.entries(members)
         .filter(([, m]) => m.squad === squad)
-        .map(([id, m]) => ({ ...sessionOf(id), mode: m.mode, item: m.item, since: m.since }));
+        .map(([id, m]) => ({ ...sessionOf(id), mode: m.mode, item: m.item, since: m.since, items: itemsOf(m), startedBy: this.store.getSession(id)?.startedBy ?? openedForPersonBy(this.store, id) ?? lead }));
     const reportsOf = (id: Id) => `${DESK_SNAPSHOT_DIR}/${DESK_REPORTS_DIR}/${id}`;
     return {
       version: 1,
@@ -448,12 +519,26 @@ export class SquadKeeper {
         reports: reportsOf(s.id),
         createdAt: s.createdAt,
         lead: sessionOf(s.leadSessionId),
-        members: membersOf(s.id),
+        members: membersOf(s.id, s.leadSessionId),
+        // The live ones as a tree (parentId), what the 队员 opened too.
+        sessions: peopleOf(pass, s).map((p) => ({ ...p, stateLabel: SQUAD_STATE_LABEL[p.state] })),
       })),
-      dispatch: { id: DISPATCH_SQUAD, reports: reportsOf(DISPATCH_SQUAD), members: membersOf(DISPATCH_SQUAD) },
+      archived: this.archivedViews(),
+      dispatch: { id: DISPATCH_SQUAD, reports: reportsOf(DISPATCH_SQUAD), members: membersOf(DISPATCH_SQUAD, null) },
       templates: this.ctx.ready() ? this.templates().map((t) => t.info) : [],
     };
   }
+}
+
+/** How many 事项 a 队员 keeps. */
+const ITEMS_KEPT = 50;
+
+/** On a 事项 from now. The same one again (more to do on it) is not a new one, and no longer handed over. */
+function onto(m: SquadMemberRecord, item: string): SquadMemberRecord {
+  const items = itemsOf(m);
+  const last = items.at(-1);
+  const next = last?.item === item ? [...items.slice(0, -1), { item, since: last.since }] : [...items, { item, since: new Date().toISOString() }];
+  return { ...m, item, items: next.slice(-ITEMS_KEPT) };
 }
 
 /** Still in its turn (the line waits for its end). */

@@ -184,6 +184,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       tasks: this.store.listTasks(),
       sessions: this.store.listSessions(),
       profiles: this.allProfiles(),
+      ...(this.desk.enabled() ? { squads: this.desk.squads.views() } : {}),
       eventSeq: this.store.lastEventSeq(),
     };
   }

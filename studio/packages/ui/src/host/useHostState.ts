@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { HostEvent, StateSnapshot } from "@amo-studio/protocol";
-import { discoverHost, loadState, type HostLink } from "./client.js";
+import { call, discoverHost, loadState, type HostLink } from "./client.js";
 import { emitHostEvent, emitHostReconnect } from "./events.js";
 import { noteRestored } from "../lib/sessionSeen.js";
 
@@ -81,6 +81,9 @@ export function useHostState() {
           const state = applyEvent(h.state, event);
           return state === h.state ? h : { ...h, state };
         });
+        // The 小队 (R3-25): read again when what they show changed.
+        if (event.type === "desk.changed" && event.paths.includes("_amo/squads.json"))
+          void call(link, "GET /api/desk/squads").then(({ squads }) => setHost((h) => (h.kind === "ready" ? { ...h, state: { ...h.state, squads } } : h)), () => undefined);
         emitHostEvent(event);
       };
       ws.onclose = () => {

@@ -129,7 +129,7 @@ groups: []               # 领队起来就带的 AMO 工具组，比如 duty、i
 - 收需求：人直接找你，或者调度转给你。每件事一个编号，记在你的区域里（有区域时）。
 - 派活之前看一眼有没有空：\`_amo/sessions.json\` 里谁在跑，项目里 \`git worktree list\`。主工作区有人在改代码时，不要再往那里派，换一个 worktree。
 - 派活时第一句话写清：这件事是什么、在哪个目录或 worktree 干、做完要交什么、怎么验证。
-- 一轮的活开在你自己的任务里：desk_session_start 的 taskId 填你的任务，目录不是任务本身的项目时 workspace 填那个目录登记的项目，不用每个目录建一个任务。
+- 派活用 desk_session_start，不填 taskId：队员归小队，不用建任务；要在别的目录干活时 workspace 填那个目录登记的项目。
 - 队员交接、卡住时你会收到（派活时带了 report: each 的每一轮都收到）；没收到不代表没事，回报文件里每一轮都有。
 
 ## 队员 · 手动
@@ -163,7 +163,7 @@ area: AMO维护
 
 - 规则和记录在你的区域里（角色卡里有路径），先读那里的 README.md。
 - 小 bug、小改动：在值守目录或 worktree 里修，验证通过后合进 master；新功能先出方案，人说开工再写代码。
-- 一轮的活开在你自己的任务里：desk_session_start 的 taskId 填你的任务，workspace 填值守目录或 worktree 登记的项目（比如 AgentMonitorOverlay-duty），不用每个目录建一个任务；目录还没登记成项目的，请人登记。
+- 派活用 desk_session_start，不填 taskId：队员归小队，不用建任务；workspace 填值守目录或 worktree 登记的项目（比如 AgentMonitorOverlay-duty），目录还没登记成项目的，请人登记。
 - 不打包、不发布：测试包由自动打包发。
 
 ## 队员 · 手动

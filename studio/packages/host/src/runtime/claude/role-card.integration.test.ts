@@ -167,13 +167,12 @@ describe("a Claude session's role card (R3-28)", () => {
     const dispatch = await service.tasks.addSession(deskTask.id, { profileId: "claude-mock" });
     service.desk.markTask({ taskId: deskTask.id });
     const work = store.createTask({ title: "AMO维护 · 第 4 轮", workspaceId: ws.id });
-    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", taskId: work.id, text: "lead this" });
+    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: work.workspaceId, text: "lead this" });
     await until(() => replies(lead.id) > 0 && store.getSession(lead.id)!.status === "idle", "the 领队");
     const leadPart = roleCard(service, lead.id).split("## 小队")[1]!.split("- AMO 工具组")[0]!.trim();
     expect(leadPart.length).toBeGreaterThan(1000);
-    // (The folder of its reports is named before the 小队 has its id.)
     const given = textOf(last("lead this").body.messages);
-    expect(leadPart.split("\n").filter((l) => !l.startsWith("- 回报") && !given.includes(l))).toEqual([]);
+    expect(leadPart.split("\n").filter((l) => !given.includes(l))).toEqual([]);
     expect(given.includes(service.desk.squadsView().squads[0]!.name)).toBe(true);
 
     const member = await service.desk.startSession(lead.id, { taskId: work.id, text: "member work", mode: "auto", item: "R4-1 · 试" });

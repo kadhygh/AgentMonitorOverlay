@@ -15,6 +15,7 @@
 - 过渡期 AMO 维护小队的领队用 Claude 的 write（auto）。多文件夹、规则表（改动清单 A5、A6）这次不做。
 - **12-03 晚，方案末尾的 7 条全按建议**：模板放工作台 `小队模板/*.md`；角色说明进角色卡；调度给领队加能力不用人同意，但每次都写进回报、面板上看得到；回报留 14 天；「卡住」只认出错、额度上限、`handoff_submit` 带 `stuck: true`；先做第一批；自带模板我写框架，「AMO 维护」的具体规则由调度补（不照抄工作台的 `AMO维护/README.md`）。
 - **小队面板保持最简**（12-03，批注 10）：只做必须由 AMO 管的事 —— 勾领队的能力、解散，看得到有哪些小队，模板坏了标红。小队卡片、队员进度、回报流水交给工作台页面，读 `_amo/squads.json` 和 `_amo/reports/` 自己画；面板上不做队员列表。（12-07 改：加一个最简单的队员清单；解散也改成归档，见 `plans/squad-view.md`，还没做。）
+- **12-07 改了**（R3-25，`plans/squad-view.md`）：小队不解散，归档，能恢复；新起的领队和领队派的队员归小队，不用任务；面板上列队员（名字和状态，点了开会话窗口）。下面写的「解散」「开在任务里」照这条看。
 - **`_amo/` 的格式按「对外接口」定**（12-03）：工作台页面以后可能连本机别的服务，是共享工作台的雏形。格式见下面「对外接口」一节，改的时候升 `version`、只加不删。
 
 ## 用户定的（12-04）
@@ -74,7 +75,7 @@ area: AMO维护             # 这个小队在工作台里的区域文件夹（�
 ### 小队记录（Studio 数据库的 KV，`core/squads.ts`）
 
 ```ts
-// KV desk:squads —— 小队，解散的也留着（endedAt）
+// KV desk:squads —— 小队，归档的也留着（endedAt）
 interface SquadRecord {
   id: Id;                          // sq-…
   name: string;                    // 默认用模板的 name，可以改
@@ -85,9 +86,11 @@ interface SquadRecord {
   leadSessionId: Id;               // 领队会话（任何项目的任何任务里）
   leadText: string; memberText: Partial<Record<"manual" | "semi" | "auto", string>>;  // 模板正文，模板改坏了用这一份
   area: string | null; reports: string;   // 绝对路径：区域文件夹、回报目录（换工作台位置时跟着改）
-  createdAt: Timestamp; endedAt: Timestamp | null;   // 解散了：能力收回，记录和回报留着
+  createdAt: Timestamp; endedAt: Timestamp | null;   // 归档了：能力收回，记录和回报留着
+  archivedGrants?: DeskCapability[];   // 归档时有的能力，恢复时还给它（12-07）
 }
-// KV desk:squad-members —— 队员：会话 id → { squad（小队 id，或 "desk"）, mode, item, since }
+// KV desk:squad-members —— 队员：会话 id → { squad（小队 id，或 "desk"）, mode, item, since, items?（做过的事项，最后一件就是 item）, next?（随排队的消息派的，这一轮结束才算）}
+// KV desk-handoff:<会话> —— 最后一次 handoff_submit：{ at, stuck, turn }（算「交接了」「卡住」用，12-07）
 // KV desk:squad-last —— 小队里各会话最后一轮：会话 id → { at, turn, state }（squads.json 用）
 type DeskCapability = "task_create" | "session_start" | "message" | "session_archive" | "task_archive";
 ```
@@ -112,21 +115,28 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 {
   "version": 1,
   "generatedAt": "2026-12-03T08:12:30.000Z",
-  "squads": [{                         // 没解散的小队
+  "squads": [{                         // 没归档的小队
     "id": "sq-…", "name": "AMO 维护", "template": "小队模板/AMO 维护.md",
     "mode": "semi",                    // 队员默认的档：manual | semi | auto
     "grants": ["session_start", "message"],   // 领队能用的派活工具（task_create | session_start | message | session_archive | task_archive）
     "groups": ["duty", "issues"], "area": "G:\\…\\AMO维护" /* 绝对路径或 null */,
     "reports": "_amo/reports/sq-…", "createdAt": "…",
     "lead": Session,                   // 见下
-    "members": [Member]
+    "members": [Member],
+    "sessions": [Person]               // 12-07：没归档的会话排成树，每个后面跟着它开的；队员开的子会话也在
   }],
+  "archived": [{ "id": "sq-…", "name": "…", "archivedAt": "…", "sessions": 3 /* 恢复时一起回来几个 */ }],   // 12-07
   "dispatch": { "id": "desk", "reports": "_amo/reports/desk", "members": [Member] },   // 调度直接派的队员
   "templates": [{ "file": "小队模板/AMO 维护.md", "name": "AMO 维护", "brief": "…", "error": null /* 坏了：哪一行、为什么 */ }]
 }
 // Session: { sessionId, title, taskId, task, projectId, project, status, archived,
-//            lastTurn: { at, turn /* 第几轮 */, state: "done" | "stopped" | "failed" | "limit" } | null }
-// Member:  Session + { mode, item /* 哪件事，可能是 null */, since }
+//            lastTurn: { at, turn /* 第几轮 */, state: "done" | "stopped" | "failed" | "limit" } | null,
+//            // 12-07 加的：
+//            state: "approval" 等你批准 | "asking" 在问你 | "running" 在跑 | "stuck" 卡住 | "background" 等后台 | "handed" 交接了 | "idle" 空闲 | null /* 归档了 */,
+//            stateLabel /* 上面的中文 */, folder /* 在哪个文件夹干活，绝对路径 */,
+//            background: [{ command, description, startedAt }] /* 还在跑的后台命令 */, handoff: { at, stuck, turn } | null }
+// Member:  Session + { mode, item /* 哪件事，可能是 null */, since, items: [{ item, since, handoffAt? }] /* 做过的，最后一件是现在的 */, startedBy }
+// Person:  { sessionId, title, role: "lead" | "member" | "sub", parentId /* 谁开的 */, mode, item, items, state, stateLabel, background, folder, project, taskId }
 ```
 
 `_amo/reports/<小队 id 或 desk>/<本地日期 YYYY-MM-DD>.jsonl`：一行一个 JSON，只追加，留 14 天（每天第一次写时删更早的）。每行都有 `type`、`at`；下面是第一批写的几种：
@@ -135,7 +145,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 |---|---|---|
 | `turn` | 小队里的会话（领队、队员）一轮结束 | `squad`、`session { id, title, role: "领队" \| "队员", mode?, item? }`、`task { id, title } \| null`、`project`、`turn`（第几轮）、`state`（`done` / `stopped` / `failed` / `limit`）、`error?`（出错时，最多 500 字）、`reply`（最后的回复，最多 4000 字）、`commits`（这一轮命令输出里 `git commit` 打出的提交号）、`woke`（这一行有没有叫醒派它的会话） |
 | `handoff` / `stuck` | `handoff_submit`（`stuck: true` 时是 `stuck`） | `squad`、`session`、`task`、`project`、`text`（交接全文）、`woke` |
-| `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended`）、`by`（调度的会话 id，或 `"person"`：人在面板上）、其他看 `event` |
+| `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended` 归档 / `restored` 恢复）、`by`（调度的会话 id，或 `"person"`：人在面板上）、其他看 `event` |
 | `grant` | 能力变了 | `by`、`before`、`after` |
 
 | `person` | 人直接对**队员**说的话（12-04，第二批 a）：写在它这一轮的 `turn` 行前面，一条消息一行 | `squad`、`session`、`task`、`project`、`text`（原文，最多 2000 字）。不算的：别的会话发来的、回报和留言（有 `origin` 的）、调度和领队的「传话」（`【…传话：…】` 开头）、「设为领队」时那句（`【调度把你设为…】`）、Studio 附在消息后面的角色卡变化；它的第一句话（开它的人写的）也不算 |
@@ -184,7 +194,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 界面（原型 `out/desk-iter/squads.html`；12-03 批注 10 之后只做了最简的那一部分）：
 
 - **小队面板**（做了）：工作台页面头上「主控对话」旁边的「小队 N」，模板有坏的时带一个红点，点开一个对话框。每个小队一行：名字、模板、领队会话（点了打开它的任务）、项目 · 任务 · 队员默认档 · 队员数、五个能力的勾选（A2）、「解散…」（再点一次「解散」才生效）。下面是模板清单，坏了的标红写哪一行、为什么。勾选和解散都写进这个小队的回报（`by: "person"`）。截图 `screenshots/studio/desk-squads.png`、`desk-squads-dark.png`。
-- **不做**（批注 10）：队员列表、每人在干什么、最后一轮、回报流水 —— 工作台页面读 `_amo/squads.json` 和 `_amo/reports/` 自己画。
+- **不做**（批注 10；队员列表 12-07 改成做，只有名字和状态）：每人在干什么、最后一轮、回报流水 —— 工作台页面读 `_amo/squads.json` 和 `_amo/reports/` 自己画。
 - **起小队对话框**（12-04 做了）：任务页会话菜单「起小队…」。模板（单选，显示 `brief`，坏的灰掉标红）、小队名（不填用模板的）、领队能用（默认按模板的 `tools` 勾好），下面是和「新会话」一样的名称、交代领队（必填）、模型、审批、MCP。开出来的会话是领队，也是这个任务的主控。截图 `desk-squad-start-dialog(-dark).png`。
 - **设为领队…**（12-04 做了）：会话菜单，对当前会话。模板、小队名、领队能用，加一句「顺带说」（可不写：不写就等人下次在对话里发消息，角色卡随那条消息进去）。它已经是领队时只说一句「已经是小队「X」的领队了」。截图 `desk-squad-lead-dialog(-dark).png`、菜单 `desk-squad-menu.png`。
 - 会话菜单里这两项只在测试功能「工作台」开着、不是远程任务的副本、任务没归档、不是工作台主控自己的任务时有（主控任务里开的是调度的队员，Host 也会拒）。
@@ -205,8 +215,8 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 - 别的 AMO 工具组（值守、问题页、中转、项目管理……）本来就能用 `amo_tools` 自己加载，要人批的照样要人批；模板和小队记录里的 `groups` 只是起来就带上，省一次加载。
 - `features/desk/service.ts`：`lead(sessionId)` 改成 `caller(sessionId, capability)`：调度的会话都行；小队领队看 `grants`；不然报「小队「X」没有「建任务」：找调度补，或者在工作台的小队面板里勾上」。`listedFor` 跟着改：领队只列它有的那几个，没有的不列（省 MCP 的大小）。现有的边界照旧：不在工作台自己的项目里建任务，不归档调度的任务，不归档自己。
 - 新工具（只列给调度）：
-  - `desk_squad_start`：`template`、`taskId` 或（`project` + `title`）或 `sessionId`（把已有会话设为领队）、`text`、`model` / `effort` / `permission`、`grants`（不写 = 模板的）、`name`；
-  - `desk_squad_update`：`squadId`，`grant` / `revoke`（能力）、`name`、`lead`（换领队）、`end: true`（解散，能力收回）。
+  - `desk_squad_start`：`template`、`project`（新领队在哪个项目干活，归小队、不进任务，12-07 改）或 `sessionId`（把已有会话设为领队，留在原任务里）、`text`、`model` / `effort` / `permission`、`grants`（不写 = 模板的）、`name`；
+  - `desk_squad_update`：`squadId`，`grant` / `revoke`（能力）、`name`、`lead`（换领队）、`end: true` 归档、`end: false` 恢复（12-07）。
 - 改了能力，领队下一条消息之前工具清单就会换（`mcp/slim.ts` 现在就这样），角色卡也说一句「你现在能……」。
 - 队员不给 `desk_*`。要给的话以后再说。
 

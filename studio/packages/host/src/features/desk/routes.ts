@@ -28,8 +28,8 @@ export function deskRoutes(service: HostService): Route[] {
     route("GET /api/desk/services/:name/log", ({ params, query }) => service.desk.serviceKeeper().logTail(params.name, query.get("tail"))),
     route("GET /api/desk/squads", () => service.desk.squadsView()),
     route("POST /api/desk/squads", ({ body }) => service.desk.startSquadByPerson(obj(body))),
-    route("PATCH /api/desk/squads/:id", ({ params, body }) => {
-      service.desk.updateSquad(null, params.id, obj(body));
+    route("PATCH /api/desk/squads/:id", async ({ params, body }) => {
+      await service.desk.updateSquad(null, params.id, obj(body));
       return service.desk.squadsView();
     }),
   ];

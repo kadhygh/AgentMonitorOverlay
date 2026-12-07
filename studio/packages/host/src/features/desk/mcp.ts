@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DESK_CAPABILITIES, REPORT_WHEN } from "@amo-studio/protocol";
-import { writeAsync, write, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 const startFields = {
   text: z.string().describe("its first message: enough to work on its own; name the 工作台 files it should read or write by their absolute paths"),
@@ -38,11 +38,11 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_session_start",
       title: "工作台：在任务里开会话",
       description:
-        "调度, or a 领队 given it: start a session in any task (taskId from _amo/tasks.json) — your 队员. Its 档 (mode) decides how it goes and when it wakes you; each of its turns is written to your reports in _amo/reports/ either way. workspace: another project's folder to work in (a worktree, the duty folder…), the session staying the task's — so a round's work stays in one task (yours, for a 领队) rather than a task per folder; its first message says which folder. Look at _amo/sessions.json first: another session may already work in that project's folder.",
+        "调度, or a 领队 given it: start a session — your 队员. A 领队 leaves taskId out: it is your 小队's own, in no task, working in your folder unless workspace says another. With taskId (from _amo/tasks.json; the 调度 always gives one) it is that task's. Its 档 (mode) decides how it goes and when it wakes you; each of its turns is written to your reports in _amo/reports/ either way. workspace: another project's folder to work in (a worktree, the duty folder…), the session staying the task's — so a round's work stays in one task (yours, for a 领队) rather than a task per folder; its first message says which folder. Look at _amo/sessions.json first: another session may already work in that project's folder.",
       inputSchema: {
-        taskId: z.string(),
+        taskId: z.string().optional(),
         title: z.string().optional(),
-        workspace: z.string().optional().describe("a registered project (its name, id or folder — _amo/projects.json lists them) to work in instead of the task's own; it stays a session of taskId's task. Default: the task's project"),
+        workspace: z.string().optional().describe("a registered project (its name, id or folder — _amo/projects.json lists them) to work in instead of the task's own; it stays a session of the 小队 (or of taskId's task). Default: your own folder (with taskId: the task's project)"),
         ...startFields,
       },
       readOnly: false,
@@ -52,8 +52,8 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
     {
       name: "desk_message",
       title: "工作台：传话",
-      description: "调度, or a 领队 given it: a message into a session (sessionId) or a task's latest main session (taskId). It goes in at once, or once its turn is over; it is marked as from you and tells it how to answer you.",
-      inputSchema: { taskId: z.string().optional(), sessionId: z.string().optional(), text: z.string() },
+      description: "调度, or a 领队 given it: a message into a session (sessionId) or a task's latest main session (taskId). It goes in at once, or once its turn is over; it is marked as from you and tells it how to answer you. item: when it gives one of your 队员 its next piece of work, which one.",
+      inputSchema: { taskId: z.string().optional(), sessionId: z.string().optional(), text: z.string(), item: z.string().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) => writeAsync(caller, (c) => service.desk.message(c.sessionId, args)),
@@ -80,14 +80,12 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_squad_start",
       title: "工作台：起小队",
       description:
-        "调度 only: start a 小队 from a 小队模板 (template: its name or file in the 工作台's 小队模板/). Its 领队 is a new session — in a task (taskId), or a new task of a project (project + title) — with text as its first message; or a session already there (sessionId: it becomes the 领队, told so with text or a default line). grants: what the 领队 may do (task_create, session_start, message, session_archive, task_archive; default the template's). The 领队 gets its role in its card; the person talks to it directly.",
+        "调度 only: start a 小队 from a 小队模板 (template: its name or file in the 工作台's 小队模板/). Its 领队 is a new session working in a project (project: its name, id or folder), the 小队's own and in no task, with text as its first message; or a session already there (sessionId: it becomes the 领队, told so with text or a default line). grants: what the 领队 may do (task_create, session_start, message, session_archive, task_archive; default the template's). The 领队 gets its role in its card; the person talks to it directly.",
       inputSchema: {
         template: z.string(),
         name: z.string().optional(),
         sessionId: z.string().optional(),
-        taskId: z.string().optional(),
         project: z.string().optional(),
-        title: z.string().optional(),
         text: z.string().optional(),
         sessionTitle: z.string().optional(),
         model: z.string().optional(),
@@ -108,7 +106,7 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_squad_update",
       title: "工作台：改小队",
       description:
-        "调度 only: change a 小队 (squadId from _amo/squads.json): grant / revoke capabilities of its 领队 (or grants: the whole set), name, mode (its 队员's default 档), lead (another session as its 领队), end: true (解散: its 领队's capabilities go; its records stay). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
+        "调度 only: change a 小队 (squadId from _amo/squads.json): grant / revoke capabilities of its 领队 (or grants: the whole set), name, mode (its 队员's default 档), lead (another session as its 领队), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
       inputSchema: {
         squadId: z.string(),
         grant: z.array(capability).optional(),
@@ -122,8 +120,8 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       readOnly: false,
       autoApprove: true,
       run: (args) =>
-        write(caller, (c) => {
-          const s = service.desk.updateSquad(c.sessionId, args.squadId, args);
+        writeAsync(caller, async (c) => {
+          const s = await service.desk.updateSquad(c.sessionId, args.squadId, args);
           return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt };
         }),
     },

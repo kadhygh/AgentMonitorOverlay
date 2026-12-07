@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { ModelProfile, Session, Task, Workspace } from "@amo-studio/protocol";
+import type { ModelProfile, Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -10,7 +10,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { roleCard } from "../guide/role.js";
-import { readMembers, squadCard } from "../../core/squads.js";
+import { readMembers, readSquads, squadCard, writeSquads } from "../../core/squads.js";
 import { recordRole, roleUpdate } from "../../core/role.js";
 import { newId } from "../../store/store.js";
 import { parseTemplate, SEED_TEMPLATES } from "./templates.js";
@@ -52,6 +52,7 @@ const until = async (pred: () => boolean) => {
 };
 const idle = (id: string) => until(() => !["running"].includes(store.getSession(id)!.status));
 const names = (sessionId: string) => amoToolsFor(service, { sessionId }).map((t) => t.name).filter((n) => n.startsWith("desk_"));
+const roleUpdates = (id: string) => userTexts(id).filter((t) => t.includes("## 小队「")).length;
 const userTexts = (id: string) => store.listItems(id).flatMap((i) => (i.type === "user" ? [i.text] : []));
 
 /** The 工作台 ready with its 调度 (a session of its 主控 task). */
@@ -132,21 +133,32 @@ describe("小队", () => {
     expect(json).toMatchObject({ version: 1, squads: [{ id: squad.id, name: "AMO 维护", template: "小队模板/AMO 维护.md", mode: "semi", grants: ["message"], lead: { sessionId: lead.id, taskId: work.id, project: "alpha" }, members: [] }] });
     expect(json.templates.map((t: { name: string }) => t.name)).toContain("通用小队");
 
-    // 解散: no tools, no 小队 part.
-    service.desk.updateSquad(dispatch.id, squad.id, { end: true });
+    // 归档: no tools, no 小队 part; the 领队 is in a task, so it stays.
+    await idle(lead.id);
+    await service.desk.updateSquad(dispatch.id, squad.id, { end: true });
     expect(names(lead.id)).toEqual([]);
     expect(squadCard(store, lead.id)).toBeNull();
-    expect(service.desk.squadsView().squads).toEqual([]);
+    expect(store.getSession(lead.id)?.archivedAt).toBeNull();
+    expect(service.desk.squadsView()).toMatchObject({ squads: [], archived: [{ id: squad.id, name: "AMO 维护", sessions: 0 }] });
+    await expect(service.desk.updateSquad(null, squad.id, { grants: ["message"] })).rejects.toThrow(/已经归档了/);
+    // 恢复 (the 调度 too): what it had.
+    await service.desk.updateSquad(dispatch.id, squad.id, { end: false });
+    expect(names(lead.id)).toEqual(["desk_message"]);
+    // One 解散 before 12-07 (nothing kept of what it had): the template's.
+    writeSquads(store, readSquads(store).map((s) => ({ ...s, endedAt: "2026-12-05T00:00:00.000Z", grants: [] })));
+    await service.desk.updateSquad(null, squad.id, { end: false });
+    expect(names(lead.id)).toHaveLength(5);
   }, 30_000);
 
-  it("starts a new 领队 in a task with its card at the head of its first message, the person's session", async () => {
+  it("starts a new 领队 in a project, the 小队's own and in no task, with its card at the head of its first message, the person's session", async () => {
     const { dispatch, folder } = await ready();
-    const { squad, session } = await service.desk.startSquad(dispatch.id, { template: "通用小队", taskId: work.id, text: "先看看 alpha 的待办" });
-    expect(session).toMatchObject({ taskId: work.id, title: "通用小队 · 领队" });
+    const { squad, session } = await service.desk.startSquad(dispatch.id, { template: "通用小队", project: "alpha", text: "先看看 alpha 的待办" });
+    expect(session).toMatchObject({ taskId: null, squadId: squad.id, workspaceId: alpha.id, title: "通用小队 · 领队" });
     expect(session.reportTo).toBeUndefined();
     const first = userTexts(session.id)[0] ?? "";
     expect(first).toContain("小队「通用小队」：你是领队");
     expect(first).toContain("先看看 alpha 的待办");
+    expect(first).toContain(join(folder, "_amo", "reports", squad.id));
     expect(squadCard(store, session.id)).toContain(join(folder, "_amo", "reports", squad.id));
     // A template changed: the 小队 follows (its card too).
     writeFileSync(join(folder, "小队模板", "通用小队.md"), SEED_TEMPLATES[0]![1].replace("你是这个小队的领队。", "你是这个小队的领队，今天先排队。"));
@@ -208,6 +220,88 @@ describe("小队", () => {
     for (const s of [member, auto, each, manual, own]) await idle(s.id);
   }, 60_000);
 
+  it("a 小队 without a task (R3-25): its 队员 are its own; 事项, states, 归档 and 恢复", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "通用小队", project: "alpha", text: "带 alpha" });
+    await idle(lead.id);
+    mkdirSync(join(root, "beta"));
+    const beta = store.addWorkspace({ path: join(root, "beta"), name: "beta" });
+    // No taskId: the 小队's own, in the 领队's folder unless told another. The 调度 still names a task.
+    const a = await service.desk.startSession(lead.id, { text: "改列表", item: "R1 · 列表" });
+    const b = await service.desk.startSession(lead.id, { text: "改筛选", workspace: "beta", mode: "manual" });
+    expect(a).toMatchObject({ taskId: null, squadId: squad.id, workspaceId: alpha.id, reportTo: lead.id, title: "R1 · 列表" });
+    expect(b).toMatchObject({ taskId: null, squadId: squad.id, workspaceId: beta.id });
+    await expect(service.desk.startSession(dispatch.id, { text: "x" })).rejects.toThrow(/taskId is required/);
+    await idle(a.id);
+    await idle(b.id);
+    // What a 队员 opens is under it, the 小队's too.
+    const sub = await service.sessions.startPeer(a.id, { text: "查一下接口", title: "查接口" });
+    await idle(sub.id);
+    const seen = () => service.desk.squadsView().squads[0]!.sessions;
+    const of = (id: string) => seen().find((s) => s.sessionId === id)!;
+    expect(seen().map((s) => [s.sessionId, s.role, s.parentId])).toEqual([
+      [lead.id, "lead", null],
+      [a.id, "member", lead.id],
+      [sub.id, "sub", a.id],
+      [b.id, "member", lead.id],
+    ]);
+    expect(service.snapshot().squads?.[0]?.sessions).toHaveLength(4);
+    expect(of(b.id)).toMatchObject({ mode: "manual", item: null, items: [], folder: beta.path, project: "beta", taskId: null });
+    await until(() => of(a.id).state === "idle");
+
+    // The handoff is of the 事项 it is on; the next one comes with a message. The same one again is not a new one.
+    service.desk.noteHandoff(a.id, "列表好了", false, true);
+    expect(of(a.id)).toMatchObject({ state: "handed", item: "R1 · 列表", items: [{ item: "R1 · 列表", handoffAt: expect.any(String) }] });
+    const role = roleUpdates(a.id);
+    await amoToolsFor(service, { sessionId: lead.id }).find((t) => t.name === "session_send")!.run({ sessionId: a.id, text: "再改分组", item: "R2 · 分组" });
+    await until(() => userTexts(a.id).some((t) => t.includes("这件事：R2 · 分组\n再改分组")));
+    await idle(a.id);
+    expect(roleUpdates(a.id)).toBe(role);
+    await service.desk.message(lead.id, { sessionId: a.id, text: "分组里再补一条", item: "R2 · 分组" });
+    await idle(a.id);
+    expect(of(a.id).items.map((i) => [i.item, !!i.handoffAt])).toEqual([["R1 · 列表", true], ["R2 · 分组", false]]);
+    expect(roleCard(service, a.id)).toContain("这件事：R2 · 分组");
+    await until(() => of(a.id).state === "idle");
+    // Named with a message that waits for its turn to end: a handoff before then is still of the one it is on.
+    service.desk.squads.give(a.id, "R3 · 排序", true);
+    service.desk.noteHandoff(a.id, "分组好了", false, true);
+    expect(of(a.id).item).toBe("R2 · 分组");
+    service.desk.squads.settleItems(store.getSession(a.id)!);
+    expect(of(a.id).items.map((i) => [i.item, !!i.handoffAt])).toEqual([["R1 · 列表", true], ["R2 · 分组", true], ["R3 · 排序", false]]);
+    // Not someone else's 队员.
+    await expect(service.desk.message(dispatch.id, { sessionId: a.id, text: "x", item: "别的" })).rejects.toThrow(/不是你的队员/);
+
+    // Stuck at its handoff; a command left running; a question.
+    service.desk.noteHandoff(b.id, "缺权限", true, true);
+    expect(of(b.id).state).toBe("stuck");
+    const bg = store.appendItem({ id: "i-bg", sessionId: sub.id, createdAt: new Date().toISOString(), type: "background", taskId: "bg1", command: "npm run e2e", state: "running", startedAt: "2026-12-07T08:00:00.000Z" } as SessionItem);
+    expect(of(sub.id)).toMatchObject({ state: "background", background: [{ command: "npm run e2e", description: null, startedAt: "2026-12-07T08:00:00.000Z" }] });
+    store.replaceItem({ ...bg, state: "completed" } as SessionItem);
+    expect(of(sub.id).state).toBe("idle");
+    service.collab.requestDecisionFromSession(b.id, "用哪个？", ["甲", "乙"]);
+    expect(of(b.id).state).toBe("asking");
+    const json = service.desk.squads.snapshot() as { squads: Array<{ members: unknown[]; sessions: unknown[] }> };
+    expect(json.squads[0]!.members).toContainEqual(expect.objectContaining({ sessionId: b.id, state: "asking", stateLabel: "在问你", folder: beta.path, startedBy: lead.id, handoff: expect.objectContaining({ stuck: true }) }));
+    expect(json.squads[0]!.sessions).toHaveLength(4);
+
+    // 归档: not while one is in a turn; then its own go with it, and come back with it.
+    const alone = await service.desk.startSession(lead.id, { taskId: work.id, text: "在任务里做的" });
+    await idle(alone.id);
+    store.updateSession(b.id, { status: "running" });
+    await expect(service.desk.updateSquad(null, squad.id, { end: true })).rejects.toThrow(/还有 1 个会话在跑/);
+    store.updateSession(b.id, { status: "idle" });
+    await service.sessions.archive(sub.id);
+    await service.desk.updateSquad(null, squad.id, { end: true });
+    expect([lead, a, b, sub, alone].map((s) => !!store.getSession(s.id)!.archivedAt)).toEqual([true, true, true, true, false]);
+    expect(service.desk.squadsView().archived).toMatchObject([{ id: squad.id, sessions: 3 }]);
+    await expect(service.sessions.startPeer(a.id, { text: "x" })).rejects.toThrow(/小队已归档/);
+    await service.desk.updateSquad(null, squad.id, { end: false });
+    // The one archived before it stays archived.
+    expect([lead, a, b, sub].map((s) => !!store.getSession(s.id)!.archivedAt)).toEqual([false, false, false, true]);
+    expect(names(lead.id).sort()).toEqual(["desk_message", "desk_session_archive", "desk_session_start", "desk_task_create"]);
+    expect(reportLines(folder, squad.id).filter((l) => l.type === "squad").map((l) => l.event)).toEqual(["started", "ended", "restored"]);
+  }, 60_000);
+
   it("the 调度's own 队员 are 自动, wake it at a handoff like the rest, and are listed as its own", async () => {
     const { dispatch, folder } = await ready();
     const s = await service.desk.startSession(dispatch.id, { taskId: work.id, text: "看看数值" });
@@ -256,15 +350,15 @@ describe("小队", () => {
 });
 
 describe("小队 第二批", () => {
-  it("the person starts a 小队: a new 领队 in a task with its card first, or 设为领队 told with the next message", async () => {
+  it("the person starts a 小队: a new 领队 in a project with its card first (R3-25: no task), or 设为领队 told with the next message", async () => {
     const { folder } = await ready();
-    await expect(service.desk.startSquadByPerson({ template: "通用小队", taskId: work.id, session: { profileId: "p-ds" } })).rejects.toThrow(/写第一句话/);
-    const { squad, session } = await service.desk.startSquadByPerson({ template: "通用小队", grants: ["session_start"], taskId: work.id, session: { profileId: "p-ds", text: "把 alpha 的待办理一遍\n细节随后说" } });
+    await expect(service.desk.startSquadByPerson({ template: "通用小队", workspaceId: alpha.id, session: { profileId: "p-ds" } })).rejects.toThrow(/写第一句话/);
+    const { squad, session } = await service.desk.startSquadByPerson({ template: "通用小队", grants: ["session_start"], workspaceId: alpha.id, session: { profileId: "p-ds", text: "把 alpha 的待办理一遍\n细节随后说" } });
     expect(session.title).toBe("把 alpha 的待办理一遍");
-    expect(squad).toMatchObject({ name: "通用小队", grants: ["session_start"], lead: { sessionId: session.id, taskId: work.id } });
+    expect(squad).toMatchObject({ name: "通用小队", grants: ["session_start"], lead: { sessionId: session.id, taskId: null, project: "alpha" } });
+    expect(session).toMatchObject({ taskId: null, squadId: squad.id, workspaceId: alpha.id });
     expect(userTexts(session.id)[0]).toMatch(/^## 小队「通用小队」：你是领队[\s\S]*把 alpha 的待办理一遍/);
     expect(names(session.id)).toEqual(["desk_session_start"]);
-    expect(store.getTask(work.id)?.leadSessionId).toBe(session.id);
     expect(reportLines(folder, squad.id)[0]).toMatchObject({ type: "squad", event: "started", by: "person" });
     await idle(session.id);
 
@@ -279,8 +373,8 @@ describe("小队 第二批", () => {
     await service.sessions.sendMessage(s2.id, "接着做");
     await until(() => userTexts(s2.id).some((t) => t.includes("接着做") && t.includes("小队「AMO 维护」：你是领队")));
     await idle(s2.id);
-    // Not in the 工作台主控's own task.
-    await expect(service.desk.startSquadByPerson({ template: "通用小队", taskId: service.desk.info().taskId!, session: { profileId: "p-ds", text: "x" } })).rejects.toThrow(/工作台主控的任务里开的是调度/);
+    // Not in the 工作台's own folder.
+    await expect(service.desk.startSquadByPerson({ template: "通用小队", workspaceId: service.desk.info().workspaceId!, session: { profileId: "p-ds", text: "x" } })).rejects.toThrow(/工作台自己的文件夹里开的是调度/);
   }, 30_000);
 
   it("设为领队 takes in the sessions it opened before, and a 小队's 执行 sessions are named by their place there (R3-15)", async () => {
@@ -324,7 +418,7 @@ describe("小队 第二批", () => {
     // Listed with the parameter, and the 领队 is told of it.
     const tool = amoToolsFor(service, { sessionId: lead.id }).find((t) => t.name === "desk_session_start")!;
     expect(Object.keys(tool.inputSchema)).toContain("workspace");
-    expect(roleCard(service, lead.id)).toMatch(/desk_session_start 开在你自己的任务里（taskId 填它），workspace 填/);
+    expect(roleCard(service, lead.id)).toMatch(/desk_session_start 不填 taskId：队员归你的小队，不用任务；[^。]*workspace 填/);
     const member = await service.desk.startSession(lead.id, { taskId: work.id, workspace: join(root, "alpha-duty"), text: "修列表筛选", item: "R9-1 · 列表筛选" });
     expect(member).toMatchObject({ taskId: work.id, workspaceId: duty.id });
     expect(userTexts(member.id)[0]).toContain(`你在项目「alpha-duty」的文件夹 ${duty.path} 里工作`);
@@ -475,7 +569,9 @@ describe("小队 第二批", () => {
     const { dispatch } = await ready();
     const first = await service.tasks.addSession(work.id, { profileId: "p-ds" });
     await idle(first.id);
-    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "通用小队", taskId: work.id, text: "开工" });
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    await service.desk.startSquad(dispatch.id, { template: "通用小队", sessionId: lead.id, text: "开工" });
     expect(store.getTask(work.id)?.leadSessionId).toBe(lead.id);
     await idle(lead.id);
     recordRole(service, lead.id);

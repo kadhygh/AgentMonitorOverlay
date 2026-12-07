@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadMode } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -32,16 +32,34 @@ export interface SquadRecord {
   area: string | null;
   reports: string;
   createdAt: string;
+  /** Since when it is archived (R3-25, 2026-12-07: 小队不解散，归档; one 解散 before counts as archived). */
   endedAt: string | null;
+  /** What its 领队 had when it was archived, given back with it (absent: 解散 before — the template's). */
+  archivedGrants?: DeskCapability[];
 }
 
 export interface SquadMemberRecord {
   squad: Id;
   mode: SquadMode;
-  /** Which piece of work, as its 领队 named it (e.g. 「R3-4 · 小队方案」). */
+  /** Which piece of work, as its 领队 named it (e.g. 「R3-4 · 小队方案」): the one it is on. */
   item: string | null;
   since: string;
+  /** The pieces of work so far (R3-25), the last one `item`; absent: from before, only `item`. */
+  items?: SquadItem[];
+  /** Named with messages that wait for its turn to end: it is on them from then. */
+  next?: string[];
 }
+
+/** The 事项 a 队员 had, oldest first. */
+export const itemsOf = (m: Pick<SquadMemberRecord, "item" | "items" | "since">): SquadItem[] => m.items ?? (m.item ? [{ item: m.item, since: m.since }] : []);
+
+/** Its last handoff_submit (kv, per session): in which turn, and whether it was stuck. */
+export interface SquadHandoff {
+  at: string;
+  stuck: boolean;
+  turn: Id | null;
+}
+export const SQUAD_HANDOFF_KEY = "desk-handoff:";
 
 /** A session's last turn as written to the reports (for _amo/squads.json). */
 export interface SquadLastTurn {
@@ -75,7 +93,7 @@ export const squadLedBy = (store: Store, sessionId: Id): SquadRecord | null => r
 
 /**
  * Where a session stands in the 小队 while 工作台 is on: 领队 of one, 队员 of one (DISPATCH_SQUAD: the 调度's), or
- * neither. A 队员 of a 小队 since 解散 is in none.
+ * neither. A 队员 of an archived 小队 is in none.
  */
 export function squadPlace(store: Store, sessionId: Id): { role: "lead"; squad: SquadRecord } | { role: "member"; squad: SquadRecord | null; member: SquadMemberRecord } | null {
   if (!deskOn(store)) return null;
@@ -128,7 +146,7 @@ export const MODE_DUTY: Record<SquadMode, string> = {
 };
 
 const LEAD_DUTY =
-  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start / desk_task_create 开的会话（在你自己的任务里用 session_start 开的也算）。活在别的目录（worktree、值守目录）时，用 desk_session_start 开在你自己的任务里（taskId 填它），workspace 填那个目录登记的项目：一轮的活都留在你的任务里，不用每个目录建一个任务。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出。";
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。";
 
 /**
  * The head of the role card of a 执行 session in a 小队 (R3-15, 12-04): 「你在 AMO Studio 里的角色：执行」 and its duty
@@ -196,8 +214,12 @@ export function memberCard(store: Store, squad: SquadRecord | null, member: Pick
   return lines.join("\n");
 }
 
-/** What the card's 小队 part is now, short (core/role.ts's stamp: told again when it changes). */
+/**
+ * What the card's 小队 part is now, short (core/role.ts's stamp: told again when it changes). Without the 事项 (R3-25): the
+ * message that gives a 队员 its next one says so itself, and the whole card need not come with it.
+ */
 export function squadStamp(store: Store, sessionId: Id): string {
-  const card = squadCard(store, sessionId);
+  const place = squadPlace(store, sessionId);
+  const card = place?.role === "member" ? memberCard(store, place.squad, { ...place.member, item: null }) : place ? leadCard(place.squad) : null;
   return card ? createHash("sha1").update(card).digest("hex").slice(0, 16) : "";
 }

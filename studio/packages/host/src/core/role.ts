@@ -385,7 +385,7 @@ function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStam
   // 小队 (R3-4): made a 领队 or 队员, its grants or 档 changed, its template changed, or out of it — the whole part again.
   if ((before.squad ?? "") !== (now.squad ?? "")) {
     const card = squadCard(host.store, sessionId);
-    lines.push(card ? `你在小队里的角色有变化，现在是这样（amo_whoami 随时可以再看）：\n\n${card}` :"你不在小队里了（小队解散了，或者你被移出了）：照人和派活的会话说的做。");
+    lines.push(card ? `你在小队里的角色有变化，现在是这样（amo_whoami 随时可以再看）：\n\n${card}` :"你不在小队里了（小队归档了，或者你被移出了）：照人和派活的会话说的做。");
   }
   if (before.description !== now.description) lines.push(now.description ? `任务说明改成了：${oneLine(now.description, 600)}` : "任务说明删掉了。");
   lines.push(...coworkChanges(host, sessionId, before.cowork ?? [], now.cowork ?? []));

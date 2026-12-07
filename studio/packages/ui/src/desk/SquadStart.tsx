@@ -112,7 +112,7 @@ export function MakeLeadDialog({ link, session, onClose, onDone }: { link: HostL
       </div>
       {leads ? (
         <span className="settings-hint" data-testid="squad-lead-already">
-          它已经是小队「{leads.name}」的领队了。要改它能用的派活工具或解散，在工作台的「小队」里。
+          它已经是小队「{leads.name}」的领队了。要改它能用的派活工具，或者归档这个小队，在工作台的「小队」里。
         </span>
       ) : (
         <>
@@ -144,7 +144,7 @@ export function MakeLeadDialog({ link, session, onClose, onDone }: { link: HostL
   );
 }
 
-/** 起小队…: a new session in this task, its 领队, its role card ahead of the person's first message. */
+/** 起小队…: a new session in this task's project, the 领队 of a 小队 and its own (R3-25: in no task), its role card ahead of the person's first message. */
 export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }: { link: HostLink; task: Task; profiles: readonly ModelProfile[]; onClose(): void; onStarted(squad: SquadView, session: Session): void }) {
   const picker = useSquadPick(link);
   const setup = useSessionSetup({ link, profiles, scope: { task: task.id } });
@@ -158,7 +158,7 @@ export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }:
     setError("");
     try {
       const session: NewSessionInput = setup.input();
-      const r = await call(link, "POST /api/desk/squads", {}, { ...body, taskId: task.id, session });
+      const r = await call(link, "POST /api/desk/squads", {}, { ...body, workspaceId: task.workspaceId, session });
       onStarted(r.squad, r.session);
     } catch (err) {
       setError(fail(err));
@@ -171,7 +171,7 @@ export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }:
         <span className="modal-title" id="squad-start-title">
           起小队
         </span>
-        <span className="fork-from">在「{task.title}」里开一个会话当领队</span>
+        <span className="fork-from">开一个会话当领队，和「{task.title}」同一个项目</span>
       </div>
       <SquadFields picker={picker} busy={busy} />
       <SessionSetupFields setup={setup} link={link} profiles={profiles} busy={busy} onSubmit={() => void submit()} autoFocus={false} textLabel="交代领队" textPlaceholder="要写：这个小队做什么。领队的角色卡放在前面一起发给它。Ctrl+Enter 开始" titlePlaceholder="可不填：按交代的第一行起名" />
@@ -181,7 +181,7 @@ export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }:
         </span>
       )}
       <div className="fork-actions">
-        <span className="settings-hint">这个会话是领队，也是这个任务的主控。</span>
+        <span className="settings-hint">领队和它的队员归小队，不进这个任务：从工作台的「小队」里打开。</span>
         <span className="spacer" />
         <button type="button" className="btn-ghost" onClick={onClose}>
           取消
@@ -195,8 +195,8 @@ export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }:
 }
 
 /**
- * 新建任务页的「小队」 row (shown with 工作台 on, not in its own tab): 不起 by default; a template picked makes the task's
- * first session its 领队, with what it may do ticked below.
+ * 新建任务页的「小队」 row (shown with 工作台 on, not in its own tab): 不起 by default; a template picked starts a 小队
+ * instead of a task (R3-25), its 领队 the session started, with what it may do ticked below.
  */
 export function DraftSquadRow({ picker, on, onToggle, busy }: { picker: SquadPicker; on: boolean; onToggle(on: boolean): void; busy: boolean }) {
   const { data, pick, setPick, choose } = picker;
@@ -238,7 +238,7 @@ export function DraftSquadRow({ picker, on, onToggle, busy }: { picker: SquadPic
               </label>
             ))}
           </div>
-          <span className="drawer-note">第一个会话当领队（也是任务主控），角色卡放在第一句话前面</span>
+          <span className="drawer-note">起的是小队，不建任务：开一个会话当领队，角色卡放在第一句话前面</span>
         </div>
       )}
     </>

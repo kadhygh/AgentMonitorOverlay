@@ -56,7 +56,7 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .desk-move-notes { margin: 0; padding-left: 18px; color: var(--text-dim); font-size: 13px; line-height: 1.6; }
 .desk-move-notes li { margin: 2px 0; }
 
-/* 小队面板 (SquadsPanel.tsx, R3-4): kept the least (批注 10) — 领队's grants, 解散, which 小队, a broken template in red. */
+/* 小队面板 (SquadsPanel.tsx, R3-4): kept the least (批注 10) — 领队's grants, 归档, which 小队 and their 队员 (R3-25), a broken template in red. */
 .desk-squads-btn { display: inline-flex; align-items: center; gap: 5px; }
 .desk-squads-bad { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--error-text); color: var(--panel); font-size: 10px; font-weight: 700; }
 .desk-squads-modal { width: 640px; max-height: 80vh; gap: 10px; overflow: auto; }
@@ -72,6 +72,16 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .desk-squad-lead .link-btn { height: auto; padding: 0 2px; color: var(--primary); font-size: 13px; }
 .desk-squad-warn { color: var(--error-text); }
 .desk-squad-meta { color: var(--text-faint); font-size: 12px; }
+.desk-squad-members { list-style: none; margin: 0 -6px; padding: 0; display: flex; flex-direction: column; max-height: 240px; overflow: auto; }
+.desk-squad-member { display: flex; align-items: center; gap: 10px; width: 100%; padding: 3px 6px; border: 0; border-radius: var(--r-s); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.desk-squad-member:hover { background: var(--raised); }
+.desk-squad-mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-squad-mstate { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.desk-squad-mstate i { width: 7px; height: 7px; border-radius: 50%; }
+.desk-squads-archived summary { font-size: 13px; color: var(--text-dim); cursor: pointer; }
+.desk-squads-archived ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.desk-squads-archived li { display: flex; align-items: center; gap: 10px; font-size: 13px; min-width: 0; }
+.desk-squads-archived .spacer { flex: 1; }
 .desk-squad-grants { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .desk-squad-grant { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text); cursor: pointer; }
 .desk-squads-templates { display: flex; flex-direction: column; gap: 4px; }

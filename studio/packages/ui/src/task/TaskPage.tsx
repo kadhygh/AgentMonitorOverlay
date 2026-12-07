@@ -12,6 +12,7 @@ import { revealRow } from "./revealRow.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { NewSessionDialog } from "./NewSessionDialog.js";
 import { MakeLeadDialog, SquadSessionDialog } from "../desk/SquadStart.js";
+import { openSessionWindow } from "../desk/windows/openSession.js";
 import { useDesk } from "../desk/useDesk.js";
 import { flash } from "./ReplyNav.js";
 import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
@@ -673,8 +674,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           onClose={() => setSquading(null)}
           onStarted={(squad, s) => {
             setSquading(null);
-            setSessionsHiddenState(false);
-            setSelected(s.id);
+            openSessionWindow(s.id);
             setToast({ text: `小队「${squad.name}」起好了，领队是「${s.title}」` });
           }}
         />

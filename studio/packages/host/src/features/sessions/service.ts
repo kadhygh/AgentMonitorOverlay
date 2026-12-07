@@ -6,7 +6,7 @@ import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TER
 import { Feature } from "../../core/feature.js";
 import { startedPeer } from "../../core/owner.js";
 import { acpCardDue, branchCardDue, roleUpdate, threadCardDue, wholeCardDue } from "../../core/role.js";
-import { memberOfLead, personTyped } from "../../core/squads.js";
+import { memberOfLead, personTyped, readSquads } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
 import { amoInstructions } from "../../mcp/instructions.js";
@@ -548,6 +548,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const taskId = squadId ? null : typeof into === "string" ? into : from.taskId;
     // 自由 session (the user 12-07): nobody opens one, people or AI — so one does not open more of them.
     if (!squadId && !taskId) throw new HostError("bad_request", "你不在任何任务或小队里，不能开会话。");
+    if (squadId && readSquads(this.store).some((q) => q.id === squadId && q.endedAt)) throw new HostError("read_only", "这个小队已归档，不能再开会话");
     const task = taskId ? this.requireTask(taskId) : null;
     const scopeId = task?.id ?? squadId!;
     const across = !!into && (typeof into === "object" || into !== from.taskId);

@@ -7,8 +7,9 @@ import type { DecisionRequest, DeskInfo, DeskSquads, Session, StateSnapshot, Tas
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // The 调度 (the 工作台主控's session) starts a 小队 with desk_squad_start, making a session already there its 领队. The
-// panel is kept the least (the user, 批注 10): which 小队 there are, what each 领队 may call (ticked here), 解散, and a
-// broken 小队模板 in red; the 队员 and their reports are the 工作台 page's to draw, from _amo/squads.json.
+// panel is kept the least (the user, 批注 10): which 小队 there are, what each 领队 may call (ticked here), 归档 and 恢复,
+// its 队员 (R3-25, 2026-12-07: name, how it stands, a click opens its window) and a broken 小队模板 in red; the reports
+// are the 工作台 page's to draw, from _amo/.
 
 let studio: Studio | undefined;
 
@@ -24,7 +25,7 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("工作台 小队: the 调度 makes a session the 领队; the panel ticks its tools, 解散, shows a broken template in red", async () => {
+test("工作台 小队: the 调度 makes a session the 领队; the panel ticks its tools, 归档 and 恢复, shows a broken template in red", async () => {
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   const folder = join(root, "AMO 工作台");
   studio = await launchStudio({ root, env: { AMO_STUDIO_DESK_DIR: folder } });
@@ -97,20 +98,24 @@ test("工作台 小队: the 调度 makes a session the 领队; the panel ticks i
       : [];
   await expect.poll(() => grants().map((l) => l.by)).toEqual(["person", "person"]);
 
-  // 解散…: asked once more, then gone from the panel (its records stay in _amo/reports/).
+  // 归档…: asked once more, then among the archived; its 领队 is in a task and stays. 恢复 gives it back what it had.
   await card.getByTestId("desk-squad-end").click();
-  await expect(card).toContainText("领队的派活工具会收回");
+  await expect(card).toContainText("会话都在别的任务里，不动");
   await card.getByTestId("desk-squad-end-go").click();
   await expect(dialog.getByTestId("desk-squads-none")).toBeVisible({ timeout: 10_000 });
   await expect(open).toHaveText(/^小队/);
   await expect(open).not.toContainText("1");
+  await dialog.getByTestId("desk-squads-archived").locator("summary").click();
+  await dialog.getByTestId("desk-squad-restore").click();
+  await expect(card).toHaveCount(1, { timeout: 10_000 });
+  await expect.poll(async () => (await squads()).squads[0]?.grants, { timeout: 10_000 }).toEqual(["task_create", "session_start"]);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
 
-// 人起小队 (R3-4 第二批, 2026-12-04): the person starts them too — 设为领队… on the session shown, 起小队… for a new one in
-// the task, and the new-task page's 「小队」 row. A question from a 小队 says whose it is (A4).
-test("工作台 小队: the person makes a 领队 from the session menu, starts one in a task and from the new-task page; its question says which 小队", async () => {
+// 人起小队 (R3-4 第二批, 2026-12-04): the person starts them too — 设为领队… on the session shown, 起小队… for a new one, and
+// the new-task page's 「小队」 row. A new 领队 is the 小队's own, in no task (R3-25, 2026-12-07). A question from a 小队 says whose it is (A4).
+test("工作台 小队: the person makes a 领队 from the session menu, starts one from the task page and the new-task page, in no task; its question says which 小队; the panel lists its 队员", async () => {
   test.setTimeout(240_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   const folder = join(root, "AMO 工作台");
@@ -170,7 +175,7 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   const lines = () => (existsSync(reportDir) ? readdirSync(reportDir).flatMap((n) => readFileSync(join(reportDir, n), "utf8").trim().split("\n")).map((l) => JSON.parse(l) as { type: string }) : []);
   await expect.poll(() => lines().map((l) => l.type).filter((t) => t === "asked" || t === "answered"), { timeout: 15_000 }).toEqual(["asked", "answered"]);
 
-  // 起小队…: a new session in this task, its 领队; the first message is required.
+  // 起小队…: a new session in this task's project, its 领队, opened in its window; the first message is required.
   await page.getByTestId("session-more").click();
   await page.getByTestId("session-squad-start").click();
   const start = page.getByTestId("squad-start-dialog");
@@ -183,13 +188,17 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
     await page.waitForTimeout(200);
     await screenshot(app, "studio", "desk-squad-start-dialog-dark", page);
   });
+  let opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-"), timeout: 60_000 });
   await start.getByTestId("squad-start-go").click();
   await expect(start).toHaveCount(0, { timeout: 60_000 });
   await expect.poll(async () => (await squads()).squads.map((q) => q.name), { timeout: 15_000 }).toEqual(["AMO 维护", "待办小队"]);
   const made = (await squads()).squads.find((q) => q.name === "待办小队")!;
-  expect(made.lead).toMatchObject({ title: "把 alpha 的待办理一遍", taskId: first.taskId });
+  expect(made.lead).toMatchObject({ title: "把 alpha 的待办理一遍", taskId: null, project: "alpha" });
+  const win = await opening;
+  await expect(win.getByTestId("desk-win-title")).toHaveText("把 alpha 的待办理一遍");
+  await win.getByTestId("desk-win-close").click();
 
-  // The new-task page's 「小队」 row: 不起 by default; a template picked makes the first session its 领队.
+  // The new-task page's 「小队」 row: 不起 by default; a template picked starts a 小队 and no task.
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await expect(page.getByTestId("draft-squad-none")).toHaveAttribute("aria-pressed", "true");
   await page.locator('[data-testid="draft-squad-template"][data-name="通用小队"]').click();
@@ -202,11 +211,60 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
     await page.waitForTimeout(200);
     await screenshot(app, "studio", "desk-squad-new-task-dark", page);
   });
+  const tasksBefore = (await studio.api<StateSnapshot>("GET", "/api/state")).tasks.length;
+  opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-"), timeout: 60_000 });
   await page.getByTestId("draft-start").click();
-  await expect(page.getByTestId("task-title")).toHaveText("盯一下 alpha 的发版", { timeout: 60_000 });
+  const leadWin = await opening;
+  await expect(leadWin.getByTestId("desk-win-title")).toHaveText("盯一下 alpha 的发版");
+  await leadWin.getByTestId("desk-win-close").click();
   await expect.poll(async () => (await squads()).squads.length, { timeout: 15_000 }).toBe(3);
-  const third = (await squads()).squads.find((q) => q.lead.task === "盯一下 alpha 的发版")!;
-  expect(third).toMatchObject({ name: "通用小队", lead: { project: "alpha" } });
-  const state = await studio.api<StateSnapshot>("GET", "/api/state");
-  expect(state.tasks.find((t) => t.id === third.lead.taskId)?.leadSessionId).toBe(third.lead.sessionId);
+  const third = (await squads()).squads.find((q) => q.lead.title === "盯一下 alpha 的发版")!;
+  expect(third).toMatchObject({ name: "通用小队", lead: { project: "alpha", taskId: null } });
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).tasks).toHaveLength(tasksBefore);
+
+  // Its 领队 sends two off without a task: listed in the panel by their 事项, as they stand; one waits for an approval.
+  const say = (text: string) => studio!.api("POST", `/api/sessions/${third.lead.sessionId}/messages`, { text });
+  const mine = async () => (await squads()).squads.find((q) => q.id === third.id)!.sessions;
+  const leadState = async () => (await mine()).find((s) => s.role === "lead")!.state;
+  await expect.poll(leadState, { timeout: 30_000 }).toBe("idle");
+  await say(`[[mcp: desk_session_start ${JSON.stringify({ text: "看看发版说明", item: "R1 · 发版说明", permission: "read-only" })}]]`);
+  await expect.poll(async () => (await mine()).length, { timeout: 30_000 }).toBe(2);
+  await expect.poll(leadState, { timeout: 30_000 }).toBe("idle");
+  await say(`[[mcp: desk_session_start ${JSON.stringify({ text: "[[shell: cmd /c echo squad]]", item: "R2 · 打包前检查" })}]]`);
+  await expect.poll(async () => (await mine()).map((s) => [s.role, s.item, s.state, s.taskId]), { timeout: 30_000 }).toEqual([
+    ["lead", null, "idle", null],
+    ["member", "R1 · 发版说明", "idle", null],
+    ["member", "R2 · 打包前检查", "approval", null],
+  ]);
+  await page.getByTestId("nav-desk").click();
+  await page.getByTestId("desk-squads-open").click();
+  const card = page.getByTestId("desk-squads-dialog").locator(`[data-testid="desk-squad"][data-squad="${third.id}"]`);
+  const rows = card.getByTestId("desk-squad-member");
+  await expect(rows).toHaveText(["R1 · 发版说明空闲", "R2 · 打包前检查等你批准"], { timeout: 15_000 });
+  await card.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "desk-squad-members", page);
+  await darkShot(page, async () => {
+    await page.waitForTimeout(200);
+    await screenshot(app, "studio", "desk-squad-members-dark", page);
+  });
+  // Not while one of them waits; approved in its window, then the 小队 is archived with its own, and comes back.
+  await card.getByTestId("desk-squad-end").click();
+  await expect(card).toContainText("小队自己的 3 个会话一起归档");
+  await card.getByTestId("desk-squad-end-go").click();
+  await expect(page.getByTestId("desk-squads-error")).toContainText("还有 1 个会话在跑或在等你");
+  opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
+  await rows.nth(1).click();
+  const memberWin = await opening;
+  await memberWin.getByRole("button", { name: "批准", exact: true }).first().click();
+  await expect(rows.nth(1)).toHaveAttribute("data-state", "idle", { timeout: 30_000 });
+  await memberWin.getByTestId("desk-win-close").click();
+  await card.getByTestId("desk-squad-end-go").click();
+  await expect(card).toHaveCount(0, { timeout: 15_000 });
+  const archived = page.getByTestId("desk-squads-archived");
+  await archived.locator("summary").click();
+  await expect(archived).toContainText("3 个会话一起恢复");
+  await screenshot(app, "studio", "desk-squad-archived", page);
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.filter((s) => s.squadId === third.id && !s.archivedAt)).toHaveLength(0);
+  await archived.getByTestId("desk-squad-restore").click();
+  await expect(rows).toHaveCount(2, { timeout: 15_000 });
 });

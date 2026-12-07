@@ -169,7 +169,8 @@ export interface SquadTemplateInfo {
 
 /**
  * 起小队 by the person (R3-4 第二批, POST /api/desk/squads): a session already there made the 领队 (`sessionId`; told with
- * `text` when given, else with its next message), or a new one in a task (`taskId` + `session`, its first message required).
+ * `text` when given, else with its next message; it stays in its task), or a new one working in a project (`workspaceId` +
+ * `session`, its first message required), which belongs to the 小队 and to no task (R3-25, 2026-12-07).
  */
 export interface SquadStartInput {
   template: string;
@@ -178,7 +179,7 @@ export interface SquadStartInput {
   mode?: SquadMode;
   sessionId?: Id;
   text?: string;
-  taskId?: Id;
+  workspaceId?: Id;
   session?: import("./api.js").NewSessionInput;
 }
 
@@ -192,6 +193,43 @@ export interface DecisionSquad {
   role: "领队" | "队员";
 }
 
+/**
+ * How a 小队's session stands (R3-25, 2026-12-07, plans/squad-view.md): finer than its status — the first that holds, in
+ * this order. `stuck`: its last turn failed or hit a usage limit, or it said so at its last handoff; `background`: its turn
+ * is over and a command it started still runs; `handed`: it handed over in its last turn.
+ */
+export const SQUAD_STATES = ["approval", "asking", "running", "stuck", "background", "handed", "idle"] as const;
+export type SquadState = (typeof SQUAD_STATES)[number];
+export const SQUAD_STATE_LABEL: Record<SquadState, string> = { approval: "等你批准", asking: "在问你", running: "在跑", stuck: "卡住", background: "等后台", handed: "交接了", idle: "空闲" };
+
+/** One piece of work a 队员 was given (事项), the last being the one it is on; `handoffAt`: when it handed it over. */
+export interface SquadItem {
+  item: string;
+  since: string;
+  handoffAt?: string;
+}
+
+/** A session of a 小队, as the panel lists it and the state carries it (archived ones are not in it). */
+export interface SquadSession {
+  sessionId: Id;
+  title: string;
+  /** sub: a session a 队员 (or such a one) opened. */
+  role: "lead" | "member" | "sub";
+  /** Who opened it, when that is a session of this list; null: the 领队 itself, or it stands on its own. */
+  parentId: Id | null;
+  mode: SquadMode | null;
+  /** The 事项 it is on; null: none was named. */
+  item: string | null;
+  items: SquadItem[];
+  state: SquadState;
+  /** The commands it left running (its last turn over or not), oldest first. */
+  background: Array<{ command: string; description: string | null; startedAt: string }>;
+  /** Where it works. */
+  folder: string | null;
+  project: string | null;
+  taskId: Id | null;
+}
+
 /** A 小队 as the 工作台's 小队 panel and GET /api/desk/squads show it. */
 export interface SquadView {
   id: Id;
@@ -201,10 +239,23 @@ export interface SquadView {
   grants: DeskCapability[];
   lead: { sessionId: Id; title: string; taskId: Id | null; task: string | null; project: string | null; archived: boolean };
   members: number;
+  /** Its 领队, 队员 and what they opened, each followed by its own; archived ones left out. */
+  sessions: SquadSession[];
   createdAt: string;
+}
+
+/** A 小队 put away (归档; those 解散 before 2026-12-07 too). */
+export interface ArchivedSquad {
+  id: Id;
+  name: string;
+  archivedAt: string;
+  /** How many sessions come back with it. */
+  sessions: number;
 }
 
 export interface DeskSquads {
   squads: SquadView[];
+  /** The newest first. */
+  archived: ArchivedSquad[];
   templates: SquadTemplateInfo[];
 }

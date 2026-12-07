@@ -9,7 +9,7 @@ import { StartingCover } from "../lib/StartingCover.js";
 import { useSettings } from "../settings/useSettings.js";
 import { EffortBars, FastToggle, nextEffort, PermissionSegments } from "../chat/pickers.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
-import { draftText, submitDraft, useTaskDraft } from "./draft.js";
+import { draftText, startSquadDraft, submitDraft, useTaskDraft } from "./draft.js";
 import { ASK_FIRST_HINT, ASK_FIRST_LABEL } from "../collab/release.js";
 import { ModelRow, tilePicks } from "./ModelRow.js";
 import { ChoiceRow } from "./ChoiceRow.js";
@@ -36,6 +36,8 @@ import { useDesk } from "../desk/useDesk.js";
 import { deskDraft, markDesk } from "../desk/newTask.js";
 import { DeskFolderRow } from "../desk/DeskFolder.js";
 import { DraftSquadRow, useSquadPick } from "../desk/SquadStart.js";
+import { openSessionWindow } from "../desk/windows/openSession.js";
+import { showToast } from "../lib/toast.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
@@ -155,7 +157,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   });
 
   const squad = deskShown && !deskMode && squadOn && !resume ? squadPicker.body() : null;
-  const where = deskMode ? "在工作台文件夹里运行" : `${draft.projectId ? `在 ${projects.find((w) => w.id === draft.projectId)?.name ?? "?"} 里运行` : "不指定项目：在公共目录里运行"}${topic ? ` · 放进「${topic.title}」` : ""}`;
+  const where = deskMode ? "在工作台文件夹里运行" : `${draft.projectId ? `在 ${projects.find((w) => w.id === draft.projectId)?.name ?? "?"} 里运行` : "不指定项目：在公共目录里运行"}${squad ? " · 起小队，不建任务" : topic ? ` · 放进「${topic.title}」` : ""}`;
 
   async function submit(file: boolean) {
     if (busy) return;
@@ -163,7 +165,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
     if (resume && draft.pick.profileId !== CLAUDE_SUBSCRIPTION) return setError("接续已有会话只能用 Claude 订阅：先在下面选回它。");
     if (!resume && !draft.text.trim()) return setError(file ? "写一句话再放进待办。" : "写一句话再开始。");
     if (!file && !draft.pick.profileId) return setError("先选一个模型。");
-    if (file && squad) return setError("起小队的任务不能放进待办：直接开始，或者小队选「不起」。");
+    if (file && squad) return setError("小队不能放进待办：直接开始，或者小队选「不起」。");
     if (file && !attach.empty) return setError("放进待办不带图片和文件：先移除它们，或者直接开始。");
     // A 子会话设定 lives with the session it is sent to: a filed task has none yet (2026-11-05).
     if (file && Object.entries(draft.refs ?? {}).some(([name, r]) => r.kind === "subsession" && draft.text.includes(`@${name}`))) return setError("放进待办不带子会话设定：直接开始，或者先去掉 @子会话。");
@@ -180,7 +182,16 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       const { mcp: _mcp, ...others } = rest.options;
       const mcp = file ? undefined : mcpToSend(mcpOffer, draft.options.mcp ?? {});
       const plain = { ...rest, options: { ...others, ...(mcp ? { mcp } : {}) }, text, ...(resume && !rest.title.trim() ? { title: resume.title } : {}) };
-      const created = await submitDraft(link, deskMode ? await deskDraft(link, plain) : plain, file, deskMode ? false : onCanvas, images, resume?.id, setups, squad ?? undefined);
+      if (squad) {
+        // A 小队 is no task (R3-25): its 领队 opens in its own window, and the page goes back to where it was opened from.
+        const made = await startSquadDraft(link, plain, squad, images, setups);
+        attach.reset();
+        reset({ projectId: draft.projectId, topicId: draft.topicId });
+        showToast({ text: `小队「${made.squad.name}」起好了，领队是「${made.session.title}」` });
+        onBack();
+        return openSessionWindow(made.session.id);
+      }
+      const created = await submitDraft(link, deskMode ? await deskDraft(link, plain) : plain, file, deskMode ? false : onCanvas, images, resume?.id, setups);
       if (deskMode) {
         await markDesk(link, created.task.id);
         attach.reset();
