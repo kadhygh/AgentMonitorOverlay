@@ -1,6 +1,6 @@
 # 工作台组件：页面留着、快照直接给、AMO 托管工作台服务（R3-21）
 
-> 状态：进行中（12-07 开工，A → B → C → D 一批一批合）。A、B 做完（12-07）。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
+> 状态：进行中（12-07 开工，A → B → C → D 一批一批合）。A、B、C 做完（12-07）。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
 
 需求来自工作台文件夹里的 `讨论/工作台组件与服务.md`（调度 12-04 写，用户批注 16–18），对应里面「建议的路线」的第 2、3、4 步。
 
@@ -119,10 +119,10 @@
 做什么：
 - 新的 `host/src/features/desk/services.ts`（`ServiceKeeper`，`DeskFeature` 持有，和 `SquadKeeper` 一样）：
   - 找：只扫工作台文件夹里的 `服务/*/service.json`，文件变了（`desk.changed` 里有它）重读；别的地方的说明文件一概不认。
-  - 起、停：照值守的 `exec` 写法（`withoutHostEnv`、低优先级、`windowsHide`、Windows 上 `taskkill /T /F` 停整棵树）；进程跟着 Host：Host 退出时全停，Host 起来时起 `autostart` 的。关掉测试功能、换工作台文件夹时全停。
-  - 守：健康检查、按 `restart` 重启和退避，状态 `stopped / starting / running / unhealthy / crashed / blocked`（`blocked` = 等人批准、端口被占、格式太新），每次变了发一个 Host 事件 `desk.services`（带全部服务的状态，个数少）。
+  - 起、停：照值守的 `exec` 写法（`withoutHostEnv`、低优先级、`windowsHide`、Windows 上 `taskkill /T /F` 停整棵树）；进程跟着 Host：Host 退出时全停，Host 起来时起 `autostart` 的。关掉测试功能、换工作台文件夹时全停。Host 被强杀时服务会留下来占着端口：AMO 把自己起的进程号和开始时间记在 KV 里，下次启动两样都对得上才停掉它（12-07 开工时补的）。
+  - 守：健康检查、按 `restart` 重启和退避，状态 `stopped / starting / running / unhealthy / crashed / blocked`（`blocked` = 等人批准、端口被占、格式太新），每次变了发一个 Host 事件 `desk.services`（带全部服务的状态，个数少；不带口令：事件会存进数据库）。
   - 日志：AMO 把服务的 stdout、stderr 写到**数据目录**的 `logs/desk-services/<名字>.log`（滚动，单个 2 MB、留 2 份），不写进工作台文件夹。
-- 批准：第一次起某个服务（不管是人点的、页面点的还是 `autostart`）要人批准，批准记在 Host 的 KV 里（`desk:service-ok:<名字>`，按名字记，用户 12-05 定的 C2：每个服务只问一次），**不在工作台文件夹里**（调度能写那里）。之后说明文件改了也不再问；批准框和状态条的详情里照样列出现在的命令和目录，人想看能看到。服务改名算新服务，要再批准。`autostart` 碰到没批准的：不起，状态 `blocked`「等你批准」。
+- 批准：第一次起某个服务（不管是人点的、页面点的还是 `autostart`）要人批准，批准记在 Host 的 KV 里（`desk:service-ok:<名字>`，按名字记，用户 12-05 定的 C2：每个服务只问一次），**不在工作台文件夹里**（调度能写那里）。之后说明文件改了也不再问；批准框和状态条的详情里照样列出现在的命令和目录，人想看能看到。服务改名算新服务，要再批准。批准同时记下是在哪个工作台文件夹里给的（12-07 开工时补的）：工作台搬家照旧算数，改用另一个已有的工作台时，那里面同名的服务是别的代码，要再批准。`autostart` 碰到没批准的：不起，状态 `blocked`「等你批准」。
 - 接口：`GET /api/desk/services`、`POST /api/desk/services/:name/start | stop | restart`、`POST /api/desk/services/:name/approve`（只从 AMO 自己的界面调，页面调不到：页面的 `deskCall` 没有这一项）、`GET /api/desk/services/:name/log?tail=200`。
 - 调度：工具不加（先只用提示词，和 `plans/desk.md` 一样），AGENTS.md 那一节写清说明文件的格式、日志在哪看（日志路径在 `GET /api/desk/services` 里，调度读不到数据目录时让人看）。第 1 步的 `start.ps1` / `stop.ps1` 留着给没有托管的时候用；托管上线后由调度把 `服务/README.md` 改成「AMO 起停，脚本只在排查时用」，desk-data 加认 `AMO_SERVICE_PORT`、`AMO_SERVICE_TOKEN` 两行（这是工作台里的改动，归调度，不在这几批里）。
 
@@ -159,7 +159,7 @@
 
 ### 风险
 
-- **本机服务对所有页面敞开**：iframe 的 CSP 允许连 `127.0.0.1` 的任何端口，受限页面（R3-17）也能直接连服务；只要它能 `amo.read` 到 `connect.json`，就有口令。desk-data 现在只答 `GET`（只读），所以眼下没事；但服务**不能靠口令文件挡写操作**。方案：AGENTS.md 和 `服务/README.md` 写明「服务只做读和推送；要改工作台的事走 `amo.write`」；C3 定了 AMO 给口令，，受限页面从 `amo.services` 拿不到口令；要连 `connect.json` 也挡住见 E1。
+- **本机服务对所有页面敞开**：iframe 的 CSP 允许连 `127.0.0.1` 的任何端口，受限页面（R3-17）也能直接连服务；只要它能 `amo.read` 到 `connect.json`，就有口令。desk-data 现在只答 `GET`（只读），所以眼下没事；但服务**不能靠口令文件挡写操作**。方案：AGENTS.md 和 `服务/README.md` 写明「服务只做读和推送；要改工作台的事走 `amo.write`」；C3 定了 AMO 给口令，受限页面从 `amo.services` 拿不到口令；要连 `connect.json` 也挡住见 E1。
 - 服务是在本机跑调度写的代码：批准框必须写清命令和目录，批准记在工作台文件夹外。批准按名字只问一次（C2），之后调度改了命令不会再问人，这是用户知道并接受的；状态条的详情里一直列出当前的命令，第 4 步装别人的组件时另外定（升级换了命令要不要再问）。
 - 跑重的服务会让桌面卡：照值守降低优先级；健康检查每 10 秒一次，量很小。
 

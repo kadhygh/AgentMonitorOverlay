@@ -20,6 +20,12 @@ export function deskRoutes(service: HostService): Route[] {
     route("GET /api/desk/list", ({ query }) => service.desk.list(query.get("dir") ?? "")),
     route("GET /api/desk/snapshot", ({ query }) => service.desk.snapshot(query.get("files"))),
     route("POST /api/desk/say", ({ body }) => service.desk.say(obj(body))),
+    route("GET /api/desk/services", () => service.desk.serviceKeeper().list()),
+    route("POST /api/desk/services/:name/start", ({ params }) => service.desk.serviceKeeper().start(params.name)),
+    route("POST /api/desk/services/:name/stop", ({ params }) => service.desk.serviceKeeper().stop(params.name)),
+    route("POST /api/desk/services/:name/restart", ({ params }) => service.desk.serviceKeeper().restart(params.name)),
+    route("POST /api/desk/services/:name/approve", ({ params }) => service.desk.serviceKeeper().approve(params.name)),
+    route("GET /api/desk/services/:name/log", ({ params, query }) => service.desk.serviceKeeper().logTail(params.name, query.get("tail"))),
     route("GET /api/desk/squads", () => service.desk.squadsView()),
     route("POST /api/desk/squads", ({ body }) => service.desk.startSquadByPerson(obj(body))),
     route("PATCH /api/desk/squads/:id", ({ params, body }) => {

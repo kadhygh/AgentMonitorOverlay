@@ -1122,6 +1122,16 @@ export interface HostRoutes
   "POST /api/desk/say": { req: { text: string }; res: { sessionId: Id } };
   /** 工作台窗口 (R3-6 第 3 批): the workbench did what a desk.window event asked (ok and its answer, or the shell's words). */
   "POST /api/desk/windows/ack": { req: { request: string; ok: boolean; value?: unknown; error?: string }; res: null };
+  /** 工作台服务 (R3-21 C): 服务/<name>/service.json and how each is; with the tokens of those running. */
+  "GET /api/desk/services": { req: void; res: import("./desk.js").DeskService[] };
+  /** Answers once its process runs; desk.services says when it is up. A service not approved, or whose port is taken, is refused. */
+  "POST /api/desk/services/:name/start": { req: void; res: import("./desk.js").DeskService };
+  "POST /api/desk/services/:name/stop": { req: void; res: import("./desk.js").DeskService };
+  "POST /api/desk/services/:name/restart": { req: void; res: import("./desk.js").DeskService };
+  /** The person's 「允许」 (once per name): only AMO's own UI calls it — no page's bridge and no MCP tool has it. */
+  "POST /api/desk/services/:name/approve": { req: void; res: import("./desk.js").DeskService };
+  /** ?tail=200: its last lines. */
+  "GET /api/desk/services/:name/log": { req: void; res: import("./desk.js").DeskServiceLog };
   /** 小队 (R3-4): the live ones and the templates in 小队模板/ (a broken one with its error). */
   "GET /api/desk/squads": { req: void; res: import("./desk.js").DeskSquads };
   /** The 小队 panel: what its 领队 may do (grants, the whole set), or 解散 (end: true; its grants go, its records stay). */
@@ -1348,6 +1358,8 @@ export type HostEvent = { seq: number } & (
   | { type: "whiteboard.changed"; sessionId: Id; on: boolean; rev: number; seenRev: number }
   /** 工作台: files of its folder changed (paths relative to it), the Host wrote files of its _amo/ snapshot, or its settings or task did (no paths). */
   | { type: "desk.changed"; paths: string[] }
+  /** 工作台服务 (R3-21 C): one's state changed, or a service.json did: all of them, without tokens. */
+  | { type: "desk.services"; services: import("./desk.js").DeskService[] }
   /**
    * 工作台窗口 (R3-6 第 3 批, plans/done/desk-windows.md): a session called window_open / window_close / window_list; the
    * workbench asks its shell and answers POST /api/desk/windows/ack with `request` (the tool waits 3 s; older than a

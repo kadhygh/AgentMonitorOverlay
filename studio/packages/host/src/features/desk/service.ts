@@ -9,6 +9,7 @@ import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js"
 import { deskSnapshot } from "./snapshot.js";
 import { isDesk, moveFolder, realFs, targetProblem, within, type MoveFs } from "./move.js";
 import { SquadKeeper } from "./squads.js";
+import { ServiceKeeper } from "./services.js";
 import { modeOf, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 import { leadCard, memberCard, squadLedBy, squadPlace, type SquadRecord } from "../../core/squads.js";
 import { recordRole } from "../../core/role.js";
@@ -61,6 +62,22 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     changed: () => this.scheduleSnapshot(),
     log: (line) => this.log(line),
   });
+
+  /** 工作台服务 (R3-21 C, plans/desk-components.md): 服务/<name>/service.json, run by the Host. */
+  readonly services = new ServiceKeeper({
+    store: () => this.store,
+    folder: () => this.folder(),
+    ready: () => this.enabled() && this.info().ready,
+    logDir: () => join(this.store.path === ":memory:" ? tmpdir() : dirname(this.store.path), "logs", "desk-services"),
+    publish: (services) => this.publish({ type: "desk.services", services }),
+    log: (line) => this.log(line),
+  });
+
+  /** For the routes: refused while 工作台 is off. */
+  serviceKeeper(): ServiceKeeper {
+    this.requireEnabled();
+    return this.services;
+  }
 
   enabled(): boolean {
     return experimentalEnabled(this.f.config.experimentalFeatures(), "desk");
@@ -175,6 +192,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       await this.f.sessions.archive(x.id);
       archived.push(x);
     }
+    // Its services too: they run in the folder. The autostart ones start again where it is then (startWatching).
+    await this.services.pause();
     let leftover: string | null = null;
     try {
       if (!adopt) leftover = moveFolder(from, to, this.moveFs).leftover;
@@ -192,6 +211,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       if (text.includes(from)) writeFileSync(rules, text.split(from).join(to));
     }
     this.squads.repath();
+    if (!adopt) this.services.repath(from, to);
     this.lastSnapshot.clear();
     this.writeSnapshot();
     this.startWatching();
@@ -779,6 +799,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
 
   /** Watches the folder while 工作台 is on and the folder ready; stops otherwise (and when the folder moved). */
   private startWatching(): void {
+    this.services.sync();
     const folder = this.folder();
     const want = this.enabled() && existsSync(join(folder, ".git"));
     if (this.watcher && (!want || this.watching !== folder)) {
@@ -814,6 +835,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       if (!paths.length) return;
       this.publish({ type: "desk.changed", paths });
       this.squads.reload(paths);
+      this.services.reload(paths);
       this.scheduleCommit(paths);
     }, FILES_DELAY);
     this.filesTimer.unref?.();

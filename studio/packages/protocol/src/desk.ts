@@ -87,6 +87,44 @@ export type DeskBridgeEvent =
   /** AMO changed (tasks, sessions, projects): the snapshot in _amo/ is being rewritten. */
   | { event: "amo" };
 
+// ---- 工作台服务 (R3-21 C, 2026-12-07, plans/desk-components.md「第 3 步」) --------------------------------------------
+
+/** 服务/<name>/service.json in the 工作台 folder: a local server the Host runs for the page. */
+export const DESK_SERVICE_DIR = "服务";
+export const DESK_SERVICE_FILE = "service.json";
+
+/** blocked: waits for the person's approval, its port is taken, or its service.json cannot be used (`error` says which). */
+export type DeskServiceState = "stopped" | "starting" | "running" | "unhealthy" | "crashed" | "blocked";
+
+export interface DeskService {
+  /** Its folder's name, and its id. */
+  name: string;
+  title: string;
+  brief: string;
+  state: DeskServiceState;
+  error: string | null;
+  port: number | null;
+  /** Where a page reaches it: never a port written by hand (第 4 步: a remote one is reached through AMO). */
+  url: string | null;
+  /** AMO's for this run (AMO_SERVICE_TOKEN in its environment). Only in answers to AMO's own UI, never in an event. */
+  token?: string;
+  /** 第 4 步: remote services and where one was installed from; now always local and "". */
+  where: "local";
+  from: string;
+  /** The person allowed it (once, by its name). */
+  approved: boolean;
+  autostart: boolean;
+  command: string;
+  cwd: string;
+  /** AMO's log of its output, in the data folder. */
+  log: string;
+}
+
+export interface DeskServiceLog {
+  path: string;
+  lines: string[];
+}
+
 // ---- 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md) ------------------------------------------------------------
 // The user 12-03: 调度 (the 工作台主控) / 领队 (leads one direction, across projects) / 队员 (the sessions it sends off);
 // a 领队 and its 队员 are a 小队. 小队是干活的思路，不是写死的权限框: what a 领队 may do is ticked per 小队 (grants).

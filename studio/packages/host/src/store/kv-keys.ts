@@ -5,9 +5,9 @@
 // scope: what one value belongs to. "global": one value for the Host. "session" / "task" / "workspace": the key is
 // the prefix + that id, and Store.purge deletes it with what it belongs to. "folder" / "token": the prefix + a folder
 // path or an MCP token (the token's key goes with its session, see Store.purge). "outside": the prefix + the id of a
-// Claude session started outside Studio (接续已有会话, 2026-11-05).
+// Claude session started outside Studio (接续已有会话, 2026-11-05). "service": the prefix + a 工作台服务's name.
 
-export type KvScope = "global" | "session" | "task" | "workspace" | "folder" | "token" | "outside";
+export type KvScope = "global" | "session" | "task" | "workspace" | "folder" | "token" | "outside" | "service";
 
 export interface KvKey {
   /** The whole key, or for a scope other than global the prefix the id is appended to. */
@@ -80,6 +80,8 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "desk:squads", scope: "global", owner: "core/squads.ts", what: "工作台的小队：领队、能力、模板的文字（R3-4）" },
   { key: "desk:squad-members", scope: "global", owner: "core/squads.ts", what: "工作台的小队：队员会话 → 小队、档位、哪件事" },
   { key: "desk:squad-last", scope: "global", owner: "core/squads.ts", what: "工作台的小队：各会话最后一轮的时间和状态（_amo/squads.json 用）" },
+  { key: "desk:services-running", scope: "global", owner: "features/desk/services.ts", what: "工作台服务：正在跑的进程号和开始时间（Host 被强杀后，下次启动时停掉留下的）" },
+  { key: "desk:service-ok:", scope: "service", owner: "features/desk/services.ts", what: "工作台服务：人批准过的，值是在哪个工作台文件夹里批准的" },
   { key: "desk:task", scope: "global", owner: "features/desk/service.ts", what: "工作台：工作台主控的任务 id" },
   { key: "whiteboard.on", scope: "global", owner: "features/whiteboard/service.ts", what: "开了白板的会话的 id" },
   { key: "teamrelay.sends", scope: "global", owner: "features/teamrelay/service.ts", what: "中转：会话要发的（等人确认、已发出）" },

@@ -486,6 +486,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
         service.remote.stop();
         service.teamLink.stop();
         await finalHttp.close();
+        await service.desk.services.pause();
         await finalClaude.closeAll();
         await finalDsh.closeAll();
         await finalAgy.closeAll();

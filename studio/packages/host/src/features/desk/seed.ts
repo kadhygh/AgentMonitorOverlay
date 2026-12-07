@@ -53,11 +53,26 @@ AMO 的这几个工具只给工作台主控，用了不用人同意，做之前�
 - \`amo.on("files", (paths) => …)\`：文件夹里的文件变了；\`amo.on("amo", () => …)\`：AMO 变了（\`_amo/\` 跟着更新）
 - \`amo.data\`：\`_amo/\` 的内容，页面第一行脚本就有，不用读文件：\`amo.data["tasks.json"].tasks\`（还有 \`projects.json\`、\`sessions.json\`、\`squads.json\`，和文件一模一样）。AMO 变了它跟着变，\`amo.on("data", (changed) => …)\` 告诉你变了哪几份（\`changed["tasks.json"]\`）。
 - 人切到 AMO 的别的页面时，这一页留在后面接着跑，切回来还是原样：\`amo.on("visible", (shown) => …)\` 在切走（\`false\`）和切回来（\`true\`）时告诉你，费电的轮询、动画切走时停掉。
-- 可以访问本机地址（127.0.0.1、localhost），不能访问外网，也不能加载外面的脚本和字体。页面的来源是 \`null\`：你写的本机服务要回 \`Access-Control-Allow-Origin: *\`，页面才读得到。本机服务由你自己起、自己管，Studio 不管它开没开。
+- 可以访问本机地址（127.0.0.1、localhost），不能访问外网，也不能加载外面的脚本和字体。页面的来源是 \`null\`：你写的本机服务要回 \`Access-Control-Allow-Origin: *\`，页面才读得到。要给页面配一个本机服务，写成下面「本机服务」那样，由 Studio 起停。
 - 颜色跟着 Studio 的深浅色：CSS 变量 \`--bg --surface --surface-2 --text --text-2 --text-3 --line --accent --ok --warn --sans --mono --radius\`。
 - 独立窗口（能拖出 AMO、钉住、置顶）：\`amo.window.open({ id, path 或 session, title, width, height, pin, top, controls, args })\`；\`path\` 是这个文件夹里的或本机任何地方（绝对路径）的 .html，\`session\` 是一个会话的 id（开它的对话）。同一个 id 再开就是那个窗口换内容，换个 id 开新的；\`pin\`、\`top\` 不写是关，\`controls: ["pin", "top"]\` 才在窗口头上给人这两个开关。还有 \`close(id)\`、\`focus(id)\`、\`update(id, {…})\`、\`list()\`、\`self()\`（窗口里的页面拿自己的 \`args\`）、\`send(id, data)\`（传 JSON 给另一个窗口，\`"page"\` 是工作台页面），\`amo.on("message", (m) => …)\` 收 \`{ from, data }\`，\`amo.on("window", (e) => …)\` 知道窗口开了、关了、人点了钉住。工作台文件夹以外的 HTML 开成窗口，页面里的 \`amo.write\`、\`amo.say\` 会被拒（能读、能传话）；你确认那个页面可信时，开窗口写 \`trust: true\` 放开。
 
 改了 \`page.html\`，Studio 会自己刷新页面。
+
+## 本机服务
+
+页面要的数据多、要一直盯着什么东西时，写一个本机服务，放在 \`服务/<名字>/\`，里面一个 \`service.json\`，Studio 的后台替你起停、盯着它：
+
+\`\`\`json
+{ "schema": 1, "name": "desk-data", "title": "给人看的名字", "brief": "一句话说它做什么", "command": "node server.mjs", "cwd": ".", "port": 47810, "health": "/health", "autostart": false, "restart": "on-failure", "connect": "connect.json" }
+\`\`\`
+
+- \`name\` 和文件夹名一样，只用小写字母、数字、\`-\`；\`cwd\`、\`connect\` 只能在这个文件夹里。命令要一直在前台跑，不要自己转到后台。
+- 第一次起要人在 Studio 里批准（每个名字一次），你不能替人批准。\`autostart: true\` 的批准以后随 Studio 的后台一起起。
+- 听 \`127.0.0.1\` 的环境变量 \`AMO_SERVICE_PORT\`（就是 \`port\`）；除了 \`health\`，别的请求都要带口令 \`AMO_SERVICE_TOKEN\`（每次启动换一个）。\`health\` 回 2xx 算活着，连着 3 次不行就重启；\`restart: "never"\` 不重启。10 分钟里挂 5 次就停下，等人来点。
+- 停的时候是直接结束进程，来不及收尾；\`connect\` 写的那个文件 Studio 替你删。
+- 服务打印的东西 Studio 记在它自己的数据目录里，不进这个文件夹；要看让人在 Studio 里打开给你。
+- 服务只做读和推送，要改这个文件夹里的东西让页面走 \`amo.write\`。
 
 ## 给人弹窗口
 
