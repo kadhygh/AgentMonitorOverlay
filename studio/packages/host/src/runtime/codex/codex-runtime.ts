@@ -82,6 +82,8 @@ export type CodexRuntimeEvents = RuntimeEvents;
 export class CodexRuntime extends RuntimeBase {
   private readonly state = new Map<Id, SessionState>();
   private readonly attached = new WeakSet<CodexServerHandle["client"]>();
+  /** Threads a (re)connected server has still to resume, by session: runs it, or waits for it (resubscribe, threadReady). */
+  private readonly toResume = new Map<Id, () => Promise<void>>();
   private readonly usageCache = new Map<Id, AccountUsage>();
   private readonly modelCache = new Map<Id, { at: number; models: ModelOption[] }>();
   private readonly listingModels = new Map<string, Promise<ModelOption[]>>();
@@ -178,7 +180,7 @@ export class CodexRuntime extends RuntimeBase {
   /** `extra`: more input (a skill); `again`: the row of a message sent again (重新发送), reused instead of a new one. */
   private async send(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions = {}, again?: Id): Promise<{ mode: "start" | "steer" }> {
     const session = this.writable(sessionId);
-    const handle = await this.handleFor(session.profileId);
+    const handle = await this.threadReady(session);
     const st = this.sessionState(sessionId);
     const input: codex.v2.UserInput[] = [...(text ? [{ type: "text" as const, text, text_elements: [] }] : []), ...images.map((a) => ({ type: "localImage" as const, path: a.path })), ...extra];
     if (!session.title) this.updateSession(sessionId, { title: titleFromText(text) || "图片" });
@@ -246,7 +248,8 @@ export class CodexRuntime extends RuntimeBase {
     const st = this.sessionState(sessionId);
     const waiting = [...st.sent.values()].some((m) => m.itemId === itemId && m.kind === "steer");
     if (!waiting || !st.activeTurnId || !session.runtimeRef) return;
-    const handle = await this.handleFor(session.profileId);
+    const handle = await this.threadReady(session);
+    if (!st.activeTurnId) return;
     await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId: st.activeTurnId });
   }
 
@@ -424,7 +427,9 @@ export class CodexRuntime extends RuntimeBase {
       this.appendItem(sessionId, { type: "notice", level: "warning", message: `点了停止 ${Math.round(grace / 1000)} 秒后 Codex 还没停下，Studio 不再等它，把这一轮记成已停止。发一条消息即可接着对话；还不行的话重启 Studio。` });
       this.setStatus(sessionId, "idle");
     }, "taking it as stopped");
-    const handle = await this.handleFor(session.profileId);
+    const handle = await this.threadReady(session);
+    // Resumed on an app-server that came back without the turn: it is over, and settled there.
+    if (st.activeTurnId !== turnId) return;
     await handle.client.request("turn/interrupt", { threadId: session.runtimeRef, turnId });
   }
 
@@ -541,7 +546,7 @@ export class CodexRuntime extends RuntimeBase {
     const st = this.sessionState(sessionId);
     if (name === "compact" || name === "code-review") {
       if (st.activeTurnId) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
-      const handle = await this.handleFor(session.profileId);
+      const handle = await this.threadReady(session);
       // The person's command opens the turn in the conversation (Codex writes no message of its own for it).
       this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}` }, { method: "command" });
       if (name === "compact") {
@@ -618,30 +623,46 @@ export class CodexRuntime extends RuntimeBase {
     });
   }
 
-  /** After a (re)connect, subscribe again to every live thread served by this profile's server. */
+  /**
+   * After a (re)connect, subscribe again to every live thread served by this profile's server: one after another, but one
+   * something is to be done in at once goes first (threadReady).
+   */
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
     const loaded = this.loadedThreads(handle);
-    for (const s of this.store.listSessions()) {
-      if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
-      try {
-        // A restarted app-server loads the thread again; only then does the identity header need setting again. Without
-        // its turns (R3-11, 2026-12-04): every live thread's whole history came back, to be parsed on the Host's event
-        // loop right after it started, and only its status is read here (Studio keeps the items itself).
-        const r = await this.resumeThread(handle, s, loaded);
-        // Turn events may have been missed while disconnected; take the status from the server's view.
-        const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
-        const st = this.sessionState(s.id);
-        if (!active) {
-          st.activeTurnId = null;
-          this.settleTurn(s.id, true);
-        }
-        const current = this.store.getSession(s.id)!.status;
-        if (active && !inTurn(current)) this.setStatus(s.id, "running");
-        // Cut off from outside (the Host or the app-server went down mid-turn): red until a message carries it on.
-        if (!active && inTurn(current)) this.setStatus(s.id, "interrupted");
-      } catch (err) {
-        this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
+    const all = this.store.listSessions().filter((s) => s.profileId === handle.profileId && s.runtimeRef && !s.archivedAt && s.kind !== "sub");
+    const turns = all.map((s) => {
+      let going: Promise<void> | null = null;
+      const resume = () =>
+        (going ??= this.resubscribeOne(handle, s, loaded).finally(() => {
+          // A later connection has put its own there.
+          if (this.toResume.get(s.id) === resume) this.toResume.delete(s.id);
+        }));
+      this.toResume.set(s.id, resume);
+      return resume;
+    });
+    for (const resume of turns) await resume();
+  }
+
+  /** One thread of resubscribe; a failure is a line in the log (what is done in the session then says so itself). */
+  private async resubscribeOne(handle: CodexServerHandle, s: Session, loaded: Promise<ReadonlySet<string> | null>): Promise<void> {
+    try {
+      // A restarted app-server loads the thread again; only then does the identity header need setting again. Without
+      // its turns (R3-11, 2026-12-04): every live thread's whole history came back, to be parsed on the Host's event
+      // loop right after it started, and only its status is read here (Studio keeps the items itself).
+      const r = await this.resumeThread(handle, s, loaded);
+      // Turn events may have been missed while disconnected; take the status from the server's view.
+      const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
+      const st = this.sessionState(s.id);
+      if (!active) {
+        st.activeTurnId = null;
+        this.settleTurn(s.id, true);
       }
+      const current = this.store.getSession(s.id)!.status;
+      if (active && !inTurn(current)) this.setStatus(s.id, "running");
+      // Cut off from outside (the Host or the app-server went down mid-turn): red until a message carries it on.
+      if (!active && inTurn(current)) this.setStatus(s.id, "interrupted");
+    } catch (err) {
+      this.emit("log", `thread/resume failed for ${s.id}: ${String(err)}`);
     }
   }
 
@@ -791,6 +812,17 @@ export class CodexRuntime extends RuntimeBase {
     } finally {
       stop();
     }
+  }
+
+  /**
+   * The session's server, with its thread loaded: one resubscribe has not come to yet is resumed now (R3-31: a message or
+   * /compact as the first thing after a restart failed with "thread not found"). thread/fork and thread/name/set do not
+   * need it: they read the thread from disk.
+   */
+  private async threadReady(session: Session): Promise<CodexServerHandle> {
+    const handle = await this.handleFor(session.profileId);
+    await this.toResume.get(session.id)?.();
+    return handle;
   }
 
   private async handleFor(profileId: Id): Promise<CodexServerHandle> {
