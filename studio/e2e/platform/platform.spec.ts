@@ -931,6 +931,12 @@ test("AMO 中转 from the platform (2026-10-28): listed after Studio as 「AMO �
     await new Promise((r) => setTimeout(r, 1500));
     expect(await look()).toMatchObject({ icon: "platform" });
 
+    // The pids of the 中转 opened above (both ended) are another program's by now, as happens within seconds on a busy
+    // machine (R4-4, 2026-12-07: the status below then had 「· 正在运行」): this test's process stands in for it.
+    const launchedFile = join(root, "roaming", "launched.json");
+    const { relay: opened } = JSON.parse(readFileSync(launchedFile, "utf8")) as { relay: Array<{ exe: string }> };
+    writeFileSync(launchedFile, JSON.stringify({ relay: [{ ...opened[0], pid: process.pid }] }));
+
     // A new shell published: updated here like the others (a relay from the platform never replaces its own files).
     own.publish("relay", "0.9.1", relayTool("0.9.1"), { name: "AMO Relay", exe: "run.cmd", notes: "- 外壳的一处修正" });
     await refresh(page);

@@ -125,7 +125,7 @@ export interface InstallerOptions {
   indexFile?: string;
   /** Whether a program runs from this tool's folder (uninstall refuses then). */
   isRunning?: (tool: string) => Promise<boolean>;
-  /** The exe paths of the running programs (system.ts runningExePaths): a version folder one runs from is not removed. */
+  /** The exe paths of the running programs (system.ts runningProcesses): a version folder one runs from is not removed. */
   runningPaths?: () => Promise<string[]>;
   now?: () => Date;
 }

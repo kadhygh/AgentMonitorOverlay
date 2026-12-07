@@ -11,24 +11,43 @@ export function powershell(): string {
   return existsSync(full) ? full : "powershell.exe";
 }
 
-/** The exe paths of this user's running processes (UTF-8, so folders with Chinese names come through). */
-export function runningExePaths(): Promise<string[]> {
+/** A running process: its exe's name, and the exe's path where Windows tells it (not of an elevated or a system one). */
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  path: string | null;
+  /** When it started (ms); null where Windows does not say. */
+  started: number | null;
+}
+
+/** The running processes (UTF-8, so folders with Chinese names come through); empty when Windows could not be asked. */
+export function runningProcesses(): Promise<ProcessInfo[]> {
   if (process.platform !== "win32") return Promise.resolve([]);
   // One line on stdin, not an encoded command (10-28: an antivirus took encoded PowerShell in AMO for a trojan).
   // CIM, not Get-Process (2026-11-03): Get-Process's .Path opens every process and took 10.9 s here (the platform read
   // 正在连接 that long after each login, and an install's clean-up would wait as long); Win32_Process gives the same
   // list (compared: the same 107 paths) in under a second.
-  const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ExecutablePath -ErrorAction SilentlyContinue | ForEach-Object { $_.ExecutablePath } | Where-Object { $_ } | Sort-Object -Unique\n";
+  const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId, Name, ExecutablePath, CreationDate -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.ProcessId)|$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') })|$($_.Name)|$($_.ExecutablePath)\" }\n";
   return new Promise((done) => {
     const child = spawn(powershell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
     child.on("error", () => done([]));
-    child.on("close", () => done(out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)));
+    child.on("close", () => done(parseProcesses(out)));
     child.stdin.on("error", () => undefined);
     child.stdin.end(script);
   });
 }
+
+/** runningProcesses' lines, `pid|started|name|path` (no file name has a |). */
+export function parseProcesses(out: string): ProcessInfo[] {
+  return out.split(/\r?\n/).flatMap((l) => {
+    const m = /^(\d+)\|([^|]*)\|([^|]*)\|(.*)$/.exec(l.trim());
+    return m ? [{ pid: Number(m[1]), name: m[3]!, path: m[4]! || null, started: Date.parse(m[2]!) || null }] : [];
+  });
+}
+
+export const exePaths = (processes: readonly ProcessInfo[]): string[] => [...new Set(processes.flatMap((p) => (p.path ? [p.path] : [])))];
 
 /** Which of these folders a running process was started from (case-insensitive prefix, as Windows paths are). */
 export function foldersInUse(paths: readonly string[], folders: readonly string[]): boolean[] {

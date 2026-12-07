@@ -63,7 +63,7 @@ export interface InstallOptions extends SourceOptions {
   stallMs?: number;
   /** Pauses between tries of the download (default 2, 5, 10 s). */
   retryDelaysMs?: number[];
-  /** The exe paths of the running programs (system.ts runningExePaths): a launcher moved aside is removed only when none runs from the launcher. */
+  /** The exe paths of the running programs (system.ts runningProcesses): a launcher moved aside is removed only when none runs from the launcher. */
   runningPaths?: () => Promise<string[]>;
   signal?: AbortSignal;
 }

@@ -12,8 +12,8 @@ import { NOTES_SETTINGS_ARG, NOTES_TODO_ARG, QUIT_ARG, TOGGLE_ARG, type TrayClic
 import { rootDrive, rootWritable, type RootDrive } from "./root-check.js";
 import { currentExe, entryExe, loginItemExe, restartArgs, SELF, selfPlace, selfStanding, type SelfPlace } from "./self-update.js";
 import { channelFromArgs, readSettings, updateSettings } from "./settings.js";
-import { inFolder, Launched, logTiming, ownRunningFile, pidAlive, readOwnRunning, type RunningRecord } from "./running.js";
-import { foldersInUse, killProcess, QUIT_SINCE, runningExePaths, runningVersions, stopStudio, studioHealth, studioHostPid, studioRestart, waitForExit, type StudioHealth, type StudioStop } from "./system.js";
+import { inFolder, isStranger, isSurelyIt, Launched, logTiming, ownRunningFile, pidAlive, readOwnRunning, type RunningRecord } from "./running.js";
+import { exePaths, foldersInUse, killProcess, QUIT_SINCE, runningProcesses, runningVersions, stopStudio, studioHealth, studioHostPid, studioRestart, waitForExit, type ProcessInfo, type StudioHealth, type StudioStop } from "./system.js";
 import { agyWingetPlan, CLAUDE_INSTALL_COMMAND, downloadUrl, EnvironmentChecker, latestVersion, runUpdate, studioSdkClaudeCodeVersion, updatePlan, type UpdatePlan, type UpdateRun } from "./environment.js";
 import type { EnvFrom, EnvironmentView, EnvItemView, EnvTaskView, EnvUpdateResult } from "./environment-view.js";
 import { claudeSources, installClaude } from "./claude-install.js";
@@ -59,6 +59,8 @@ export interface PlatformOptions {
   fetch?: typeof fetch;
   /** Exe paths of running processes (tests hand in their own). */
   runningPaths?: () => Promise<string[]>;
+  /** The running processes with their pids (tests hand in their own; with only `runningPaths`, no pid is known). */
+  processes?: () => Promise<ProcessInfo[]>;
   /** 用完整包's download: Electron's net.fetch in the app (another network stack than the update's); tests: `fetch`. */
   packageFetch?: typeof fetch;
   /** 用完整包's unpacking (default: Windows' tar). */
@@ -121,6 +123,8 @@ export class Platform implements PlatformCalls {
   private readonly results = new Map<string, ToolView["result"]>();
   /** What the platform started (running.ts's layer 2). */
   private readonly launched: Launched;
+  /** Records (pid and exe) whose pid Windows said is another program's (running.ts). */
+  private readonly strangers = new Set<string>();
   private loginError: string | null = null;
   private loggingIn = false;
   private profile: PlatformView["profile"] = { state: "idle", data: null, message: null };
@@ -147,7 +151,7 @@ export class Platform implements PlatformCalls {
       appsDir: join(this.place.root, "apps"),
       programsFile: programsFile(options.env),
       isRunning: async (tool) => (await this.checkRunning([tool]))[tool] === true,
-      runningPaths: () => (this.options.runningPaths ?? runningExePaths)(),
+      runningPaths: () => this.runningPaths(),
     });
   }
 
@@ -451,14 +455,28 @@ export class Platform implements PlatformCalls {
   // ---- server and machine
 
   /** Layer 3 (running.ts): every process's exe — also a helper left in the folder; what installing and removing go by. */
-  private async checkRunning(ids: string[]): Promise<Record<string, boolean>> {
-    const paths = await (this.options.runningPaths ?? runningExePaths)();
+  private async checkRunning(ids: string[], list?: readonly ProcessInfo[]): Promise<Record<string, boolean>> {
+    const paths = exePaths(list ?? (await this.processes()));
     const inUse = foldersInUse(paths, ids.map((id) => this.installer.toolDir(id)));
     return Object.fromEntries(ids.map((id, i) => [id, inUse[i] === true]));
   }
 
-  /** Layers 1 and 2 (running.ts): the processes known to be this tool, alive and run from its folder. */
+  private async processes(): Promise<ProcessInfo[]> {
+    if (this.options.processes) return this.options.processes();
+    if (this.options.runningPaths) return (await this.options.runningPaths()).map((path) => ({ pid: 0, name: basename(path), path, started: null }));
+    return runningProcesses();
+  }
+
+  private async runningPaths(): Promise<string[]> {
+    return exePaths(await this.processes());
+  }
+
+  /** Layers 1 and 2 (running.ts): the processes known to be this tool, alive, run from its folder, not found a stranger. */
   private knownProcesses(tool: string, folderOf = tool): RunningRecord[] {
+    return this.records(tool, folderOf).filter((r) => !this.strangers.has(`${r.pid} ${r.exe}`));
+  }
+
+  private records(tool: string, folderOf = tool): RunningRecord[] {
     let dir: string;
     try {
       dir = this.installer.toolDir(folderOf);
@@ -470,11 +488,16 @@ export class Platform implements PlatformCalls {
     return all.filter((r, i) => all.findIndex((o) => o.pid === r.pid) === i);
   }
 
-  /** The cards' 正在运行: what layers 1 and 2 know runs, Windows asked only about the rest. */
+  /**
+   * The cards' 正在运行: Windows asked each time, for the tools layers 1 and 2 do not know and to see that a record's pid
+   * is still that program's. The records are read once Windows has answered: a tool opened or closed meanwhile counts.
+   */
   private async quickRunning(ids: string[]): Promise<Record<string, boolean>> {
-    const known = Object.fromEntries(ids.map((id) => [id, this.knownProcesses(id).length > 0]));
-    const rest = ids.filter((id) => !known[id]);
-    return rest.length ? { ...known, ...(await this.checkRunning(rest)) } : known;
+    const list = await this.processes();
+    // Not asked (no PowerShell): what was found out before stays.
+    if (list.length) for (const id of ids) for (const r of this.records(id)) this.strangers[isStranger(r, list, this.installer.toolDir(id)) ? "add" : "delete"](`${r.pid} ${r.exe}`);
+    const inUse = await this.checkRunning(ids, list);
+    return Object.fromEntries(ids.map((id) => [id, inUse[id] === true || this.knownProcesses(id).length > 0]));
   }
 
   /**
@@ -695,7 +718,7 @@ export class Platform implements PlatformCalls {
       else {
         const health = exeOf === "studio" && tool === "studio" ? await studioHealth(readSettings(this.options.env).studioDataDir, this.options.fetch).catch(() => null) : null;
         const exe = basename(this.programs()[exeOf]?.exe ?? "").toLowerCase();
-        const paths = health?.hostUp && health.version ? [] : await (this.options.runningPaths ?? runningExePaths)().catch(() => [] as string[]);
+        const paths = health?.hostUp && health.version ? [] : await this.runningPaths().catch(() => [] as string[]);
         const said = health?.hostUp && health.version && /^\d+\.\d+\.\d+$/.test(health.version) ? [health.version] : [];
         old = [...said, ...runningVersions(exe ? paths.filter((p) => basename(p).toLowerCase() === exe) : paths, this.installer.toolDir(exeOf))].filter((v) => compareVersions(v, since) < 0);
       }
@@ -781,7 +804,10 @@ export class Platform implements PlatformCalls {
     // the one started ends, which the record then says by itself.
     if (args.includes(QUIT_ARG)) return { ok: true };
     const as = args.includes("--amo-app=notes") ? "notes" : tool;
-    if (typeof pid === "number") this.launched.record(as, { pid, exe: plan.spec.file });
+    if (typeof pid === "number") {
+      this.strangers.delete(`${pid} ${plan.spec.file}`);
+      this.launched.record(as, { pid, exe: plan.spec.file });
+    }
     if (this.knownProcesses(as).length && !this.running[as]) {
       this.running = { ...this.running, [as]: true };
       this.changed();
@@ -841,6 +867,8 @@ export class Platform implements PlatformCalls {
     const steps: string[] = [];
     const step = (name: string) => steps.push(`${name} ${Date.now() - started} ms`);
     try {
+      // Before it quits: its shell removes the file.
+      const shell = readOwnRunning(ownRunningFile("studio", this.options.env, dataDir));
       const stop = await (this.options.stopStudio ?? ((dir: string) => stopStudio(dir, this.options.fetch)))(dataDir);
       if (!stop.ok) {
         if (stop.reason === "running") done("warn", `${stop.running} 个会话进行中，没有重启。等它们停下后再重启 Studio。`);
@@ -861,10 +889,19 @@ export class Platform implements PlatformCalls {
       // its windows are closed — so it is ended rather than leaving the person to the task manager.
       let forced = false;
       if (stop.shell !== undefined && left.includes(stop.shell) && !(stop.host !== undefined && left.includes(stop.host))) {
-        (this.options.killProcess ?? killProcess)(stop.shell);
-        forced = true;
-        left = await wait(left, 5000);
-        step("强制结束旧窗口进程");
+        // Only when Windows says it is that very process (R4-4, 2026-12-07): a shell that crashed leaves its shell.json,
+        // and its pid may be another program's by now. That one is let be: the old shell is gone. Not sure: not ended,
+        // the person is told it still runs.
+        const pid = stop.shell;
+        const rec = shell?.pid === pid ? shell : null;
+        const list = rec ? await this.processes().catch(() => [] as ProcessInfo[]) : [];
+        if (rec && isStranger(rec, list, null)) left = left.filter((p) => p !== pid);
+        else if (rec && isSurelyIt(rec, list)) {
+          (this.options.killProcess ?? killProcess)(pid);
+          forced = true;
+          left = await wait(left, 5000);
+          step("强制结束旧窗口进程");
+        } else left = await wait(left, 0);
       }
       if (left.length) {
         done("error", `旧的 Studio 还没退出（进程 ${left.join("、")}，等了 ${Math.round((Date.now() - started) / 1000)} 秒），没有打开新版。它退出后点「打开」就是新版。`);
@@ -1207,8 +1244,8 @@ export class Platform implements PlatformCalls {
     try {
       const common = { downloadsDir: this.envDownloadsDir(it.id as "claude" | "codex" | "agy"), runEnv: startEnv(this.options.env), onProgress };
       let setup: string | null = null;
-      if (it.id === "claude") await installClaude(version, from, { ...this.claudeOptions(), ...common, runningPaths: () => (this.options.runningPaths ?? runningExePaths)(), ...(this.options.claudeRun ? { run: this.options.claudeRun } : {}) });
-      else if (it.id === "agy") setup = (await installAgy(version, from, { ...this.agyOptions(), ...common, runningPaths: () => (this.options.runningPaths ?? runningExePaths)(), ...(this.options.agyRun ? { run: this.options.agyRun } : {}) })).setup;
+      if (it.id === "claude") await installClaude(version, from, { ...this.claudeOptions(), ...common, runningPaths: () => this.runningPaths(), ...(this.options.claudeRun ? { run: this.options.claudeRun } : {}) });
+      else if (it.id === "agy") setup = (await installAgy(version, from, { ...this.agyOptions(), ...common, runningPaths: () => this.runningPaths(), ...(this.options.agyRun ? { run: this.options.agyRun } : {}) })).setup;
       else await installCodex(version, from, { ...this.codexOptions(), ...common, npm: npm!, ...(this.options.npmRun ? { run: this.options.npmRun } : {}) });
       const fresh = await this.environment(true);
       const now = fresh.items.find((i) => i.id === it.id);
@@ -1232,7 +1269,7 @@ export class Platform implements PlatformCalls {
   private async codexRunning(it: EnvItemView): Promise<string | null> {
     const dir = this.options.env.APPDATA ? join(this.options.env.APPDATA, "npm", "node_modules", "@openai", "codex").toLowerCase() + "\\" : null;
     if (!dir || !it.version) return null;
-    const paths = await (this.options.runningPaths ?? runningExePaths)().catch(() => [] as string[]);
+    const paths = await this.runningPaths().catch(() => [] as string[]);
     if (!paths.some((p) => p.toLowerCase().startsWith(dir))) return null;
     return `${it.name} 正在运行（Studio 的 Codex 会话在后台开着它，或者终端里开着 codex），这时 Windows 不让替换它：先在托盘里「完全退出 Studio」、关掉终端里的 codex，再更新。`;
   }
@@ -1252,7 +1289,7 @@ export class Platform implements PlatformCalls {
     if (!it || !plan) return { ok: false, message: "这一项不能在这里更新。", view };
     if (plan.packageDir) {
       const dir = plan.packageDir.toLowerCase() + "\\";
-      const paths = await (this.options.runningPaths ?? runningExePaths)().catch(() => [] as string[]);
+      const paths = await this.runningPaths().catch(() => [] as string[]);
       if (paths.some((p) => p.toLowerCase().startsWith(dir))) return { ok: false, message: `${it.name} 正在运行（Studio 的 Codex 会话在后台开着它，或者终端里开着 codex），这时 Windows 不让替换它：先在托盘里「完全退出 Studio」、关掉终端里的 codex，再更新。`, view };
     }
     this.envUpdating = id;
