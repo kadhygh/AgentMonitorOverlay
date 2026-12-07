@@ -31,7 +31,8 @@ export class ClaudeTurns {
     this.core.setStatus(sessionId, waitingStatus(live));
   }
 
-  end(live: Live, state: TurnState, usage?: Usage, contextWindow?: number): void {
+  /** `error`: why it failed, kept on the turn as the other runtimes do (R3-29: what a report to another session says). */
+  end(live: Live, state: TurnState, usage?: Usage, contextWindow?: number, error?: string): void {
     const turn = live.turn;
     if (!turn) return;
     live.turn = null;
@@ -43,6 +44,7 @@ export class ClaudeTurns {
             ...it,
             state,
             endedAt: this.core.now().toISOString(),
+            ...(state === "failed" && error ? { error } : {}),
             ...(turn.lastMessage ? { forkPoint: turn.lastMessage } : {}),
             ...(usage
               ? {

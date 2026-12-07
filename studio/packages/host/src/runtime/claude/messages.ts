@@ -248,7 +248,10 @@ export class ClaudeMessages {
     // A turn that gave way to 立即发送 ends like a stopped one (the CLI says error_during_execution); the message runs next.
     const gaveWay = live.givingWay && m.is_error;
     live.givingWay = false;
-    turns.end(live, live.interrupted || gaveWay ? "interrupted" : m.is_error ? "failed" : "completed", usage, contextWindow || undefined);
+    // An API error (529, a refused request) has no `errors`: the CLI says it as a reply, which is the result's text.
+    const { errors, result } = m as { errors?: string[]; result?: string };
+    const why = m.is_error ? errors?.join("\n") || result?.trim() || `回合出错（${m.subtype}）` : undefined;
+    turns.end(live, live.interrupted || gaveWay ? "interrupted" : m.is_error ? "failed" : "completed", usage, contextWindow || undefined, why);
     const limited = live.limitText !== null;
     if (live.interrupted || gaveWay) {
       live.interrupted = false;
@@ -257,7 +260,6 @@ export class ClaudeMessages {
       // A usage limit: the CLI has said so in the conversation; the wake bar shows when it resets.
       this.core.setStatus(sessionId, "idle");
     } else if (m.is_error) {
-      const errors = (m as { errors?: string[] }).errors;
       // A refusal has said so already (its notices and the CLI's own message).
       const refused = (m as { stop_reason?: string | null }).stop_reason === "refusal";
       if (!refused || errors?.length) this.core.appendItem(sessionId, { type: "error", message: errors?.join("\n") || `回合出错（${m.subtype}）` }, { method: "result" });

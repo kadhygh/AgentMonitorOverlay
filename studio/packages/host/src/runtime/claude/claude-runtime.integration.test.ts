@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AccountUsage, ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, TINY_PNG_BASE64, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
+import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { ClaudeRuntime } from "./claude-runtime.js";
@@ -76,6 +77,28 @@ describe("ClaudeRuntime", () => {
     await until(() => agentTexts(s.id).includes("MOCK: opts two") && status(s.id) === "idle", "second reply");
     const second = mock.requests.filter((r) => r.lastUserText === "opts two" && r.tools.length).at(-1)!.body as Record<string, unknown>;
     expect(second).toMatchObject({ model: "mock-claude-c", output_config: { effort: "low" } });
+  }, 120_000);
+
+  it("keeps on a failed turn the API error the CLI gave as its reply, and tells it to the session it reports to (R3-29)", async () => {
+    // As on 12-07: 529 until the CLI gives up (here at once), the error said as a reply, the result an error without `errors`.
+    const own = new ClaudeRuntime({
+      store,
+      profiles: PROFILES,
+      providers: { mock: { ...mockClaudeProvider(mock.baseUrl), env: { ...mockClaudeProvider(mock.baseUrl).env, CLAUDE_CODE_MAX_RETRIES: "0" } } },
+      credentials: new StaticCredentialReader({ mock: "mock-key" }),
+      claudeHome,
+    });
+    try {
+      const s = await own.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[retry:99]] overloaded" });
+      await until(() => status(s.id) === "error", "the failed turn");
+      expect(agentTexts(s.id).at(-1)).toMatch(/API Error.*529.*Overloaded/s);
+      const turn = items(s.id).find((i) => i.type === "turn") as Extract<SessionItem, { type: "turn" }>;
+      expect(turn).toMatchObject({ state: "failed", error: agentTexts(s.id).at(-1) });
+      const service = new HostService(store, own, PROFILES, { commonDir: join(root, "common") });
+      expect(service.collab.matters.turnResult(store.getSession(s.id)!, turn, "s-lead")).toBe(`出错停下了：${turn.error}`);
+    } finally {
+      await own.closeAll();
+    }
   }, 120_000);
 
   it("runs a turn and continues the same Claude session on the next message", async () => {

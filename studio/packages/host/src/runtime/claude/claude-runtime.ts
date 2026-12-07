@@ -1039,7 +1039,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.clearIdle(live);
     for (const id of live.streaming) this.updateItem(id, (it) => (it.type === "agent" ? { ...it, markdown: live.text.get(id) ?? it.markdown, streaming: false } : it));
     for (const t of live.thinking) this.updateItem(t.itemId, (it) => (it.type === "reasoning" ? { ...it, text: live.text.get(t.itemId) ?? it.text, streaming: false } : it));
-    this.turns.end(live, err && !live.interrupted ? "failed" : "interrupted");
+    this.turns.end(live, err && !live.interrupted ? "failed" : "interrupted", undefined, undefined, err ? `Claude 会话异常结束：${firstLine(err)}` : undefined);
     this.asks.dropAll(live);
     for (const id of live.tools.values()) this.updateItem(id, (it) => (it.type === "tool" && it.status === "running" ? { ...it, status: "failed" } : it));
     // Background commands end with their Claude Code process.

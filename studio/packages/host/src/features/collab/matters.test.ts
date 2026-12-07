@@ -249,6 +249,13 @@ describe("本机的事项", () => {
     const replyOf = (markdown: string) => store.appendItem({ id: `i-agent-${markdown.length}`, sessionId: b.id, createdAt: new Date().toISOString(), type: "agent", markdown, streaming: false });
     const sendToA = (text: string) => service.collab.sendMail(b.id, { kind: "session", sessionId: a.id }, text, { hold: true });
 
+    it("a failed turn: its error, cut at 1000 (R3-29)", () => {
+      const failed = (error?: string) => service.collab.matters.turnResult(store.getSession(b.id)!, { ...turnOf(new Date().toISOString()), state: "failed", ...(error ? { error } : {}) }, a.id);
+      expect(failed("API Error: 529 Overloaded.")).toBe("出错停下了：API Error: 529 Overloaded.");
+      expect(failed("错".repeat(1200))).toBe(`出错停下了：${"错".repeat(1000)}…（后面省略）`);
+      expect(failed()).toBe("出错停下了：（没有错误信息）");
+    });
+
     it("the reply adds to a short message: the reply comes along, cut at 4000, with the message's number", () => {
       const turn = turnOf(new Date(Date.now() - 1000).toISOString());
       const m = sendToA("第 5 步：mailbox_send 可用");

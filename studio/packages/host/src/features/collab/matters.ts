@@ -575,7 +575,10 @@ export class LocalMatters extends Feature<"sessions"> {
    */
   turnResult(s: Session, turn: Extract<import("@amo-studio/protocol").SessionItem, { type: "turn" }>, to: Id, matterId?: Id): string {
     if (turn.state === "interrupted") return "被人停下了，还没有结论。它接着做完后，结果会再转给你。";
-    if (turn.state === "failed") return `出错停下了：${turn.error ?? "（没有错误信息）"}`;
+    if (turn.state === "failed") {
+      const error = turn.error?.trim() || "（没有错误信息）";
+      return `出错停下了：${error.length > REPORT_ERROR_MAX ? `${error.slice(0, REPORT_ERROR_MAX)}…（后面省略）` : error}`;
+    }
     const sent = this.store.listMailFrom(s.id, turn.startedAt).filter((m) => m.to.kind === "session" && m.to.sessionId === to && m.via !== "report" && (!matterId || !m.matter || m.matter === matterId));
     const seqs = sent.map((m) => `#${m.seq}`).join("、");
     const [last] = this.store.findItems(s.id, "agent", {}, { newest: true, limit: 1 });
@@ -839,6 +842,8 @@ export class LocalMatters extends Feature<"sessions"> {
 
 /** How much of a reply a report carries. */
 const REPORT_MAX = 4000;
+/** How much of a failed turn's error (R3-29). */
+const REPORT_ERROR_MAX = 1000;
 
 const oneLine = (t: string, max = 80) => {
   const s = t.replace(/\s+/g, " ").trim();
