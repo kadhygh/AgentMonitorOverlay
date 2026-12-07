@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
 import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
@@ -6,7 +6,7 @@ import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconFork, IconTerminal, IconSparkle } from "./icons.js";
 import { ProcessGroup, Shimmer, MemberRow } from "./ProcessRows.js";
-import { buildTranscript, clock, foldable, formatDuration, formatTokens, outputSpeed, segmentMembers, shownUsage, turnLabel, waitsForBackground, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
+import { buildTranscript, clock, foldable, formatDuration, formatTokens, keepUnchanged, outputSpeed, segmentMembers, shownUsage, turnLabel, waitsForBackground, windowStart, type AgentItem, type ApprovalItem, type Row, type Segment, type TurnItem } from "./turns.js";
 import type { TranscriptView } from "./prefs.js";
 import { MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
@@ -105,7 +105,8 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
   const idle = !!session && !inTurn(session.status);
   const delivery = useMemo(() => ({ onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) }), [onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, sendNowOff, withdrawOff]);
   const sessionRunning = session?.status === "running" || session?.status === "awaiting-approval" || session?.status === "awaiting-answer";
-  const segments = useMemo(() => buildTranscript(items, sessionRunning), [items, sessionRunning]);
+  const built = useRef<Segment[]>([]);
+  const segments = useMemo(() => (built.current = keepUnchanged(built.current, buildTranscript(items, sessionRunning))), [items, sessionRunning]);
   const reviewCtx = review ?? null;
   // Turns the person unfolded or folded, against how finished turns start: folded, except in 详细 (2026-11-04, the
   // user: the replies in between and the work's headings are what is read there) — 完全展开 does not fold at all.
@@ -165,7 +166,23 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
     return () => window.removeEventListener(REVEAL_ITEM_EVENT, reveal);
   }, []);
 
-  const highlights = (id: string) => annotations.filter((a) => a.itemId === id && !a.sentAt);
+  // What every turn is given stays the same between two pieces of a streaming reply, so only the turn that changed is
+  // drawn again (R4-5: TurnView and RowView are memo; what else a turn shows comes through the contexts).
+  const highlights = useCallback((id: string) => annotations.filter((a) => a.itemId === id && !a.sentAt), [annotations]);
+  const calls = useRef({ onApprove, onJump });
+  calls.current = { onApprove, onJump };
+  const approve = useCallback<TranscriptProps["onApprove"]>((item, decision) => calls.current.onApprove(item, decision), []);
+  const jump = useCallback((id: string) => calls.current.onJump(id), []);
+  const toggle = useCallback(
+    (key: string) =>
+      setToggled((cur) => {
+        const next = new Set(cur);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        return next;
+      }),
+    [],
+  );
   const last = segments.at(-1);
   const runningTurn = last?.running ? last.turn : null;
 
@@ -188,17 +205,10 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
           model={model}
           busy={busy}
           unfolded={toggled.has(seg.key) !== startsOpen}
-          onToggle={() =>
-            setToggled((cur) => {
-              const next = new Set(cur);
-              if (next.has(seg.key)) next.delete(seg.key);
-              else next.add(seg.key);
-              return next;
-            })
-          }
+          onToggle={toggle}
           highlights={highlights}
-          onApprove={onApprove}
-          onJump={onJump}
+          onApprove={approve}
+          onJump={jump}
         />
         </RowBoundary>
       ))}
@@ -229,7 +239,7 @@ function scrollerOf(el: HTMLElement): HTMLElement | null {
   return null;
 }
 
-function TurnView({
+const TurnView = memo(function TurnView({
   seg,
   latest,
   recent,
@@ -249,7 +259,7 @@ function TurnView({
   model: string;
   busy: boolean;
   unfolded: boolean;
-  onToggle(): void;
+  onToggle(key: string): void;
   highlights(id: string): Annotation[];
   onApprove: TranscriptProps["onApprove"];
   onJump(id: string): void;
@@ -269,7 +279,7 @@ function TurnView({
           className={`turn-fold${canFold ? "" : " static"}${seg.turn?.state === "failed" ? " failed" : seg.turn?.state === "interrupted" ? " stopped" : ""}`}
           data-testid="turn-fold"
           aria-expanded={canFold ? !folded : undefined}
-          onClick={() => canFold && onToggle()}
+          onClick={() => canFold && onToggle(seg.key)}
           tabIndex={canFold ? 0 : -1}
         >
           <span className="turn-fold-label">{turnLabel(seg.turn)}</span>
@@ -317,9 +327,9 @@ function TurnView({
       )}
     </section>
   );
-}
+});
 
-function RowView({
+const RowView = memo(function RowView({
   row,
   view,
   flat,
@@ -342,7 +352,7 @@ function RowView({
     return <ProcessGroup members={row.members} closed={row.closed} view={view} flat={flat || (view === "detailed" && !row.closed)} onJump={onJump} />;
   }
   return <StandaloneItem item={row.item} busy={busy} highlights={highlights} onApprove={onApprove} />;
-}
+});
 
 function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionItem; busy: boolean; highlights(id: string): Annotation[]; onApprove: TranscriptProps["onApprove"] }) {
   switch (item.type) {

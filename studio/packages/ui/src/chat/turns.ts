@@ -123,6 +123,33 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
   });
 }
 
+const sameList = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
+const sameRow = (a: Row, b: Row) =>
+  a.key === b.key && (a.kind === "group" ? b.kind === "group" && a.closed === b.closed && sameList(a.members, b.members) : b.kind === "item" && a.item === b.item);
+
+/**
+ * `next`, with the turns and rows of `prev` that are still the same in their place (R4-5, 2026-12-08): buildTranscript
+ * makes every one anew, so each piece of a streaming reply drew all the turns on screen again (about 9 ms in a long
+ * conversation, plans/long-conversation.md). An item that changes is a new object wherever it is in the conversation (a
+ * late result, an answered approval), so its turn is never taken for the same.
+ */
+export function keepUnchanged(prev: readonly Segment[], next: Segment[]): Segment[] {
+  if (!prev.length) return next;
+  const before = new Map(prev.map((s) => [s.key, s]));
+  return next.map((seg) => {
+    const old = before.get(seg.key);
+    if (!old) return seg;
+    const oldRows = new Map(old.rows.map((r) => [r.key, r]));
+    const rows = seg.rows.map((r) => {
+      const was = oldRows.get(r.key);
+      return was && sameRow(was, r) ? was : r;
+    });
+    const same = old.turn === seg.turn && old.answer === seg.answer && old.running === seg.running && old.interleaved === seg.interleaved && sameList(old.inputs, seg.inputs) && sameList(old.tail, seg.tail) && sameList(old.rows, rows);
+    return same ? old : { ...seg, rows };
+  });
+}
+
 /**
  * A Claude background subagent hands its report back with the SubagentHandback tool, not as a reply (2026-11-03, 问题
  * #13): the report is its answer. Since then the Host records it as a reply; sessions recorded before still have only
@@ -130,6 +157,16 @@ export function buildTranscript(items: readonly SessionItem[], sessionRunning: b
  */
 export function handbackReply(item: SessionItem | undefined): AgentItem | null {
   if (item?.type !== "tool" || item.name !== "SubagentHandback" || item.status !== "completed" || !item.input) return null;
+  // The same reply for the same row each time (keepUnchanged tells by it), read from its input once.
+  let reply = handbacks.get(item);
+  if (reply === undefined) handbacks.set(item, (reply = readHandback(item)));
+  return reply;
+}
+
+const handbacks = new WeakMap<ToolItem, AgentItem | null>();
+
+function readHandback(item: ToolItem): AgentItem | null {
+  if (!item.input) return null;
   const markdown = handbackMessage(item.input);
   if (!markdown) return null;
   const { id, sessionId, seq, createdAt, raw } = item;

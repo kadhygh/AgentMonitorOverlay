@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { PREVIEW_IMAGE_TYPES, remoteFileKind, type FileDiff } from "@amo-studio/protocol";
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { ActionMenu } from "../lib/ActionMenu.js";
@@ -148,7 +148,7 @@ export function FileLinks({
   link,
   workspaceId,
   sessionId = null,
-  onPreview,
+  onPreview: preview,
   onError,
   remoteTask,
   children,
@@ -175,7 +175,12 @@ export function FileLinks({
     return { link, workspaceId, sessionId, vscode: false, remote: true, remoteTask, open, preview: open, editor: open, menu: (e, target, image) => setMenu({ x: e.clientX, y: e.clientY, target, ...(image ? { image } : {}) }) };
   }, [remoteTask, link, workspaceId, sessionId]);
 
-  const fail = useCallback((err: unknown) => onError?.(message(err)), [onError]);
+  // The page makes these anew as it draws; the links get the same ones, or each piece of a streaming reply would draw
+  // every file name in the conversation again (R4-5).
+  const given = useRef({ preview, onError });
+  given.current = { preview, onError };
+  const onPreview = useCallback((t: PreviewTarget) => given.current.preview(t), []);
+  const fail = useCallback((err: unknown) => given.current.onError?.(message(err)), []);
   const editor = useCallback(
     (t: PreviewTarget) => {
       if (!vscode) return viewFile(t, workspaceId, sessionId);

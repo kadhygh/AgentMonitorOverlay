@@ -13,7 +13,7 @@ import { launchStudio, showMainWindow, type Studio } from "../../e2e/support/stu
 // R4-3 (2026-12-07, plans/long-conversation.md): how long a long conversation takes to open, and what a streaming reply
 // costs in it. In studio/, after `npm run build`, one part at a time (each holds the e2e lock for 1–15 min):
 //   $env:AMO_MEASURE_DB = "<data dir>\studio.db"
-//   npx playwright test -c spikes/long-conversation/playwright.config.ts -g "host"      (then open, stream, rate, "windows a", "windows b")
+//   npx playwright test -c spikes/long-conversation/playwright.config.ts -g "host"      (then open, stream, rate, compare, "windows a", "windows b")
 // The database is opened read-only; a few sessions' rows are copied into a temporary Studio with the mock model, which is
 // deleted at the end. No Host ever starts on the real data. Only counts, bytes and times are printed and written
 // (%TEMP%\amo-long-conversation\<part>.json).
@@ -453,6 +453,8 @@ async function phases(page: Page, cdp: CDPSession) {
 for (const [part, cells] of [
   ["stream", [["short", "short", 60], ["mid", "mid", 60], ["long", "long", 60], ["max", "max", 60], ["short, idle", "short", 0], ["max, idle", "max", 0]]],
   ["rate", [["max 20/s", "max", 20], ["max 60/s", "max", 60], ["max 130/s", "max", 130], ["short 20/s", "short", 20], ["short 130/s", "short", 130], ["max, no tool output, 60/s", "maxSlim", 60]]],
+  // R4-5: before and after a change of the page, the same four.
+  ["compare", [["long 60/s", "long", 60], ["long 130/s", "long", 130], ["max 60/s", "max", 60], ["max 130/s", "max", 130]]],
 ] as Array<[string, Array<[string, Tier, number]>]>)
   test(part, async () => {
     const b = await bench();

@@ -643,6 +643,11 @@ export class Store extends DocumentStore {
     return (this.db.prepare(`SELECT * FROM items WHERE session_id = ? AND ${UNFINISHED_ITEM} ORDER BY seq`).all(sessionId) as Row[]).map(toItem);
   }
 
+  /** A session's questions and approvals that still wait for the person, oldest first; by the same index (R4-5: read twice over, the biggest session took 33 ms). */
+  listPendingItems(sessionId: Id): SessionItem[] {
+    return (this.db.prepare(`SELECT * FROM items WHERE session_id = ? AND ${UNFINISHED_ITEM} AND type IN ('question', 'approval') AND json_extract(body, '$.state') = 'pending' ORDER BY seq`).all(sessionId) as Row[]).map(toItem);
+  }
+
   // Events
 
   appendEvent(event: HostEventInput): HostEvent {

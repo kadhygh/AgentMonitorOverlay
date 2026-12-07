@@ -25,10 +25,12 @@ export function useSessionData(link: HostLink, sessionId: string | null) {
   const { items } = useSessionItems(link, sessionId);
   const allAnnotations = useAnnotations(link, sessionId);
   // A plan's annotations are the plan window's: they go with its 要修改, not from here (2026-11-09).
+  // By the plans' ids, not the rows: the same list while a reply streams (R4-5: a new one draws every turn again).
+  const planIds = useMemo(() => items.flatMap((i) => (i.type === "question" && i.source === "plan-review" ? [i.id] : [])).join("|"), [items]);
   const annotations = useMemo(() => {
-    const plans = new Set(items.filter((i) => i.type === "question" && i.source === "plan-review").map((i) => i.id));
+    const plans = new Set(planIds ? planIds.split("|") : []);
     return plans.size ? allAnnotations.filter((a) => !plans.has(a.itemId)) : allAnnotations;
-  }, [allAnnotations, items]);
+  }, [allAnnotations, planIds]);
   const annotationRefs = useAnnotationRefs(sessionId, annotations);
   return { items, annotations, annotationRefs };
 }

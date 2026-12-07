@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionItem } from "@amo-studio/protocol";
-import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, liveTitle, outputSpeed, segmentWeight, sessionStats, shownUsage, turnLabel, waitsForBackground, windowStart, type ProcessMember } from "./turns.js";
+import { buildTranscript, clock, closedTitle, foldable, formatDuration, formatTokens, keepUnchanged, liveTitle, outputSpeed, segmentWeight, sessionStats, shownUsage, turnLabel, waitsForBackground, windowStart, type ProcessMember } from "./turns.js";
 
 let seq = 0;
 const base = (turnId?: string) => ({ id: `i${++seq}`, sessionId: "s", seq, createdAt: "2026-10-13T00:00:00.000Z", ...(turnId ? { raw: { runtime: "codex" as const, method: "x", turnId } } : {}) });
@@ -23,6 +23,72 @@ const tool = (kind: "read" | "command" | "edit" | "search", summary: string, t?:
   kind,
   summary,
   status,
+});
+
+// R4-5: the turns that did not change are the same objects, so memo leaves them alone while a reply streams.
+describe("keepUnchanged", () => {
+  const approval = (state: "pending" | "accepted", t: string): SessionItem => ({ ...base(t), type: "approval", approvalId: "ap", kind: "command", summary: "npm test", state });
+  const sub: SessionItem = { ...base("t1"), type: "subagent", childSessionId: "c", summary: "查一下" };
+  const running = tool("command", "npm run dev", "t1", "running");
+  const pending = approval("pending", "t2");
+  const items = [turn("t1"), user("a", "t1"), running, sub, agent("中间说一句", "t1"), tool("read", "a.ts", "t1"), agent("A", "t1"), turn("t2"), user("b", "t2"), pending, agent("B", "t2"), turn("t3", "running"), user("c", "t3"), tool("read", "b.ts", "t3"), agent("写到", "t3", true)];
+  const first = buildTranscript(items, true);
+  /** The transcript after `item` was replaced, its turns kept from before. */
+  const after = (item: SessionItem, next: SessionItem, busy = true) => keepUnchanged(first, buildTranscript(items.map((i) => (i === item ? next : i)), busy));
+
+  it("a piece of the streaming reply: only its turn is new, and in it the rows stay", () => {
+    const last = items.at(-1)!;
+    const segs = after(last, { ...last, markdown: "写到这里" } as SessionItem);
+    expect(segs).toHaveLength(3);
+    expect(segs[0]).toBe(first[0]);
+    expect(segs[1]).toBe(first[1]);
+    expect(segs[2]).not.toBe(first[2]);
+    expect(segs[2]!.answer!.markdown).toBe("写到这里");
+    expect(segs[2]!.rows[0]).toBe(first[2]!.rows[0]);
+  });
+
+  it("whatever changes in an old turn makes that turn new: a late result, a subagent's usage, an answered approval, its turn's end, its message", () => {
+    const done = after(running, { ...running, status: "completed", detail: "ok" } as SessionItem);
+    expect(done[0]).not.toBe(first[0]);
+    expect(done[0]!.rows[0]).not.toBe(first[0]!.rows[0]);
+    // The row further down in the same turn did not change.
+    expect(done[0]!.rows[2]).toBe(first[0]!.rows[2]);
+    expect(done[1]).toBe(first[1]);
+
+    const used = after(sub, { ...sub, usage: { input: 5, cachedInput: 0, output: 1 } } as SessionItem);
+    expect((used[0]!.rows[0] as { members: ProcessMember[] }).members[1]).toMatchObject({ usage: { input: 5 } });
+
+    const answered = after(pending, { ...pending, state: "accepted" } as SessionItem);
+    expect(answered[0]).toBe(first[0]);
+    // Answered, it is one of the turn's steps, no longer a card of its own.
+    expect(answered[1]!.rows).toMatchObject([{ kind: "group", members: [{ type: "approval", state: "accepted" }] }]);
+
+    const meta = items[0]!;
+    expect(after(meta, { ...meta, usage: { input: 9, cachedInput: 0, output: 9 } } as SessionItem)[0]!.turn).toMatchObject({ usage: { input: 9 } });
+    const asked = items[1]!;
+    expect(after(asked, { ...asked, delivery: "unsent" } as SessionItem)[0]!.inputs[0]).toMatchObject({ delivery: "unsent" });
+    // The session stopped: the running turn is drawn as ended, the others stay.
+    const stopped = keepUnchanged(first, buildTranscript(items, false));
+    expect(stopped.map((s, i) => s === first[i])).toEqual([true, true, false]);
+    expect(stopped[2]!.running).toBe(false);
+  });
+
+  it("a row added to an old turn, a notice after it, earlier turns gone: never the old object for other content", () => {
+    const late = keepUnchanged(first, buildTranscript([...items.slice(0, 7), { ...base("t1"), type: "notice", level: "info", message: "后台命令结束了" }, ...items.slice(7)], true));
+    expect(late[0]!.tail).toHaveLength(1);
+    expect(late[1]).toBe(first[1]);
+    const cut = keepUnchanged(first, buildTranscript(items.slice(7), true));
+    expect(cut.map((s) => s.inputs[0])).toEqual([items[8], items[12]]);
+    expect(cut[0]).toBe(first[1]);
+  });
+
+  it("a subagent's handed-back report (made from its call) does not count as changed", () => {
+    const call = { ...base("t1"), type: "tool", name: "SubagentHandback", kind: "other", summary: "", status: "completed", input: JSON.stringify({ message: "报告" }) } as SessionItem;
+    const list = [turn("t1"), user("a", "t1"), call];
+    const was = buildTranscript(list, false);
+    expect(was[0]!.answer!.markdown).toBe("报告");
+    expect(keepUnchanged(was, buildTranscript(list, false))[0]).toBe(was[0]);
+  });
 });
 
 describe("buildTranscript", () => {

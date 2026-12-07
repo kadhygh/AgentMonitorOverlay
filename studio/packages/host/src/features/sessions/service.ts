@@ -128,8 +128,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (tail <= 0) return this.store.listItems(sessionId, afterSeq);
     const last = this.store.listLastItems(sessionId, tail);
     const from = last[0]?.seq ?? Infinity;
-    const waiting = (["question", "approval"] as const).flatMap((type) => this.store.findItems(sessionId, type, { state: "pending" })).filter((i) => i.seq < from);
-    return [...waiting, ...last].sort((a, b) => a.seq - b.seq);
+    return [...this.store.listPendingItems(sessionId).filter((i) => i.seq < from), ...last];
   }
 
   /**

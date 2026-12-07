@@ -212,6 +212,13 @@ describe("Store", () => {
     const store = makeStore();
     const plan = store.db.prepare(`EXPLAIN QUERY PLAN SELECT * FROM items WHERE session_id = ? AND ${UNFINISHED_ITEM} ORDER BY seq`).all("s") as Array<{ detail: string }>;
     expect(plan.map((p) => p.detail).join(" | ")).toContain("USING INDEX items_unfinished");
+    // So do the questions and approvals still waiting, asked for with every read of a session's last items (R4-5).
+    const asked: string[] = [];
+    const prepare = store.db.prepare.bind(store.db);
+    store.db.prepare = (sql: string) => (asked.push(sql), prepare(sql));
+    expect(store.listPendingItems("s")).toEqual([]);
+    store.db.prepare = prepare;
+    expect((prepare(`EXPLAIN QUERY PLAN ${asked[0]}`).all("s") as Array<{ detail: string }>).map((p) => p.detail).join(" | ")).toContain("USING INDEX items_unfinished");
     // Not a migration: an older Studio still opens the data (schema version unchanged by it).
     expect(store.schemaVersion()).toBe(MIGRATIONS.length);
   });
