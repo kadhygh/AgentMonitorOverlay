@@ -68,6 +68,8 @@ export interface ViewContext {
   /** Features being tried out that are turned on (设置 → 测试功能). */
   experimental: readonly ExperimentalFeature[];
   setView(view: View): void;
+  /** The page is the one in front; false only for a kept one (ViewDef.keep) while another page is. */
+  front: boolean;
 }
 
 export interface ViewDef<K extends View["kind"] = View["kind"]> {
@@ -85,6 +87,11 @@ export interface ViewDef<K extends View["kind"] = View["kind"]> {
     /** A number beside the label (待我处理: what waits), none when 0. */
     count?(data: AppData): number;
   };
+  /**
+   * Once opened it stays mounted, hidden behind the other pages, until its feature is turned off (工作台, R3-21 A, the
+   * user 12-05: 开过就一直留着): coming back shows it at once, as it was left. Its `ctx.front` says whether it is in front.
+   */
+  keep?: true;
   render(view: Extract<View, { kind: K }>, ctx: ViewContext): ReactNode;
 }
 

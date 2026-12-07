@@ -60,6 +60,15 @@ describe("desk frame bridge: amo.window", () => {
     await expect(opened).resolves.toEqual({ id: "report", reused: false });
   });
 
+  it("amo.on(\"visible\") hears the 工作台 page go behind another page and come back (R3-21 A)", () => {
+    const b = bridge();
+    const heard: unknown[] = [];
+    b.amo.on("visible", (v) => heard.push(v));
+    b.deliver({ type: "desk.event", event: "visible", data: false });
+    b.deliver({ type: "desk.event", event: "visible", data: true });
+    expect(heard).toEqual([false, true]);
+  });
+
   it("a refusal rejects with its words; window events reach amo.on(\"window\")", async () => {
     const b = bridge();
     const p = b.amo.window.open!({ id: "x", path: "a.js" });

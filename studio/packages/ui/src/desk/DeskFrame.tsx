@@ -13,9 +13,10 @@ import { deskCall } from "./frameCall.js";
  * 工作台窗口 (`windowId`), whose `path` is the 工作台 folder's or an absolute path anywhere on this computer — the same
  * sandbox, the same amo. A file of its own so both use this one. `restricted` (R3-17, windows/shell.ts restrictedWindow):
  * a window's page outside the 工作台 folder not given trust — write and say refused here, where its calls arrive (the
- * frame reaches the Host only through these messages).
+ * frame reaches the Host only through these messages). `front` (R3-21 A): the 工作台 page is kept behind the other pages;
+ * its page goes on running there and hears amo.on("visible").
  */
-export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle, restricted = false }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void; restricted?: boolean }) {
+export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle, restricted = false, front = true }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void; restricted?: boolean; front?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [html, setHtml] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -77,13 +78,25 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
   useEffect(() => deskWinShell()?.onEvent((data) => post({ type: "desk.event", event: "window", data })), []);
   // What another window sent this page (amo.window.send, batch 3): amo.on("message"), { from, data }.
   useEffect(() => deskWinShell()?.onMessage((data) => post({ type: "desk.event", event: "message", data })), []);
-  // The 工作台 page here (amo.window.send("page") reaches it) and gone (another page, page.html loaded again): the windows
-  // it opened and did not pin go with it.
+  // The 工作台 page here (amo.window.send("page") reaches it) and gone (another page in front, page.html loaded again): the
+  // windows it opened and did not pin go with it — as before it was kept (R3-21 A), though it still runs behind.
   useEffect(() => {
-    if (windowId || doc === null) return;
+    if (windowId || doc === null || !front) return;
     void deskWinShell()?.pageHere();
     return () => void deskWinShell()?.pageGone();
-  }, [windowId, doc]);
+  }, [windowId, doc, front]);
+  // Behind another page, and in front again: amo.on("visible"). Loaded while behind (page.html changed): told once loaded.
+  const told = useRef(front);
+  const tellFront = () => {
+    told.current = front;
+    post({ type: "desk.event", event: "visible", data: front });
+  };
+  useEffect(() => {
+    if (told.current === front) return;
+    tellFront();
+    // amo.open pressed in the page leaves the keyboard in it.
+    if (!front && document.activeElement === frame.current) frame.current?.blur();
+  }, [front]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -119,7 +132,7 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
           {error}
         </div>
       )}
-      {doc !== null && <iframe ref={frame} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
+      {doc !== null && <iframe ref={frame} onLoad={() => !front && tellFront()} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
     </div>
   );
 }

@@ -51,6 +51,7 @@ AMO 的这几个工具只给工作台主控，用了不用人同意，做之前�
 - \`amo.say(text)\`：替人对你说一句话
 - \`amo.open(taskId, sessionId?)\`：在 Studio 里打开那个任务
 - \`amo.on("files", (paths) => …)\`：文件夹里的文件变了；\`amo.on("amo", () => …)\`：AMO 变了（\`_amo/\` 跟着更新）
+- 人切到 AMO 的别的页面时，这一页留在后面接着跑，切回来还是原样：\`amo.on("visible", (shown) => …)\` 在切走（\`false\`）和切回来（\`true\`）时告诉你，费电的轮询、动画切走时停掉。
 - 可以访问本机地址（127.0.0.1、localhost），不能访问外网，也不能加载外面的脚本和字体。页面的来源是 \`null\`：你写的本机服务要回 \`Access-Control-Allow-Origin: *\`，页面才读得到。本机服务由你自己起、自己管，Studio 不管它开没开。
 - 颜色跟着 Studio 的深浅色：CSS 变量 \`--bg --surface --surface-2 --text --text-2 --text-3 --line --accent --ok --warn --sans --mono --radius\`。
 - 独立窗口（能拖出 AMO、钉住、置顶）：\`amo.window.open({ id, path 或 session, title, width, height, pin, top, controls, args })\`；\`path\` 是这个文件夹里的或本机任何地方（绝对路径）的 .html，\`session\` 是一个会话的 id（开它的对话）。同一个 id 再开就是那个窗口换内容，换个 id 开新的；\`pin\`、\`top\` 不写是关，\`controls: ["pin", "top"]\` 才在窗口头上给人这两个开关。还有 \`close(id)\`、\`focus(id)\`、\`update(id, {…})\`、\`list()\`、\`self()\`（窗口里的页面拿自己的 \`args\`）、\`send(id, data)\`（传 JSON 给另一个窗口，\`"page"\` 是工作台页面），\`amo.on("message", (m) => …)\` 收 \`{ from, data }\`，\`amo.on("window", (e) => …)\` 知道窗口开了、关了、人点了钉住。工作台文件夹以外的 HTML 开成窗口，页面里的 \`amo.write\`、\`amo.say\` 会被拒（能读、能传话）；你确认那个页面可信时，开窗口写 \`trust: true\` 放开。

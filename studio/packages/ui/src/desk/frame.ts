@@ -24,9 +24,11 @@ export type DeskFrameMessage = { type: "desk.call"; id: number; op: { op: string
  * amo.window (工作台窗口, R3-6 2026-12-03, plans/done/desk-windows.md): open / close / focus / update / list / self, asked of
  * the shell by the workbench (desk/windows/shell.ts); "window" events say a window opened, closed or changed. send(id,
  * data) gives JSON to another window ("page" = the 工作台 page), heard there as on("message") with { from, data } (batch 3).
+ * on("visible", shown) (R3-21 A): the 工作台 page went behind another page of Studio (false: it goes on running, and may stop
+ * what costs something) or is in front again.
  */
 const BRIDGE = `(function () {
-  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [] };
+  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [], visible: [] };
   function done() {}
   function wid(id) { return id === undefined || id === null ? null : String(id); }
   function ask(op) {
@@ -62,7 +64,7 @@ const BRIDGE = `(function () {
       if (m.ok) w.ok(m.value); else w.no(new Error(m.error));
     } else if (m.type === "desk.event") {
       var list = subs[m.event] || [];
-      var arg = m.event === "window" || m.event === "message" ? m.data : m.paths || [];
+      var arg = m.event === "files" || m.event === "amo" ? m.paths || [] : m.data;
       for (var i = 0; i < list.length; i++) { try { list[i](arg); } catch (err) { console.error(err); } }
     } else if (m.type === "desk.theme") {
       for (var k in m.vars) document.documentElement.style.setProperty(k, m.vars[k]);

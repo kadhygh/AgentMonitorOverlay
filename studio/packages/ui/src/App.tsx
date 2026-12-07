@@ -98,6 +98,8 @@ export function App() {
       window.removeEventListener("mouseup", onMouse);
     };
   }, []);
+  // Pages that stay once opened (ViewDef.keep: 工作台, R3-21 A), by kind.
+  const opened = useRef(new Set<View["kind"]>());
   // A task or new-task page remembers where it was opened from (stage 14), whoever opens it: its "←" goes back there.
   const setView = (next: View) => setShownView((current) => withOrigin(next, current));
   // 任务列表 (2026-12-01): the left column lights the project or topic the list's filter is down to (a single chip);
@@ -305,10 +307,14 @@ export function App() {
     disabled,
     experimental,
     setView,
+    front: true,
   };
   // A page of a feature that was just turned off falls back to the list.
   const shown: View = views.some((d) => d.kind === view.kind) ? view : HOME;
   const def = views.find((d) => d.kind === shown.kind) as ViewDef<typeof shown.kind> | undefined;
+  if (def?.keep) opened.current.add(shown.kind);
+  // Turned off: gone for good, not back behind the others when turned on again.
+  for (const kind of opened.current) if (!views.some((d) => d.kind === kind)) opened.current.delete(kind);
   // "+ 新任务" over a canvas works as the canvas's own: the task goes into that topic and "←" returns to the canvas.
   const liveTopics = state.topics.filter((t) => !t.archivedAt);
   const canvasTopic = shown.kind === "canvas" ? ((scope.kind === "topic" ? liveTopics.find((t) => t.id === scope.id) : undefined) ?? liveTopics[0]) : undefined;
@@ -370,9 +376,24 @@ export function App() {
             data={ctx.data}
           />
           {/* A page that fails to render says so; the title bar, the left column and the sessions carry on. */}
-          <main className="main">
-            <PaneBoundary resetKey={JSON.stringify(shown)}>{def?.render(shown as never, ctx)}</PaneBoundary>
-          </main>
+          <div className="main-stack">
+            {!def?.keep && (
+              <main className="main">
+                <PaneBoundary resetKey={JSON.stringify(shown)}>{def?.render(shown as never, ctx)}</PaneBoundary>
+              </main>
+            )}
+            {/* The same element in front and behind (a new one would load its frame again). */}
+            {views
+              .filter((d) => d.keep && opened.current.has(d.kind))
+              .map((d) => {
+                const front = d.kind === shown.kind;
+                return (
+                  <div key={d.kind} className="main kept" data-front={front} {...(front ? { role: "main" } : { "aria-hidden": true })}>
+                    <PaneBoundary resetKey={String(front)}>{d.render((front ? shown : { kind: d.kind }) as never, { ...ctx, front })}</PaneBoundary>
+                  </div>
+                );
+              })}
+          </div>
         </div>
       </div>
       <HostErrorToast />

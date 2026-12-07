@@ -39,7 +39,11 @@
 .add-ws-actions { display: flex; gap: 6px; }
 
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.main-stack { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+/* A kept page behind another (ViewDef.keep): laid out at its size all the while — display: none would give its frame the
+   size 0 (a resize for the page, its scrolling lost) — but not painted, pressed or reached with Tab. */
+.main.kept[data-front="false"] { position: absolute; inset: 0; visibility: hidden; content-visibility: hidden; pointer-events: none; }
 
 /* The row under the title bar (stage 12): the views' tabs, then "+ 新任务" at the right. It does not drag the window. */
 .viewbar { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--bg-header); }

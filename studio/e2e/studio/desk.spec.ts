@@ -200,7 +200,8 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await row.locator(".tl-main, .tl-gmain").first().click({ position: { x: 40, y: 10 } });
   const taskPage = page.locator("section.taskpage");
   await expect(taskPage).toBeVisible();
-  await expect(page.getByTestId("desk-page")).toHaveCount(0);
+  // Kept behind it (R3-21 A), not shown.
+  await expect(page.getByTestId("desk-page")).toBeHidden();
   await expect(pop).toBeVisible();
   await taskPage.getByLabel("输入消息").fill("从任务页说一句");
   await taskPage.getByRole("button", { name: "发送", exact: true }).click();
@@ -214,6 +215,42 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   // × puts it away, pinned too.
   await pop.getByTestId("desk-lead-close").click();
   await expect(pop).toHaveCount(0);
+
+  // R3-21 A (the user 12-05: 开过就一直留着): behind another page the 工作台 page goes on running at its size, and is back as it
+  // was left — not read nor loaded again; it hears both; the keyboard is not left in it. page.html changed meanwhile: new.
+  type Kept = { mark?: string; seen: unknown[]; sizes: number };
+  const deskFrameOf = async () => (await (await page.getByTestId("desk-frame").elementHandle())!.contentFrame())!;
+  await page.getByTestId("nav-desk").click();
+  await studio.api("PUT", "/api/desk/file", { path: "page.html", text: `<!doctype html><html><head></head><body><button id="go">打开任务</button><div id="box" style="height:100px;overflow:auto"><div style="height:900px"></div></div><div style="height:4000px">长</div><script>window.seen = []; window.sizes = 0; amo.on("visible", (v) => seen.push(v)); addEventListener("resize", () => sizes++); document.getElementById("go").onclick = () => amo.open(${JSON.stringify(deskTask.id)});</script></body></html>` });
+  await expect(frame.locator("#go")).toBeVisible();
+  let kf = await deskFrameOf();
+  await frame.locator("#go").focus();
+  await kf.evaluate(() => {
+    const w = window as unknown as Kept;
+    w.mark = "同一页";
+    document.getElementById("box")!.scrollTop = 300;
+    scrollTo(0, 1200);
+    // Pressed by script: a click of the test's would scroll the button into view.
+    document.getElementById("go")!.click();
+  });
+  await expect(taskPage).toBeVisible();
+  await expect(page.getByTestId("desk-page")).toBeHidden();
+  await expect.poll(() => kf.evaluate(() => (window as unknown as Kept).seen)).toEqual([false]);
+  expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("IFRAME");
+  const reads: string[] = [];
+  page.on("request", (r) => r.url().includes("/api/desk/file") && reads.push(r.url()));
+  await page.getByTestId("nav-desk").click();
+  await expect(frame.locator("body")).toBeVisible();
+  await expect.poll(() => kf.evaluate(() => (window as unknown as Kept).seen)).toEqual([false, true]);
+  expect(await kf.evaluate(() => [(window as unknown as Kept).mark, scrollY, document.getElementById("box")!.scrollTop, (window as unknown as Kept).sizes])).toEqual(["同一页", 1200, 300, 0]);
+  expect(reads).toEqual([]);
+  // Changed while behind: loaded there, and told it is behind.
+  await page.getByTestId("scope-all").click();
+  await expect(page.getByTestId("desk-page")).toBeHidden();
+  await studio.api("PUT", "/api/desk/file", { path: "page.html", text: `<!doctype html><html><head></head><body><p id="new">改过的</p><script>window.seen = []; amo.on("visible", (v) => seen.push(v));</script></body></html>` });
+  await expect(frame.locator("#new")).toHaveText("改过的");
+  kf = await deskFrameOf();
+  await expect.poll(() => kf.evaluate(() => (window as unknown as Kept).seen)).toEqual([false]);
 
   // The tab says there is one already.
   await page.getByRole("button", { name: "+ 新任务" }).click();
@@ -259,6 +296,7 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   // Off again: the entry, the tab, the 「主控」 button and Ctrl J go, the folder and the task stay.
   await studio.api("PUT", "/api/settings", { experimentalFeatures: [] });
   await expect(page.getByTestId("nav-desk")).toHaveCount(0);
+  await expect(page.getByTestId("desk-page")).toHaveCount(0);
   await expect(page.getByTestId("draft-side-desk")).toHaveCount(0);
   await expect(toggle).toHaveCount(0);
   await page.keyboard.press("Control+j");
