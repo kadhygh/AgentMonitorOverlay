@@ -106,4 +106,4 @@
 
 - 自由 session 的新建入口、列表、转成任务、搬进任务。
 - 小队的会话给远程设备用（授权是按任务给的）。
-- Studio 不读领队写在工作台里的事项文件，两边靠编号对上；e2e 锁不进 Studio，要读就放到工作台的服务里（`plans/desk-components.md`）。
+- Studio 不读领队写在工作台里的事项文件，两边靠编号对上；e2e 锁不进 Studio，要读就放到工作台的服务里（`plans/done/desk-components.md`）。

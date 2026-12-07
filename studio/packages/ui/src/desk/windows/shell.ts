@@ -91,10 +91,12 @@ export function restrictedWindow(folder: string, spec: Pick<DeskWinSpec, "kind" 
   return spec.kind === "html" && !!spec.path && deskRelative(folder, spec.path) === null && spec.trust !== true;
 }
 
-/** What a restricted window's page is told when it calls write or say. */
+/** What a restricted window's page is told when it calls write or say, or starts or stops a service (R3-21 D: code on this computer). */
 export const RESTRICTED_OPS: Record<string, string> = {
   write: "这个窗口里的页面不在工作台文件夹里，不能改工作台的文件：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
   say: "这个窗口里的页面不在工作台文件夹里，不能替人对调度说话：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
+  "svc.start": "这个窗口里的页面不在工作台文件夹里，不能启动工作台的服务：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
+  "svc.stop": "这个窗口里的页面不在工作台文件夹里，不能停工作台的服务：要放开，由工作台页面（或调度、领队）开窗口时写 trust: true",
 };
 
 /** amo.window.open's argument, checked as far as the workbench can before the shell checks it all. */

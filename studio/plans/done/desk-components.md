@@ -1,6 +1,6 @@
 # 工作台组件：页面留着、快照直接给、AMO 托管工作台服务（R3-21）
 
-> 状态：进行中（12-07 开工，A → B → C → D 一批一批合）。A、B、C 做完（12-07）。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
+> 状态：**做完**（2026-12-07，A、B、C、D 四批）。「第 4 步：组件」只画了形状，要做时另写方案。调度还要在工作台里改：desk-data 认 `AMO_SERVICE_PORT`、`AMO_SERVICE_TOKEN`，页面换用 `amo.data`、`amo.services`，`服务/README.md` 改成由 AMO 起停。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
 
 需求来自工作台文件夹里的 `讨论/工作台组件与服务.md`（调度 12-04 写，用户批注 16–18），对应里面「建议的路线」的第 2、3、4 步。
 
@@ -144,8 +144,8 @@
 做什么：
 - 桥加 `amo.services`：`list()` → `[{ name, title, brief, state, port, url, token?, where, from, error? }]`（`url` = `http://127.0.0.1:<port>`；`token` 见 C3；`where`、`from` 见第 4 步）、`start(name)`、`stop(name)`、`amo.on("services", (list) => …)`。**页面连服务用这里给的 `url` 和 `token`，不要自己写死端口、不读 `connect.json`**；在没有 `amo.services` 的 AMO（老版本）里退回第 1 步的做法。服务没在跑时页面照旧退回 `amo.read`（`服务/README.md` 的约定不变）。
 - `deskCall` 加这几个 op；受限页面（R3-17）只能 `list` 和听事件，`start`、`stop` 被拒（和 `write` 一样：在本机跑代码）。
-- 页面调 `start` 而服务没批准：AMO 在**外层**弹批准框（不在 iframe 里，页面碰不到），写明服务名、命令、目录、端口，「允许并启动 / 不允许」；不允许时 `start` 报错「你没有允许」。
-- 状态条：工作台页头（`DeskPage.tsx` 的 `desk-head`，`SquadsButton` 旁边）一个「服务 2/3」按钮，点开列出每个服务：状态（✓ 运行中 / ◐ 启动中 / ! 挂了 / ○ 停着，带文字）、起停、批准、看最近的日志、自动启动开关（改的是说明文件里的 `autostart`，经 `PUT /api/desk/file`）。有挂了或等批准的时按钮上标出来。页面自己想画也能用 `amo.services` 画。
+- 页面调 `start` 而服务没批准：AMO 在**外层**弹批准框（不在 iframe 里，页面碰不到），写明服务名、命令、目录、端口，「允许并启动 / 不允许」；不允许时 `start` 报错「你没有允许启动…」。框出来 0.6 秒后「允许并启动」才能点（页面能在人正要点页面时把框弹出来）；一次只问一个；工作台页面在后面时不弹，直接报错。
+- 状态条：工作台页头（`DeskPage.tsx` 的 `desk-head`，`SquadsButton` 旁边）一个「服务 2/3」按钮（没有服务时不显示），点开列出每个服务：状态（✓ 运行中 / ◐ 启动中 / ! 挂了 / ○ 停着，带文字）、起停、批准、看最近的日志、自动启动开关（改的是说明文件里的 `autostart`，经 `PUT /api/desk/file`）。有挂了或等批准的时按钮上标出来。页面自己想画也能用 `amo.services` 画。
 - 工作台窗口里的页面一样能用接口；状态条只在工作台页头上。
 
 改哪些包：`ui`（`desk/frame.ts`、`frameCall.ts`、`DeskFrame.tsx`、新的 `desk/ServicesPanel.tsx` 和批准框、`desk.css`）。

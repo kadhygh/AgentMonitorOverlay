@@ -87,7 +87,7 @@ export type DeskBridgeEvent =
   /** AMO changed (tasks, sessions, projects): the snapshot in _amo/ is being rewritten. */
   | { event: "amo" };
 
-// ---- 工作台服务 (R3-21 C, 2026-12-07, plans/desk-components.md「第 3 步」) --------------------------------------------
+// ---- 工作台服务 (R3-21 C, 2026-12-07, plans/done/desk-components.md「第 3 步」) --------------------------------------------
 
 /** 服务/<name>/service.json in the 工作台 folder: a local server the Host runs for the page. */
 export const DESK_SERVICE_DIR = "服务";
@@ -103,6 +103,8 @@ export interface DeskService {
   brief: string;
   state: DeskServiceState;
   error: string | null;
+  /** What is wrong with its service.json: it cannot be started, nor approved. */
+  problem: string | null;
   port: number | null;
   /** Where a page reaches it: never a port written by hand (第 4 步: a remote one is reached through AMO). */
   url: string | null;

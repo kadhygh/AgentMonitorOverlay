@@ -63,7 +63,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     log: (line) => this.log(line),
   });
 
-  /** 工作台服务 (R3-21 C, plans/desk-components.md): 服务/<name>/service.json, run by the Host. */
+  /** 工作台服务 (R3-21 C, plans/done/desk-components.md): 服务/<name>/service.json, run by the Host. */
   readonly services = new ServiceKeeper({
     store: () => this.store,
     folder: () => this.folder(),

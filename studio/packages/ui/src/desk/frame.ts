@@ -26,10 +26,11 @@ export type DeskFrameMessage = { type: "desk.call"; id: number; op: { op: string
  * data) gives JSON to another window ("page" = the 工作台 page), heard there as on("message") with { from, data } (batch 3).
  * on("visible", shown) (R3-21 A): the 工作台 page went behind another page of Studio (false: it goes on running, and may stop
  * what costs something) or is in front again. amo.data (R3-21 B): what _amo/ holds, by file name, there from the first
- * script on; on("data", changed) says the files that changed, already in amo.data.
+ * script on; on("data", changed) says the files that changed, already in amo.data. amo.services (R3-21 D): list / start /
+ * stop the 工作台服务 the Host runs; on("services", list) when one changed.
  */
 const BRIDGE = `(function (DATA) {
-  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [], visible: [], data: [] };
+  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [], visible: [], data: [], services: [] };
   function done() {}
   function wid(id) { return id === undefined || id === null ? null : String(id); }
   function ask(op) {
@@ -54,6 +55,11 @@ const BRIDGE = `(function (DATA) {
       list: function () { return ask({ op: "win.list" }); },
       self: function () { return ask({ op: "win.self" }); },
       send: function (id, data) { return ask({ op: "win.send", id: wid(id), data: data }).then(done); }
+    },
+    services: {
+      list: function () { return ask({ op: "svc.list" }); },
+      start: function (n) { return ask({ op: "svc.start", name: String(n) }); },
+      stop: function (n) { return ask({ op: "svc.stop", name: String(n) }); }
     },
     on: function (name, fn) { (subs[name] = subs[name] || []).push(fn); }
   };

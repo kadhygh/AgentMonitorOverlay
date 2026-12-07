@@ -1,6 +1,6 @@
 import { DESK_SNAPSHOT_DIR, type DeskData } from "@amo-studio/protocol";
 
-// A 工作台 page's amo.data (R3-21 B, 2026-12-07, plans/desk-components.md): what _amo/ holds, handed to the page with its
+// A 工作台 page's amo.data (R3-21 B, 2026-12-07, plans/done/desk-components.md): what _amo/ holds, handed to the page with its
 // document so its first frame can draw it, then the files that changed. One of these per frame (DeskFrame.tsx); the
 // 工作台 page's frame stays once opened, so it is read whole only once.
 

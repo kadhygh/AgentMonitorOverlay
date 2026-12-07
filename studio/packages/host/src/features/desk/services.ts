@@ -11,7 +11,7 @@ import { lowerAgentPriority } from "../../runtime/priority.js";
 import type { Store } from "../../store/store.js";
 import { within } from "./move.js";
 
-// 工作台服务 (R3-21 C, 2026-12-07, plans/desk-components.md「第 3 步」): the small local servers the 调度 writes for its page,
+// 工作台服务 (R3-21 C, 2026-12-07, plans/done/desk-components.md「第 3 步」): the small local servers the 调度 writes for its page,
 // each a folder 服务/<name>/ of the 工作台 with a service.json. The Host runs them: they stay when Studio's window closes,
 // stop with the Host, and the autostart ones start again with it (C1). The person approves each once, by name (C2) — kept
 // in the Host's kv, not in the folder the 调度 writes, and given only by POST …/approve, which neither a page's bridge nor
@@ -224,6 +224,7 @@ export class ServiceKeeper {
       brief: def.brief,
       state,
       error: error ?? def.problem,
+      problem: def.problem,
       port,
       url: port ? `http://127.0.0.1:${port}` : null,
       where: "local",

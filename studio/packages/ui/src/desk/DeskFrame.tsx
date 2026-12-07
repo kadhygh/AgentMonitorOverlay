@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DeskData, DeskInfo, Session } from "@amo-studio/protocol";
+import type { DeskData, DeskInfo, DeskService, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
 import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./windows/shell.js";
-import { deskCall } from "./frameCall.js";
+import { deskCall, pageService } from "./frameCall.js";
+import { ServiceApproval, startForPage } from "./ServicesPanel.js";
 import { dataFiles, DeskPageData } from "./data.js";
 
 /**
@@ -16,7 +17,8 @@ import { dataFiles, DeskPageData } from "./data.js";
  * a window's page outside the 工作台 folder not given trust — write and say refused here, where its calls arrive (the
  * frame reaches the Host only through these messages). `front` (R3-21 A): the 工作台 page is kept behind the other pages;
  * its page goes on running there and hears amo.on("visible"). Every page, a restricted one too (it may read _amo/ anyway),
- * gets what _amo/ holds with its document: amo.data (R3-21 B, data.ts).
+ * gets what _amo/ holds with its document: amo.data (R3-21 B, data.ts). amo.services (R3-21 D): a service the person has not
+ * allowed yet is asked about in AMO's dialog here, over the frame.
  */
 export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle, restricted = false, front = true }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void; restricted?: boolean; front?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -83,6 +85,39 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
       }),
     [load, rel, data],
   );
+  // A service changed: amo.on("services") with all of them. Read again, as the event has no tokens; only the newest answer
+  // is told.
+  const servicesAsked = useRef(0);
+  useEffect(() => {
+    const tell = () => {
+      const n = ++servicesAsked.current;
+      call(link, "GET /api/desk/services")
+        .then((list) => n === servicesAsked.current && post({ type: "desk.event", event: "services", data: list.map((s) => pageService(s, restricted)) }))
+        .catch(() => undefined);
+    };
+    const offs = [onHostEvent((e) => void (e.type === "desk.services" && tell())), onHostReconnect(tell)];
+    return () => offs.forEach((off) => off());
+  }, [link, restricted]);
+  // The approval a page's amo.services.start asks for: one at a time, only while the page is in front.
+  const [asking, setAsking] = useState<{ s: DeskService; answer(ok: boolean): void } | null>(null);
+  const askingNow = useRef<typeof asking>(null);
+  const approval = useCallback((next: typeof asking) => {
+    askingNow.current = next;
+    setAsking(next);
+  }, []);
+  const frontNow = useRef(front);
+  frontNow.current = front;
+  const askPerson = useCallback(
+    (s: DeskService) => {
+      if (!frontNow.current) return Promise.reject(new Error("工作台页面现在不在前面，没法问你：切回来再启动"));
+      if (askingNow.current) return Promise.reject(new Error(`正在等你答「${askingNow.current.s.title}」能不能启动`));
+      return new Promise<boolean>((done) => approval({ s, answer: (ok) => (approval(null), done(ok)) }));
+    },
+    [approval],
+  );
+  useEffect(() => {
+    if (!front) askingNow.current?.answer(false);
+  }, [front]);
   // 深浅色 switched while the page is open: its variables follow (as a 白板 page's do).
   useEffect(() => {
     const mo = new MutationObserver(() => post({ type: "desk.theme", vars: whiteboardTheme() }));
@@ -138,13 +173,16 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
           list: (dir) => call(link, "GET /api/desk/list", {}, undefined, { dir }),
           say: (text) => call(link, "POST /api/desk/say", {}, { text }),
           open: onOpen,
+          services: () => call(link, "GET /api/desk/services"),
+          startService: (name) => startForPage(link, name, askPerson),
+          stopService: (name) => call(link, "POST /api/desk/services/:name/stop", { name }),
           win: (o) => windowOp(link, info.folder, sessionsNow.current, o),
         }),
       );
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [link, onOpen, info.folder, restricted]);
+  }, [link, onOpen, info.folder, restricted, askPerson]);
 
   return (
     <div className="desk-frame">
@@ -154,6 +192,7 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
         </div>
       )}
       {doc !== null && <iframe ref={frame} onLoad={loaded} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
+      {asking && <ServiceApproval key={asking.s.name} s={asking.s} onAnswer={asking.answer} />}
     </div>
   );
 }

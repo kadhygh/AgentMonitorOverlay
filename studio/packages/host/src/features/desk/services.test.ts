@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeskService, HostEvent, ModelProfile } from "@amo-studio/protocol";
 import { listenInStudioRange, removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
@@ -12,7 +12,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { SERVICE_TIMING } from "./services.js";
 
-// 工作台服务 (R3-21 C, plans/desk-components.md): a temporary 工作台 and a service of a few lines, run for real by node.
+// 工作台服务 (R3-21 C, plans/done/desk-components.md): a temporary 工作台 and a service of a few lines, run for real by node.
 
 const PROFILES: ModelProfile[] = [{ id: "p-ds", label: "DS", runtime: "codex", provider: "amo-ds", model: "ds-model" }];
 const NODE = `"${process.execPath}"`;
@@ -23,6 +23,9 @@ writeFileSync("connect.json", JSON.stringify({ pid: process.pid, port: process.e
 console.log("服务起来了");
 createServer((req, res) => { res.statusCode = existsSync("sick") ? 500 : 200; res.end("ok"); }).listen(Number(process.env.AMO_SERVICE_PORT), "127.0.0.1");
 `;
+
+// Real processes, started and stopped: about 3 s each alone, over the usual 5 s on a busy machine.
+vi.setConfig({ testTimeout: 40_000, hookTimeout: 30_000 });
 
 let root: string;
 let store: Store;

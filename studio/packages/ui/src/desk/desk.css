@@ -81,6 +81,22 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .desk-squads-tnote { color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .desk-squads-templates li.bad .desk-squads-tname, .desk-squads-templates li.bad .desk-squads-tnote { color: var(--error-text); white-space: normal; }
 
+/* 工作台服务 (ServicesPanel.tsx, R3-21 D): its panel (the 小队 panel's list) and the approval. */
+.desk-services-modal { width: 680px; max-height: 80vh; gap: 10px; }
+.desk-service-state { flex: none; font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.desk-service-state[data-tone="ok"] { color: var(--running-text); }
+.desk-service-state[data-tone="bad"] { color: var(--error-text); }
+.desk-service-brief { font-size: 13px; color: var(--text-dim); }
+.desk-service-facts { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 12px; }
+.desk-service-facts dt { color: var(--text-faint); }
+.desk-service-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+.desk-service-facts code { font: 12px var(--font-code); }
+.desk-service-acts { display: flex; align-items: center; gap: 6px; }
+.desk-service-log { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.desk-service-lines { display: flex; flex-direction: column-reverse; max-height: 220px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-btn); background: var(--panel); }
+.desk-service-lines pre { margin: 0; font: 12px/1.5 var(--font-code); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.desk-service-approval { width: 540px; gap: 10px; }
+
 /* 人起小队 (R3-4 第二批, SquadStart.tsx): 设为领队… / 起小队… dialogs and the new-task page's 「小队」 row. */
 .squad-start-dialog { width: 640px; }
 .squad-start-templates { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

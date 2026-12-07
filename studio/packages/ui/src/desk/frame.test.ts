@@ -11,6 +11,7 @@ interface Ctx {
   amo: {
     data: Record<string, unknown>;
     window: Record<string, (...a: unknown[]) => Promise<unknown>>;
+    services: Record<string, (...a: unknown[]) => Promise<unknown>>;
     on(name: string, fn: (v: unknown) => void): void;
   };
   deliver(data: unknown): void;
@@ -79,6 +80,19 @@ describe("desk frame bridge: amo.window", () => {
     b.deliver({ type: "desk.event", event: "visible", data: false });
     b.deliver({ type: "desk.event", event: "visible", data: true });
     expect(heard).toEqual([false, true]);
+  });
+
+  it("amo.services asks list, start and stop; on(\"services\") hears them all (R3-21 D)", () => {
+    const b = bridge();
+    void b.amo.services.list!();
+    void b.amo.services.start!("data");
+    void b.amo.services.stop!("data");
+    expect(b.sent.map((m) => m.op)).toEqual([{ op: "svc.list" }, { op: "svc.start", name: "data" }, { op: "svc.stop", name: "data" }]);
+    expect(Object.keys(b.amo.services).sort()).toEqual(["list", "start", "stop"]);
+    const heard: unknown[] = [];
+    b.amo.on("services", (list) => heard.push(list));
+    b.deliver({ type: "desk.event", event: "services", data: [{ name: "data", state: "running" }] });
+    expect(heard).toEqual([[{ name: "data", state: "running" }]]);
   });
 
   it("a refusal rejects with its words; window events reach amo.on(\"window\")", async () => {
