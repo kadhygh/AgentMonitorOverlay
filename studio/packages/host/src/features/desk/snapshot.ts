@@ -20,7 +20,8 @@ export interface DeskSnapshotInput {
 export function deskSnapshot(input: DeskSnapshotInput, at = new Date()): Record<string, unknown> {
   const projects = input.workspaces.filter((w) => !w.archivedAt);
   const tasks = input.tasks.filter((t) => !t.archivedAt && !t.remote);
-  const live = input.sessions.filter((s) => !s.archivedAt && s.taskId && s.kind !== "sub");
+  // A task's, and those without one (a 小队's, or 自由; R3-25): the page opens them in a window. A topic's stay out, as before.
+  const live = input.sessions.filter((s) => !s.archivedAt && !s.topicId && s.kind !== "sub");
   const projectName = (id: string) => {
     const w = input.workspaces.find((x) => x.id === id);
     return w ? (isCommon(w) ? "公共" : w.name) : "?";
@@ -70,7 +71,8 @@ export function deskSnapshot(input: DeskSnapshotInput, at = new Date()): Record<
         id: s.id,
         title: s.title,
         taskId: s.taskId,
-        task: taskOf.get(s.taskId!)?.title ?? null,
+        task: (s.taskId && taskOf.get(s.taskId)?.title) || null,
+        ...(s.squadId ? { squadId: s.squadId } : {}),
         project: projectName(s.workspaceId),
         model: model(s),
         status: s.status,

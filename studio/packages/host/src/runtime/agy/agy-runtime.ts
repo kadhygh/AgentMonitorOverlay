@@ -173,7 +173,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
     // As DSH: the token stands for the session until it exists (McpIdentities.issue). Whether agy too lists AMO's tools
@@ -197,6 +197,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
+        ...(input.squadId ? { squadId: input.squadId } : {}),
         parentId: null,
         kind: "main",
         profileId: profile.id,

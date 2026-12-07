@@ -356,9 +356,11 @@ export function FocusApp() {
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
   const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
-  const title = (s: Session) => state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务";
+  // Without a task (a 小队's session, R3-25) its own name stands where the task's would; a topic's as before.
+  const alone = (s: Session) => !s.taskId && !s.topicId;
+  const title = (s: Session) => (alone(s) ? nameLine(s.title, "会话") : state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务");
   /** A line on what the task is about: its 说明, else the session's name. */
-  const brief = (s: Session) => state.tasks.find((t) => t.id === s.taskId)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
+  const brief = (s: Session) => (alone(s) ? (s.squadId ? "小队的会话" : "会话") : "") || state.tasks.find((t) => t.id === s.taskId)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
   const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
   /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
   const goToDeal = (sessionId: string, taskId: string | null | undefined) => {
@@ -637,7 +639,7 @@ export function FocusApp() {
                   <DecisionCard
                     link={link}
                     decision={d}
-                    sessionTitle={`${title(s)} · ${nameLine(s.title, "会话")}`}
+                    sessionTitle={alone(s) ? title(s) : `${title(s)} · ${nameLine(s.title, "会话")}`}
                     className="focus-detail focus-decision"
                     onWriteElsewhere={() => goToDeal(d.sessionId, d.taskId)}
                   />

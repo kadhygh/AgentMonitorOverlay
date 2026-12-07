@@ -4,6 +4,7 @@ import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { startedPeer } from "../../core/owner.js";
 import { branchCardDue, roleUpdate, wholeCardDue } from "../../core/role.js";
 import { memberOfLead, personTyped } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
@@ -522,15 +523,25 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   /**
    * `into` (工作台, 2026-12-02, plans/desk.md): another task to start it in — only the 工作台主控 asks for that
-   * (features/desk, which checks the caller); its result comes back the same way.
+   * (features/desk, which checks the caller); its result comes back the same way. Or a 小队 (R3-25, 2026-12-07): a session
+   * in no task, the 小队's own; what such a session starts is that 小队's too.
    */
-  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }, into?: Id, opener = "工作台主控"): Promise<Session> {
+  async startPeer(fromSessionId: Id, input: { text?: unknown; model?: unknown; title?: unknown; report?: unknown; workspace?: unknown; permission?: unknown; effort?: unknown; forPerson?: unknown; setup?: unknown; fast?: unknown; mcp?: unknown; matter?: unknown; tools?: unknown }, into?: Id | { squadId: Id }, opener = "工作台主控"): Promise<Session> {
     const from = this.requireSession(fromSessionId);
     if (from.kind === "sub") throw new HostError("bad_request", "子 agent 不能开 AMO 会话：交给你的主会话来开。");
-    if (!from.taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
-    const task = this.requireTask(into ?? from.taskId);
-    const across = task.id !== from.taskId;
-    if (task.archivedAt) throw new HostError("read_only", "这个任务已归档，不能再开会话");
+    if (from.topicId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：开任务要用 task_plan_propose 提案。");
+    const squadId = typeof into === "object" ? into.squadId : into ? undefined : from.squadId;
+    const taskId = squadId ? null : typeof into === "string" ? into : from.taskId;
+    // 自由 session (the user 12-07): nobody opens one, people or AI — so one does not open more of them.
+    if (!squadId && !taskId) throw new HostError("bad_request", "你不在任何任务或小队里，不能开会话。");
+    const task = taskId ? this.requireTask(taskId) : null;
+    const scopeId = task?.id ?? squadId!;
+    const across = !!into && (typeof into === "object" || into !== from.taskId);
+    const beside = task ? "本任务的会话" : "小队里的会话";
+    const peer = task ? "同一任务里的另一个会话" : "同一小队里的另一个会话";
+    // Where it works when not told: its task's project; in a 小队, where the one opening it works.
+    const homeId = task?.workspaceId ?? from.workspaceId;
+    if (task?.archivedAt) throw new HostError("read_only", "这个任务已归档，不能再开会话");
     const text = boundedText(input.text, "text", 20_000);
     const title = input.title === undefined || input.title === null || input.title === "" ? null : boundedText(input.title, "title", 100);
     if (input.fast !== undefined && input.fast !== null && typeof input.fast !== "boolean") throw new HostError("bad_request", "fast must be true or false");
@@ -555,10 +566,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const given = input.matter !== undefined && input.matter !== null && input.matter !== "";
     if (given && forPerson) throw new HostError("bad_request", "forPerson 的会话是给人自己推进的，不进你的事项：去掉 matter");
     const existing = given ? matters.resolve(input.matter, from) : null;
-    const workspace = input.workspace === undefined || input.workspace === null || input.workspace === "" ? this.requireLiveWorkspace(task.workspaceId) : this.workspaceByRef(input.workspace);
+    const workspace = input.workspace === undefined || input.workspace === null || input.workspace === "" ? this.requireLiveWorkspace(homeId) : this.workspaceByRef(input.workspace);
     // 远程 (step 2, 「授权范围」): a task granted to a paired device keeps its sessions in its own project and on the
     // models allowed for remote use (another one is swapped for the default allowed one, and the new session told).
-    const remote = this.f.remote.grants.limitDelegation(task.id, { profileId: picked.profileId, elsewhere: workspace.id !== task.workspaceId });
+    const remote = task ? this.f.remote.grants.limitDelegation(task.id, { profileId: picked.profileId, elsewhere: workspace.id !== homeId }) : null;
     if (remote?.note) picked = { profileId: remote.profileId };
     const profileId = picked.profileId;
     // 设置 → 子会话's defaults for this model (2026-11-05, the user's choice): used for what the agent leaves out.
@@ -595,31 +606,31 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       }
     }
     // Checked alone: startSession puts the task's latest choices under it.
-    const mcp = this.f.mcp.chooseFor(workspace.id, task.id, this.requireProfile(profileId).runtime, input.mcp, {});
+    const mcp = this.f.mcp.chooseFor(workspace.id, task?.id ?? null, this.requireProfile(profileId).runtime, input.mcp, {});
     if (mcp) options = { ...options, mcp };
     // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): a session sent off to do a piece of work gets the groups named (only
     // those every session has when none are); one for the person gets what any session gets, the groups named on top.
     const groups = peerGroups(input.tools);
     if (!forPerson) options = { ...options, tools: { only: [...(groups ?? []), ...(onHandoff ? [HANDOFF_ONLY] : [])] } };
     else if (groups?.length) options = { ...options, tools: { add: groups } };
-    const elsewhere = workspace.id !== task.workspaceId;
+    const elsewhere = !!task && workspace.id !== homeId;
     // The 委派事项 (本机的事项, 2026-11-25): opened before the session starts, so its first message can name it.
-    const matter = forPerson && !report ? null : (existing ?? matters.open({ scopeId: task.id, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));
+    const matter = forPerson && !report ? null : (existing ?? matters.open({ scopeId, kind: "delegate", title: title ?? titleFrom(text, "派活"), owner: sessionParty(from.id) }));
     const matterLine = matter ? `你在做它的「事项 ${matter.no}」（${matter.title}）。` : "";
     const message = [
-      forPerson ? `【${across ? opener : "本任务的会话"}「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : across ? `【由${opener}「${from.title || "未命名会话"}」开启】` : `【由本任务的会话「${from.title || "未命名会话"}」开启】`,
+      forPerson ? `【${across ? opener : beside}「${from.title || "未命名会话"}」应人的要求开启：人会在这里和你一起推进】` : across ? `【由${opener}「${from.title || "未命名会话"}」开启】` : `【由${beside}「${from.title || "未命名会话"}」开启】`,
       ...(elsewhere ? [`（你在项目「${isCommon(workspace) ? "公共目录" : workspace.name}」的文件夹 ${workspace.path} 里工作，和任务本身的项目不同。）`] : []),
       ...(remote?.note ? [remote.note] : []),
       text,
       ...(setup?.extra ? ["", `【人对这个子会话补充的话（@${setup.name}）】`, setup.extra] : []),
       "",
       forPerson
-        ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）替人通过 AMO Studio 开的，之后听人的。${onHandoff ? `做完用 handoff_submit 交接、卡住了用 handoff_submit 带 stuck: true，它会收到；出错停下、碰到额度上限时也会告诉它。` : ""}要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
+        ? `（这个会话是${across ? opener : peer}（${from.id}）替人通过 AMO Studio 开的，之后听人的。${onHandoff ? `做完用 handoff_submit 交接、卡住了用 handoff_submit 带 stuck: true，它会收到；出错停下、碰到额度上限时也会告诉它。` : ""}要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`
         : onHandoff
-          ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}它不是每轮都收你的回复：做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），卡住了用 handoff_submit 带 stuck: true 写清卡在哪，它这时才会收到；出错停下、碰到额度上限时 Studio 也会告诉它。中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"。）`
+          ? `（这个会话是${across ? opener : peer}（${from.id}）通过 AMO Studio 开的，${matterLine}它不是每轮都收你的回复：做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），卡住了用 handoff_submit 带 stuck: true 写清卡在哪，它这时才会收到；出错停下、碰到额度上限时 Studio 也会告诉它。中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"。）`
           : report
-            ? `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
-            : `（这个会话是${across ? opener : "同一任务里的另一个会话"}（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
+            ? `（这个会话是${across ? opener : peer}（${from.id}）通过 AMO Studio 开的，${matterLine}每一轮做完后，你最后的回复会自动转给它（被人停下或出错时也会告诉它），不用另外留言；中途要问它或告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`
+            : `（这个会话是${across ? opener : peer}（${from.id}）通过 AMO Studio 开的，${matterLine}要告诉它什么，用 mailbox_send 带 matter: "${matter!.id}"，会自动送到它那里。）`,
       // Claude's read-only is plan mode (2026-11-09): its prompt ends with ExitPlanMode, which Studio declines in a
       // session opened this way (ClaudeAsks) — said up front so the result is not written twice.
       ...(!forPerson && options?.permission === PERMISSIONS.claude["read-only"] ? ["（你是以只读方式开的，用的是 Claude 的计划模式。这里没有人审批计划：做完直接把结果写成最后的回复，不要调用 ExitPlanMode。）"] : []),
@@ -628,7 +639,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // its first message as it sends it (Codex) could do so after the rename — the 11-25 run's 执行 kept 「【由本任务的会话…」.
     let started: Session;
     try {
-      started = await this.f.tasks.startSession({ taskId: task.id, topicId: null }, workspace, { profileId, text: message, ...(title ? { title } : {}), ...(options ? { options } : {}) });
+      started = await this.f.tasks.startSession({ taskId, topicId: null, ...(squadId ? { squadId } : {}) }, workspace, { profileId, text: message, ...(title ? { title } : {}), ...(options ? { options } : {}) });
     } catch (err) {
       if (matter && !existing) matters.close(matter.id, sessionParty(from.id), "会话没开起来");
       throw err;
@@ -667,7 +678,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const title = boundedText(input.title, "title", 100);
     if (id !== from.id) {
       const s = this.store.getSession(id);
-      if (!s || s.startedBy !== from.id || s.taskId !== from.taskId) throw new HostError("bad_request", `会话 ${id} 不是你用 session_start 开的，不能改名：只能改你自己，或你自己开的会话（人开的、别的会话开的、forPerson 开给人的都不行）。`);
+      if (!s || !startedPeer(from, s)) throw new HostError("bad_request", `会话 ${id} 不是你用 session_start 开的，不能改名：只能改你自己，或你自己开的会话（人开的、别的会话开的、forPerson 开给人的都不行）。`);
     }
     return this.renameSession(id, title);
   }
@@ -679,7 +690,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const s = this.store.getSession(input.sessionId);
     // A 小队's 领队 archives its own 队员 too, those it opened for the person among them (R3-4 第二批 c: the AMO 维护 领队
     // could only ask the person to).
-    const own = !!s && ((s.startedBy === from.id && s.taskId === from.taskId) || memberOfLead(this.store, s.id, from.id));
+    const own = !!s && (startedPeer(from, s) || memberOfLead(this.store, s.id, from.id));
     if (!s || !own) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能归档：只能归档你自己开的会话，或者你是小队领队时你小队的队员（人开的、别的会话开的、forPerson 开给人的都不行）。`);
     if (s.archivedAt) throw new HostError("bad_request", `会话 ${s.id} 已经归档了`);
     if (busy(s) && input.stop !== true) throw new HostError("conflict", `会话「${s.title || s.id}」还在跑（${s.status}），归档会打断它这一轮：等它做完再归档，或者带 stop: true 停掉它再归档。`);
@@ -713,7 +724,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       const m = matters.record({ from, to: { kind: "session", sessionId: s.id }, text, via: "background", open: { kind: "notice", title: titleFrom(text, "背景更新") }, mode: "background" }).mail;
       return { session: s, delivered: false, waiting: 0, ...(m.seq ? { seq: m.seq } : {}), background: true };
     }
-    if (!s || s.startedBy !== from.id || s.taskId !== from.taskId) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能往里发：只能发给你自己开的会话，或你 forPerson 开给人的（那样发的是背景更新，随人的下一条消息带进去）。`);
+    if (!s || !startedPeer(from, s)) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能往里发：只能发给你自己开的会话，或你 forPerson 开给人的（那样发的是背景更新，随人的下一条消息带进去）。`);
     if (s.archivedAt) throw new HostError("bad_request", `会话 ${s.id} 已经归档了：要接着做就用 session_start 开个新的。`);
     const delegated = matters.delegateOf(s.id, from.id) ?? matters.open({ scopeId: matters.scopeOf(from), kind: "delegate", title: s.title || titleFrom(text, "派活"), owner: sessionParty(from.id), sessions: [s.id] });
     const matter = matters.update(delegated.id, { waitingOn: [sessionParty(s.id)] }, sessionParty(from.id));

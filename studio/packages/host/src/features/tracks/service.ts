@@ -52,7 +52,7 @@ export class TracksFeature extends Feature<"teamRelay" | "remote"> {
   get(sessionId: Id): TowerData {
     const session = this.requireSession(sessionId);
     // The sessions it started (session_start), archived ones too: they are part of what happened.
-    const owner = session.taskId ? { taskId: session.taskId } : session.topicId ? { topicId: session.topicId } : null;
+    const owner = session.taskId ? { taskId: session.taskId } : session.topicId ? { topicId: session.topicId } : session.squadId ? { squadId: session.squadId } : null;
     const subs = owner ? this.store.listSessions(owner).filter((s) => s.startedBy === sessionId && s.kind !== "sub") : [];
     return buildTower({ session, items: this.store.listItems(sessionId), subs: subs.map((s) => ({ session: s, items: this.store.listItems(s.id) })), threads: this.f.teamRelay.threads(), state: readTracks(this.store, sessionId), now: Date.now() });
   }

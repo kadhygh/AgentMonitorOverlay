@@ -55,7 +55,8 @@ export function subjectFacts(host: RoleHost, session: RoleSubject): RoleFacts {
   const task = session.taskId ? (host.store.getTask(session.taskId) ?? null) : null;
   const topicId = session.topicId ?? task?.topicId ?? null;
   const topic = topicId ? (host.store.getTopic(topicId) ?? null) : null;
-  const role: AmoRole = !task ? "topic" : session.kind === "fork" ? "fork" : task.lead ? "lead" : "worker";
+  // In no task and no topic (a 小队's session, or one without an owner; R3-25): it does its work as a task's does.
+  const role: AmoRole = !task && session.topicId ? "topic" : session.kind === "fork" ? "fork" : task?.lead ? "lead" : "worker";
   // A session about to start is the 任务主控 when the task has none yet (its first one; one session_start opens has a lead).
   const lead = task && session.kind === "main" ? taskLeadOf(host.store, task.id) : null;
   const taskLead = !!task && session.kind === "main" && (session.id ? lead === session.id : lead === null);

@@ -10,7 +10,7 @@ import { deskWinShell, type DeskWinSpec } from "./shell.js";
 // 钉住, 置顶, ×. Pin and top are remembered for next time (localStorage amo.desk.lead, shared with the workbench). Ctrl J
 // here puts it away as in the workbench; not pinned, a press back in AMO hides it (the shell).
 
-const toWorkbench = (taskId: string, sessionId?: string) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}), show: true });
+const toWorkbench = (taskId: string, sessionId?: string) => void window.amo?.openInWorkbench?.({ taskId, ...(sessionId ? { sessionId } : {}) });
 
 export function LeadWindow({ link, state, info, spec, onSet }: { link: HostLink; state: StateSnapshot; info: DeskInfo | null; spec: DeskWinSpec; onSet(patch: { pin?: boolean; top?: boolean }): void }) {
   const task = info?.taskId ? state.tasks.find((t) => t.id === info.taskId && !t.archivedAt) : undefined;

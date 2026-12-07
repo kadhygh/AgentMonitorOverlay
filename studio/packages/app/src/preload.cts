@@ -202,6 +202,8 @@ electron.contextBridge.exposeInMainWorld("amo", {
     agent: (input: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-agent", input),
     /** The 主控对话 window (batch 2): "toggle" (Ctrl J) or "open", with pin / top as last left. Left out in tests of the floating 主控弹窗. */
     ...(leadPop ? {} : { lead: (input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-lead", input) }),
+    /** R3-25: AMO's own window on a session, for one without a task. */
+    session: (id: string): Promise<unknown> => electron.ipcRenderer.invoke("amo:deskwin-session", id),
     onEvent: (cb: (e: unknown) => void): (() => void) => {
       const listener = (_event: unknown, e: unknown) => cb(e);
       electron.ipcRenderer.on("amo:deskwin-event", listener);

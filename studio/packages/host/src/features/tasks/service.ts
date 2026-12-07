@@ -327,7 +327,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     for (const s of sessions.filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= since)) await this.wrap(() => this.runtime.unarchive(s.id));
   }
 
-  async startSession(owner: { taskId: Id | null; topicId: Id | null }, workspace: Workspace, input: NewSessionInput): Promise<Session> {
+  async startSession(owner: { taskId: Id | null; topicId: Id | null; squadId?: Id }, workspace: Workspace, input: NewSessionInput): Promise<Session> {
     const options = await this.withDefaults(input.profileId, sessionOptions(input.options));
     // 新会话 / 新任务 (2026-11-17): MCP picked for the session — only names its project offers, none for Codex — checked
     // here, the one path every new session takes (the dialog, the new-task page, a paired device, session_start).

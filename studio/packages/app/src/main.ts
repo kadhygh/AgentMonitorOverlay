@@ -544,7 +544,8 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       const passage = taskId && typeof t?.sessionId === "string" ? passageOf(t.passage) : null;
       // 画布审阅 (2026-10-27): a topic's canvas, with a question there to open.
       const topic = !taskId && typeof t?.topicId === "string" && t.topicId ? { topicId: t.topicId, ...(typeof t.calloutId === "string" && t.calloutId ? { calloutId: t.calloutId } : {}) } : {};
-      mainWindow.webContents.send("amo:navigate", { taskId, ...(taskId && typeof t?.sessionId === "string" ? { sessionId: t.sessionId } : {}), ...(passage ? { passage } : {}), ...topic });
+      // A session without a task (R3-25): the workbench opens its window.
+      mainWindow.webContents.send("amo:navigate", { taskId, ...(typeof t?.sessionId === "string" ? { sessionId: t.sessionId } : {}), ...(passage ? { passage } : {}), ...topic });
     }
     if (testMode) {
       const g = globalThis as { __amoMainShown?: number };

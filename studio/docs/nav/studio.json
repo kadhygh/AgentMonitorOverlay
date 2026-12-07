@@ -36,6 +36,8 @@
       "anchors": [
         { "label": "Store", "path": "studio/packages/host/src/store/store.ts", "anchor": "export class Store" },
         { "label": "迁移", "path": "studio/packages/host/src/store/migrations.ts", "anchor": "export const MIGRATIONS" },
+        { "label": "迁移前自动备份（怎么退回旧版）", "path": "studio/packages/host/src/store/backup.ts", "anchor": "export async function backupBeforeUpgrade" },
+        { "label": "会话归谁（任务、专题、小队、都没有）", "path": "studio/packages/host/src/core/owner.ts", "anchor": "export const ownerOf" },
         { "label": "kv 键登记", "path": "studio/packages/host/src/store/kv-keys.ts", "anchor": "kvPrefixes" },
         { "label": "数据目录怎么定", "path": "studio/packages/app/src/paths.ts", "anchor": "export function resolveDataDir" }
       ],
@@ -578,6 +580,11 @@
           "label": "人起小队的对话框和新建任务页一行",
           "path": "studio/packages/ui/src/desk/SquadStart.tsx",
           "anchor": "export function useSquadPick"
+        },
+        {
+          "label": "没有任务的会话：AMO 自己开的会话窗口",
+          "path": "studio/packages/ui/src/desk/windows/openSession.ts",
+          "anchor": "export function openSessionWindow"
         },
         {
           "label": "人起小队（Host）",

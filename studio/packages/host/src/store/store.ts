@@ -260,13 +260,15 @@ export class Store extends DocumentStore {
 
   createSession(input: Omit<Session, "id" | "createdAt" | "updatedAt" | "archivedAt" | "options"> & { id?: Id; options?: SessionOptions }): Session {
     const at = this.timestamp();
-    const s: Session = { ...input, options: input.options ?? {}, id: input.id ?? newId("s"), createdAt: at, updatedAt: at, archivedAt: null, endedAt: null };
+    // Under a 小队's session (a fork, a sub-agent): that 小队's too. The runtimes copy the parent's task and topic, not this.
+    const squadId = input.squadId ?? (input.parentId && !input.taskId && !input.topicId ? this.getSession(input.parentId)?.squadId : undefined);
+    const s: Session = { ...input, ...(squadId ? { squadId } : {}), options: input.options ?? {}, id: input.id ?? newId("s"), createdAt: at, updatedAt: at, archivedAt: null, endedAt: null };
     this.db
       .prepare(
-        `INSERT INTO sessions (id, task_id, topic_id, parent_id, kind, runtime, profile_id, workspace_id, title, status, writer, runtime_ref, options, created_at, updated_at, archived_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO sessions (id, task_id, topic_id, squad_id, parent_id, kind, runtime, profile_id, workspace_id, title, status, writer, runtime_ref, options, created_at, updated_at, archived_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
       )
-      .run(s.id, s.taskId, s.topicId, s.parentId, s.kind, s.runtime, s.profileId, s.workspaceId, s.title, s.status, s.writer, s.runtimeRef, JSON.stringify(s.options), at, at);
+      .run(s.id, s.taskId, s.topicId, s.squadId ?? null, s.parentId, s.kind, s.runtime, s.profileId, s.workspaceId, s.title, s.status, s.writer, s.runtimeRef, JSON.stringify(s.options), at, at);
     return s;
   }
 
@@ -280,19 +282,24 @@ export class Store extends DocumentStore {
     return r && toSession(r);
   }
 
-  /** All sessions, or one owner's (a task's or a topic's). */
-  listSessions(filter: { taskId?: Id; topicId?: Id } = {}): Session[] {
+  /** All sessions, or one owner's (a task's, a topic's or a 小队's). */
+  listSessions(filter: { taskId?: Id; topicId?: Id; squadId?: Id } = {}): Session[] {
     const rows = filter.taskId
       ? this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY created_at, id").all(filter.taskId)
       : filter.topicId
         ? this.db.prepare("SELECT * FROM sessions WHERE topic_id = ? ORDER BY created_at, id").all(filter.topicId)
-        : this.db.prepare("SELECT * FROM sessions ORDER BY created_at, id").all();
+        : filter.squadId
+          ? this.db.prepare("SELECT * FROM sessions WHERE squad_id = ? ORDER BY created_at, id").all(filter.squadId)
+          : this.db.prepare("SELECT * FROM sessions ORDER BY created_at, id").all();
     return (rows as Row[]).map(toSession);
   }
 
-  /** The sessions sharing this session's owner. */
+  /** The sessions sharing this session's owner; with none (R3-25), the others without one: its tree is among them. */
   private ownerSessions(s: Session): Session[] {
-    return s.taskId ? this.listSessions({ taskId: s.taskId }) : this.listSessions({ topicId: s.topicId! });
+    if (s.taskId) return this.listSessions({ taskId: s.taskId });
+    if (s.topicId) return this.listSessions({ topicId: s.topicId });
+    if (s.squadId) return this.listSessions({ squadId: s.squadId });
+    return (this.db.prepare("SELECT * FROM sessions WHERE task_id IS NULL AND topic_id IS NULL AND squad_id IS NULL ORDER BY created_at, id").all() as Row[]).map(toSession);
   }
 
   /**
@@ -507,7 +514,10 @@ export class Store extends DocumentStore {
       each(topics, "DELETE FROM mail WHERE to_topic = ?");
       each(tasks, "DELETE FROM matters WHERE scope_id = ?");
       each(topics, "DELETE FROM matters WHERE scope_id = ?");
+      // A session without an owner keeps its 事项 under its own id (matters.ts scopeOf).
+      each(sessions, "DELETE FROM matters WHERE scope_id = ?");
       each(tasks, "DELETE FROM task_notes WHERE task_id = ?");
+      each(sessions, "DELETE FROM task_notes WHERE session_id = ? AND task_id IS NULL");
       each(tasks, "DELETE FROM checklist_items WHERE task_id = ?");
       for (const p of this.listProposals()) if ((p.taskId && tasks.has(p.taskId)) || (p.sessionId && sessions.has(p.sessionId))) this.db.prepare("DELETE FROM proposals WHERE id = ?").run(p.id);
       for (const t of this.listTodos()) if (t.taskId && tasks.has(t.taskId)) this.putTodo({ ...t, taskId: null });

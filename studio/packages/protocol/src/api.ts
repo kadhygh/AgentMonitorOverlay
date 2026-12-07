@@ -34,14 +34,18 @@ export const HOST_START_FAILED = "amo:host-start-failed";
  */
 export const HOST_START_STEP = "amo:host-start-step";
 
-/** The steps of a Host's start, in order (host-process.ts reports them; the shell names them for the person). */
-export const HOST_START_STEPS = ["load", "database", "credentials", "channels", "codex", "claude", "dsh", "features", "server"] as const;
+/**
+ * The steps of a Host's start, in order (host-process.ts reports them; the shell names them for the person). "upgrade"
+ * only when the database needs migrating (R3-25, 2026-12-07: backed up first, host/src/store/backup.ts).
+ */
+export const HOST_START_STEPS = ["load", "database", "upgrade", "credentials", "channels", "codex", "claude", "dsh", "features", "server"] as const;
 export type HostStartStep = (typeof HOST_START_STEPS)[number];
 
 /** The person's words for each step (启动窗口). */
 export const HOST_START_STEP_LABELS: Record<HostStartStep, string> = {
   load: "载入后台程序",
   database: "打开数据库",
+  upgrade: "备份并升级数据",
   credentials: "读取保存的密钥",
   channels: "准备模型渠道",
   codex: "准备 Codex 会话",

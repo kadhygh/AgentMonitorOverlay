@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { collectSubtreeIds, isCommon, type ArchivedEntry, type DataKind, type Id, type PurgeSummary, type Session } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { sameOwner } from "../../core/owner.js";
+import { readSquads } from "../../core/squads.js";
 
 const KINDS: readonly DataKind[] = ["workspace", "topic", "task", "session"];
 
@@ -40,6 +42,7 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
       if (workspaces.find((w) => w.id === t.workspaceId)?.archivedAt || (t.topicId && topics.find((x) => x.id === t.topicId)?.archivedAt)) continue;
       out.push({ kind: "task", id: t.id, title: t.title, context: [wsName(t.workspaceId), topicName(t.topicId)].filter(Boolean).join(" · "), archivedAt: t.archivedAt });
     }
+    const squads = readSquads(this.store);
     for (const s of sessions) {
       if (!s.archivedAt) continue;
       const parent = s.parentId ? sessions.find((x) => x.id === s.parentId) : null;
@@ -47,7 +50,7 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
       const task = s.taskId ? tasks.find((x) => x.id === s.taskId) : null;
       const topic = s.topicId ? topics.find((x) => x.id === s.topicId) : null;
       if (task?.archivedAt || topic?.archivedAt || workspaces.find((w) => w.id === s.workspaceId)?.archivedAt) continue;
-      out.push({ kind: "session", id: s.id, title: s.title || "会话", context: task ? `任务 ${task.title}` : topic ? `专题 ${topic.title}` : "", archivedAt: s.archivedAt });
+      out.push({ kind: "session", id: s.id, title: s.title || "会话", context: task ? `任务 ${task.title}` : topic ? `专题 ${topic.title}` : s.squadId ? `小队 ${squads.find((q) => q.id === s.squadId)?.name ?? ""}`.trim() : "", archivedAt: s.archivedAt });
     }
     return out.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   }
@@ -96,7 +99,7 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     if (k === "session") {
       const s = this.requireSession(id);
       if (!s.archivedAt) throw new HostError("conflict", "只能彻底删除已归档的会话");
-      const owner = sessions.filter((x) => (s.taskId ? x.taskId === s.taskId : x.topicId === s.topicId));
+      const owner = sessions.filter((x) => sameOwner(x, s));
       set = { title: s.title || "会话", workspaceIds: [], topicIds: [], taskIds: [], sessionIds: collectSubtreeIds(owner, s.id) };
     } else if (k === "task") {
       const t = this.requireTask(id);

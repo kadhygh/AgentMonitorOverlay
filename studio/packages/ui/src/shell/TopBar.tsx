@@ -27,6 +27,7 @@ export function TopBar({
   onMarks,
   nav,
   needs,
+  onNeeds,
   scopeName,
   focus,
   mark = "./icon.svg",
@@ -46,6 +47,8 @@ export function TopBar({
   /** 书签 (文件标记 before 2026-10-19): the bookmarks window. */
   onMarks?: () => void;
   needs: number;
+  /** 「需要你」 clicked; without it, the list. */
+  onNeeds?(): void;
   scopeName: string;
 }) {
   const scratchpad = scratchpadBridge();
@@ -77,7 +80,7 @@ export function TopBar({
       )}
       <div className="spacer" />
       {needs > 0 && (
-        <button type="button" className="needs" onClick={() => onView({ kind: "list" })} data-testid="needs-you">
+        <button type="button" className="needs" onClick={onNeeds ?? (() => onView({ kind: "list" }))} data-testid="needs-you">
           <span className="dot" style={{ background: "var(--attention)", width: 7, height: 7 }} />
           需要你 {needs}
         </button>

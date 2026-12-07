@@ -35,6 +35,7 @@ import { ChannelRegistry } from "./runtime/channels.js";
 import { HostService } from "./service.js";
 import type { RemoteOptions } from "./features/remote/service.js";
 import type { TeamLinkOptions } from "./core/teamlink.js";
+import { backupBeforeUpgrade, migrationFailed, pendingUpgrade, pruneBackups } from "./store/backup.js";
 import { Store } from "./store/store.js";
 import { WindowsTerminalLauncher, type TerminalLauncher } from "./terminal/launcher.js";
 
@@ -220,7 +221,21 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     let mcp: { url: string; token: string } | null = null;
     /** The RunningHost returned below, for POST /api/shutdown (the server is made before it). */
     let self: RunningHost | null = null;
-    store = new Store(paths.db);
+    // Data an older Studio left is copied before it is migrated (R3-25, 2026-12-07); no copy, no migration.
+    const upgrade = pendingUpgrade(paths.db);
+    if (upgrade) {
+      await step("upgrade");
+      const made = await backupBeforeUpgrade(paths.db, { version: options.version ?? "dev" });
+      console.log(`data backed up before its upgrade (database version ${made.from} → ${made.to}): ${made.file}, ${Math.round(made.bytes / 1024 / 1024)} MB, ${(made.ms / 1000).toFixed(1)} s`);
+      const began = performance.now();
+      try {
+        store = new Store(paths.db);
+      } catch (err) {
+        throw migrationFailed(err, made);
+      }
+      console.log(`data upgraded in ${((performance.now() - began) / 1000).toFixed(1)} s`);
+    } else store = new Store(paths.db);
+    pruneBackups(paths.db);
     const liveKv = store;
     // The event log only serves windows catching up: its newest part is kept, now and every hour (2026-10-20).
     store.pruneEvents(EVENTS_KEPT);

@@ -130,7 +130,7 @@ export class CodexRuntime extends RuntimeBase {
   // ---- operations -------------------------------------------------------------------------------------------------
 
   /** Creates a main session in a task and starts its Codex thread; sends `text` as the first turn when given. */
-  async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id);
     const options = input.options ?? {};
@@ -148,6 +148,7 @@ export class CodexRuntime extends RuntimeBase {
     const session = existing ?? this.createSession({
       taskId: input.taskId,
       topicId: input.topicId,
+      ...(input.squadId ? { squadId: input.squadId } : {}),
       parentId: null,
       kind: "main",
       profileId: profile.id,

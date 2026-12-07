@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain, screen, type IpcMainInvokeEvent } from "electron";
 import { displays } from "./focus-window.js";
 import { placeDeskWin } from "./placement.js";
-import { agentSpec, askedSize, cleanMessage, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, LEAD_ID, leadSpec, openSpec, readDeskWinFile, reopenSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
+import { agentSpec, askedSize, cleanMessage, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, LEAD_ID, leadSpec, openSpec, readDeskWinFile, reopenSpec, sessionSpec, updateSpec, type DeskWinSpec } from "./desk-win-rules.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): the 工作台 page (page.html) and the pages in these windows open
 // windows of their own with amo.window.* — an HTML file of the 工作台 folder or anywhere on this computer, in the same
@@ -396,6 +396,24 @@ export function installDeskWindows(options: DeskWindowOptions): void {
     save();
     tell("opened", spec);
     return { open: true };
+  });
+
+  // AMO's own window on a session (R3-25): asked by the workbench for a session without a task. The person's own click,
+  // so neither limit (how many, how fast) applies, as for the 主控对话.
+  handle("amo:deskwin-session", (event, id) => {
+    fromMain(event);
+    const spec = sessionSpec(id);
+    const had = set.get(spec.id);
+    if (had && !had.win.isDestroyed()) {
+      forward(had.win, true);
+      tell("changed", had.spec);
+      return { id: spec.id, reused: true };
+    }
+    const win = create(spec, true);
+    set.added(win, spec);
+    save();
+    tell("opened", spec);
+    return { id: spec.id, reused: false };
   });
 
   // Not pinned: put away when the person goes back to AMO — the workbench or another AMO window (not another 工作台窗口:

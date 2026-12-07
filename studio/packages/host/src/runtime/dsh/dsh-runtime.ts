@@ -277,7 +277,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
@@ -299,6 +299,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
+        ...(input.squadId ? { squadId: input.squadId } : {}),
         parentId: null,
         kind: "main",
         profileId: profile.id,

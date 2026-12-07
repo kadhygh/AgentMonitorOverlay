@@ -31,6 +31,7 @@ import {
 import { newId } from "../../store/store.js";
 import { HostError, MAX_NOTE_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { ownerOf, type Owned } from "../../core/owner.js";
 
 // 本机的事项和消息 (2026-11-25, protocol/src/localmail.ts, plans/collab-framework.md「留言和主控的来往也在本轮改」): the
 // Host's own 事项 table and the messages in them. Every 留言 (mailbox_send), 传话 (task_message), session_start's first
@@ -79,11 +80,9 @@ export class LocalMatters extends Feature<"sessions"> {
 
   // ---- 事项
 
-  /** Where a session's 事项 live: its task, or its topic for a topic's own session. */
-  scopeOf(s: Pick<Session, "taskId" | "topicId">): Id {
-    const scope = s.taskId ?? s.topicId;
-    if (!scope) throw new HostError("bad_request", "this session has no task or topic");
-    return scope;
+  /** Where a session's 事项 live: its task, its topic, its 小队 (R3-25); one without an owner has its own. */
+  scopeOf(s: Owned & Pick<Session, "id">): Id {
+    return ownerOf(s) ?? s.id;
   }
 
   open(input: { scopeId: Id; kind: MatterKind; title: string; owner: Party; side?: string; status?: MatterStatus; waitingOn?: Party[]; sessions?: Id[]; tasks?: Id[] }): Matter {

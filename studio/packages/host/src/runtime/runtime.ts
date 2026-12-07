@@ -39,7 +39,7 @@ export interface RuntimeEvents {
 
 export interface SessionRuntimeApi {
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */
@@ -354,6 +354,8 @@ export type NewItemBody = DistributiveOmit<SessionItemInput, "id" | "sessionId" 
 export interface NewSessionInput {
   taskId: Id | null;
   topicId: Id | null;
+  /** A 小队's (R3-25); a fork or sub-agent takes its parent's without saying so (Store.createSession). */
+  squadId?: Id;
   parentId: Id | null;
   kind: Session["kind"];
   profileId: Id;

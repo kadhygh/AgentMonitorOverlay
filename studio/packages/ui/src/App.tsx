@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
+import type { Session } from "@amo-studio/protocol";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { useHostState } from "./host/useHostState.js";
@@ -43,6 +44,7 @@ import { useSessionSeen, withGrants } from "./lib/sessionSeen.js";
 import { remoteButton, useRemote } from "./remote/remote.js";
 import { useDesk } from "./desk/useDesk.js";
 import { useDeskLead } from "./desk/LeadPop.js";
+import { openSessionWindow, withoutTaskWaiting } from "./desk/windows/openSession.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 
@@ -221,6 +223,8 @@ export function App() {
   // Where the window was when Focus asked it to go somewhere (2026-10-26: 「在工作台打开」 that seemed to do nothing).
   const viewNow = useRef(view);
   viewNow.current = view;
+  const sessionsNow = useRef<readonly Session[]>([]);
+  sessionsNow.current = host.kind === "ready" ? host.state.sessions : [];
   useEffect(
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
@@ -248,6 +252,9 @@ export function App() {
           setView({ kind: "canvas", ...(calloutId ? { callout: calloutId } : {}), nav: Date.now() });
           return;
         }
+        // A session without a task (R3-25): its window, the workbench staying where it is. A topic's own: home, as before.
+        const alone = !taskId && sessionId ? sessionsNow.current.find((s) => s.id === sessionId) : undefined;
+        if (alone && !alone.topicId) return alone.taskId ? setView({ kind: "task", taskId: alone.taskId, sessionId: alone.id, nav: Date.now() }) : openSessionWindow(alone.id);
         setView(taskId ? { kind: "task", taskId, ...(sessionId ? { sessionId } : {}), ...(sessionId && passage ? { passage } : {}), nav: Date.now() } : HOME);
       }),
     [],
@@ -294,7 +301,10 @@ export function App() {
   for (const d of liveDecisions(openDecisions, state.sessions)) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
   // A task needs the person when a session waits for approval or review, or an agent asked for a decision.
   // Pending scheduler proposals wait for the person too (one each: they are not tasks yet).
+  // A session without a task (a 小队's, R3-25) is on no list: counted by itself, and 「需要你」 opens its window.
+  const aloneWaiting = withoutTaskWaiting(state.sessions, openDecisions);
   const needs =
+    aloneWaiting.length +
     state.tasks.filter((t) => !t.archivedAt).filter((t) => needsPerson(taskStatus(taskSessions(t, state.sessions))) || decisionsByTask.has(t.id)).length +
     (planning ? proposals.length : 0);
   const scopeName =
@@ -325,7 +335,7 @@ export function App() {
     else if (hit.topicId) {
       setScope({ kind: "topic", id: hit.topicId });
       setView({ kind: "canvas" });
-    }
+    } else openSessionWindow(hit.id);
   };
 
   return (
@@ -335,6 +345,7 @@ export function App() {
         mark={mascot?.src}
         onView={setView}
         needs={needs}
+        {...(aloneWaiting[0] ? { onNeeds: () => (setView({ kind: "list" }), openSessionWindow(aloneWaiting[0]!.id)) } : {})}
         scopeName={scopeName}
         focus={focus}
         onMarks={() => openMarks(marksTarget())}

@@ -4,7 +4,7 @@ import { HostError } from "../../core/shared.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
-export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[] {
+export function collabTools({ service, caller }: ToolContext): AmoTool[] {
   return [
     {
       name: "task_note_add",
@@ -13,7 +13,7 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       inputSchema: { text: z.string() },
       readOnly: false,
       autoApprove: true,
-      run: (args) => write(caller, (c) => service.collab.addTaskNote(ownTask(c), { text: args.text, kind: "progress" }, c.sessionId)),
+      run: (args) => write(caller, (c) => service.collab.addSessionNote(c.sessionId, { text: args.text, kind: "progress" })),
     },
     {
       name: "handoff_submit",
@@ -25,7 +25,7 @@ export function collabTools({ service, caller, ownTask }: ToolContext): AmoTool[
       autoApprove: true,
       run: (args) =>
         write(caller, (c) => {
-          const note = service.collab.addTaskNote(ownTask(c), { text: args.summary, kind: "handoff" }, c.sessionId);
+          const note = service.collab.addSessionNote(c.sessionId, { text: args.summary, kind: "handoff" });
           // 叫醒条件 (R3-4 A3, plans/desk-squads.md): the one that started it hears of it now when it reports only at a
           // handoff (or this one is stuck); a 小队's session leaves a line of it in _amo/reports/.
           const stuck = args.stuck === true;

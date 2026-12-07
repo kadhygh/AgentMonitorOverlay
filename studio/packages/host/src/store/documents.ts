@@ -256,11 +256,16 @@ export abstract class DocumentStore {
   // Collaboration (stage 5)
 
   addTaskNote(note: TaskNote): void {
-    this.db.prepare("INSERT INTO task_notes (id, task_id, body, created_at) VALUES (?, ?, ?, ?)").run(note.id, note.taskId, JSON.stringify(note), note.createdAt);
+    this.db.prepare("INSERT INTO task_notes (id, task_id, session_id, body, created_at) VALUES (?, ?, ?, ?, ?)").run(note.id, note.taskId, note.sessionId, JSON.stringify(note), note.createdAt);
   }
 
   listTaskNotes(taskId: Id): TaskNote[] {
     return (this.db.prepare("SELECT body FROM task_notes WHERE task_id = ? ORDER BY created_at, id").all(taskId) as Row[]).map((r) => JSON.parse(str(r.body)) as TaskNote);
+  }
+
+  /** What one session wrote, with or without a task (R3-25). */
+  listSessionNotes(sessionId: Id): TaskNote[] {
+    return (this.db.prepare("SELECT body FROM task_notes WHERE session_id = ? ORDER BY created_at, id").all(sessionId) as Row[]).map((r) => JSON.parse(str(r.body)) as TaskNote);
   }
 
   putProposal(p: ScheduleProposal): void {

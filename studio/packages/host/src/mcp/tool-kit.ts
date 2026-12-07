@@ -107,7 +107,9 @@ export interface ToolContext {
 
 export function toolContext(service: HostService, caller: McpCaller | null): ToolContext {
   const ownTask = (c: McpCaller): Id => {
-    const taskId = service.store.getSession(c.sessionId)!.taskId;
+    const session = service.store.getSession(c.sessionId)!;
+    const taskId = session.taskId;
+    if (!taskId && !session.topicId) throw new HostError("bad_request", "你不在任何任务里：要操作某个任务，写上它的 taskId（board_list 能查到）。");
     if (!taskId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：用 mailbox_send 给任务或它们的会话留言。");
     return taskId;
   };

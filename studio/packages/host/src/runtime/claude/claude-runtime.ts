@@ -231,7 +231,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session> {
     const profile = this.profile(input.profileId);
     if (input.resumeFrom) return this.resumeOutside(input, profile, input.resumeFrom);
     // Fail early (missing provider, key or login) rather than on the first message.
@@ -241,6 +241,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const session = this.createSession({
       taskId: input.taskId,
       topicId: input.topicId,
+      ...(input.squadId ? { squadId: input.squadId } : {}),
       parentId: null,
       kind: "main",
       profileId: profile.id,
@@ -541,6 +542,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const child = this.createSession({
       taskId: parent.taskId,
       topicId: parent.topicId,
+      ...(parent.squadId ? { squadId: parent.squadId } : {}),
       parentId: spec.peer ? null : parent.id,
       kind: spec.peer ? "main" : "fork",
       profileId: profile.id,

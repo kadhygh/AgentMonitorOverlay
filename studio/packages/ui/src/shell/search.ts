@@ -41,7 +41,7 @@ export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "wor
   for (const s of state.sessions) {
     const task = s.taskId ? taskById.get(s.taskId) : undefined;
     if (s.taskId && !task) continue;
-    const owner = task ? task.title || "未命名任务" : s.topicId ? (topic.get(s.topicId) ?? "专题") : "";
+    const owner = task ? task.title || "未命名任务" : s.topicId ? (topic.get(s.topicId) ?? "专题") : s.squadId ? "小队" : "";
     const topicId = task ? task.topicId : s.topicId;
     const where = [workspace.get(s.workspaceId), topicId ? topic.get(topicId) : undefined].filter(Boolean).join(" · ");
     hits.push({

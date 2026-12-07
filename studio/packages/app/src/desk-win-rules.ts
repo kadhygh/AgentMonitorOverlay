@@ -265,6 +265,17 @@ export function leadSpec(raw: unknown): DeskWinSpec {
   return { id: LEAD_ID, kind: "lead", pin: o.pin === true, top: o.top === true, controls: ["pin", "top"], opener: "amo" };
 }
 
+/**
+ * AMO's own window on a session (R3-25, 2026-12-07, plans/squad-view.md): how a session without a task is opened — from
+ * Focus, 「需要你」, 搜索 or the 小队 panel. One per session; both switches shown, as the 主控对话.
+ */
+export const SESSION_WIN = "_session-";
+export function sessionSpec(session: unknown, raw?: unknown): DeskWinSpec {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const id = sessionId(session);
+  return { id: `${SESSION_WIN}${id}`.slice(0, 60), kind: "session", session: id, pin: o.pin === true, top: o.top === true, controls: ["pin", "top"], opener: "amo" };
+}
+
 /** Width and height asked for, between the smallest and the work area. */
 export function askedSize(spec: Pick<DeskWinSpec, "width" | "height">, fallback: { width: number; height: number }, area: { width: number; height: number }): { width: number; height: number } {
   const w = spec.width ?? fallback.width;
@@ -294,7 +305,7 @@ export function readDeskWinFile(raw: unknown): DeskWinFile {
         if (typeof rec.id !== "string" || !DESK_WIN_ID.test(rec.id)) continue;
         const opener = typeof rec.opener === "string" && rec.opener ? rec.opener : "page";
         // trust comes back only where its opener could give it (the page, a session through the Host); a window's never.
-        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith("_") ? null : opener.startsWith(AGENT_OPENER) ? agentSpec(rec, { session: opener.slice(AGENT_OPENER.length), name: typeof rec.by === "string" ? rec.by : "" }) : openSpec(opener === "page" ? rec : { ...rec, trust: undefined }, opener);
+        const spec = rec.id === LEAD_ID ? leadSpec(rec) : rec.id.startsWith(SESSION_WIN) ? sessionSpec(rec.session, rec) : rec.id.startsWith("_") ? null : opener.startsWith(AGENT_OPENER) ? agentSpec(rec, { session: opener.slice(AGENT_OPENER.length), name: typeof rec.by === "string" ? rec.by : "" }) : openSpec(opener === "page" ? rec : { ...rec, trust: undefined }, opener);
         if (!spec) continue;
         if (spec.pin && !open.some((x) => x.id === spec.id)) open.push(spec);
       } catch {

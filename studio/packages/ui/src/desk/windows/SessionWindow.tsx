@@ -1,6 +1,7 @@
-import { useEffect } from "react";
-import type { StateSnapshot } from "@amo-studio/protocol";
-import type { HostLink } from "../../host/client.js";
+import { useEffect, useState } from "react";
+import type { Session, StateSnapshot } from "@amo-studio/protocol";
+import { call, HostApiError, type HostLink } from "../../host/client.js";
+import { showToast } from "../../lib/toast.js";
 import { SESSION_LOOK } from "../../lib/status.js";
 import { PopThread } from "../../task/PopThread.js";
 import { WinBy, WinClose, WinSwitches } from "./WinHead.js";
@@ -9,9 +10,13 @@ import type { DeskWinSpec } from "./shell.js";
 // A session's conversation in a 工作台窗口 (R3-6 第 2 批, 2026-12-03, plans/done/desk-windows.md): amo.window.open({ session }).
 // The page that opened it cannot reach it (no amo in here: nothing typed, read or sent for it); the person works in it
 // as on the task page (PopThread: the task page's SessionThread). Head: the session's name, its status, 任务页, the
-// opener's switches, ×.
+// opener's switches, ×. R3-25 (2026-12-07, plans/squad-view.md): the one place a session without a task is worked in (a
+// 小队's): no 任务页, so 归档 is here. AMO opens it itself then (openSession.ts), also with the 工作台 off.
 
-const toWorkbench = (taskId: string, sessionId: string) => void window.amo?.openInWorkbench?.({ taskId, sessionId, show: true });
+/** Not `show: true` (fa6802e6 had it): that only brings the workbench forward, where it is. */
+const toWorkbench = (taskId: string | null, sessionId: string) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
+
+const AT_WORK: ReadonlyArray<Session["status"]> = ["running", "awaiting-approval", "awaiting-answer"];
 
 export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; state: StateSnapshot; spec: DeskWinSpec; onSet(patch: { pin?: boolean; top?: boolean }): void }) {
   const session = state.sessions.find((s) => s.id === spec.session);
@@ -20,8 +25,21 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
   useEffect(() => {
     document.title = name;
   }, [name]);
+  const [busy, setBusy] = useState(false);
+  const alone = !!session && !session.taskId && !session.topicId;
+  const working = !!session && AT_WORK.includes(session.status);
+  async function setArchived(archive: boolean) {
+    setBusy(true);
+    try {
+      await call(link, archive ? "POST /api/sessions/:id/archive" : "POST /api/sessions/:id/unarchive", { id: session!.id });
+    } catch (err) {
+      showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
   const look = session ? SESSION_LOOK[session.status] : null;
-  const gone = !session || !task ? "这个会话不在了。" : session.archivedAt ? "这个会话归档了。" : "";
+  const gone = !session || (session.taskId && !task) ? "这个会话不在了。" : session.archivedAt ? "这个会话归档了。" : "";
   return (
     <div className="desk-win" data-testid="desk-win" data-win-id={spec.id}>
       <div className="desk-win-head titlebar" data-testid="desk-win-head">
@@ -40,26 +58,36 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
             任务页
           </button>
         )}
+        {alone && !session.archivedAt && (
+          <button type="button" className="desk-win-btn" disabled={busy || working} onClick={() => void setArchived(true)} title={working ? "这一轮还没结束，停下来再归档" : "归档这个会话；以后在 设置 → 数据管理 里能恢复"} data-testid="desk-win-archive">
+            归档
+          </button>
+        )}
         <WinSwitches spec={spec} onSet={onSet} />
         <WinClose />
       </div>
       <div className="desk-win-body thread-col">
-        {gone || !session || !task ? (
+        {gone || !session ? (
           <div className="desk-win-empty" data-testid="desk-win-gone">
             {gone}
+            {alone && session.archivedAt && (
+              <button type="button" className="btn-ghost small" disabled={busy} onClick={() => void setArchived(false)} data-testid="desk-win-unarchive">
+                恢复
+              </button>
+            )}
           </div>
         ) : (
           <PopThread
             key={session.id}
             link={link}
             state={state}
-            task={task}
+            task={task ?? null}
             session={session}
             onJump={(id) => {
               const to = state.sessions.find((s) => s.id === id);
-              if (to?.taskId) toWorkbench(to.taskId, id);
+              if (to && !to.topicId) toWorkbench(to.taskId, id);
             }}
-            onForked={(s) => toWorkbench(task.id, s.id)}
+            onForked={(s) => toWorkbench(s.taskId, s.id)}
           />
         )}
       </div>

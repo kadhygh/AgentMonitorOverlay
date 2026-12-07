@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { HostAlreadyRunningError, hostPaths, readHostInfo, startHost, type Runni
 import { FakeServers } from "./runtime/codex/fake-servers.test-support.js";
 import { TERMINAL_TOKEN_ENV } from "./service.js";
 import { listenInStudioRange, PortInUseError } from "./net.js";
+import { StoreUpgradeError } from "./store/backup.js";
 import { MIGRATIONS } from "./store/migrations.js";
 import { StoreTooNewError } from "./store/store.js";
 import { RecordingTerminalLauncher } from "./terminal/launcher.js";
@@ -110,6 +112,33 @@ describe("Host process", () => {
     await expect(startHost({ dataDir, port: 0, profiles: PROFILES, servers: new FakeServers(PROFILES), launcher })).rejects.toBeInstanceOf(StoreTooNewError);
     expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
     expect(readHostInfo(dataDir)).toBeNull();
+  });
+
+  it("backs an older Studio's data up before upgrading it, and does not upgrade it without (R3-25, 2026-12-07)", async () => {
+    const first = await boot();
+    // As if the last migration had not run yet (the tables have it already: here only whether a backup comes first).
+    const last = MIGRATIONS.length;
+    const ws = await call<Workspace>(first, "POST", "/api/workspaces", { path: join(root, "ws") });
+    first.service.store.db.prepare("DELETE FROM schema_migrations WHERE version = ?").run(last);
+    await first.shutdown();
+    running.splice(running.indexOf(first), 1);
+    const backups = join(dataDir, "backups");
+    writeFileSync(backups, "a file in the way");
+    const steps: string[] = [];
+    const start = () => boot({ version: "1.2.3", onStep: (s) => steps.push(s) });
+    const err = await start().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(StoreUpgradeError);
+    expect((err as Error).message).toContain("备份没做成，所以没有升级，数据还是原来的样子");
+    expect(steps).toEqual(["database", "upgrade"]);
+    expect(existsSync(hostPaths(dataDir).lock)).toBe(false);
+    const db = new DatabaseSync(hostPaths(dataDir).db);
+    expect(db.prepare("SELECT MAX(version) AS v FROM schema_migrations").get()).toEqual({ v: last - 1 });
+    db.close();
+    rmSync(backups);
+    const second = await start();
+    expect(second.service.store.schemaVersion()).toBe(last);
+    expect(second.service.store.getWorkspace(ws.id)).toBeDefined();
+    expect(readdirSync(backups).filter((n) => n.endsWith(".db"))).toEqual([expect.stringMatching(new RegExp(`^studio-before-1\\.2\\.3-db${last - 1}-\\d{8}-\\d{6}\\.db$`))]);
   });
 
   it("answers /api/health without the token, with the number of sessions at work and nothing else (2026-10-28)", async () => {

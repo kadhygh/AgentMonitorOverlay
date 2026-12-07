@@ -182,6 +182,12 @@ export interface Session {
   taskId: Id | null;
   /** Owner when the session belongs to a topic (a 专题会话). */
   topicId: Id | null;
+  /**
+   * Owner when the session belongs to a 小队 (R3-25, 2026-12-07, plans/squad-view.md): opened by its 领队 or a 队员, in no
+   * task. At most one of taskId, topicId and this is set; with none the session is 自由 (no owner: nothing in the UI or
+   * among the AI's tools makes one). Absent: none.
+   */
+  squadId?: Id;
   /** Parent session for forks and subagents; null for main sessions. */
   parentId: Id | null;
   kind: SessionKind;
@@ -939,7 +945,8 @@ export interface TodoItem {
 /** A progress note or handoff summary on a task. `sessionId` null: written by the person. */
 export interface TaskNote {
   id: Id;
-  taskId: Id;
+  /** null: written by a session without a task (a 小队's, R3-25); it is found by its session. */
+  taskId: Id | null;
   sessionId: Id | null;
   kind: "progress" | "handoff";
   text: string;

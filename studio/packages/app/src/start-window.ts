@@ -48,7 +48,8 @@ export interface StartWindowState {
   stallMs: number;
 }
 
-const HOST_STEPS: HostStartPhase[] = ["spawn", ...HOST_START_STEPS];
+/** The steps listed; 备份并升级数据 only once this start came to it (most starts have none). */
+const hostSteps = (upgrading: boolean): HostStartPhase[] => ["spawn", ...HOST_START_STEPS.filter((s) => s !== "upgrade" || upgrading)];
 
 export class StartWindow {
   private win: BrowserWindow | null = null;
@@ -90,7 +91,7 @@ export class StartWindow {
     const prev = this.state;
     const took = { ...prev.took };
     if (prev.current !== p.step && prev.current !== "connect") took[prev.current] = p.since - prev.since;
-    const steps = p.step === "connect" && !prev.steps.some((s) => s.key === "spawn") ? prev.steps : HOST_STEPS.map((key) => ({ key, label: startPhaseLabel(key) }));
+    const steps = p.step === "connect" && !prev.steps.some((s) => s.key === "spawn") ? prev.steps : hostSteps(p.step === "upgrade" || prev.steps.some((s) => s.key === "upgrade")).map((key) => ({ key, label: startPhaseLabel(key) }));
     this.state = { ...prev, phase: "waiting", steps, current: p.step, since: p.since, startedAt: p.startedAt, took, error: null };
     // A Host already running answers within a moment: no window flashing up for that.
     if (p.step === "connect" && !this.win && !this.quietTimer) this.quietTimer = setTimeout(() => this.show(), this.options.quietMs ?? 1000);

@@ -18,7 +18,7 @@ export function FocusMailAsk({ link, names, mail }: { link: HostLink; names: Nam
   const toSession = to.kind === "session" ? names.sessions.find((s) => s.id === to.sessionId) : undefined;
   const open = () =>
     void window.amo?.openInWorkbench?.(
-      to.kind === "task" ? { taskId: to.taskId } : to.kind === "topic" ? { topicId: to.topicId } : toSession?.taskId ? { taskId: toSession.taskId, sessionId: toSession.id } : toSession?.topicId ? { topicId: toSession.topicId } : { taskId: "" },
+      to.kind === "task" ? { taskId: to.taskId } : to.kind === "topic" ? { topicId: to.topicId } : toSession?.taskId ? { taskId: toSession.taskId, sessionId: toSession.id } : toSession?.topicId ? { topicId: toSession.topicId } : toSession ? { sessionId: toSession.id } : { taskId: "" },
     );
   async function act(what: () => Promise<void>) {
     setBusy(true);

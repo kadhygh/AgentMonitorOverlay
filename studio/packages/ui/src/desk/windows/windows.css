@@ -9,7 +9,7 @@
 .desk-win-btn.icon { width: 30px; padding: 0; }
 .desk-win-btn.icon:hover { background: var(--error); color: #fff; }
 .desk-win-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.desk-win-empty { flex: 1; display: grid; place-items: center; padding: 24px; color: var(--text-dim); font-size: var(--fs-sm); text-align: center; }
+.desk-win-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 10px; padding: 24px; color: var(--text-dim); font-size: var(--fs-sm); text-align: center; }
 /* A conversation in a window (a session's, the 主控对话): the composer and its bar as in the 会话弹窗 (tracks.css). */
 .desk-win .composer-dock { flex: none; min-width: 0; padding: 4px 12px 10px; }
 .desk-win .chat-bar .session-options { flex: 0 1 auto; min-width: 0; }

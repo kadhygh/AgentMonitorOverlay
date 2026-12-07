@@ -51,6 +51,8 @@ export interface DeskWinShell {
   pageHere(): Promise<Answer>;
   agent(input: { op: "open" | "close" | "list"; spec?: unknown; id?: string; by?: { session: string; name: string }; focus?: boolean }): Promise<Answer>;
   lead?(input: { op: "toggle" | "open"; pin?: boolean; top?: boolean }): Promise<Answer>;
+  /** R3-25: AMO's own window on a session (one without a task has no page); absent in an older shell. */
+  session?(id: string): Promise<Answer>;
   onEvent(cb: (e: DeskWinEvent) => void): () => void;
   onSpec(cb: (spec: DeskWinSpec) => void): () => void;
   onMessage(cb: (m: { from: string; data: unknown }) => void): () => void;

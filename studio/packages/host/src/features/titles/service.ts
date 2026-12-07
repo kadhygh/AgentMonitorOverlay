@@ -41,9 +41,11 @@ export class TitlesFeature extends Feature<"config" | "sessions" | "tasks"> {
   private async afterTurn(s: Session): Promise<void> {
     const cfg = this.f.config.autoTitle();
     if (!cfg.channelId || !cfg.afterFirstTurn || this.tried.has(s.id)) return;
-    if (s.kind !== "main" || !s.taskId || s.archivedAt || s.runtime === "remote") return;
-    const task = this.store.getTask(s.taskId);
-    if (!task || task.archivedAt || task.remote) return;
+    if (s.kind !== "main" || s.topicId || s.archivedAt || s.runtime === "remote") return;
+    // A 小队's session has no task (R3-25): only itself to name.
+    const task = s.taskId ? this.store.getTask(s.taskId) : null;
+    if (s.taskId && (!task || task.archivedAt || task.remote)) return;
+    const workspaceId = task?.workspaceId ?? s.workspaceId;
     const turns = this.store.findItems(s.id, "turn", {}, { limit: 2 });
     if (turns.length !== 1) {
       if (turns.length > 1) this.tried.add(s.id);
@@ -54,20 +56,20 @@ export class TitlesFeature extends Feature<"config" | "sessions" | "tasks"> {
     if (!first) return;
     const auto = titleFromText(first.user);
     const sessionAuto = !!auto && s.title === auto;
-    const taskAuto = !!auto && (task.title === auto || !task.title);
+    const taskAuto = !!task && !!auto && (task.title === auto || !task.title);
     if (!sessionAuto && !taskAuto) return;
     this.tried.add(s.id);
     const started = Date.now();
-    const title = this.withPrefix(cfg, task.workspaceId, await this.ask(cfg, task.workspaceId, rounds));
+    const title = this.withPrefix(cfg, workspaceId, await this.ask(cfg, workspaceId, rounds));
     // Still the ones cut from the first message (the person may have renamed meanwhile).
     const named: string[] = [];
     if (sessionAuto && this.store.getSession(s.id)?.title === auto) {
       await this.f.sessions.renameSession(s.id, title);
       named.push("session");
     }
-    const t = this.store.getTask(task.id);
+    const t = task ? this.store.getTask(task.id) : null;
     if (taskAuto && t && !t.archivedAt && (t.title === auto || !t.title)) {
-      this.f.tasks.updateTask(task.id, { title });
+      this.f.tasks.updateTask(t.id, { title });
       named.push("task");
     }
     this.log(`auto-title: ${s.id} after its first turn → ${named.join(" + ") || "nothing (renamed meanwhile)"} in ${Date.now() - started} ms`);

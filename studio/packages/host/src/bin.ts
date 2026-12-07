@@ -139,7 +139,7 @@ console.log(`AMO Studio Host ${version} starting (pid ${process.pid}, Node ${pro
 reportStep("load");
 // Everything else is loaded only now (it is most of the start in a fresh program folder: hundreds of files, scanned by
 // antivirus the first time), so 「载入后台程序」 is on screen meanwhile.
-const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { resolveNode }, { RecordingTerminalLauncher }, { StoreTooNewError }, probe, { PortInUseError }] = await Promise.all([
+const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { resolveNode }, { RecordingTerminalLauncher }, { StoreTooNewError }, probe, { PortInUseError }, { StoreUpgradeError }] = await Promise.all([
   import("./host-process.js"),
   import("./runtime/credentials.js"),
   import("./runtime/dsh/install.js"),
@@ -147,6 +147,7 @@ const [{ HostAlreadyRunningError, startHost }, { StaticCredentialReader }, { res
   import("./store/store.js"),
   import("./runtime/claude/probe.js"),
   import("./net.js"),
+  import("./store/backup.js"),
 ]);
 
 try {
@@ -189,6 +190,11 @@ try {
     // The shell shows this message as it is (host-link.ts), not only host.log; exit once it went out (2026-10-28).
     if (process.send) process.send({ type: HOST_START_FAILED, message: err.message } satisfies HostStartFailedMessage, () => process.exit(4));
     else process.exit(4);
+  } else if (err instanceof StoreUpgradeError) {
+    // The data was not upgraded (no backup could be made, or a migration failed; R3-25, 2026-12-07): why, in the 启动窗口.
+    console.error(err);
+    if (process.send) process.send({ type: HOST_START_FAILED, message: err.message } satisfies HostStartFailedMessage, () => process.exit(6));
+    else process.exit(6);
   } else if (err instanceof PortInUseError) {
     // Its port taken (R3-23, 2026-12-06): said in the 启动窗口 with its 重试 / 打开记录 / 退出, not a Host left running
     // on no port while the shell waits for it.

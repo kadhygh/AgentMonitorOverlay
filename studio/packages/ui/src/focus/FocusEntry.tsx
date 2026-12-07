@@ -92,7 +92,7 @@ export function FocusEntry({
                   {cut} 个子会话被中断
                 </b>
               )}
-              {session.title ? ` · ${nameLine(session.title)}` : ""}
+              {session.title && nameLine(session.title) !== title ? ` · ${nameLine(session.title)}` : ""}
             </span>
           </span>
           <span className="focus-time">{relativeTime(session.updatedAt)}</span>

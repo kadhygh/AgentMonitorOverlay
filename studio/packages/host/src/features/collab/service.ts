@@ -40,7 +40,19 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     this.requireTask(taskId);
     const text = boundedText(input?.text, "text", MAX_NOTE_CHARS);
     if (sessionId && this.requireSession(sessionId).taskId !== taskId) throw new HostError("bad_request", "a session can only write to its own task (topic sessions have none; leave mail instead)");
-    const note: TaskNote = { id: newId("note"), taskId, sessionId, kind: input.kind === "handoff" ? "handoff" : "progress", text, createdAt: new Date().toISOString() };
+    return this.keepNote(taskId, sessionId, input.kind, text);
+  }
+
+  /** A session's own note or handoff: on its task, or kept by the session alone when it is in none (a 小队's, R3-25). */
+  addSessionNote(sessionId: Id, input: { text?: unknown; kind?: TaskNote["kind"] }): TaskNote {
+    const s = this.requireSession(sessionId);
+    if (s.taskId) return this.addTaskNote(s.taskId, input, sessionId);
+    if (s.topicId) throw new HostError("bad_request", "你是专题会话，没有自己的任务：用 mailbox_send 给任务或它们的会话留言。");
+    return this.keepNote(null, sessionId, input.kind, boundedText(input?.text, "text", MAX_NOTE_CHARS));
+  }
+
+  private keepNote(taskId: Id | null, sessionId: Id | null, kind: TaskNote["kind"] | undefined, text: string): TaskNote {
+    const note: TaskNote = { id: newId("note"), taskId, sessionId, kind: kind === "handoff" ? "handoff" : "progress", text, createdAt: new Date().toISOString() };
     this.store.addTaskNote(note);
     this.publish({ type: "task.note.added", note });
     return note;

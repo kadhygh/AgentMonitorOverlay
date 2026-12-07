@@ -33,7 +33,8 @@ export function PopThread({
 }: {
   link: HostLink;
   state: StateSnapshot;
-  task: Task;
+  /** null: the session has no task (R3-25). */
+  task: Task | null;
   session: Session;
   onJump(sessionId: string): void;
   onForked(session: Session): void;
@@ -41,7 +42,7 @@ export function PopThread({
 }) {
   const settings = useSettings(link);
   const remote = useRemote(link);
-  const copy = copyStatus(task, remote);
+  const copy = task ? copyStatus(task, remote) : null;
   const decisions = useOpenDecisions(link);
   const data = useSessionData(link, session.id);
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,7 @@ export function PopThread({
           session={session}
           profile={state.profiles.find((p) => p.id === session.profileId)}
           turnId={forking}
-          {...(copy ? { remote: { name: copy.name, ...(forkRuntime ? { runtime: forkRuntime } : {}), mcp: !!task.remote?.mcp } } : {})}
+          {...(copy ? { remote: { name: copy.name, ...(forkRuntime ? { runtime: forkRuntime } : {}), mcp: !!task?.remote?.mcp } } : {})}
           onClose={() => setForking(null)}
           onForked={(s) => {
             setForking(null);

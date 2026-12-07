@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentSpec, askedSize, cleanMessage, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, leadSpec, openSpec, readDeskWinFile, reopenSpec, TRUST_REFUSED, updateSpec } from "./desk-win-rules.js";
+import { agentSpec, askedSize, cleanMessage, DESK_WIN_BOUNDS_MAX, DESK_WIN_BURST, DESK_WIN_MAX, DeskWinError, DeskWinSet, infoOf, leadSpec, openSpec, readDeskWinFile, reopenSpec, sessionSpec, TRUST_REFUSED, updateSpec } from "./desk-win-rules.js";
 import { placeDeskWin, type DisplayInfo } from "./placement.js";
 
 // 工作台窗口 (R3-6, 2026-12-03, plans/done/desk-windows.md): what a page may ask, reuse by id, the limits, what is kept.
@@ -122,6 +122,16 @@ describe("desk windows: what a page may ask", () => {
   it("sizes between the smallest and the work area", () => {
     expect(askedSize({ width: 100, height: 5000 }, { width: 520, height: 640 }, { width: 1920, height: 1040 })).toEqual({ width: 280, height: 1040 });
     expect(askedSize({}, { width: 520, height: 640 }, { width: 1920, height: 1040 })).toEqual({ width: 520, height: 640 });
+  });
+});
+
+describe("desk windows: AMO's own window on a session (R3-25)", () => {
+  it("one per session, both switches; pinned it comes back, and no page may name it", () => {
+    const spec = sessionSpec("s-1");
+    expect(spec).toEqual({ id: "_session-s-1", kind: "session", session: "s-1", pin: false, top: false, controls: ["pin", "top"], opener: "amo" });
+    expect(() => sessionSpec("../x")).toThrow("session");
+    expect(readDeskWinFile({ open: [{ ...spec, pin: true }, { ...spec, id: "_session-", session: "" , pin: true }] }).open).toEqual([{ ...spec, pin: true }]);
+    expect(() => openSpec({ id: "_session-s-1", session: "s-1" }, "page")).toThrow("留给 AMO");
   });
 });
 
