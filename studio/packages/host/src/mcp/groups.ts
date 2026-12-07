@@ -1,6 +1,7 @@
 import type { Id, SessionTools } from "@amo-studio/protocol";
 import { subjectFacts, type RoleHost, type RoleSubject } from "../core/role.js";
 import { coworkCards } from "../core/cowork.js";
+import { REPORT_WHEN_KEY } from "../core/shared.js";
 
 // AMO MCP 瘦身, first batch (2026-11-26, plans/mcp-size.md「第一批的做法」): every AMO tool is in one group, and a session
 // is listed only the groups its state gives it — worked out again before each message it gets, so 拉进协作, a task
@@ -59,6 +60,14 @@ export const GIVEN_AS_BEFORE: readonly string[] = ["schedule_propose", "whiteboa
  */
 export const ALWAYS_GROUPS: readonly string[] = ["base", "ask", "view", "mail"];
 
+/**
+ * Not a group one loads: a session that reports back only at a handoff (session_start's and desk_session_start's report:
+ * handoff) has handoff_submit without the rest of tasks (R3-28, 2026-12-07: its first message tells it to hand off with
+ * it, and a 小队's 队员 had to call it through amo_tools). In SessionTools.only when it starts; one started before has
+ * only its wake rule (REPORT_WHEN_KEY).
+ */
+export const HANDOFF_ONLY = "handoff";
+
 const GROUP_OF = new Map(TOOL_GROUPS.flatMap((g) => g.tools.map((t) => [t, g.id] as const)));
 export const groupOf = (tool: string): string | null => GROUP_OF.get(tool) ?? null;
 export const isGroup = (id: string): boolean => TOOL_GROUPS.some((g) => g.id === id);
@@ -89,14 +98,16 @@ export function sessionGroups(host: RoleHost, s: ToolsSubject): Set<string> {
     // 「主控」「未分角色」 open and close 事项; an 执行 (「执行（事项 3）」) may not (cowork.ts matter).
     if (cards.some((c) => !c.role.startsWith("执行"))) out.add("coworklead");
     for (const g of keptFor(host, s.id).loaded) out.add(g);
+    if (want?.only && host.store.getKv(REPORT_WHEN_KEY + s.id)?.value === "handoff") out.add(HANDOFF_ONLY);
   }
-  for (const g of out) if (!isGroup(g)) out.delete(g);
+  for (const g of out) if (!isGroup(g) && g !== HANDOFF_ONLY) out.delete(g);
   return out;
 }
 
 /** Whether a tool is listed for these groups. */
 export const listedIn = (groups: ReadonlySet<string>, tool: string): boolean => {
   const g = groupOf(tool);
+  if (tool === "handoff_submit" && groups.has(HANDOFF_ONLY)) return true;
   return g ? groups.has(g) : GIVEN_AS_BEFORE.includes(tool);
 };
 

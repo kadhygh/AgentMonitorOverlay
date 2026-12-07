@@ -16,7 +16,7 @@ import { writeCoworkCards } from "../core/cowork.js";
 import { CLAUDE_INSTRUCTIONS_MAX } from "../core/role.js";
 import { roleCard } from "../features/guide/role.js";
 import { createAmoMcpServer, listedNames } from "./amo-mcp.js";
-import { GIVEN_AS_BEFORE, sessionGroups, TOOL_GROUPS } from "./groups.js";
+import { GIVEN_AS_BEFORE, groupOf, sessionGroups, TOOL_GROUPS } from "./groups.js";
 import { McpIdentities } from "./identity.js";
 import { AUTO_APPROVED_WRITE_TOOLS, PROMPTED_WRITE_TOOLS } from "./names.js";
 import { listedFor, listStale, nextListing, noteListed, resetListed } from "./slim.js";
@@ -105,6 +105,14 @@ describe("tool groups", () => {
     const starter = session(lead);
     expect(groupsOf(session(lead, { options: { tools: { only: [] } }, startedBy: starter.id }))).toEqual(["ask", "base", "mail", "view"]);
     expect(groupsOf(session(plain, { options: { tools: { only: ["tasks"] } } }))).toEqual(["ask", "base", "mail", "tasks", "view"]);
+    // One that reports at a handoff: handoff_submit, and nothing else of tasks (R3-28) — told by its options as it starts,
+    // by its wake rule when it was started before.
+    const handsOff = session(plain, { options: { tools: { only: ["handoff"] } } });
+    const before = session(plain, { options: { tools: { only: [] } } });
+    expect(listedNames(service, before.id)).not.toContain("handoff_submit");
+    store.setKv(`report-when:${before.id}`, "handoff");
+    for (const s of [handsOff, before]) expect(listedNames(service, s.id).filter((n) => !["base", "ask", "view", "mail"].includes(groupOf(n)!))).toEqual(["handoff_submit"]);
+    expect(roleCard(service, before.id)).toContain("带着 base、ask、view、mail；没带 tasks、");
     // 值守's: its own and the 问题页 on top.
     expect(groupsOf(session(plain, { options: { tools: { add: ["duty", "issues"] } } }))).toEqual(["ask", "base", "duty", "issues", "mail", "sessions", "tasks", "view"]);
     // Unknown ids are left out.

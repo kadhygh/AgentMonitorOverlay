@@ -180,6 +180,9 @@ describe("a Claude session's role card (R3-28)", () => {
     await until(() => replies(member.id) > 0 && store.getSession(member.id)!.status === "idle", "the 队员");
     const memberPart = roleCard(service, member.id).split("## 小队")[1]!.split("- AMO 工具组")[0]!.trim();
     expect(textOf(last("member work").body.messages).includes(memberPart)).toBe(true);
+    // It is told to hand off with handoff_submit, and has it from its first turn.
+    expect(last("member work").tools).toContain("mcp__amo__handoff_submit");
+    expect(last("member work").tools).not.toContain("mcp__amo__task_get");
 
     // 协作主控: pulled in later, told with its next message; a card as long as the relay's (7 KB, 11-25).
     const cw = await start(store.createTask({ title: "协作", workspaceId: ws.id }), "cowork lead");

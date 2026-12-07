@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, parseSlashCommand, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
-import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
+import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { branchCardDue, roleUpdate, wholeCardDue } from "../../core/role.js";
 import { memberOfLead, personTyped } from "../../core/squads.js";
@@ -18,7 +18,7 @@ import { readSetups, rememberSetups } from "./setups.js";
 import { forkTurns, itemsThrough } from "./fork.js";
 import { newId, type SessionItemInput, type Store } from "../../store/store.js";
 import { FOR_PERSON_KEY } from "../collab/matters.js";
-import { isGroup, TOOL_GROUPS } from "../../mcp/groups.js";
+import { HANDOFF_ONLY, isGroup, TOOL_GROUPS } from "../../mcp/groups.js";
 
 /** Options with some changed (model, effort, permission: a value, or null / "" back to the default; fast: a boolean or null). */
 function patchOptions(base: SessionOptions, patch: unknown): SessionOptions {
@@ -56,12 +56,6 @@ const MAX_MESSAGE_IMAGES = 10;
 export const SLOW_SEND_MS = 5000;
 /** A session in the middle of a turn: archiving it (closing its process) would cut the turn off (session_archive). */
 const busy = (s: Session) => inTurn(s.status);
-
-/**
- * 叫醒条件 (R3-4 A3, 2026-12-03, plans/desk-squads.md): a session reporting back only at a handoff (handoff_submit) or
- * when stuck — kept beside its reportTo; absent: each turn, as before.
- */
-export const REPORT_WHEN_KEY = "report-when:";
 
 /** session_start's report: true / false as before (each / none), or one of REPORT_WHEN. */
 export function reportWhenOf(v: unknown): ReportWhen | null {
@@ -606,7 +600,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): a session sent off to do a piece of work gets the groups named (only
     // those every session has when none are); one for the person gets what any session gets, the groups named on top.
     const groups = peerGroups(input.tools);
-    if (!forPerson) options = { ...options, tools: { only: groups ?? [] } };
+    if (!forPerson) options = { ...options, tools: { only: [...(groups ?? []), ...(onHandoff ? [HANDOFF_ONLY] : [])] } };
     else if (groups?.length) options = { ...options, tools: { add: groups } };
     const elsewhere = workspace.id !== task.workspaceId;
     // The 委派事项 (本机的事项, 2026-11-25): opened before the session starts, so its first message can name it.

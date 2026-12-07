@@ -113,7 +113,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "annotation-seq:", scope: "session", owner: "features/review/service.ts", what: "批注编号" },
   { key: "report-turn:", scope: "session", owner: "features/sessions/service.ts", what: "已汇报过的那一轮" },
   { key: "report-person:", scope: "session", owner: "features/sessions/service.ts", what: "人直接对它说的话，告诉派它的会话告诉到了哪一条（seq）" },
-  { key: "report-when:", scope: "session", owner: "features/sessions/service.ts", what: "叫醒条件：只在交接或卡住时（handoff）；没有就是每轮" },
+  { key: "report-when:", scope: "session", owner: "core/shared.ts", what: "叫醒条件：只在交接或卡住时（handoff）；没有就是每轮" },
   { key: "desk-report-turn:", scope: "session", owner: "features/desk/squads.ts", what: "工作台：写进 _amo/reports/ 的最后一轮" },
   { key: "desk-report-person:", scope: "session", owner: "features/desk/squads.ts", what: "工作台：人直接对队员说的话，写进 _amo/reports/ 写到了哪一条（seq）" },
   { key: "matters.relay-report:", scope: "session", owner: "features/collab/matters.ts", what: "传话（委派）读完那一轮要回报给主控" },

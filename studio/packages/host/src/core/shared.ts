@@ -116,3 +116,9 @@ export function boundedText(value: unknown, field: string, max: number): string 
  * 2026-11-03 (a computer that never had old AMO had no way to set it; 设置 → 模型 → DeepSeek).
  */
 export const WRITABLE_CREDENTIALS = new Set<string>(["deepseek-v4"]);
+
+/**
+ * 叫醒条件 (R3-4 A3, 2026-12-03, plans/desk-squads.md): a session reporting back only at a handoff (handoff_submit) or
+ * when stuck — kept beside its reportTo; absent: each turn, as before.
+ */
+export const REPORT_WHEN_KEY = "report-when:";
