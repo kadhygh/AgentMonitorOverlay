@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { deflateSync, crc32 } from "node:zlib";
 import { expect, type ElectronApplication, type Page } from "@playwright/test";
 
@@ -98,9 +98,9 @@ export async function exerciseImageView(app: ElectronApplication, page: Page, { 
   await answerSaveDialog(app, saveTo);
   await menu.getByRole("menuitem", { name: /另存为/ }).click();
   await expect(menu).toHaveCount(0);
-  await expect.poll(() => existsSync(saveTo), { timeout: 10_000 }).toBe(true);
+  // 已保存 first (R4-4, 2026-12-07): the file is there from the moment it is opened, read then it may still be empty.
+  await expect(page.getByTestId("toast").last()).toContainText("已保存", { timeout: 10_000 });
   expect(readFileSync(saveTo).equals(bytes)).toBe(true);
-  await expect(page.getByTestId("toast").last()).toContainText("已保存");
 
   // 复制图片: Ctrl+C, the 复制 button (its key shown on it), and the menu's 复制图片 (Ctrl+C) — the picture itself each time.
   const before = (await copiedImages(app)).length;

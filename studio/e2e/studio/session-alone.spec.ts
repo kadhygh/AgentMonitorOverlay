@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // A session without a task (R3-25 第 1 批, 2026-12-07, plans/squad-view.md): nothing in the UI makes one, so the test
 // takes one's task away in the database — and the mark of the last migration, so the second start upgrades the data
@@ -66,7 +66,7 @@ test("a session without a task: the upgrade backs up first; 需要你, Focus and
   await expect(win.getByText("MOCK: 接着改").first()).toBeVisible({ timeout: 15_000 });
   await screenshot(app, "studio", "session-alone", win, "desk-win");
   await dark(win, () => screenshot(app, "studio", "session-alone-dark", win, "desk-win"));
-  await win.getByTestId("desk-win-close").click();
+  await clickClosing(win, win.getByTestId("desk-win-close"));
   await expect.poll(() => !!sessionWin(app, session.id)).toBe(false);
 
   // Waiting for an approval: counted in 「需要你」, which opens it; Focus has it under its own name and opens it too.
@@ -78,7 +78,7 @@ test("a session without a task: the upgrade backs up first; 需要你, Focus and
   win = await opening;
   await expect(win.getByTestId("approval").first()).toHaveAttribute("data-state", "pending");
   await expect(win.getByTestId("desk-win-archive")).toBeDisabled();
-  await win.getByTestId("desk-win-close").click();
+  await clickClosing(win, win.getByTestId("desk-win-close"));
   await expect.poll(() => !!sessionWin(app, session.id)).toBe(false);
   const focusOpening = app.waitForEvent("window", { predicate: (w) => w.url().endsWith("#focus") });
   await page.getByRole("button", { name: /^Focus/ }).click();

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import type { CoworkJoin, Session, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
-import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
 // 从对话里拉起协作 (2026-11-26, plans/cowork.md「从对话里拉起协作」): the planner talks the design through with an AI; it loads
 // the 协作 tools (amo_tools) and calls cowork_start; the 开启协作 window opens with its draft (title, goal, repository and
@@ -111,9 +111,7 @@ test("拉起协作: cowork_start opens the 开启协作 window prefilled; people
   await win.getByTestId("cstart-title").fill("冰冻");
   await expect(win.locator(".cstart-actions")).toContainText("拉 1 个人");
   await screenshot(app, "cowork", "C21-start-picked", win, "cowork-start");
-  const closed = win.waitForEvent("close");
-  await win.getByTestId("cstart-confirm").click();
-  await closed;
+  await clickClosing(win, win.getByTestId("cstart-confirm"));
 
   // Made: with the planner's account, the coder in with the invite, the new 主控 as this side's.
   await expect.poll(async () => (await coder.coworks()).map((c) => c.title), { timeout: 30_000 }).toEqual(["冰冻"]);
@@ -148,9 +146,7 @@ test("拉起协作: cowork_start opens the 开启协作 window prefilled; people
   await mcp(studio, page, session.id, "cowork_start", { ...DRAFT, title: "不开的协作" }, "弹出了「开启协作」窗口");
   const win2 = await opened2;
   await expect(win2.getByTestId("cstart-title")).toHaveValue("不开的协作", { timeout: 30_000 });
-  const closed2 = win2.waitForEvent("close");
-  await win2.getByTestId("cstart-cancel").click();
-  await closed2;
+  await clickClosing(win2, win2.getByTestId("cstart-cancel"));
   await expect(page.getByTestId("thread").getByTestId("msg-origin").filter({ hasText: "没有开启协作" })).toBeVisible({ timeout: 60_000 });
   expect((await coder.coworks()).map((c) => c.title)).toEqual(["冰冻"]);
   expect(await studio.api("GET", "/api/cowork/starts")).toEqual([]);

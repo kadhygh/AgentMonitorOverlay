@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { _electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { removeTempDir } from "@amo-studio/testkit";
 import { programLaunch } from "../support/packed.js";
-import { screenshot, studioRoot } from "../support/studio.js";
+import { clickClosing, screenshot, studioRoot } from "../support/studio.js";
 
 // AMO Reviewer on its own (2026-10-23): Git Review and the viewer for any tool, without AMO Studio. Started with a
 // folder it opens its changes; amo-review --reviewer opens a file in it; comments are copied (复制注释); no bookmarks.
@@ -122,8 +122,6 @@ test("started with a folder it reviews its changes; comments are copied; amo-rev
   await expect(theme).toHaveText("浅色");
 
   // The viewer's × closes that window; Git Review stays.
-  const closed = viewer.waitForEvent("close");
-  await viewer.getByTestId("win-controls").getByRole("button", { name: "关闭" }).click();
-  await closed;
+  await clickClosing(viewer, viewer.getByTestId("win-controls").getByRole("button", { name: "关闭" }));
   await expect(review.getByTestId("win-controls")).toBeVisible();
 });

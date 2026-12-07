@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import type { Topic, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 2026-10-29 (the user: 书签's title bar was still Windows'; every window in AMO's style): 书签, the 画布小窗, Git
 // Review and the viewer have no system title bar; a head row of the page drags the window and ends with the page's
@@ -120,9 +120,7 @@ test("书签, 画布小窗, Git Review and the viewer draw their own title bars 
   await expect(viewer.getByTestId("win-controls")).toHaveCount(1);
 
   // × closes that window (only the workbench's hides it); the others stay.
-  const closed = marks.waitForEvent("close");
-  await marks.getByTestId("win-controls").getByRole("button", { name: "关闭" }).click();
-  await closed;
+  await clickClosing(marks, marks.getByTestId("win-controls").getByRole("button", { name: "关闭" }));
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().includes("#marks")))).toBe(false);
   await expect(review.getByTestId("win-controls")).toBeVisible();
   // 最小化 acts on the window that asked, not on the workbench.

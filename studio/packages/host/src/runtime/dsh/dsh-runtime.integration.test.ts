@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { splitRoleUpdate, type CredentialStatus, type DshStatus, type ModelProfile, type ProfileChoices, type Session, type SessionItem, type StateSnapshot, type Task, type Workspace } from "@amo-studio/protocol";
+import { splitRoleUpdate, type CredentialStatus, type DshStatus, type HostEvent, type ModelProfile, type ProfileChoices, type Session, type SessionItem, type StateSnapshot, type Task, type Workspace } from "@amo-studio/protocol";
 import { fakeAcpAgent, removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
@@ -188,10 +188,18 @@ describe("DSH runtime", () => {
 
   it("makes what a DSH goal does by itself after the prompt turns of their own: running meanwhile, one per round, each ended after its reply (问题 #13)", async () => {
     const host = await boot({ dshAutoQuietMs: 400 });
+    // The status at the moment round 1's reply came in (R4-4, 2026-12-07): asked for afterwards, over HTTP, it was idle
+    // again when the machine was busy — the goal ends 400 ms after its last reply.
+    const { store } = host.service;
+    let atRound1: string | undefined;
+    host.service.on("event", (e: HostEvent) => {
+      if (atRound1 || (e.type !== "item.appended" && e.type !== "item.updated" && e.type !== "item.delta")) return;
+      const id = e.type === "item.delta" ? e.sessionId : e.item.sessionId;
+      if (replies(store.listItems(id)).includes("ROUND 1 DONE")) atRound1 = store.getSession(id)!.status;
+    });
     const s = await start(host, "做到底 [[goal: 2]]");
-    await until(() => items(host, s.id), (l) => replies(l).includes("ROUND 1 DONE"));
-    expect(await status(host, s.id)).toBe("running");
     await until(() => items(host, s.id), (l) => replies(l).includes("ROUND 2 DONE"));
+    expect(atRound1).toBe("running");
     await idle(host, s.id);
     const list = await items(host, s.id);
     const turns = list.filter((i) => i.type === "turn");

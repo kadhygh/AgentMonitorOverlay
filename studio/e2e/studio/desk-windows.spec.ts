@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type ElectronApplication, type Frame, type Page } from "@playwright/test";
 import type { DeskInfo, Session, Task } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 工作台窗口 (R3-6 第 1 批, 2026-12-03, plans/done/desk-windows.md): the 工作台 page opens windows of its own with
 // amo.window.* — an HTML of the 工作台 folder or anywhere on this computer, in the same sandbox with the same amo. One
@@ -161,7 +161,7 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
   await expect(back.frameLocator('[data-testid="desk-frame"]').locator("#self")).toContainText('"pin":true');
 
   // The person's × lets it go: not back next time.
-  await back.getByTestId("desk-win-close").click();
+  await clickClosing(back, back.getByTestId("desk-win-close"));
   await expect.poll(() => deskWins(app).length).toBe(0);
   await expect.poll(() => (JSON.parse(readFileSync(join(root, "data", "desk-windows.json"), "utf8")) as { open: unknown[] }).open).toEqual([]);
 
@@ -245,7 +245,7 @@ test("工作台窗口: the 主控对话 as a window (Ctrl J, 「主控」, pinne
   lead = winOf(app, "_lead")!;
   await expect(lead.getByTestId("desk-win-pin")).toHaveAttribute("aria-pressed", "true");
   await expect(lead.getByTestId("msg-user").first()).toContainText("你好，主控");
-  await lead.getByTestId("desk-win-close").click();
+  await clickClosing(lead, lead.getByTestId("desk-win-close"));
   await expect.poll(leadOpen).toBe(false);
 
   // A session's conversation, opened by the page: its name, status, 任务页, only the switches given, ×.
@@ -269,7 +269,7 @@ test("工作台窗口: the 主控对话 as a window (Ctrl J, 「主控」, pinne
   const { session: old } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "旧的", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: "旧" } });
   await studio.api("POST", `/api/sessions/${old.id}/archive`);
   await expect.poll(() => refused({ session: old.id })).toContain("归档了");
-  await sw.getByTestId("desk-win-close").click();
+  await clickClosing(sw, sw.getByTestId("desk-win-close"));
   await expect.poll(() => deskWins(app).length).toBe(0);
 });
 

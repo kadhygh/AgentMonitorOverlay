@@ -457,8 +457,16 @@ test("register, an AI's request answered in the other client, updates, the servi
   await expect(b.page.locator(".server-down")).toContainText("服务器离线", { timeout: 15_000 });
   await expect(b.page.getByRole("button", { name: /服务器离线/ })).toBeDisabled();
   await shot(b.app, "07-login-offline");
+  // 重试 while the service is still away: it tries at once, and the strip stays. Clicked here, not once the service is
+  // back (R4-4, 2026-12-07): the client may get there first by itself, and the strip is gone before the click.
+  const offlineStrip = again.page.locator(".strip.error");
+  const tried = again.page.waitForEvent("websocket");
+  await offlineStrip.click();
+  await tried;
+  await expect(offlineStrip).toContainText("服务器离线");
   server = await startServer(port);
-  await again.page.locator(".strip.error").click();
+  // At once, where the strip is still there.
+  await again.page.evaluate(() => document.querySelector<HTMLButtonElement>(".strip.error")?.click());
   await expect(again.page.locator(".strip.error")).toHaveCount(0, { timeout: 15_000 });
   await expect(myState).toHaveText("服务器在线");
   await expect(b.page.locator(".server-line")).toContainText("服务器在线", { timeout: 15_000 });

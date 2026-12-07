@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, windowState, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, windowState, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 
@@ -54,7 +54,11 @@ test("Focus lists what needs me, approves in place and opens the workbench", asy
   // Approve in place.
   await focus.getByRole("button", { name: "批准", exact: true }).click();
   await expect(page.getByTestId("approval").first()).toHaveAttribute("data-state", "accepted");
-  await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理", { timeout: 30_000 });
+  // The command runs, the reply ends: to be looked at. (没有待处理 in between is too short to wait for, R4-4, 2026-12-07.)
+  await expect(entry).toContainText("完成待审核", { timeout: 30_000 });
+  await expect(focus.getByRole("button", { name: "批准", exact: true })).toHaveCount(0);
+  await focus.getByRole("button", { name: "我知道了" }).click();
+  await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理");
   await expect(focus.getByTestId("focus-entry")).toHaveCount(0);
   await expect
     .poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === session.id)?.status, { timeout: 30_000 })
@@ -91,7 +95,7 @@ test("Focus rests as a tile, opens by itself for something that needs me and fol
   // Dealt with here: it folds again, once the pointer has left it (Focus's window is its shape, so leaving the shape is
   // leaving the window; a test cannot move the pointer out of it, so the leave is sent).
   await focus.getByRole("button", { name: "批准", exact: true }).click();
-  await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理", { timeout: 30_000 });
+  await expect(focus.getByRole("button", { name: "批准", exact: true })).toHaveCount(0, { timeout: 30_000 });
   await expect(focus.getByTestId("focus-panel")).toBeVisible();
   await focus.locator(".focus-root").dispatchEvent("pointerout", { relatedTarget: null });
   await expect(tile).toBeVisible({ timeout: 30_000 });
@@ -334,9 +338,7 @@ test("Focus: the robot dances until looked at; 「Focus 设置」 moves, locks, 
   await focus.getByTestId("focus-settings-toggle").click();
 
   // 隐藏 Focus: the window goes, the top bar button follows.
-  const closed = focus.waitForEvent("close");
-  await focus.getByTestId("focus-menu-hide").click();
-  await closed;
+  await clickClosing(focus, focus.getByTestId("focus-menu-hide"));
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   expect((await windowState(app)).anyFocused).toBe(false);
 });

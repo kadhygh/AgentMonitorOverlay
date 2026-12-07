@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { _electron, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { programLaunch } from "./packed.js";
 import { fakeAcpAgent, fakeAgyAgent, keepStudioPort, MOCK_MODEL_CATALOG, removeTempDir, startMockAnthropic, startMockModel, type ClaudeMockServer, type MockModelServer } from "@amo-studio/testkit";
 
@@ -278,6 +278,19 @@ export function windowState(app: ElectronApplication, which: WindowKind = "main"
       alwaysOnTop: win.isAlwaysOnTop(),
     };
   }, which);
+}
+
+/**
+ * Clicks what closes its own window, and waits for the window to be gone. The window can go before Playwright hears that
+ * the click was done: the click then fails with 「Target page … has been closed」 though it did its work (R4-4, 2026-12-07:
+ * 1 of 480 ×s of 书签's window). Only a click already under way is forgiven: a window gone before it still fails.
+ */
+export async function clickClosing(win: Page, target: Locator): Promise<void> {
+  const closed = win.waitForEvent("close");
+  await target.click().catch((err: Error) => {
+    if (!/has been closed[^]*performing click action/.test(err.message)) throw err;
+  });
+  await closed;
 }
 
 /** Waits until the renderer has painted the current state, so capturePage does not return a stale frame. */

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SquadSession, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // A 小队 with a 领队 of its own and 队员 in every state the mock can make (等你批准, 在问你, 卡住, 交接了, 在跑, 空闲), and one
 // led from a task (as those before R3-25): the left column, the 小队页, the list, Focus, 「需要你」 and 搜索 say the same and
@@ -120,7 +120,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await squadPage.getByTestId("squad-window").click();
   const win = await opening;
   await expect(win.getByTestId("desk-win-title")).toHaveText("R2 的会话");
-  await win.getByTestId("desk-win-close").click();
+  await clickClosing(win, win.getByTestId("desk-win-close"));
 
   // Narrow: the list or the conversation.
   await app.evaluate(({ BrowserWindow }) => {
