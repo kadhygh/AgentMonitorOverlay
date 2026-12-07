@@ -10,7 +10,7 @@ const SESSIONS_KEY = "amo.lastSessions";
 const MAX_SESSIONS = 100;
 
 type Back = { kind: "list" } | { kind: "board" } | { kind: "canvas" } | { kind: "panorama" } | { kind: "desk" };
-type SavedView = { kind: "list" } | { kind: "board" } | { kind: "canvas" } | { kind: "panorama" } | { kind: "desk" } | { kind: "new" } | { kind: "task"; taskId: string; back?: Back };
+type SavedView = { kind: "list" } | { kind: "board" } | { kind: "canvas" } | { kind: "panorama" } | { kind: "desk" } | { kind: "new" } | { kind: "squad"; squadId: string } | { kind: "task"; taskId: string; back?: Back };
 
 const isBack = (v: unknown): v is Back => !!v && typeof v === "object" && ((v as Back).kind === "list" || (v as Back).kind === "board" || (v as Back).kind === "canvas" || (v as Back).kind === "panorama" || (v as Back).kind === "desk");
 
@@ -38,6 +38,7 @@ export function readPlace(): { view: View; scope: Scope } {
     return { view: { kind: "task", taskId: v.taskId, ...(typeof sessionId === "string" ? { sessionId } : {}), ...(isBack(v.back) ? { back: v.back } : {}) }, scope };
   }
   if (v?.kind === "board" || v?.kind === "canvas" || v?.kind === "panorama" || v?.kind === "desk" || v?.kind === "new") return { view: { kind: v.kind }, scope };
+  if (v?.kind === "squad" && typeof v.squadId === "string") return { view: { kind: "squad", squadId: v.squadId }, scope };
   // 任务列表 (2026-12-01) is the home page.
   return { view: { kind: "list" }, scope };
 }
@@ -49,7 +50,9 @@ export function savePlace(view: View, scope: Scope): void {
       ? { kind: "task", taskId: view.taskId, ...(isBack(view.back) ? { back: { kind: view.back.kind } } : {}) }
       : view.kind === "board" || view.kind === "canvas" || view.kind === "panorama" || view.kind === "desk" || view.kind === "new"
         ? { kind: view.kind }
-        : { kind: "list" };
+        : view.kind === "squad"
+          ? { kind: "squad", squadId: view.squadId }
+          : { kind: "list" };
   writeJson(PLACE_KEY, { view: saved, scope });
 }
 

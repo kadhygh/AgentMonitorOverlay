@@ -1,6 +1,6 @@
 # 全景（panorama）：方案和阶段（2026-11-01 起）
 
-> 状态：以后推进（2026-11-20）。停在 P1 和「世界」主题：P0、P1 在 master，测试功能「全景」的开关和代码都留着；会话抽屉（`framework.md` 第 1 步）在分支 `studio/panorama`（worktree `G:\PROJECT\AgentMonitorOverlay-panorama`，比 master 多 4 个提交），不合、不删。为什么停：11-09 用户说全景卡住了，框架太大、痛点不够明确（`plans/tracks.md`「起因」）；11-19 定中间层先只试白板（`plans/whiteboard.md`）。重新开工时注意：抽屉里抽出的会话模块（分支上的 `chat/session/`）和 master 后来为脉络弹窗抽的 `task/SessionThread.tsx` 是同一件事，以 master 的为准重做。
+> 状态：以后推进（2026-11-20）。停在 P1 和「世界」主题：P0、P1 在 master，测试功能「全景」的开关和代码都留着；会话抽屉（`framework.md` 第 1 步）在分支 `studio/panorama`（比 master 多 4 个提交；worktree 12-07 删了，分支还在），不合、不删。为什么停：11-09 用户说全景卡住了，框架太大、痛点不够明确（`plans/tracks.md`「起因」）；11-19 定中间层先只试白板（`plans/whiteboard.md`）。重新开工时注意：抽屉里抽出的会话模块（分支上的 `chat/session/`）和 master 后来为脉络弹窗抽的 `task/SessionThread.tsx` 是同一件事，以 master 的为准重做。
 
 来历见同目录 `README.md`（三层架构、datalayer 规范、deck.gl 原型）。这份只写全景接进 Studio 之后怎么往下走。
 

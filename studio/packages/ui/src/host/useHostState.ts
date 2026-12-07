@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { HostEvent, StateSnapshot } from "@amo-studio/protocol";
+import { experimentalEnabled, type HostEvent, type StateSnapshot } from "@amo-studio/protocol";
 import { call, discoverHost, loadState, type HostLink } from "./client.js";
 import { emitHostEvent, emitHostReconnect } from "./events.js";
 import { noteRestored } from "../lib/sessionSeen.js";
@@ -53,6 +53,7 @@ export function useHostState() {
   const connectedOnce = useRef(false);
   // Archived sessions by id, to tell when one is restored.
   const archived = useRef(new Set<string>());
+  const deskOn = useRef(false);
 
   const connect = useCallback(async () => {
     try {
@@ -60,6 +61,7 @@ export function useHostState() {
       if (!link) throw new Error("没有找到 Host（请从 AMO Studio 应用打开）");
       const state = await loadState(link);
       archived.current = new Set(state.sessions.filter((s) => s.archivedAt).map((s) => s.id));
+      deskOn.current = !!state.squads;
       setHost({ kind: "ready", link, state, live: false });
 
       const ws = new WebSocket(`${link.url.replace(/^http/, "ws")}/api/events?token=${encodeURIComponent(link.token)}&since=${state.eventSeq}`);
@@ -82,6 +84,16 @@ export function useHostState() {
           return state === h.state ? h : { ...h, state };
         });
         // The 小队 (R3-25): read again when what they show changed.
+        // 工作台 turned on or off here (R4-2): the 小队 come and go with it, as in a fresh snapshot.
+        const desk = event.type === "settings.updated" ? experimentalEnabled(event.settings.experimentalFeatures, "desk") : null;
+        if (desk === false)
+          setHost((h) => {
+            if (h.kind !== "ready" || !h.state.squads) return h;
+            const { squads: _off, ...state } = h.state;
+            return { ...h, state };
+          });
+        if (desk === true && !deskOn.current) void call(link, "GET /api/desk/squads").then(({ squads }) => setHost((h) => (h.kind === "ready" ? { ...h, state: { ...h.state, squads } } : h)), () => undefined);
+        if (desk !== null) deskOn.current = desk;
         if (event.type === "desk.changed" && event.paths.includes("_amo/squads.json"))
           void call(link, "GET /api/desk/squads").then(({ squads }) => setHost((h) => (h.kind === "ready" ? { ...h, state: { ...h.state, squads } } : h)), () => undefined);
         emitHostEvent(event);

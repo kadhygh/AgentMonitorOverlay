@@ -36,7 +36,6 @@ import { useDesk } from "../desk/useDesk.js";
 import { deskDraft, markDesk } from "../desk/newTask.js";
 import { DeskFolderRow } from "../desk/DeskFolder.js";
 import { DraftSquadRow, useSquadPick } from "../desk/SquadStart.js";
-import { openSessionWindow } from "../desk/windows/openSession.js";
 import { showToast } from "../lib/toast.js";
 
 /** 接续已有会话 runs on this profile only: the outside sessions are the local Claude Code login's. */
@@ -60,6 +59,9 @@ interface NewTaskPageProps {
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
+  /** 「小队」 picked from the start (the left column's +, R4-2); a 小队 started: its page. */
+  squadFirst?: boolean;
+  onSquad?(squadId: string, sessionId: string): void;
   /** `session` null: the task was only filed (放进待办). */
   onCreated(task: Task, session: Session | null): void;
   /** 远程创建 (2026-10-29): opened in 「在别的设备上」 with this device picked (the remote page's 「在它上面新建任务」). */
@@ -77,7 +79,7 @@ interface NewTaskPageProps {
  * rows of chips (both may stay unpicked: no project runs in the common folder), the model is a tile, the effort a set
  * of bars, the permissions a segmented control. Enter starts, Ctrl+Enter files the task in 待办. The draft is kept.
  */
-export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], profiles, scope, canvasTopicId, backLabel = "看板", onBack, onCreated, remoteDevice, onOpenRemote, deskTab, onDesk }: NewTaskPageProps) {
+export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], profiles, scope, canvasTopicId, backLabel = "看板", onBack, onCreated, remoteDevice, onOpenRemote, deskTab, onDesk, squadFirst = false, onSquad }: NewTaskPageProps) {
   const { draft, update, reset } = useTaskDraft(profiles);
   // 「在这台电脑上 | 在别的设备上」 (4.1): shown with remote on, logged in, and a device that allowed this computer.
   const remote = useRemote(link);
@@ -90,7 +92,11 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   const deskMode = deskShown && side === "desk";
   // 「小队」 (R3-4 第二批): not kept in the draft — a template may be gone or broken by the next time.
   const squadPicker = useSquadPick(link);
-  const [squadOn, setSquadOn] = useState(false);
+  const [squadOn, setSquadOn] = useState(squadFirst);
+  // The left column's + while this page is in front.
+  useEffect(() => {
+    if (squadFirst) setSquadOn(true);
+  }, [squadFirst]);
   const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
@@ -183,13 +189,12 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
       const mcp = file ? undefined : mcpToSend(mcpOffer, draft.options.mcp ?? {});
       const plain = { ...rest, options: { ...others, ...(mcp ? { mcp } : {}) }, text, ...(resume && !rest.title.trim() ? { title: resume.title } : {}) };
       if (squad) {
-        // A 小队 is no task (R3-25): its 领队 opens in its own window, and the page goes back to where it was opened from.
+        // A 小队 is no task (R3-25): its page opens on its 领队 (R4-2; its window before).
         const made = await startSquadDraft(link, plain, squad, images, setups);
         attach.reset();
         reset({ projectId: draft.projectId, topicId: draft.topicId });
         showToast({ text: `小队「${made.squad.name}」起好了，领队是「${made.session.title}」` });
-        onBack();
-        return openSessionWindow(made.session.id);
+        return onSquad ? onSquad(made.squad.id, made.session.id) : onBack();
       }
       const created = await submitDraft(link, deskMode ? await deskDraft(link, plain) : plain, file, deskMode ? false : onCanvas, images, resume?.id, setups);
       if (deskMode) {

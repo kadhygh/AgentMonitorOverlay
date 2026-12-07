@@ -102,7 +102,7 @@ const slash = (s: string) => s.replace(/\\/g, "/").toLowerCase();
 
 /** What a task is found by, per place (lower case). */
 export interface TaskFacts {
-  task: Task;
+  task: Pick<Task, "workspaceId" | "topicId">;
   status: TaskListStatus;
   title: string;
   sessions: Array<{ session: Session; name: string }>;
@@ -163,6 +163,14 @@ function chipHit(f: TaskFacts, chip: FilterChip): boolean {
   if (chip.kind === "group") return f.groupIds.includes(chip.value);
   if (chip.kind === "topic") return chip.value === "none" ? !f.task.topicId : f.task.topicId === chip.value;
   return f.status === chip.value;
+}
+
+/** Whether one thing with a task's facts matches (a 小队's session in the list, squads/ListSquads.tsx): as filterTasks. */
+export function factsMatch(f: TaskFacts, chips: readonly FilterChip[], text: string): boolean {
+  if (chips.some((c) => c.neg && chipHit(f, c))) return false;
+  const picked = chips.filter((c) => !c.neg);
+  if (picked.some((c) => !picked.some((o) => o.kind === c.kind && chipHit(f, o)))) return false;
+  return parseQuery(text).every((term) => termHit(f, term).hit !== term.neg);
 }
 
 export interface FilterHit {

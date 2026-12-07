@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import type { Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
+import type { FilterWorld } from "../shell/filter.js";
+import { filterSquads } from "./ListSquads.js";
+import { lasted, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
+
+// 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
+
+const NOW = Date.parse("2026-12-07T12:00:00Z");
+const ago = (h: number) => new Date(NOW - h * 3600_000).toISOString();
+const p = (sessionId: string, state: SquadState, x: Partial<SquadSession> = {}): SquadSession => ({ sessionId, title: sessionId, role: "member", parentId: "lead", mode: "semi", item: null, items: [], state, background: [], folder: null, project: null, taskId: null, ...x });
+const s = (id: string, status: SessionStatus = "idle", x: Partial<Session> = {}): Session => ({ id, taskId: null, topicId: null, kind: "main", parentId: null, archivedAt: null, status, createdAt: ago(48), updatedAt: ago(1), endedAt: ago(1), workspaceId: "w1", ...x }) as Session;
+const squad = (sessions: SquadSession[], id = "q1"): SquadView => ({ id, name: "AMO 维护", template: "t", mode: "semi", grants: [], lead: { sessionId: "lead", title: "lead", taskId: null, task: null, project: null, archived: false }, members: 0, sessions, createdAt: ago(99) });
+const lead = p("lead", "idle", { role: "lead", parentId: null });
+const ids = (list: ReadonlyArray<{ p: SquadSession }>) => list.map((x) => x.p.sessionId);
+
+describe("standOf", () => {
+  it("goes by the live session where it knows sooner, and by the Host's state otherwise", () => {
+    expect(standOf({ state: "idle" }, s("a", "awaiting-approval"))).toBe("approval");
+    expect(standOf({ state: "idle" }, s("a", "awaiting-answer"))).toBe("asking");
+    expect(standOf({ state: "handed" }, s("a", "running"))).toBe("running");
+    // An open decision_request: it waits for the answer whether its turn goes on or not.
+    expect(standOf({ state: "asking" }, s("a", "running"))).toBe("asking");
+    // Over already, the 小队 not read again yet.
+    expect(standOf({ state: "running" }, s("a", "idle"))).toBe("idle");
+    expect(standOf({ state: "running" }, s("a", "error"))).toBe("stuck");
+    expect(standOf({ state: "background" }, s("a", "idle"))).toBe("background");
+    expect(standOf({ state: "stuck" }, null)).toBe("stuck");
+  });
+  it("a turn over with subagents still running is not idle", () => {
+    expect(standOf({ state: "handed" }, s("a"), true)).toBe("subs");
+    expect(standOf({ state: "stuck" }, s("a"), true)).toBe("stuck");
+  });
+});
+
+describe("squadNow", () => {
+  it("领队 first, those at work before the quiet ones (newest first), each followed by what it opened", () => {
+    const n = squadNow(
+      squad([lead, p("old", "idle"), p("done", "handed"), p("boss", "idle"), p("kid", "running", { role: "sub", parentId: "boss" }), p("ask", "asking")]),
+      [s("lead"), s("old", "idle", { createdAt: ago(90) }), s("done", "idle", { createdAt: ago(9) }), s("boss", "idle", { createdAt: ago(50) }), s("kid", "running"), s("ask", "idle", { createdAt: ago(5) })],
+    );
+    expect(ids(n.people)).toEqual(["lead", "ask", "boss", "kid", "done", "old"]);
+    expect(n.people.map((x) => x.depth)).toEqual([0, 1, 1, 2, 1, 1]);
+    expect(ids(n.needs)).toEqual(["ask"]);
+    expect(squadWords(n).map((w) => w.text)).toEqual(["4 个队员", "1 在跑", "1 要你"]);
+  });
+  it("卡住 wants the person until 知道了, and again when it stops anew", () => {
+    const at = (endedAt: string, acked: string[] = []) => squadNow(squad([lead, p("a", "stuck")]), [s("lead"), s("a", "error", { endedAt })], new Set(acked));
+    const first = at(ago(3));
+    expect(ids(first.needs)).toEqual(["a"]);
+    const key = stuckKey(first.needs[0]!);
+    expect(at(ago(3), [key]).needs).toEqual([]);
+    expect(ids(at(ago(1), [key]).needs)).toEqual(["a"]);
+  });
+  it("without its 领队 the 队员 stay; one archived just now is gone; nobody at all is no error", () => {
+    const n = squadNow(squad([p("a", "idle", { parentId: null }), p("b", "idle", { parentId: null })]), [s("a"), s("b", "idle", { archivedAt: ago(0) })]);
+    expect([n.lead, ids(n.people), n.people[0]!.depth]).toEqual([null, ["a"], 1]);
+    expect(squadWords(squadNow(squad([]), [])).map((w) => w.text)).toEqual(["还没有队员"]);
+  });
+});
+
+describe("splitPeople", () => {
+  const people = (list: Array<[string, SquadState, number]>) => squadNow(squad([lead, ...list.map(([id, st]) => p(id, st))]), [s("lead", "idle", { endedAt: ago(500) }), ...list.map(([id, , h]) => s(id, "idle", { endedAt: ago(h) }))]).people;
+  it("folds away who was quiet for long, never the 领队, who works or waits, nor the one kept", () => {
+    const list = people([["new", "handed", 1], ["old", "handed", RESTING_MS / 3600_000 + 1], ["kept", "idle", 99], ["bg", "background", 99], ["stuck", "stuck", 99]]);
+    const { shown, rest } = splitPeople(list, NOW, { keep: "kept" });
+    expect(ids(rest)).toEqual(["old"]);
+    expect(ids(shown).sort()).toEqual(["bg", "kept", "lead", "new", "stuck"]);
+  });
+  it("with many, the most recent quiet ones get the rows left", () => {
+    const list = people([["a", "idle", 5], ["b", "idle", 1], ["c", "idle", 3], ["d", "background", 9], ["e", "stuck", 9]]);
+    const { shown, rest } = splitPeople(list, NOW, { max: 4 });
+    expect(ids(shown)).toContain("b");
+    expect(shown.length + rest.length).toBe(6);
+    expect(ids(rest)).not.toContain("d");
+    expect(ids(rest)).toContain("a");
+  });
+});
+
+describe("names, places, times", () => {
+  it("the 事项 first, the title small unless it says the same", () => {
+    expect(personName({ item: "R4-2 · 小队界面", title: "改界面" })).toEqual({ main: "R4-2 · 小队界面", small: "改界面" });
+    expect(personName({ item: "R4-2", title: "R4-2" })).toEqual({ main: "R4-2", small: "" });
+    expect(personName({ item: null, title: "" })).toEqual({ main: "新会话", small: "" });
+  });
+  it("a session's 小队: the one it leads before one it works in; none with 工作台 off", () => {
+    const works = { ...squad([p("boss", "idle")], "up"), lead: { ...squad([]).lead, sessionId: "x" } };
+    const leads = { ...squad([p("boss", "idle", { role: "lead" })], "down"), lead: { ...squad([]).lead, sessionId: "boss" } };
+    expect(squadOfSession([works, leads], "boss")).toBe("down");
+    expect(squadOfSession([works], "nobody")).toBe(null);
+    expect(squadOfSession(undefined, "boss")).toBe(null);
+  });
+  it("how long a command ran", () => {
+    expect([40, 360, 7200, 7500].map((sec) => lasted(new Date(NOW - sec * 1000).toISOString(), NOW))).toEqual(["40 秒", "6 分钟", "2 小时", "2 小时 5 分"]);
+  });
+});
+
+describe("filterSquads", () => {
+  const world = { tasks: [], sessions: [], topics: [], projectGroups: [], workspaces: [{ id: "w1", name: "alpha", path: "D:\\alpha" }] } as unknown as FilterWorld;
+  const now = [squadNow(squad([lead, p("a", "approval", { item: "R1 · 列表" }), p("b", "running", { project: "alpha" })]), [s("lead", "idle", { workspaceId: "w2" }), s("a", "awaiting-approval"), s("b", "running")])];
+  const found = (chips: Parameters<typeof filterSquads>[2], text = "") => filterSquads(now, world, chips, text).flatMap((q) => ids(q.found)).sort();
+  it("by words, status and project, as the tasks are", () => {
+    expect(found([])).toEqual(["a", "b", "lead"]);
+    expect(found([], "列表")).toEqual(["a"]);
+    expect(found([], "!列表")).toEqual(["b", "lead"]);
+    expect(found([{ kind: "status", value: "waiting" }])).toEqual(["a"]);
+    expect(found([{ kind: "workspace", value: "w1" }])).toEqual(["a", "b"]);
+    expect(found([{ kind: "workspace", value: "w1" }, { kind: "status", value: "running" }])).toEqual(["b"]);
+    expect(found([{ kind: "topic", value: "t1" }])).toEqual([]);
+    expect(found([], "没有这个")).toEqual([]);
+  });
+});

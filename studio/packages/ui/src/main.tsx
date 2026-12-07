@@ -29,6 +29,7 @@ import "./canvas/canvas.css";
 import "./panorama/panorama.css";
 import "./desk/desk.css";
 import "./desk/windows/windows.css";
+import "./squads/squads.css";
 import "./collab/collab.css";
 import "./planning/planning.css";
 import "./settings/settings.css";

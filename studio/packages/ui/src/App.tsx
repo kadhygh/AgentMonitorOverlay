@@ -45,6 +45,9 @@ import { remoteButton, useRemote } from "./remote/remote.js";
 import { useDesk } from "./desk/useDesk.js";
 import { useDeskLead } from "./desk/LeadPop.js";
 import { openSessionWindow, withoutTaskWaiting } from "./desk/windows/openSession.js";
+import { useStuckAcks } from "./squads/ack.js";
+import { squadOfSession, squadsNow } from "./squads/model.js";
+import { NavSquads } from "./squads/NavSquads.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 
@@ -120,6 +123,7 @@ export function App() {
     setScope((cur) => (cur.kind === next.kind && (cur.kind === "all" || (next.kind !== "all" && cur.id === next.id)) ? cur : next));
   }, [listFilter]);
   const focus = useFocusToggle();
+  const stuckAcks = useStuckAcks();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
   const openDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
   const checklist = useChecklist(host.kind === "ready" ? host.link : NO_LINK);
@@ -225,6 +229,15 @@ export function App() {
   viewNow.current = view;
   const sessionsNow = useRef<readonly Session[]>([]);
   sessionsNow.current = host.kind === "ready" ? host.state.sessions : [];
+  // 小队 (R4-2, 2026-12-07): a session of one opens on its 小队's page, from Focus, 「需要你」 and 搜索 alike; false when it
+  // is in none (or 工作台 is off).
+  const openInSquad = useRef((_sessionId: string): boolean => false);
+  openInSquad.current = (sessionId) => {
+    const squadId = squadOfSession(host.kind === "ready" ? host.state.squads : undefined, sessionId);
+    if (!squadId) return false;
+    setView({ kind: "squad", squadId, sessionId, nav: Date.now() });
+    return true;
+  };
   useEffect(
     () =>
       // From Focus: a task (and session), or the board when no task is named (scheduler proposals).
@@ -252,6 +265,8 @@ export function App() {
           setView({ kind: "canvas", ...(calloutId ? { callout: calloutId } : {}), nav: Date.now() });
           return;
         }
+        // Focus names a 小队's session without its task, also one that has one: its 小队's page.
+        if (!taskId && sessionId && openInSquad.current(sessionId)) return;
         // A session without a task (R3-25): its window, the workbench staying where it is. A topic's own: home, as before.
         const alone = !taskId && sessionId ? sessionsNow.current.find((s) => s.id === sessionId) : undefined;
         if (alone && !alone.topicId) return alone.taskId ? setView({ kind: "task", taskId: alone.taskId, sessionId: alone.id, nav: Date.now() }) : openSessionWindow(alone.id);
@@ -301,12 +316,23 @@ export function App() {
   for (const d of liveDecisions(openDecisions, state.sessions)) if (d.taskId) decisionsByTask.set(d.taskId, (decisionsByTask.get(d.taskId) ?? 0) + 1);
   // A task needs the person when a session waits for approval or review, or an agent asked for a decision.
   // Pending scheduler proposals wait for the person too (one each: they are not tasks yet).
-  // A session without a task (a 小队's, R3-25) is on no list: counted by itself, and 「需要你」 opens its window.
-  const aloneWaiting = withoutTaskWaiting(state.sessions, openDecisions);
-  const needs =
-    aloneWaiting.length +
+  // A session without a task (a 小队's, R3-25) is on no list: counted by itself.
+  // With its 卡住 ones (R4-2), as its 小队 counts them.
+  const asksNow = withoutTaskWaiting(state.sessions, openDecisions);
+  const aloneStuck = squadsNow(state, stuckAcks).flatMap((q) => q.needs.flatMap((x) => (x.stand === "stuck" && x.s && !x.s.taskId ? [x.s] : [])));
+  const aloneWaiting = [...asksNow, ...aloneStuck.filter((s) => !asksNow.includes(s))];
+  const otherNeeds =
     state.tasks.filter((t) => !t.archivedAt).filter((t) => needsPerson(taskStatus(taskSessions(t, state.sessions))) || decisionsByTask.has(t.id)).length +
     (planning ? proposals.length : 0);
+  const needs = aloneWaiting.length + otherNeeds;
+  // The list shows what waits in the tasks and, with their 小队, in those (R4-2). Only 小队 wait: the first one's page. One
+  // in neither has its window.
+  const onNeeds = () => {
+    const lost = aloneWaiting.find((s) => !squadOfSession(state.squads, s.id));
+    if (!lost && !otherNeeds && aloneWaiting[0] && openInSquad.current(aloneWaiting[0].id)) return;
+    setView({ kind: "list" });
+    if (lost) openSessionWindow(lost.id);
+  };
   const scopeName =
     scope.kind === "topic" ? (state.topics.find((t) => t.id === scope.id)?.title ?? "") : scope.kind === "workspace" ? (state.workspaces.find((w) => w.id === scope.id)?.name ?? "") : "";
   const ctx: ViewContext = {
@@ -321,6 +347,9 @@ export function App() {
   };
   // A page of a feature that was just turned off falls back to the list.
   const shown: View = views.some((d) => d.kind === view.kind) ? view : HOME;
+  // A task opened from a 小队's page counts as in it.
+  const squadPlace = shown.kind === "squad" ? shown : "back" in shown && shown.back?.kind === "squad" ? shown.back : null;
+  const squadInFront = squadPlace?.squadId ?? null;
   const def = views.find((d) => d.kind === shown.kind) as ViewDef<typeof shown.kind> | undefined;
   if (def?.keep) opened.current.add(shown.kind);
   // Turned off: gone for good, not back behind the others when turned on again.
@@ -331,6 +360,7 @@ export function App() {
   // 搜索: a task, a task's session, or a topic's own session (on that topic's canvas).
   const openHit = (hit: SearchHit) => {
     if (hit.kind === "task") setView({ kind: "task", taskId: hit.id, nav: Date.now() });
+    else if (openInSquad.current(hit.id)) return;
     else if (hit.taskId) setView({ kind: "task", taskId: hit.taskId, sessionId: hit.id, nav: Date.now() });
     else if (hit.topicId) {
       setScope({ kind: "topic", id: hit.topicId });
@@ -345,7 +375,7 @@ export function App() {
         mark={mascot?.src}
         onView={setView}
         needs={needs}
-        {...(aloneWaiting[0] ? { onNeeds: () => (setView({ kind: "list" }), openSessionWindow(aloneWaiting[0]!.id)) } : {})}
+        onNeeds={onNeeds}
         scopeName={scopeName}
         focus={focus}
         onMarks={() => openMarks(marksTarget())}
@@ -372,6 +402,14 @@ export function App() {
           onSettings={() => setSettingsOpen({ at: Date.now() })}
           // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.
           desk={views.some((d) => d.kind === "desk") ? { current: shown.kind === "desk" || ("back" in shown && shown.back?.kind === "desk"), open: () => setView({ kind: "desk" }) } : undefined}
+          squads={
+            state.squads && views.some((d) => d.kind === "squad")
+              ? {
+                  current: squadInFront !== null,
+                  section: <NavSquads squads={state.squads} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} />,
+                }
+              : undefined
+          }
           panorama={views.some((d) => d.kind === "panorama") ? { current: shown.kind === "panorama" || ("back" in shown && shown.back?.kind === "panorama"), open: () => setView({ kind: "panorama" }) } : undefined}
         />
         <div className="main-col">

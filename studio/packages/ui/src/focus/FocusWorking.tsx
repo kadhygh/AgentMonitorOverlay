@@ -199,7 +199,7 @@ export function PinnedEntry({
   return (
     <div className={detail ? "focus-entry open pinned" : "focus-entry pinned"} data-tone={rowWord(session, look, ring).tone} data-testid="focus-pinned">
       <Row session={session} title={title} line={`${look.label} · ${brief}`} look={look} ring={ring} subs={subs} subsOpen={subsOpen} onToggleSubs={onToggleSubs} pinned onPin={onUnpin} goTo={goTo} />
-      {detail && <FocusDetail link={link} session={session} />}
+      {detail && <FocusDetail link={link} session={session} onOpen={() => goTo(session.id, session.taskId)} />}
     </div>
   );
 }

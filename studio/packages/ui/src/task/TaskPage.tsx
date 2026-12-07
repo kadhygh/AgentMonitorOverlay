@@ -12,7 +12,6 @@ import { revealRow } from "./revealRow.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { NewSessionDialog } from "./NewSessionDialog.js";
 import { MakeLeadDialog, SquadSessionDialog } from "../desk/SquadStart.js";
-import { openSessionWindow } from "../desk/windows/openSession.js";
 import { useDesk } from "../desk/useDesk.js";
 import { flash } from "./ReplyNav.js";
 import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
@@ -89,12 +88,14 @@ interface TaskPageProps {
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
+  /** 起小队… done (R4-2): its page. */
+  onSquad?(squadId: string, sessionId: string): void;
 }
 
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack, onSquad }: TaskPageProps) {
   const own = sessions.filter((s) => s.taskId === task.id);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
   const firstSession = () => own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -674,8 +675,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           onClose={() => setSquading(null)}
           onStarted={(squad, s) => {
             setSquading(null);
-            openSessionWindow(s.id);
-            setToast({ text: `小队「${squad.name}」起好了，领队是「${s.title}」` });
+            showToast(`小队「${squad.name}」起好了，领队是「${s.title}」`);
+            onSquad?.(squad.id, s.id);
           }}
         />
       )}

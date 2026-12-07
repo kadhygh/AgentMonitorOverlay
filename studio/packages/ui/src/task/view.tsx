@@ -25,6 +25,7 @@ export const taskView: ViewDef<"task"> = {
         justCreated={!!view.created}
         backLabel={back.label}
         onBack={() => setView(back.view)}
+        onSquad={(squadId, sessionId) => setView({ kind: "squad", squadId, sessionId })}
       />
     );
   },

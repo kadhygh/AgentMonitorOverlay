@@ -3,13 +3,13 @@ import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_MODE_LABEL, SQUAD_STATE
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { Modal } from "../lib/Modal.js";
-import { openSessionWindow } from "./windows/openSession.js";
 
 // 小队面板 (R3-4 第一批, 2026-12-03, plans/desk-squads.md). The user (批注 10): AMO 的小队面板保持最简，只做必须由 AMO 管的事
 // — tick what each 领队 may do, 归档 and 恢复, see which 小队 there are, a broken 小队模板 in red. Their turns and the
 // reports are the 工作台 page's to draw (it reads _amo/squads.json and _amo/reports/), not this panel's. Its 队员 are listed
 // since R3-25 (the user 12-07, changing 12-03's 面板上不做队员列表): they are in no task, so this is how they are reached
-// when the 工作台 page does not show them — the name and how it stands, a click opens its window, nothing more.
+// when the 工作台 page does not show them — the name and how it stands, a click opens it on the 小队's page
+// (its window until R4-2, 2026-12-07, when the 小队 got pages), nothing more.
 
 /** The 小队 and templates, read again when _amo/squads.json or a template changed. */
 export function useSquads(link: HostLink): [DeskSquads | null, (data: DeskSquads) => void] {
@@ -32,7 +32,7 @@ export function useSquads(link: HostLink): [DeskSquads | null, (data: DeskSquads
 }
 
 /** 「小队」 in the 工作台's head: how many, and a mark when a template is broken. */
-export function SquadsButton({ link, onOpenTask }: { link: HostLink; onOpenTask(taskId: string, sessionId?: string): void }) {
+export function SquadsButton({ link, onOpen }: { link: HostLink; onOpen(squadId: string, sessionId: string): void }) {
   const [data, setData] = useSquads(link);
   const [open, setOpen] = useState(false);
   const broken = data?.templates.filter((t) => t.error).length ?? 0;
@@ -46,7 +46,7 @@ export function SquadsButton({ link, onOpenTask }: { link: HostLink; onOpenTask(
           </span>
         )}
       </button>
-      {open && <SquadsDialog link={link} data={data} onData={setData} onOpenTask={(t, s) => (setOpen(false), onOpenTask(t, s))} onClose={() => setOpen(false)} />}
+      {open && <SquadsDialog link={link} data={data} onData={setData} onOpen={(q, s) => (setOpen(false), onOpen(q, s))} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -55,7 +55,7 @@ const STATE_DOT: Record<SquadState, string> = { approval: "var(--attention)", as
 const STATE_TEXT: Record<SquadState, string> = { approval: "var(--attention)", asking: "var(--attention)", running: "var(--running-text)", stuck: "var(--error-text)", background: "var(--running-text)", handed: "var(--text-dim)", idle: "var(--text-dim)" };
 
 /** The 队员 (and, a step in, what they opened): the 事项 each is on, else its title. */
-function SquadMembers({ sessions }: { sessions: readonly SquadSession[] }) {
+function SquadMembers({ sessions, onOpen }: { sessions: readonly SquadSession[]; onOpen(sessionId: string): void }) {
   const byId = new Map(sessions.map((s) => [s.sessionId, s]));
   const depth = (s: SquadSession): number => {
     const up = s.parentId ? byId.get(s.parentId) : undefined;
@@ -69,7 +69,7 @@ function SquadMembers({ sessions }: { sessions: readonly SquadSession[] }) {
         const name = (s.item ?? s.title) || "新会话";
         return (
           <li key={s.sessionId} style={{ paddingLeft: Math.min(depth(s), 3) * 16 }}>
-            <button type="button" className="desk-squad-member" onClick={() => openSessionWindow(s.sessionId)} title={s.item && s.title && s.title !== s.item ? `${s.item}\n会话「${s.title}」` : name} data-testid="desk-squad-member" data-session={s.sessionId} data-state={s.state}>
+            <button type="button" className="desk-squad-member" onClick={() => onOpen(s.sessionId)} title={s.item && s.title && s.title !== s.item ? `${s.item}\n会话「${s.title}」` : name} data-testid="desk-squad-member" data-session={s.sessionId} data-state={s.state}>
               <span className="desk-squad-mname">{name}</span>
               <span className="desk-squad-mstate" style={{ color: STATE_TEXT[s.state] }}>
                 <i aria-hidden="true" style={{ background: STATE_DOT[s.state] }} />
@@ -83,7 +83,7 @@ function SquadMembers({ sessions }: { sessions: readonly SquadSession[] }) {
   );
 }
 
-function SquadsDialog({ link, data, onData, onOpenTask, onClose }: { link: HostLink; data: DeskSquads | null; onData(data: DeskSquads): void; onOpenTask(taskId: string, sessionId?: string): void; onClose(): void }) {
+export function SquadsDialog({ link, data, onData, onOpen, onClose }: { link: HostLink; data: DeskSquads | null; onData(data: DeskSquads): void; onOpen(squadId: string, sessionId: string): void; onClose(): void }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const [ending, setEnding] = useState("");
@@ -114,7 +114,7 @@ function SquadsDialog({ link, data, onData, onOpenTask, onClose }: { link: HostL
       <span className="modal-title" id="desk-squads-title">
         小队
       </span>
-      <span className="settings-hint">起小队：在任务页会话的「更多」里点「设为领队…」或「起小队…」，在新建任务页选「小队」，或者在主控对话里让调度起。这里管领队能用哪些派活工具、归档和恢复，点队员打开它的会话；每一轮的回报在工作台页面上看。勾选、归档和恢复都记进这个小队的回报里。</span>
+      <span className="settings-hint">起小队：在任务页会话的「更多」里点「设为领队…」或「起小队…」，在新建任务页选「小队」，或者在主控对话里让调度起。这里管领队能用哪些派活工具、归档和恢复，点领队或队员打开小队页；每一轮的回报在工作台页面上看。勾选、归档和恢复都记进这个小队的回报里。</span>
       {!data ? (
         <span className="settings-hint">正在读取…</span>
       ) : data.squads.length === 0 ? (
@@ -149,21 +149,15 @@ function SquadsDialog({ link, data, onData, onOpenTask, onClose }: { link: HostL
               </div>
               <div className="desk-squad-lead">
                 领队{" "}
-                {s.lead.taskId ? (
-                  <button type="button" className="link-btn" onClick={() => onOpenTask(s.lead.taskId!, s.lead.sessionId)} title="打开它的任务" data-testid="desk-squad-lead">
-                    {s.lead.title}
-                  </button>
-                ) : (
-                  <button type="button" className="link-btn" onClick={() => openSessionWindow(s.lead.sessionId)} title="打开它的会话窗口" data-testid="desk-squad-lead">
-                    {s.lead.title}
-                  </button>
-                )}
+                <button type="button" className="link-btn" onClick={() => onOpen(s.id, s.lead.sessionId)} title="在小队页打开" data-testid="desk-squad-lead">
+                  {s.lead.title}
+                </button>
                 {s.lead.archived && <span className="desk-squad-warn">（已归档）</span>}
                 <span className="desk-squad-meta">
                   {[s.lead.project, s.lead.task].filter(Boolean).join(" · ")} · 队员默认{SQUAD_MODE_LABEL[s.mode]} · {s.members} 个队员
                 </span>
               </div>
-              <SquadMembers sessions={s.sessions} />
+              <SquadMembers sessions={s.sessions} onOpen={(id) => onOpen(s.id, id)} />
               <div className="desk-squad-grants" role="group" aria-label={`小队「${s.name}」的领队能用`}>
                 {DESK_CAPABILITIES.map((c) => (
                   <label key={c} className="desk-squad-grant">

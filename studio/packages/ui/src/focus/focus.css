@@ -243,3 +243,15 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-mini.alerting { animation: focus-mini-breathe 1.8s ease-in-out infinite; }
 @keyframes focus-mini-breathe { 0%, 100% { box-shadow: 0 2px 7px var(--shadow), 0 0 0 0 var(--attention-border); } 50% { box-shadow: 0 2px 7px var(--shadow), 0 0 0 5px var(--attention-border); } }
 @media (prefers-reduced-motion: reduce) { .focus-mini.alerting { animation: none; box-shadow: 0 2px 7px var(--shadow), 0 0 0 3px var(--attention-border); } }
+
+/* 小队 (R4-2, 2026-12-07, FocusSquad.tsx): a block each, its head saying how many run and how many want the person. */
+.focus-squad { padding: 4px 6px 6px; border: 1px solid var(--border); border-radius: 3px; }
+.focus-squad-head { display: flex; align-items: center; gap: 6px; }
+.focus-squad-fold { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; padding: 3px 2px; border: none; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.focus-squad-fold:disabled { cursor: default; }
+.focus-squad-chev { flex: none; width: 10px; font-size: 11px; color: var(--text-dim); }
+.focus-squad-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-weight: 600; }
+.focus-squad-words { flex: none; display: inline-flex; gap: 8px; }
+.focus-squad-words .focus-st { min-width: 0; }
+.focus-squad-open { flex: none; height: 24px; padding: 0 8px; font-size: 12px; }
+.focus-squad .focus-subs { padding: 0 0 2px 10px; }

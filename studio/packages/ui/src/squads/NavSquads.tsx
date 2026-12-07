@@ -1,0 +1,68 @@
+import { useState } from "react";
+import type { Session, SquadView } from "@amo-studio/protocol";
+import { readStored, writeStored } from "../lib/stored.js";
+import { useStuckAcks } from "./ack.js";
+import { squadNow, squadWords } from "./model.js";
+
+const FOLD_KEY = "amo.navSquadsFolded";
+
+/** 「小队」 in the left column, over 专题 and 项目: each with how many of it wait for the person. Folded it keeps those, and the one in front. */
+export function NavSquads({ squads, sessions, current, onOpen, onNew }: { squads: readonly SquadView[]; sessions: readonly Session[]; /** The 小队 in front. */ current: string | null; onOpen(squadId: string): void; onNew(): void }) {
+  const acked = useStuckAcks();
+  const [folded, setFolded] = useState(() => readStored(FOLD_KEY) === "1");
+  const all = squads.map((q) => squadNow(q, sessions, acked));
+  const shown = folded ? all.filter((n) => n.needs.length || n.squad.id === current) : all;
+  return (
+    <section className="nav-section-box" aria-label="小队" data-testid="nav-squads">
+      <div className="nav-head">
+        <button
+          type="button"
+          className="nav-fold"
+          aria-expanded={!folded}
+          onClick={() => {
+            setFolded(!folded);
+            writeStored(FOLD_KEY, folded ? "0" : "1");
+          }}
+          title={folded ? "展开" : "折叠：只留有事要你处理的"}
+        >
+          {folded && (
+            <span className="nav-chev" aria-hidden="true">
+              ▸
+            </span>
+          )}
+          小队
+          <span className="nav-total">{all.length}</span>
+        </button>
+        <span className="nav-rule" aria-hidden="true" />
+        <button type="button" className="nav-add" onClick={onNew} aria-label="起小队" title="起小队" data-testid="nav-squad-new">
+          +
+        </button>
+      </div>
+      {shown.map((n) => (
+        <div key={n.squad.id} className="nav-item">
+          <button type="button" className="nav-row" aria-current={n.squad.id === current} onClick={() => onOpen(n.squad.id)} title={[n.squad.name, squadWords(n).map((w) => w.text).join(" · ")].join("\n")} data-testid="nav-squad" data-squad={n.squad.id}>
+            <svg className="nav-kind" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="4" r="2.2" />
+              <circle cx="3.6" cy="12" r="1.8" />
+              <circle cx="12.4" cy="12" r="1.8" />
+              <path d="M7 6 4.4 10.3M9 6l2.6 4.3" />
+            </svg>
+            <span className="name">{n.squad.name}</span>
+            {n.needs.length > 0 && (
+              <span className="nav-asking" title={`${n.needs.length} 个会话要你处理`} data-testid="nav-squad-needs">
+                ! {n.needs.length}
+              </span>
+            )}
+            <span className="count">{n.people.filter((x) => x.p.role === "member").length}</span>
+          </button>
+        </div>
+      ))}
+      {!all.length && !folded && (
+        // Where the archived ones are restored, too.
+        <button type="button" className="nav-more" onClick={() => onOpen("")} data-testid="nav-squads-none">
+          还没有小队
+        </button>
+      )}
+    </section>
+  );
+}

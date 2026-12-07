@@ -23,6 +23,9 @@ import { usePetSkin } from "./petSkin.js";
 import { FocusEntry, isToReview, summary, TO_REVIEW } from "./FocusEntry.js";
 import { PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
 import { StatusWord } from "./StatusWord.js";
+import { FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
+import { useStuckAcks } from "../squads/ack.js";
+import { isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
 import { ALSO_MINE_KEY, PINNED_KEY, pinnedSession, SUBS_OPEN_KEY } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { historyRows, readHistory, updateHistory, writeHistory, type Attention, type FocusRecord } from "./history.js";
@@ -56,6 +59,9 @@ export function needsMe(state: StateSnapshot): Session[] {
 }
 
 const NO_LINK = { url: "", token: "" };
+
+/** 小队 whose running sessions show in Focus (folded: only what wants the person). */
+const SQUADS_OPEN_KEY = "amo.focusSquadsOpen";
 
 export function FocusApp() {
   const host = useHostState();
@@ -227,12 +233,20 @@ export function FocusApp() {
       return next;
     });
   }, [keysId, !!live]); // eslint-disable-line react-hooks/exhaustive-deps -- follows the keys by content
+  // 小队 (R4-2, 2026-12-07): none with 工作台 off. 卡住 counts as needing the person, but the robot does not call for it:
+  // its 领队 was woken for it already.
+  const acked = useStuckAcks();
+  const squadsOpen = useStoredIds(SQUADS_OPEN_KEY);
+  const squads = live ? squadsNow(live, acked) : [];
+  const squadOf = (sessionId: string) => squadOfSession(live?.squads, sessionId);
+  const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => x.stand === "stuck" && x.s && squadOf(x.s.id) === id && mine(x.s) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
+  const stuck = squads.reduce((n, q) => n + stuckOf(q.squad.id).length, 0);
   const alerting = shouldAlert(keys, seen);
   const toReview = [...waiting, ...finished].filter((s) => isToReview(s, waiting));
   const reviewKeys = new Set(attentionKeys(toReview, [], []));
   // Green when everything new is finished work to look at.
   const calm = alerting && keys.every((k) => seen.has(k) || reviewKeys.has(k));
-  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length - toReview.length;
+  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck - toReview.length;
   // Folded, Focus opens by itself for something new that needs the person — not for finished work to look at (the tile
   // shows that) — and folds again once nothing does; with the pointer on it, when the pointer leaves.
   const needKeys = keys.filter((k) => !reviewKeys.has(k));
@@ -335,7 +349,7 @@ export function FocusApp() {
   }
 
   const { state, link } = host;
-  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length;
+  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck;
   const running = state.sessions.filter((s) => !s.archivedAt && s.status === "running" && mine(s)).length;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
@@ -350,18 +364,25 @@ export function FocusApp() {
   // waiting for subagents of its own (2026-10-21).
   const under = hangsUnderOf(state.sessions);
   const working = state.sessions
-    .filter((s) => !s.archivedAt && s.kind !== "sub" && !under(s) && (s.status === "running" || runningSubs(s.id, subs).length > 0) && !needsPerson(s.status) && !pinnedTask(s) && mine(s))
+    .filter((s) => !s.archivedAt && s.kind !== "sub" && !under(s) && (s.status === "running" || runningSubs(s.id, subs).length > 0) && !needsPerson(s.status) && !pinnedTask(s) && !squadOf(s.id) && mine(s))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const shown = list.filter((s) => !isPinned(s));
+  // A block for each 小队 with something going on: what is its is there and nowhere else (a pinned task's session is on top).
+  const blocks: FocusSquadBlock[] = squads
+    .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id) }))
+    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id));
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
   const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
   // Without a task (a 小队's session, R3-25) its own name stands where the task's would; a topic's as before.
   const alone = (s: Session) => !s.taskId && !s.topicId;
-  const title = (s: Session) => (alone(s) ? nameLine(s.title, "会话") : state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务");
+  /** In a 小队: the 事项 it is on, else its own name. */
+  const inSquad = (s: Session) => squads.flatMap((q) => q.people).find((x) => x.p.sessionId === s.id);
+  const title = (s: Session) => (inSquad(s) ? personName(inSquad(s)!.p).main : alone(s) ? nameLine(s.title, "会话") : state.tasks.find((t) => t.id === s.taskId)?.title || "未命名任务");
   /** A line on what the task is about: its 说明, else the session's name. */
   const brief = (s: Session) => (alone(s) ? (s.squadId ? "小队的会话" : "会话") : "") || state.tasks.find((t) => t.id === s.taskId)?.description?.split("\n").find((l) => l.trim())?.trim() || s.title || "会话";
-  const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId ? { taskId } : {}), sessionId });
+  /** A 小队's session goes without its task: the workbench opens the 小队's page (App.tsx openInSquad). */
+  const goTo = (sessionId: string, taskId: string | null | undefined) => void window.amo?.openInWorkbench?.({ ...(taskId && !squadOf(sessionId) ? { taskId } : {}), sessionId });
   /** To deal with it there: the workbench offers 「按 ↑ 回到本轮回复开始」 (lib/focusJump.ts). */
   const goToDeal = (sessionId: string, taskId: string | null | undefined) => {
     noteFocusJump(sessionId);
@@ -382,6 +403,45 @@ export function FocusApp() {
   const slotMood: BotMood = demo && demo !== "angry" ? demo : calm ? "calm" : "alert";
   const slotSay = demo === "alert" ? "1 件事（测试）" : demo === "calm" ? "1 个完成待审核（测试）" : summary(things, toReview.length);
   const rootCalm = demo ? demo === "calm" : calm;
+
+  const askCard = (d: (typeof asks)[number]) => {
+    const s = state.sessions.find((x) => x.id === d.sessionId)!;
+    return (
+      <div key={d.id} className="focus-entry open" data-tone="att" data-testid="focus-decision">
+        <DecisionCard
+          link={link}
+          decision={d}
+          sessionTitle={alone(s) || inSquad(s) ? title(s) : `${title(s)} · ${nameLine(s.title, "会话")}`}
+          className="focus-detail focus-decision"
+          onWriteElsewhere={() => goToDeal(d.sessionId, d.taskId)}
+        />
+      </div>
+    );
+  };
+  const entry = (s: Session) => (
+    <FocusEntry
+      key={s.id}
+      link={link}
+      session={s}
+      title={title(s)}
+      open={s.id === openId}
+      finished={!waiting.includes(s)}
+      toReview={isToReview(s, waiting)}
+      // The row only opens and folds (2026-10-26: a click on a 完成待审核 title took it off the list, as if
+      // reviewed). Only 我知道了 and 在工作台打开 count as reviewed.
+      onToggle={() => {
+        setOpen(s.id === openId ? null : s.id);
+        setFolded(s.id === openId ? s.id : null);
+      }}
+      onDone={() => {
+        noteSeen([s.id]);
+        setOpen(null);
+      }}
+      pin={s.taskId ? <PinButton pinned={false} onToggle={() => pins.toggle(s.taskId!)} /> : undefined}
+      onOpen={squadOf(s.id) ? () => goTo(s.id, null) : undefined}
+      cut={interruptedSince(s, state.sessions, seenData).length}
+    />
+  );
 
   // Moving and resizing work on the panel, so it shows while they last.
   const expanded = !collapsed || eventOpen || hoverOpen || moving || sizing;
@@ -519,7 +579,7 @@ export function FocusApp() {
             </button>
           </div>
         )}
-        {(needs > 0 || working.length > 0 || pinned.length > 0) && (
+        {(needs > 0 || working.length > 0 || pinned.length > 0 || blocks.length > 0) && (
           <div className="focus-list" onClickCapture={acknowledge} onClick={(e) => revealOpened(e.currentTarget, e.target)} data-testid="focus-list">
             {/* A click here acknowledges the alert, on click rather than on press: the robot going away lets the panel
                 grow, which moved the buttons between press and release and lost the click (2026-10-20). */}
@@ -571,6 +631,16 @@ export function FocusApp() {
                 ))}
               </div>
             )}
+            {blocks.map((b) => {
+              const id = b.now.squad.id;
+              const first = b.now.lead ?? b.now.people[0];
+              return (
+                <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)}>
+                  {asks.filter((d) => squadOf(d.sessionId) === id).map(askCard)}
+                  {shown.filter((s) => squadOf(s.id) === id).map(entry)}
+                </FocusSquad>
+              );
+            })}
             {proposals.length > 0 && (
               // A proposal needs its prompt read (and maybe edited): only the count here, handled on the board.
               <div className="focus-entry" data-tone="att" data-testid="focus-proposals">
@@ -632,43 +702,8 @@ export function FocusApp() {
                 </button>
               </div>
             ))}
-            {asks.map((d) => {
-              const s = state.sessions.find((x) => x.id === d.sessionId)!;
-              return (
-                <div key={d.id} className="focus-entry open" data-tone="att" data-testid="focus-decision">
-                  <DecisionCard
-                    link={link}
-                    decision={d}
-                    sessionTitle={alone(s) ? title(s) : `${title(s)} · ${nameLine(s.title, "会话")}`}
-                    className="focus-detail focus-decision"
-                    onWriteElsewhere={() => goToDeal(d.sessionId, d.taskId)}
-                  />
-                </div>
-              );
-            })}
-            {shown.map((s) => (
-              <FocusEntry
-                key={s.id}
-                link={link}
-                session={s}
-                title={title(s)}
-                open={s.id === openId}
-                finished={!waiting.includes(s)}
-                toReview={isToReview(s, waiting)}
-                // The row only opens and folds (2026-10-26: a click on a 完成待审核 title took it off the list, as if
-                // reviewed). Only 我知道了 and 在工作台打开 count as reviewed.
-                onToggle={() => {
-                  setOpen(s.id === openId ? null : s.id);
-                  setFolded(s.id === openId ? s.id : null);
-                }}
-                onDone={() => {
-                  noteSeen([s.id]);
-                  setOpen(null);
-                }}
-                pin={s.taskId ? <PinButton pinned={false} onToggle={() => pins.toggle(s.taskId!)} /> : undefined}
-                cut={interruptedSince(s, state.sessions, seenData).length}
-              />
-            ))}
+            {asks.filter((d) => !squadOf(d.sessionId)).map(askCard)}
+            {shown.filter((s) => !squadOf(s.id)).map(entry)}
           </div>
         )}
         {history.length > 0 && (

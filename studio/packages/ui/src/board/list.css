@@ -160,3 +160,18 @@
 .ah-done { display: flex; align-items: center; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-l); font-size: var(--fs-sm); }
 /* The box draws the focus, not the input inside it (the global field focus ring). */
 .fbox .fbox-input, .fbox .fbox-input:focus, .fbox .fbox-input:focus-visible { border: none; outline: none; box-shadow: none; background: transparent; }
+
+/* 小队 (R4-2, 2026-12-07, squads/ListSquads.tsx): a block each, its sessions in rows under its name. */
+.tl-squad { display: flex; flex-direction: column; padding: 4px 6px 6px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel); }
+.tl-squad-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tl-squad-fold { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; height: 30px; padding: 0 2px; border: none; background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.tl-squad-fold:disabled { cursor: default; }
+.tl-squad-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-family: var(--font-display); }
+.tl-squad-head .link-btn { flex: none; }
+.tl-squad-row { display: grid; grid-template-columns: 18px minmax(160px, 5fr) minmax(0, 6fr) 72px; align-items: center; gap: 10px; height: 32px; padding: 0 8px 0 12px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; }
+.tl-squad-row:hover { background: var(--panel-raised); }
+.tl-squad-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-sm); }
+.tl-squad-state { margin-right: 8px; color: var(--text-faint); }
+.tl-squad-state.on { color: var(--running-text); }
+.tl-squad-state[data-needs] { color: var(--attention); font-weight: 600; }
+.tl-squad-more { margin-left: 34px; max-width: calc(100% - 40px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

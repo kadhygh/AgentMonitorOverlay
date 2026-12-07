@@ -14,6 +14,8 @@ import { shortModel } from "../lib/profiles.js";
 import { TaskMarks } from "../lib/taskMarks.js";
 import { copyStatus, useRemote, type CopyStatus } from "../remote/remote.js";
 import { useSessionLatest } from "./sessionLatest.js";
+import { filterSquads, ListSquads } from "../squads/ListSquads.js";
+import { isWorking, type SquadNow } from "../squads/model.js";
 
 // 任务列表 (2026-12-01, plans/done/task-list.md): the home page instead of the board — every live task by its latest
 // activity, in tiers 钉住 / 今天 / 3 天内 / 更早, filtered by one Everything-style box. Tasks are closed here: 归档 on a
@@ -32,6 +34,9 @@ export function TaskList({
   settings,
   asks,
   deskTaskId = null,
+  squads = [],
+  asked = new Map(),
+  onOpenSquad,
   onOpen,
 }: {
   link: HostLink;
@@ -41,6 +46,10 @@ export function TaskList({
   asks: ReadonlyMap<string, number>;
   /** 工作台 (测试功能, 2026-12-02): the 工作台主控's task, drawn apart. */
   deskTaskId?: string | null;
+  /** 小队 (R4-2, 2026-12-07): a block each under 钉住. */
+  squads?: readonly SquadNow[];
+  asked?: ReadonlyMap<string, string>;
+  onOpenSquad?(squadId: string, sessionId?: string): void;
   onOpen(task: Task, sessionId?: string): void;
 }) {
   const filter = useListFilter();
@@ -64,8 +73,11 @@ export function TaskList({
   const pinned = settings?.pinnedTasks ?? [];
   const live = useMemo(() => state.tasks.filter((t) => !t.archivedAt), [state.tasks]);
   const all = useMemo(() => filterTasks(live, world, [], ""), [live, state.sessions, asks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const counts = { waiting: all.filter((h) => h.status === "waiting").length, running: all.filter((h) => h.status === "running").length };
+  // With the 小队's own sessions (in no task): the two filters find those too.
+  const alone = squads.flatMap((q) => q.people.filter((x) => !x.p.taskId));
+  const counts = { waiting: all.filter((h) => h.status === "waiting").length + alone.filter((x) => x.needs).length, running: all.filter((h) => h.status === "running").length + alone.filter((x) => !x.needs && isWorking(x)).length };
   const filtering = hasFilter(filter.chips, filter.text);
+  const foundSquads = filterSquads(squads, world, filter.chips, filter.text);
   const rows: Row[] = useMemo(
     () =>
       filterTasks(live, world, filter.chips, filter.text)
@@ -266,10 +278,11 @@ export function TaskList({
       <div className="tl-body">
         {FOLD_ORDER.map((k) => {
           const list = tiers[k];
+          const squadTier = k === "today" && foundSquads.length > 0 ? <ListSquads key="squads" link={link} squads={foundSquads} asked={asked} filtering={filtering} onOpen={(q, s) => onOpenSquad?.(q, s)} /> : null;
           // Empty tiers are left out, except 更早 (its 整理… is there) while nothing is filtered.
-          if (!list.length && (k !== "older" || filtering)) return null;
+          if (!list.length && (k !== "older" || filtering)) return squadTier;
           const isOpen = open(k);
-          return (
+          const tier = (
             <div className="tl-tier" key={k} data-testid={`tier-${k}`}>
               <div className="tl-tier-head">
                 <button type="button" className="tl-tier-fold" aria-expanded={isOpen} disabled={filtering} onClick={() => fold(k)} title={filtering ? "筛选时各档都展开" : isOpen ? "折叠" : "展开"}>
@@ -289,8 +302,9 @@ export function TaskList({
               {isOpen && (list.length ? (grouped ? byProject(list) : list.map(row)) : <div className="tl-empty">没有</div>)}
             </div>
           );
+          return squadTier ? [squadTier, tier] : tier;
         })}
-        {!rows.length && (
+        {!rows.length && !(filtering && foundSquads.length) && (
           <div className="tl-none" data-testid="list-empty">
             {filtering ? (
               <>

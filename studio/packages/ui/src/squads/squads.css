@@ -1,0 +1,69 @@
+/* 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): the 小队页, the list's blocks; Focus has its own (focus.css). */
+.sq-stand { flex: none; display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--fs-cap); white-space: nowrap; color: var(--text-dim); }
+.sq-mark { width: 14px; text-align: center; font-family: var(--font-code); font-weight: 700; font-size: 12px; }
+.sq-stand.att { color: var(--attention); font-weight: 600; }
+.sq-stand.bad { color: var(--error-text); font-weight: 600; }
+.sq-stand.run { color: var(--running-text); }
+.sq-stand.rest { color: var(--text-faint); }
+.sq-name { min-width: 0; display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.sq-main { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+/* The title gives way first. */
+.sq-small { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); font-size: var(--fs-cap); }
+.sq-tag { flex: none; align-self: center; padding: 0 5px; border: 1px solid var(--primary); border-radius: var(--r-m); color: var(--primary); font-size: 11px; line-height: 16px; }
+.sq-time { flex: none; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }
+.sq-words { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; }
+
+.squad-page { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; container: squad / inline-size; }
+.squad-head { padding: 8px 16px; min-height: 46px; box-sizing: border-box; }
+.squad-title { min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-display); font-weight: 700; font-size: var(--fs-title); }
+.squad-body { flex: 1; display: flex; min-height: 0; }
+.squad-list { flex: none; display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px 8px; box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; border-right: 1px solid var(--border); }
+.squad-list > * { flex: none; }
+.squad-list > .spacer { flex: 1; }
+.squad-needs { display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--attention-border); border-radius: var(--r-l); background: var(--attention-bg); }
+.squad-needs h3 { margin: 0; padding: 0 4px 2px; font-size: var(--fs-cap); font-weight: 600; color: var(--attention); }
+.squad-need { display: flex; align-items: center; gap: 6px; }
+.squad-need > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 4px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.squad-need > button:first-child:hover { background: color-mix(in srgb, var(--attention) 14%, transparent); }
+.squad-need > .link-btn { flex: none; }
+.squad-need-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.squad-need-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.squad-need-what { padding-left: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-cap); }
+.squad-tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.squad-row { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 5px 8px 5px 4px; border: 1px solid transparent; border-radius: var(--r-l); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.squad-row:hover { background: var(--panel); }
+.squad-row[aria-current="true"] { background: var(--selected); border-color: var(--border-strong); }
+.squad-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.squad-row-top, .squad-row-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.squad-row-top .sq-name { flex: 1; }
+.squad-row-sub { font-size: var(--fs-cap); color: var(--text-dim); }
+.squad-row-state { flex: none; }
+.squad-row-state[data-needs] { color: var(--attention); font-weight: 600; }
+.squad-row-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+.squad-more { align-self: flex-start; padding: 4px 8px 4px 20px; border: none; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
+.squad-more:hover { color: var(--text); }
+.squad-hint { margin: 0; padding: 4px 8px; color: var(--text-dim); font-size: var(--fs-cap); }
+.squad-archived { padding: 0 8px; }
+.squad-archived-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.squad-archived .desk-squads-tnote { flex: none; }
+.squad-side { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.squad-side-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 5px 12px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
+.squad-side-head > .btn-ghost { flex: none; }
+.squad-side-head .sq-name { flex: 0 1 auto; }
+.squad-thread { min-height: 0; }
+.squad-to-list { display: none; }
+.squad-details { flex: none; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; padding: 10px 14px; max-height: 40%; overflow-y: auto; border-bottom: 1px solid var(--border); background: var(--bg); font-size: var(--fs-sm); }
+.squad-details dt { color: var(--text-faint); }
+.squad-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.squad-details code { font: 12px var(--font-code); }
+.squad-details .sq-time { margin-left: 8px; }
+.squad-none { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color: var(--text-dim); }
+.squad-none h2 { margin: 0; font-family: var(--font-display); font-size: var(--fs-h2); color: var(--text); }
+.squad-none p { margin: 0; max-width: 480px; }
+.squad-none .squad-archived { width: min(440px, 100%); margin-top: 12px; text-align: left; }
+/* Narrow: the list or the conversation, one at a time. */
+@container squad (max-width: 780px) {
+  .squad-list { width: 100% !important; border-right: none; }
+  .squad-body > .col-resize-gap, .squad-page[data-pane="list"] .squad-side, .squad-page[data-pane="thread"] .squad-list { display: none; }
+  .squad-to-list { display: inline-flex; align-items: center; }
+}

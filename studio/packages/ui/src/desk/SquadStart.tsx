@@ -181,7 +181,7 @@ export function SquadSessionDialog({ link, task, profiles, onClose, onStarted }:
         </span>
       )}
       <div className="fork-actions">
-        <span className="settings-hint">领队和它的队员归小队，不进这个任务：从工作台的「小队」里打开。</span>
+        <span className="settings-hint">领队和它的队员归小队，不进这个任务：从左栏的「小队」里打开。</span>
         <span className="spacer" />
         <button type="button" className="btn-ghost" onClick={onClose}>
           取消
