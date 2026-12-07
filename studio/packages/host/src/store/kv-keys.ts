@@ -108,6 +108,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "remote.images", scope: "global", owner: "features/remote/copy-images.ts", what: "远程会话里的图片 → 本机的附件" },
   // Per session, task, project: deleted with it (Store.purge)
   { key: "role-stamp:", scope: "session", owner: "core/role.ts", what: "会话上次看到的角色卡" },
+  { key: "role-card:", scope: "session", owner: "core/role.ts", what: "Claude 会话拿到过完整的角色卡没有（R3-28）" },
   { key: "teamrelay.cowork.compacted:", scope: "session", owner: "core/cowork.ts", what: "协作：压缩后提醒重读协作，已提醒到哪次压缩" },
   { key: "annotation-seq:", scope: "session", owner: "features/review/service.ts", what: "批注编号" },
   { key: "report-turn:", scope: "session", owner: "features/sessions/service.ts", what: "已汇报过的那一轮" },

@@ -13,13 +13,15 @@ import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
 import { writeCoworkCards } from "../core/cowork.js";
+import { CLAUDE_INSTRUCTIONS_MAX } from "../core/role.js";
+import { roleCard } from "../features/guide/role.js";
 import { createAmoMcpServer, listedNames } from "./amo-mcp.js";
 import { GIVEN_AS_BEFORE, sessionGroups, TOOL_GROUPS } from "./groups.js";
 import { McpIdentities } from "./identity.js";
 import { AUTO_APPROVED_WRITE_TOOLS, PROMPTED_WRITE_TOOLS } from "./names.js";
 import { listedFor, listStale, nextListing, noteListed, resetListed } from "./slim.js";
 import { textOf, toolContext } from "./tool-kit.js";
-import { amoToolsFor } from "./tools.js";
+import { amoInstructions, amoToolsFor } from "./tools.js";
 
 // AMO MCP 瘦身, first batch (2026-11-26, plans/mcp-size.md「第一批的做法」): every tool in one group, the groups each kind
 // of session is listed, amo_tools, every tool answered when called, and the bytes each kind of session is given.
@@ -257,6 +259,18 @@ describe("tool groups", () => {
       const biggest = [...listed].sort((x, y) => bytes([y]) - bytes([x])).slice(0, 10).map((t) => `${t.name} ${bytes([t])}`);
       expect.soft(measured[name], `${name}: ${measured[name]} B, the biggest: ${biggest.join(", ")}`).toBeLessThanOrEqual(limit);
     }
+    // What it is told besides the tools (R3-26, R3-28): the general part, and a role card with nothing people wrote in it.
+    // Claude Code takes 4096 characters of a server's instructions; past that the card goes with a message (core/role.ts),
+    // so AMO's own words leave room for theirs. Limits: measured 2026-12-07 plus about 5%, as above.
+    const general = Buffer.byteLength(amoInstructions(service));
+    expect.soft(general, "instructions").toBeLessThanOrEqual(3_900);
+    for (const [name, s] of kinds) {
+      const card = roleCard(service, s!.id);
+      measured[`${name}：角色卡`] = Buffer.byteLength(card);
+      expect.soft(Buffer.byteLength(card), `${name}: the role card`).toBeLessThanOrEqual(2_100);
+      expect.soft(card.length, `${name}: the role card in characters`).toBeLessThanOrEqual(CLAUDE_INSTRUCTIONS_MAX / 2);
+    }
+    measured["instructions"] = general;
     measured["没有身份（全部）"] = bytes(await listFrom(createAmoMcpServer(service, null)));
     writeCoworkCards(store, {});
     // For plans/mcp-size.md (run with --reporter=verbose to read them).

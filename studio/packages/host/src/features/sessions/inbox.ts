@@ -160,7 +160,7 @@ export class SessionInbox extends Feature {
       await this.sessions.sendMessage(sessionId, text);
       return { delivered: true, waiting: 0 };
     }
-    const role = this.sessions.roleUpdate(sessionId);
+    const role = this.sessions.roleUpdate(sessionId, text);
     const item = this.append(s, this.sessions.withRole(text, role.lines), origin);
     role.told();
     this.remember(sessionId);

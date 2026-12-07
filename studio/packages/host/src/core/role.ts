@@ -175,6 +175,87 @@ export function roleUpdate(host: RoleHost, sessionId: Id): { lines: string[]; to
   return { lines, told };
 }
 
+// ---- the whole card, in a Claude session (R3-28, 2026-12-07) --------------------------------------------------------
+// Claude Code keeps the first 4096 characters of an MCP server's instructions (379 of the 380 AMO sessions found in this
+// computer's transcripts since 10-21 were cut, CLI 2.1.304 to 2.1.334). The general part took 3689 of them, so the card
+// was cut after its first lines — and noted as told. Now the general part goes in the system prompt and the instructions
+// are the card alone; a card still too long (what people write goes into it: templates, 协作 cards, 说明) goes whole with
+// a message. The CLI shows a server's instructions once per conversation: not again when it is resumed, again after a
+// compaction — then as the running process got them when it started.
+
+/** How much of an MCP server's instructions Claude Code gives the model (characters). */
+export const CLAUDE_INSTRUCTIONS_MAX = 4096;
+
+const CUT_NOTE = "\n\n（角色卡太长，这里只有开头：完整的一份随消息给你，没看到就调 amo_whoami。）";
+
+interface CardRecord {
+  /** It has its whole card: the newest compaction's seq then (a later one may have dropped it). Absent: not yet. */
+  whole?: number;
+  /** What its last process was started with: the card's stamp, and whether it was cut. */
+  process?: { stamp: string; cut: boolean };
+}
+
+const cardKey = (sessionId: Id) => `role-card:${sessionId}`;
+
+function cardRecord(host: RoleHost, sessionId: Id): CardRecord | null {
+  try {
+    const v = JSON.parse(host.store.getKv(cardKey(sessionId))?.value ?? "null") as CardRecord | null;
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const lastCompaction = (host: RoleHost, sessionId: Id): number => host.store.findItems(sessionId, "compaction", {}, { newest: true, limit: 1 })[0]?.seq ?? 0;
+
+/** A Claude process starts: its card as instructions. `fresh`: a new conversation, which shows them to the model. */
+export function cardInstructions(host: RoleHost, sessionId: Id, card: string, fresh: boolean): string {
+  const cut = card.length > CLAUDE_INSTRUCTIONS_MAX;
+  const before = cardRecord(host, sessionId);
+  const stamped = !!host.store.getKv(stampKey(sessionId))?.value;
+  // A copy of a conversation from outside Studio never had AMO: it is shown them too.
+  const shown = fresh || (!before && !stamped);
+  const next: CardRecord = { ...before, process: { stamp: JSON.stringify(stampOf(host, roleFacts(host, sessionId))), cut } };
+  if (shown && !cut) next.whole = lastCompaction(host, sessionId);
+  host.store.setKv(cardKey(sessionId), JSON.stringify(next));
+  // Resumed, what changed since it was told stays to tell: these instructions are not shown again.
+  if (shown || !stamped) recordRole(host, sessionId);
+  return cut ? card.slice(0, CLAUDE_INSTRUCTIONS_MAX - CUT_NOTE.length) + CUT_NOTE : card;
+}
+
+/**
+ * Whether a Claude session's next message must carry its whole card: a card too long for the instructions; a session from
+ * before R3-28, or a branch, whose conversation has only what was cut; after a compaction, when the instructions shown
+ * again are cut or older than what it was told. `told()` once the message went out.
+ */
+export function wholeCardDue(host: RoleHost, sessionId: Id, card: string): { told: () => void } | null {
+  const rec = cardRecord(host, sessionId);
+  const compaction = lastCompaction(host, sessionId);
+  let due: boolean;
+  if (!rec) {
+    // Nothing said in it yet: its instructions bring the card when it fits.
+    const begun = !!host.store.getKv(stampKey(sessionId))?.value && host.store.lastItemSeq(sessionId) > 0;
+    due = begun || card.length > CLAUDE_INSTRUCTIONS_MAX;
+  } else if (rec.whole === undefined) due = true;
+  else due = compaction > rec.whole && (!rec.process || rec.process.cut || rec.process.stamp !== host.store.getKv(stampKey(sessionId))?.value);
+  if (!due) {
+    // Compacted, and shown what it was last told: what changes from here is told as usual.
+    if (rec?.whole !== undefined && compaction > rec.whole) host.store.setKv(cardKey(sessionId), JSON.stringify({ ...rec, whole: compaction }));
+    return null;
+  }
+  return {
+    told: () => {
+      host.store.setKv(cardKey(sessionId), JSON.stringify({ ...cardRecord(host, sessionId), whole: compaction }));
+      recordRole(host, sessionId);
+    },
+  };
+}
+
+/** A branch of a Claude session: its conversation is a copy, with the card of the one it came from (or a cut one). */
+export function branchCardDue(host: RoleHost, sessionId: Id): void {
+  host.store.setKv(cardKey(sessionId), JSON.stringify({} satisfies CardRecord));
+}
+
 function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStamp): string[] {
   const lines: string[] = [];
   if (before.role !== now.role) lines.push(`你现在是「${ROLE_NAME[now.role]}」（之前是「${ROLE_NAME[before.role]}」）。${ROLE_DUTY[now.role]}`);

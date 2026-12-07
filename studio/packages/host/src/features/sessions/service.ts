@@ -1,10 +1,10 @@
 import { resolve } from "node:path";
-import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, parseSlashCommand, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
-import { roleUpdate } from "../../core/role.js";
+import { branchCardDue, roleUpdate, wholeCardDue } from "../../core/role.js";
 import { memberOfLead, personTyped } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
@@ -46,6 +46,9 @@ function peerGroups(v: unknown): string[] | undefined {
   if (unknown.length) throw new HostError("bad_request", `没有这样的工具组：${unknown.join("、")}。组：${TOOL_GROUPS.map((g) => `${g.id}（${g.name}）`).join("、")}`);
   return [...new Set(v as string[])];
 }
+
+/** Before a Claude session's whole card in a message (R3-28). */
+const WHOLE_CARD_LINE = "这是你完整的角色卡，不一定有变化：开场时 Claude Code 可能只给了你开头一段，或者给的是旧的。和之前看到的不一样时，以这份为准：";
 
 /** Most images one message can carry. */
 const MAX_MESSAGE_IMAGES = 10;
@@ -148,7 +151,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
     const images = this.images(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
-    const role = this.roleUpdate(sessionId);
+    const role = this.roleUpdate(sessionId, text);
     // 脉络会话 (2026-11-15): its AI is asked to title its rounds, once after it was turned on and after each compaction.
     const tracks = experimentalEnabled(this.f.config.experimentalFeatures(), "tracks") ? tracksHint(this.store, sessionId) : null;
     // 白板 (2026-11-16): its AI is told what the board is (once, and after each compaction), and the notes the person pinned since.
@@ -272,17 +275,25 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return composeRoleUpdate(text, lines);
   }
 
-  /** What changed about the session's role since it was last told; nothing for one that cannot hear it. */
-  roleUpdate(sessionId: Id): { lines: string[]; told: () => void } {
+  /**
+   * What changed about the session's role since it was last told; nothing for one that cannot hear it, or with a Claude
+   * `/` command (`text`: what is written after one is the command's, R3-28): the message after it tells.
+   */
+  roleUpdate(sessionId: Id, text = ""): { lines: string[]; told: () => void } {
     const none = { lines: [], told: () => undefined };
     const s = this.store.getSession(sessionId);
     // A copy of a remote session (远程 step 2): its own computer tells it what changed there.
     if (!s || s.kind === "sub" || s.archivedAt || isRemoteCopy(s)) return none;
+    if (s.runtime === "claude" && parseSlashCommand(text)) return none;
     try {
-      const role = roleUpdate(this.host, sessionId);
+      const changed = roleUpdate(this.host, sessionId);
+      // R3-28: a Claude session without its whole card (core/role.ts) gets that instead of what changed in it.
+      const card = s.runtime === "claude" ? roleCard(this.host, sessionId) : "";
+      const whole = card ? wholeCardDue(this.host, sessionId, card) : null;
+      const role = whole ? { lines: [], told: whole.told } : changed;
       // After a compaction, in a 协作 (plans/collab-agent-spec.md §6): the whole card it has now, and to read the 协作 again.
       const compacted = coworkCompaction(this.store, sessionId);
-      if (!compacted) return role;
+      if (!compacted) return whole ? { lines: [`${WHOLE_CARD_LINE}\n\n${card}`], told: whole.told } : role;
       return {
         lines: [...role.lines, `${COMPACTED_LINE}\n\n${roleCard(this.host, sessionId)}`],
         told: () => {
@@ -293,6 +304,13 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     } catch {
       return none;
     }
+  }
+
+  /** A new Claude session's first message: with its whole card when that is too long for its instructions (R3-28). */
+  withWholeCard(sessionId: Id, text: string): { text: string; told: () => void } {
+    const card = parseSlashCommand(text) ? "" : roleCard(this.host, sessionId);
+    const whole = card ? wholeCardDue(this.host, sessionId, card) : null;
+    return whole ? { text: this.withRole(text, [`${WHOLE_CARD_LINE}\n\n${card}`]), told: whole.told } : { text, told: () => undefined };
   }
 
   /** 测试功能 脉络 → 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
@@ -356,6 +374,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (mcp) options.mcp = mcp;
     const through = pick ? { turnId: pick.turnId, ...(s.runtime === "claude" && pick.forkPoint ? { forkPoint: pick.forkPoint } : {}) } : undefined;
     const child = await this.wrap(() => this.runtime.fork(s.id, { ...(profileId ? { profileId } : {}), ...(through ? { through } : {}), title, peer: b.as === "peer", options }));
+    if (s.runtime === "claude") branchCardDue(this.host, child.id);
     // Its conversation in Studio: what the model remembers (the copied transcript or thread), ending where it was cut.
     // Told as they go in: the list may have read the new session already.
     const add = (input: SessionItemInput) => this.publish({ type: "item.appended", item: this.store.appendItem(input) });

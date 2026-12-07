@@ -185,11 +185,21 @@ const blocksOf = (m: Message | undefined): Block[] => (typeof m?.content === "st
  * the "[Image: source: …]" note the CLI adds beside an image).
  */
 const personText = (m: Message | undefined) =>
-  blocksOf(m)
+  withoutCard(blocksOf(m)
     .filter((b) => b.type === "text" && typeof b.text === "string" && !/^\s*<[a-z-]+>/.test(b.text) && !/^\s*\[(Request interrupted|Image: source:)/.test(b.text))
     .map((b) => b.text!.trim())
     .join("\n")
-    .trim();
+    .trim());
+
+/**
+ * Without the whole role card the Host may send after a message (R3-28): the card names the task, often called after a
+ * test's own `[[slow]]`, which is not what the person says now.
+ */
+function withoutCard(text: string): string {
+  const card = text.indexOf("## 你在 AMO Studio 里的角色");
+  const at = card < 0 ? -1 : text.lastIndexOf("【AMO：你的任务有变化】", card);
+  return at < 0 ? text : text.slice(0, at).trim();
+}
 
 function lastToolCall(messages: Message[]): { name: string; result: string } | null {
   const calls = messages.flatMap((m) => (m.role === "assistant" ? blocksOf(m) : [])).filter((b) => b.type === "tool_use") as Array<Block & { id?: string; name?: string }>;

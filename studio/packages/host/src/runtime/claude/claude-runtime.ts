@@ -92,8 +92,12 @@ export interface ClaudeRuntimeOptions {
   mcpTools?: (sessionId: Id) => AmoTool[];
   /** Every AMO tool the session may call (listed or not): what runs unasked (allowedTools) and the approval notes. */
   amoCallable?: (sessionId: Id) => AmoTool[];
-  /** The MCP server's instructions for this session (its role card after the general ones); the general ones when absent. */
-  mcpInstructions?: (sessionId: Id) => string;
+  /** What every session is told about AMO, appended to the system prompt (R3-28: the CLI cuts an MCP server's instructions). */
+  amoPrompt?: () => string;
+  /** The AMO server's instructions for this session: its role card. `fresh`: the conversation is new, not resumed. */
+  mcpInstructions?: (sessionId: Id, fresh: boolean) => string | undefined;
+  /** A new session's first message as it goes out (with its role card when that is too long for the instructions); `told` once it did. */
+  firstMessage?: (sessionId: Id, text: string) => { text: string; told: () => void };
   /** MCP 设置 (2026-11-04): the session's other MCP servers. Without it, only amo (strict with the local login, as before). */
   mcp?: McpSource;
 }
@@ -246,7 +250,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       options: input.options ?? {},
     });
     rememberSessionLogin(this.store, session.id, home.login);
-    if (input.text) await this.sendMessage(session.id, input.text);
+    if (input.text) await this.sendFirst(session.id, input.text);
     return this.store.getSession(session.id)!;
   }
 
@@ -332,8 +336,14 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     ];
     this.appendItem(session.id, { type: "notice", level: "info", message: parts.filter(Boolean).join("") });
     importTranscript(this.core, session.id, input.workspace.path, messages.filter((m) => !isCompactSummary(m)));
-    if (input.text) await this.sendMessage(session.id, input.text);
+    if (input.text) await this.sendFirst(session.id, input.text);
     return this.store.getSession(session.id)!;
+  }
+
+  private async sendFirst(sessionId: Id, text: string): Promise<void> {
+    const first = this.options.firstMessage?.(sessionId, text);
+    await this.sendMessage(sessionId, first?.text ?? text);
+    first?.told();
   }
 
   /** Images go as base64 image blocks before the text (the CLI keeps them in the transcript). */
@@ -930,6 +940,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       live.account = this.accounts.currentId();
       this.emit("log", `claude account: ${session.id} starts a process on account ${live.account} (${this.accountLabel(live.account)}) · ${authEnvSummary(env)} · ${settingsAuthSummary(home.dir)} · ${dirAccountSummary(home.dir, !!home.explicit)}`);
     }
+    const resumed = hasTranscript(ref, home);
+    const mcp = this.mcpOptions(session.id, plan, live, !resumed);
+    // The same text for every session, so the prompt cache is shared; only where the AMO tools are.
+    const append = [agentsMd, live.mcp?.amo ? (this.options.amoPrompt?.() ?? AMO_MCP_INSTRUCTIONS) : null].filter(Boolean).join("\n\n");
     live.q = query({
       prompt: input(),
       options: {
@@ -939,8 +953,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         // own with the token, the person's with the local login).
         settingSources: CLI_SETTING_SOURCES,
         // Claude Code's own system prompt, as in a terminal (without it the SDK sends a one-line prompt), plus a project's
-        // AGENTS.md when it has no CLAUDE.md.
-        systemPrompt: { type: "preset", preset: "claude_code", ...(agentsMd ? { append: agentsMd } : {}) },
+        // AGENTS.md when it has no CLAUDE.md, and what AMO is (R3-28).
+        systemPrompt: { type: "preset", preset: "claude_code", ...(append ? { append } : {}) },
         permissionMode: claudePermissionMode(session.options.permission),
         // Lets the person switch to 全部允许 mid-session; the mode itself stays what the session chose.
         allowDangerouslySkipPermissions: true,
@@ -953,7 +967,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
         promptSuggestions: readChatSettings(this.store).promptSuggestions,
         canUseTool: (toolName, toolInput, ctx) => this.asks.askPerson(session.id, live, toolName, toolInput, ctx),
         hooks: STRIP_SUBAGENT_MODE,
-        ...this.mcpOptions(session.id, plan, live),
+        ...mcp,
         // MCP 设置 (2026-11-04): in the person's own config dir the CLI loads their servers itself (OAuth, plugins and
         // its approvals as in a terminal); those turned off are denied to this process only (managedSettings is the
         // SDK's policy tier: nothing is written, unlike toggleMcpServer, which writes ~/.claude.json), .mcp.json ones
@@ -965,7 +979,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
           ? { settings: { ...(plan.enableJson.length ? { enabledMcpjsonServers: plan.enableJson } : {}), ...(session.options.fast !== undefined ? { fastMode: session.options.fast } : {}) } }
           : {}),
         // A session that already has a transcript continues it; a new one starts under the id Studio chose.
-        ...(hasTranscript(ref, home) ? { resume: ref } : { sessionId: ref }),
+        ...(resumed ? { resume: ref } : { sessionId: ref }),
         pathToClaudeCodeExecutable: exe,
         spawnClaudeCodeProcess: spawnClaudeProcess(
           (line) => this.emit("log", `${session.id}: ${line}`),
@@ -1126,14 +1140,14 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
    * The AMO MCP as an in-process SDK server bound to this session. Reads and writes to the session's own task are
    * allowed up front; everything else still goes through canUseTool.
    */
-  private mcpOptions(sessionId: Id, plan: McpLaunch, live: Live) {
+  private mcpOptions(sessionId: Id, plan: McpLaunch, live: Live, fresh: boolean) {
     const tools = this.options.mcpTools?.(sessionId) ?? [];
     const others = Object.fromEntries(Object.entries(plan.explicit).map(([name, spec]) => [name, sdkServer(spec)]));
     if (!tools.length) {
       live.mcp = { plan, amo: null, dynamic: {} };
       return Object.keys(others).length ? { mcpServers: others as never } : {};
     }
-    const server = this.amoServer(sessionId, tools);
+    const server = this.amoServer(sessionId, tools, fresh);
     live.mcp = { plan, amo: server, dynamic: {} };
     // Every tool that runs unasked, not only those listed now: a group loaded later (amo_tools) would ask each time.
     return { mcpServers: { ...(others as Record<string, never>), [AMO_MCP_NAME]: server }, allowedTools: this.callable(sessionId).filter((t) => t.autoApprove).map((t) => `mcp__${AMO_MCP_NAME}__${t.name}`) };
@@ -1143,11 +1157,12 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.options.amoCallable?.(sessionId) ?? this.options.mcpTools?.(sessionId) ?? [];
   }
 
-  private amoServer(sessionId: Id, tools: readonly AmoTool[]) {
+  private amoServer(sessionId: Id, tools: readonly AmoTool[], fresh: boolean) {
+    const instructions = this.options.mcpInstructions?.(sessionId, fresh);
     const server = createSdkMcpServer({
       name: AMO_MCP_NAME,
       version: "0.5.0",
-      instructions: this.options.mcpInstructions?.(sessionId) ?? AMO_MCP_INSTRUCTIONS,
+      ...(instructions ? { instructions } : {}),
       tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),
       // Claude Code 2.1.304 (SDK 0.3.304) defers MCP tools behind ToolSearch by default: the agent would have to look
       // AMO's few, always-used tools up before every first use. They stay in the prompt (2026-10-20).

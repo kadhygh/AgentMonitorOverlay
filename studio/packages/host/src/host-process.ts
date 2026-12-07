@@ -23,6 +23,7 @@ import { amoApprovalNote, amoInstructions, amoToolsFor, listedTools, type AmoToo
 import { amoToolsStale } from "./mcp/amo-mcp.js";
 import { nextListing } from "./mcp/slim.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
+import { cardInstructions } from "./core/role.js";
 import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager } from "./runtime/codex/server-manager.js";
@@ -333,13 +334,20 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       // AMO MCP 瘦身 (plans/mcp-size.md): listed, the session's groups; allowed and noted, every tool it may call.
       mcpTools: (sessionId): AmoTool[] => listedTools(service, { sessionId }),
       amoCallable: (sessionId): AmoTool[] => amoToolsFor(service, { sessionId }),
-      mcpInstructions: (sessionId): string => {
+      // R3-28: the general part in the system prompt, the card alone as the server's instructions (core/role.ts).
+      amoPrompt: (): string => amoInstructions(service),
+      mcpInstructions: (sessionId, fresh): string | undefined => {
         try {
-          const card = roleCard(service, sessionId);
-          recordRole(service, sessionId);
-          return `${amoInstructions(service)}\n\n${card}`;
+          return cardInstructions(service, sessionId, roleCard(service, sessionId), fresh);
         } catch {
-          return amoInstructions(service);
+          return undefined;
+        }
+      },
+      firstMessage: (sessionId, text): { text: string; told: () => void } => {
+        try {
+          return service.sessions.withWholeCard(sessionId, text);
+        } catch {
+          return { text, told: () => undefined };
         }
       },
     });

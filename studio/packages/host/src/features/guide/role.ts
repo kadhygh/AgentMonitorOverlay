@@ -79,6 +79,20 @@ function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): 
     const open = f.sessionId ? service.store.listTaskPlans().filter((p) => p.fromSessionId === f.sessionId && p.state === "open").length : 0;
     if (open) lines.push(`- 你有 ${open} 个拆任务提案在等人确认`);
   }
+  // 协作 (2026-11-24, plans/collab-agent-spec.md §1): its role in each 协作 it is in, and that role's card.
+  for (const c of f.sessionId ? coworkCards(service.store, f.sessionId) : []) {
+    lines.push(`- 协作「${c.title}」（cowork:${c.coworkId}）里的角色：${c.role}${c.pending ? ` · 待你处理 ${c.pending} 条（cowork_read 看）` : ""}`);
+    lines.push("", c.card, "");
+  }
+  const marks = ws && !isCommon(ws) ? service.store.listFileMarks(ws.id).length : 0;
+  if (marks) lines.push(`- 这个项目有 ${marks} 个书签里的文件（人标出的重要文件，list_file_marks 读）`);
+  // AMO MCP 瘦身 (2026-11-26, plans/mcp-size.md): the session is listed only its groups' tools; the rest are a call of
+  // amo_tools away, so the card says which it has and which it does not.
+  const groups = sessionGroups(service, { ...f.session, tools });
+  const lacking = TOOL_GROUPS.filter((g) => !groups.has(g.id)).map((g) => g.id);
+  lines.push(`- AMO 工具组：带着 ${TOOL_GROUPS.filter((g) => groups.has(g.id)).map((g) => g.id).join("、")}${lacking.length ? `；没带 ${lacking.join("、")}` : ""}（amo_tools 看各组的工具、load 加载、call 代调一次）`);
+  lines.push("- 完整用法：amo_guide。身份随看板变化，需要时再调 amo_whoami。");
+  // Last (R3-28): the longest part, and the first to go where a card is cut (core/role.ts).
   // 设置 → 子会话 (2026-10-26): what the person wrote about models as sub-sessions, where this session may start some
   // (session_start) or split work into tasks (task_plan_propose).
   const notes = f.session.kind === "sub" ? [] : service.config.subsessionNotes();
@@ -93,19 +107,6 @@ function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): 
       else lines.push(`  - ${p.label} 的所有型号（model: "${p.label}" 是它的默认型号，"${p.label}/型号" 指定型号；某个型号另有说明时以那条为准）：${tail}`);
     }
   }
-  // 协作 (2026-11-24, plans/collab-agent-spec.md §1): its role in each 协作 it is in, and that role's card.
-  for (const c of f.sessionId ? coworkCards(service.store, f.sessionId) : []) {
-    lines.push(`- 协作「${c.title}」（cowork:${c.coworkId}）里的角色：${c.role}${c.pending ? ` · 待你处理 ${c.pending} 条（cowork_read 看）` : ""}`);
-    lines.push("", c.card, "");
-  }
-  const marks = ws && !isCommon(ws) ? service.store.listFileMarks(ws.id).length : 0;
-  if (marks) lines.push(`- 这个项目有 ${marks} 个书签里的文件（人标出的重要文件，list_file_marks 读）`);
-  // AMO MCP 瘦身 (2026-11-26, plans/mcp-size.md): the session is listed only its groups' tools; the rest are a call of
-  // amo_tools away, so the card says which it has and which it does not.
-  const groups = sessionGroups(service, { ...f.session, tools });
-  const lacking = TOOL_GROUPS.filter((g) => !groups.has(g.id)).map((g) => g.id);
-  lines.push(`- AMO 工具组：带着 ${TOOL_GROUPS.filter((g) => groups.has(g.id)).map((g) => g.id).join("、")}${lacking.length ? `；没带 ${lacking.join("、")}` : ""}（amo_tools 看各组的工具、load 加载、call 代调一次）`);
-  lines.push("", "完整用法：amo_guide。身份随看板变化，需要时再调 amo_whoami。");
   return lines.join("\n");
 }
 
