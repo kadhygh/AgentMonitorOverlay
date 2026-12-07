@@ -14,6 +14,22 @@ t3code 是「一个常驻 server 包住各家 agent CLI，网页、桌面、手�
 
 1. **换个模型接着做（portable handoff）**——中。t3code 把「同一段对话换 provider」做成了一套可复用的东西：从会话记录里按预算挑一部分历史（原始请求、最近几轮、最新的命令结论），加一段「哪些没带、怎么取」的说明，拼在新会话第一条消息前面；省略的部分 agent 用一个读线程的 MCP 工具按需取回。AMO 的 `items` 表已经有这些料，缺的是挑选算法、一个 `session_read` 工具和界面入口。顺带解决 DSH 不能分支的问题（分支也走这条路）。
 2. **AMO 工具上下文再收一步**——小。AMO 的分组 + `amo_tools` 和 t3code 的「核心几个 + 搜索」思路一致，而且 AMO 已经有字节上限测试（`mcp/groups.test.ts`）。可拿的是三点：Claude 会话里把非核心工具交给 Claude Code 自己的 ToolSearch（AMO 现在全部 `alwaysLoad`）；上限测试把 instructions 和角色卡也量进去；改说明措辞前先跑一组真模型的回归用例。
+   - **R3-26 量过，定了不做（领队，2026-12-07）**：Claude 会话里的 AMO 工具照旧全部常驻（`alwaysLoad`），不交给 ToolSearch。原因：普通会话只省约 0.4% 的输入花费，补回被截断的角色卡（R3-28）后基本抵消；换来的是 agent 可能找不到工具、改用自带的子 agent。以后工具再变多时，从下面的数接着看。
+   - 现在多大（`mcp/groups.test.ts` 的量法，字节；省的 token 按 3.7 字节一个粗估；「保守版」是下面那份常驻名单）：
+
+     | 会话 | 工具 | 工具说明 | 保守版常驻 | 约省 token |
+     |---|---|---|---|---|
+     | 普通执行 | 22 | 17988 | 13272 | 1.2k |
+     | 主控 | 37 | 26876 | 13272 | 3.4k |
+     | 领队 | 35 | 29143 | 15935 | 3.4k |
+     | 调度 | 29 | 25585 | 15935 | 2.5k |
+     | 队员 / 子会话 | 9 | 8040 | 6254 | 0.5k |
+     | 协作主控 | 45 | 40533 | 24205 | 4.2k |
+
+   - 划不划算（近 14 天本机 209 个 Claude 会话的记录估的，按缓存读 0.1 倍、缓存写 2 倍、输出 5 倍折成输入 token）：会话的上下文中位数 15 万到 21 万 token，多一次 ToolSearch 就多一次模型调用，约 1.6 万。净省占输入花费：保守版普通 0.4%、协作 2.2%；只留 6 个核心工具时普通 1.2%、协作 2.2%、领队约 0（只有 3 个样本）。
+   - 保守版名单：amo_whoami、amo_tools、decision_request、mailbox_send、mailbox_mark、handoff_submit（前 6 个是核心），session_start、session_send、session_tree、session_archive、view_open，cowork_read、cowork_post、cowork_mark、cowork_matter、cowork_ask，desk_session_start、desk_message；会话自己用 amo_tools 加载的组也常驻。
+   - 技术上能做（真 CLI 2.1.304、2.1.334 加假 API）：能按单个工具设常驻；没常驻的 ToolSearch 取得到；中途加的工具同一轮下一步能调；`ENABLE_TOOL_SEARCH=false` 或 `auto`（29 KB 时）全部装入，和现在一样。没验的：真模型会不会忘了查、走 Claude Code 的非 Claude 渠道（GLM 等）认不认 ToolSearch 取回的工具、更旧的 CLI。
+   - 第二点（上限测试量 instructions 和角色卡）做了，在 `mcp/groups.test.ts`（R3-28）。
 3. **对话流的增量合并、有界首屏、命令输出按需取**——中。t3code 的流式文字在 50 ms 窗口里合并、打开线程只给最近 10 轮/1 MiB、命令输出只在展开那一行时订阅。AMO 现在每个文字块都推一次、打开对话读全量 items。长会话、多窗口时有用；要先量一下 AMO 现在有没有这个瓶颈。
 4. **按轮次的工作区快照和「回到这一轮」（checkpoints）**——大，要用户定。用临时 index + 隐藏 git ref 给每轮前后拍快照，不动用户的分支和暂存区；回滚时先让模型的对话退回去、再还原文件，失败整体撤回。AMO 现在没有这个能力，和「Studio 不替人建分支」不冲突（隐藏 ref 不是分支），但量大。
 5. **用真 provider 录下来的帧做回放测试**——中。t3code 有 101 组从真 Claude/Codex 录的 ndjson，回放进真的适配器和编排器，单测、端到端、性能基准共用。AMO 现在是手写的假服务器加真模型 spike，适配器跟着 CLI 升级出问题时，录制回放更早发现。
@@ -252,7 +268,7 @@ Claude 这边，AMO 把自己的工具**全部** `alwaysLoad`（`runtime/claude/
 ## 建议开的事
 
 1. **换模型分支**：在分支弹窗里能选别的渠道，Host 按 t3code 的顺序从会话记录挑一份历史拼进新会话，加 `session_read` 工具按需读省略的——解决「同一段对话换模型接着做」和 DSH/agy 不能分支，中。
-2. **AMO 工具清单再收一步**：Claude 会话只常驻核心几个、其余交给 ToolSearch；`amo_tools` 加关键词搜索；上限测试把 instructions、角色卡、协作主控卡量进去——协作主控还在 40 KB，小（Claude 那一步要用真模型验）。
+2. **AMO 工具清单再收一步**（R3-26：延迟加载不做，原因和数字在开头第 2 条下面）：Claude 会话只常驻核心几个、其余交给 ToolSearch；`amo_tools` 加关键词搜索；上限测试把 instructions、角色卡、协作主控卡量进去——协作主控还在 40 KB，小（Claude 那一步要用真模型验）。
 3. **AMO 工具说明的真模型回归用例**：把 agent 用错 AMO 工具的真案例攒成固定用例集，改说明（`mcp-size.md` 的「说明写短」）前后各跑一遍——让瘦身不靠猜，中。
 4. **runtime 能力声明**：`protocol` 加 `RuntimeCapabilities`，各 runtime 报 fork / steer / 撤回 / resume，界面按它灰按钮，不再按 runtime 名字分支——新 runtime 少改几处，小。
 5. **对话流的增量合并和有界首屏**：`item.delta` 30–50 ms 合并，对话区先取尾部、上翻再取——先量一下长会话和多窗口时的负担再定，中。
