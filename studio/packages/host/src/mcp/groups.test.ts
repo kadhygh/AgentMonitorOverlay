@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ModelProfile, Session, SessionOptions, Task, Workspace } from "@amo-studio/protocol";
+import { splitRoleUpdate, type ModelProfile, type Session, type SessionOptions, type Task, type Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { FEATURES } from "../features/index.js";
 import { CodexRuntime } from "../runtime/codex/codex-runtime.js";
@@ -13,7 +13,7 @@ import { FakeServers } from "../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../service.js";
 import { Store } from "../store/store.js";
 import { writeCoworkCards } from "../core/cowork.js";
-import { CLAUDE_INSTRUCTIONS_MAX } from "../core/role.js";
+import { acpCarded, CLAUDE_INSTRUCTIONS_MAX } from "../core/role.js";
 import { roleCard } from "../features/guide/role.js";
 import { createAmoMcpServer, listedNames } from "./amo-mcp.js";
 import { GIVEN_AS_BEFORE, groupOf, sessionGroups, TOOL_GROUPS } from "./groups.js";
@@ -21,7 +21,7 @@ import { McpIdentities } from "./identity.js";
 import { AUTO_APPROVED_WRITE_TOOLS, PROMPTED_WRITE_TOOLS } from "./names.js";
 import { listedFor, listStale, nextListing, noteListed, resetListed } from "./slim.js";
 import { textOf, toolContext } from "./tool-kit.js";
-import { amoInstructions, amoToolsFor } from "./tools.js";
+import { amoInstructions, amoToolsFor, CODEX_MCP_INSTRUCTIONS } from "./tools.js";
 
 // AMO MCP 瘦身, first batch (2026-11-26, plans/mcp-size.md「第一批的做法」): every tool in one group, the groups each kind
 // of session is listed, amo_tools, every tool answered when called, and the bytes each kind of session is given.
@@ -204,6 +204,19 @@ describe("tool groups", () => {
     expect(listedNames(service, dsh.id)).not.toContain("canvas_place");
     // No caller Studio can tell: every tool, as before.
     expect((await listFrom(createAmoMcpServer(service, null))).length).toBe(amoToolsFor(service, null).length);
+  });
+
+  it("gives Codex one line as instructions, and a new DSH session its card with the first message when DSH would not take it (R3-30)", () => {
+    // Codex 0.173 shows the model 250 characters of them.
+    expect(CODEX_MCP_INSTRUCTIONS.length).toBeLessThanOrEqual(240);
+    const s = session(plain, { runtime: "dsh" });
+    acpCarded(service, s.id, false);
+    expect(service.sessions.withWholeCard(s.id, "开始").text).toBe("开始");
+    acpCarded(service, s.id, true);
+    const first = service.sessions.withWholeCard(s.id, "开始");
+    expect(splitRoleUpdate(first.text).update).toContain(roleCard(service, s.id));
+    first.told();
+    expect(service.sessions.withWholeCard(s.id, "接着做").text).toBe("接着做");
   });
 
   it("answers a starting session as it will be: its groups, noted under its token until it binds", async () => {

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { CredentialStatus, DshStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import { splitRoleUpdate, type CredentialStatus, type DshStatus, type ModelProfile, type ProfileChoices, type Session, type SessionItem, type StateSnapshot, type Task, type Workspace } from "@amo-studio/protocol";
 import { fakeAcpAgent, removeTempDir, TINY_PNG_BASE64 } from "@amo-studio/testkit";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
@@ -11,6 +11,7 @@ import type { FolderAccess } from "./folder-access.js";
 import { AcpError } from "../acp.js";
 import { failingMcpOf } from "./dsh-runtime.js";
 import { noteLoaded } from "../../mcp/groups.js";
+import { writeCoworkCards } from "../../core/cowork.js";
 
 // DSH sessions (stage 17) through a whole Host, with the scripted ACP agent standing in for `dsh --profile acp`.
 
@@ -220,7 +221,8 @@ describe("DSH runtime", () => {
     await idle(host, s.id);
     list = await items(host, s.id);
     expect(list.filter((i) => i.type === "turn").map((t) => (t.type === "turn" ? t.state : ""))).toEqual(["completed", "interrupted", "completed", "completed", "completed"]);
-  });
+    // About 4 s alone (2026-12-07): over the 5 s default on a busy machine.
+  }, 20_000);
 
   it("queues a message sent while a turn runs (waiting); 停止 ends the turn and the message goes on as the next (2026-11-04)", async () => {
     const host = await boot();
@@ -258,6 +260,28 @@ describe("DSH runtime", () => {
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[mcp: canvas_place]]" });
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
     expect(replies(await items(host, s.id))[1]).toContain("NO TOOL canvas_place");
+  });
+
+  it("leaves a role card DSH would not take out of the instructions and sends it with a message (R3-30)", async () => {
+    const host = await boot();
+    const s = await start(host, "[[mcp: task_get]]");
+    await idle(host, s.id);
+    const long = `${"规则一条。".repeat(2_200)}卡的最后一句。`;
+    writeCoworkCards(host.service.store, { [s.id]: [{ coworkId: "c1", title: "长", role: "主控", card: long, pending: 0 }] });
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[mcp: task_get]]" });
+    const second = replies(await until(() => items(host, s.id), (l) => replies(l).length === 2))[1]!;
+    expect(second).toContain("完整的一份随消息给你");
+    expect(second).not.toContain("卡的最后一句。");
+    await idle(host, s.id);
+    const sent = async (text: string) => {
+      const n = replies(await items(host, s.id)).length;
+      await call(host, "POST", `/api/sessions/${s.id}/messages`, { text });
+      const list = await until(() => items(host, s.id), (l) => replies(l).length > n);
+      await idle(host, s.id);
+      return splitRoleUpdate(list.filter((i): i is Extract<SessionItem, { type: "user" }> => i.type === "user").at(-1)!.text).update;
+    };
+    expect(await sent("接着做")).toContain("这是你完整的角色卡");
+    expect(await sent("再来")).toBeNull();
   });
 
   it("lists AMO's tools by the session's groups; out of date, the idle process is closed and the next message resumes it in one that lists them anew (AMO MCP 瘦身, 2026-11-26)", async () => {

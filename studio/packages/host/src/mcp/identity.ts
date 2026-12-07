@@ -30,9 +30,9 @@ export class McpIdentities {
    * descriptions for agy, and no role card. Codex's thread/start too lists before the thread is bound; with the groups of
    * AMO tools (plans/mcp-size.md) every runtime's starting session is listed what it will have.
    */
-  private readonly starting = new Map<string, { subject: ToolsSubject; carded: boolean }>();
-  /** Told when a session whose role card went out with its MCP instructions before it existed now exists. */
-  onCarded: ((sessionId: Id) => void) | null = null;
+  private readonly starting = new Map<string, { subject: ToolsSubject; carded: boolean; cut?: boolean }>();
+  /** Told when a session whose role card went out with its MCP instructions before it existed now exists; `cut`: it did not fit (R3-30). */
+  onCarded: ((sessionId: Id, cut: boolean) => void) | null = null;
 
   constructor(private readonly store: Store) {}
 
@@ -52,7 +52,7 @@ export class McpIdentities {
     const was = this.starting.get(token);
     this.starting.delete(token);
     moveListed(listedAs(token), sessionId);
-    if (was?.carded) this.onCarded?.(sessionId);
+    if (was?.carded) this.onCarded?.(sessionId, !!was.cut);
   }
 
   /** The session's token, created on first use (sessions from before stage 5 have none yet). */
@@ -76,9 +76,9 @@ export class McpIdentities {
   }
 
   /** The starting session's role card went out (its MCP `initialize`): recorded as told once it exists. */
-  carded(token: string | null | undefined): void {
+  carded(token: string | null | undefined, cut = false): void {
     const s = token ? this.starting.get(token) : undefined;
-    if (s) s.carded = true;
+    if (s) Object.assign(s, { carded: true, cut });
   }
 
   /** Thread config that makes the AMO MCP send this token. */

@@ -4,7 +4,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { HostService } from "../service.js";
 import type { ToolsSubject } from "./groups.js";
 import { listedAs as startingListed, MCP_SESSION_HEADER, type McpIdentities } from "./identity.js";
-import { AMO_MCP_NAME, amoInstructions, amoToolsFor, listedTools, type McpCaller } from "./tools.js";
+import { acpCarded } from "../core/role.js";
+import { AMO_MCP_NAME, amoInstructions, amoToolsFor, CODEX_MCP_INSTRUCTIONS, listedTools, type McpCaller } from "./tools.js";
 import { PROMPTED_WRITE_TOOLS } from "./names.js";
 import { agyTools } from "./agy-tools.js";
 import { listStale, noteListed, slimToolList } from "./slim.js";
@@ -27,6 +28,8 @@ export interface AmoServerFor {
   starting?: ToolsSubject | null;
   /** The request calls a tool: every tool is there, whatever the caller is listed (plans/mcp-size.md, 2026-11-26). */
   calling?: boolean;
+  /** A starting session connects: its card went out, or did not fit (`cut`); told once it exists (McpIdentities.onCarded). */
+  carded?: (cut: boolean) => void;
   /** Where what a client is listed is noted (slim.ts): the session's id, or the starting token's. */
   listedAs?: string | null;
 }
@@ -38,12 +41,15 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   // Gemini on agy (2026-11-24) gets the role card the same way; agy asks before an MCP tool runs, so the writes the
   // person approves first stay (its runtime lets the other AMO tools through without a card).
   const acp = dsh || runtime === "agy";
+  const max = dsh ? DSH_INSTRUCTIONS_MAX : Infinity;
   const instructions = !acp
-    ? amoInstructions(service)
+    ? runtime === "codex"
+      ? CODEX_MCP_INSTRUCTIONS
+      : amoInstructions(service)
     : caller
-      ? acpInstructions(service, () => roleCard(service, caller.sessionId), how.connecting ? () => recordRole(service, caller.sessionId) : null)
+      ? acpInstructions(service, () => roleCard(service, caller.sessionId), max, how.connecting ? (cut) => (dsh ? acpCarded(service, caller.sessionId, cut) : recordRole(service, caller.sessionId)) : null)
       : starting
-        ? acpInstructions(service, () => roleCardFor(service, starting), null)
+        ? acpInstructions(service, () => roleCardFor(service, starting), max, how.connecting ? (cut) => how.carded?.(cut) : null)
         : amoInstructions(service);
   const server = new McpServer({ name: AMO_MCP_NAME, version: "0.5.0" }, { instructions });
   // AMO MCP 瘦身 (plans/mcp-size.md): listed, the caller's groups; called, every tool — a client still on an older
@@ -77,15 +83,23 @@ export function amoToolsStale(service: HostService, sessionId: string): boolean 
   }
 }
 
-/** The role card goes into the instructions; the session counts as told only when it connects (`told`). */
-function acpInstructions(service: HostService, card: () => string, told: (() => void) | null): string {
+/**
+ * The most bytes of instructions DSH takes: its mcp-client (maxInstructionBytes, 32768) counts them with the line it puts
+ * before them, and does not connect to a server over it (R3-30).
+ */
+export const DSH_INSTRUCTIONS_MAX = 32_768 - Buffer.byteLength(`### MCP server: ${AMO_MCP_NAME}\n\n`);
+
+/** Instead of a card that does not fit. */
+const CARD_APART = "（你的角色卡太长，放不进这里：完整的一份随消息给你，没看到就调 amo_whoami。）";
+
+/** The role card goes into the instructions when it fits (`told`: not `cut`); the session counts as told only when it connects. */
+function acpInstructions(service: HostService, card: () => string, max: number, told: ((cut: boolean) => void) | null): string {
   const instructions = `${amoInstructions(service)}\n\nThis ACP session has no native user-question channel. When you need the person's decision, use decision_request: AMO shows its shared question popup, and the answer comes in as a message once your turn is over.`;
   try {
-    const text = card();
-    told?.();
-    return `${instructions}
-
-${text}`;
+    const whole = `${instructions}\n\n${card()}`;
+    const cut = Buffer.byteLength(whole) > max;
+    told?.(cut);
+    return cut ? `${instructions}\n\n${CARD_APART}` : whole;
   } catch {
     return instructions;
   }
@@ -99,10 +113,8 @@ export async function handleMcpRequest(service: HostService, req: IncomingMessag
   const starting = sessionId ? null : (identities?.startingFor(token) ?? null);
   const methods = (Array.isArray(body) ? body : [body]).map((m) => (m && typeof m === "object" ? (m as { method?: unknown }).method : undefined));
   const connecting = methods.includes("initialize");
-  // A starting session's card: told once the session exists (McpIdentities.onCarded).
-  if (starting && connecting) identities!.carded(token);
   const listedAs = sessionId ?? (starting && token ? startingListed(token) : null);
-  const server = createAmoMcpServer(service, sessionId ? { sessionId } : null, { connecting, starting, calling: methods.includes("tools/call"), listedAs });
+  const server = createAmoMcpServer(service, sessionId ? { sessionId } : null, { connecting, starting, carded: (cut) => identities?.carded(token, cut), calling: methods.includes("tools/call"), listedAs });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

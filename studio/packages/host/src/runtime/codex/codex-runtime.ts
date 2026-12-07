@@ -59,12 +59,12 @@ export interface CodexRuntimeOptions {
   /** Set when app-servers have the AMO MCP: every thread then names its session to it (spikes/RESULTS.md section j). */
   identities?: McpIdentities;
   /**
-   * The AMO role card for a thread about to start (2026-10-17): its developer instructions, so a Codex session knows
-   * its place from the first turn, as a Claude one does from its MCP server's instructions. `roleGiven` notes that the
-   * session was told (later changes then come with its next message).
+   * AMO's general part and the role card for a thread about to start (2026-10-17; the general part since R3-30), to be
+   * forked or resumed: its developer instructions, so a Codex session knows its place from the first turn. `roleGiven`
+   * notes what the thread was loaded with (core/role.ts, threadLoaded: what it still lacks comes with its next message).
    */
-  roleInstructions?: (draft: { taskId: Id | null; topicId: Id | null; workspaceId: Id; tools?: SessionOptions["tools"] }) => string | undefined;
-  roleGiven?: (sessionId: Id) => void;
+  roleInstructions?: (who: { sessionId: Id } | { taskId: Id | null; topicId: Id | null; workspaceId: Id; kind: "main" | "fork"; tools?: SessionOptions["tools"] }) => string | undefined;
+  roleGiven?: (sessionId: Id, how: "started" | "resumed" | { from: Id; cut: boolean }) => void;
   /**
    * AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): whether the thread's AMO tools should be listed anew before this turn
    * (its state changed since the app-server listed them). Asked only when the thread can be reloaded; true counts as tried.
@@ -136,7 +136,7 @@ export class CodexRuntime extends RuntimeBase {
     const options = input.options ?? {};
     // thread/start lists the AMO tools before the thread is bound: the token stands for the session until then.
     const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
-    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, tools: options.tools }) : undefined;
+    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", tools: options.tools }) : undefined;
     const started = await handle.client.request("thread/start", {
       cwd: input.workspace.path,
       ...this.permissions(options),
@@ -158,7 +158,7 @@ export class CodexRuntime extends RuntimeBase {
       options,
     });
     if (token) this.options.identities!.bind(token, session.id);
-    if (developerInstructions) this.options.roleGiven?.(session.id);
+    if (developerInstructions) this.options.roleGiven?.(session.id, "started");
     // MCP servers that are on but Codex cannot take (SSE) are left out of its config: say so instead of nothing (2026-11-09).
     const skipped = existing ? [] : (this.options.servers.unsupportedMcp?.() ?? []);
     if (skipped.length) this.appendItem(session.id, { type: "notice", level: "warning", message: mcpSkippedNotice(skipped, "Codex") });
@@ -438,11 +438,14 @@ export class CodexRuntime extends RuntimeBase {
     const profile = this.profile(spec.profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId);
     const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools });
-    const r = await handle.client.request("thread/fork", { threadId: parent.runtimeRef, ...(spec.through ? { lastTurnId: spec.through.turnId } : {}), ...this.threadParams(profile, token) });
+    // Its own card for when it is compacted; until then its conversation has the other's (core/role.ts, threadLoaded).
+    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", tools: (spec.options ?? parent.options).tools }) : undefined;
+    const r = await handle.client.request("thread/fork", { threadId: parent.runtimeRef, ...(spec.through ? { lastTurnId: spec.through.turnId } : {}), ...this.threadParams(profile, token), ...(developerInstructions ? { developerInstructions } : {}) });
     // thread/started for the fork may already have created the session (as a fork under the parent).
     let fork = this.findByThread(r.thread.id) ?? this.events.adoptThread(r.thread, parent, "fork", parent.profileId, spec.title);
     if (token) this.options.identities!.bind(token, fork.id);
     if (spec.peer) fork = this.store.setSessionPlacement(fork.id, "main", null);
+    if (developerInstructions) this.options.roleGiven?.(fork.id, { from: parent.id, cut: !!spec.through });
     if (spec.options) fork = this.updateSession(fork.id, { options: spec.options });
     if (spec.title && fork.title !== spec.title) fork = await this.rename(fork.id, spec.title);
     return fork;
@@ -470,7 +473,7 @@ export class CodexRuntime extends RuntimeBase {
       try {
         const handle = await this.handleFor(s.profileId);
         await handle.client.request("thread/unarchive", { threadId: s.runtimeRef });
-        await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) });
+        await this.resumeThread(handle, s, this.loadedThreads(handle));
       } catch (err) {
         this.emit("log", `thread/unarchive failed for ${s.id}: ${String(err)}`);
       }
@@ -561,7 +564,7 @@ export class CodexRuntime extends RuntimeBase {
     if (!s.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const handle = await this.handleFor(s.profileId);
     // Make sure the thread is loaded on this server so `codex --remote … resume` finds it.
-    await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) }).catch(() => undefined);
+    await this.resumeThread(handle, s, this.loadedThreads(handle)).catch(() => undefined);
     return { url: handle.url, token: handle.token, threadId: s.runtimeRef };
   }
 
@@ -617,13 +620,14 @@ export class CodexRuntime extends RuntimeBase {
 
   /** After a (re)connect, subscribe again to every live thread served by this profile's server. */
   private async resubscribe(handle: CodexServerHandle): Promise<void> {
+    const loaded = this.loadedThreads(handle);
     for (const s of this.store.listSessions()) {
       if (s.profileId !== handle.profileId || !s.runtimeRef || s.archivedAt || s.kind === "sub") continue;
       try {
         // A restarted app-server loads the thread again; only then does the identity header need setting again. Without
         // its turns (R3-11, 2026-12-04): every live thread's whole history came back, to be parsed on the Host's event
         // loop right after it started, and only its status is read here (Studio keeps the items itself).
-        const r = await handle.client.request("thread/resume", { threadId: s.runtimeRef, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options) });
+        const r = await this.resumeThread(handle, s, loaded);
         // Turn events may have been missed while disconnected; take the status from the server's view.
         const active = (r.thread as { status?: { type?: string } }).status?.type === "active";
         const st = this.sessionState(s.id);
@@ -642,6 +646,39 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   // ---- helpers ----------------------------------------------------------------------------------------------------
+
+  /**
+   * thread/resume without its turns, with the session's AMO identity, its permissions and — for when it is compacted —
+   * what AMO tells it (R3-30: a compaction wrote the developer instructions anew from a resume that had none, and the
+   * card was gone). `loaded`: the threads the server had loaded before; one of those keeps what it was loaded with. null:
+   * not known. Asked for before, waited for after: a message sent as the server came up starts its turn right behind the
+   * resume.
+   */
+  private async resumeThread(handle: CodexServerHandle, s: Session, loaded: Promise<ReadonlySet<string> | null>): Promise<codex.v2.ThreadResumeResponse> {
+    const threadId = s.runtimeRef!;
+    const developerInstructions = this.options.identities ? this.options.roleInstructions?.({ sessionId: s.id }) : undefined;
+    const r = await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options), ...(developerInstructions ? { developerInstructions } : {}) });
+    const before = developerInstructions ? await loaded : null;
+    if (before && !before.has(threadId)) this.options.roleGiven?.(s.id, "resumed");
+    return r;
+  }
+
+  /** The threads the server has loaded, for resumeThread. */
+  private async loadedThreads(handle: CodexServerHandle): Promise<ReadonlySet<string> | null> {
+    if (!this.options.identities) return null;
+    try {
+      const all = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const page: codex.v2.ThreadLoadedListResponse = await handle.client.request("thread/loaded/list", cursor ? { cursor } : {});
+        for (const id of page.data) all.add(id);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return all;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Who answers approvals and how commands run, for thread/start and thread/resume. Approvals always go to the person,
@@ -727,11 +764,11 @@ export class CodexRuntime extends RuntimeBase {
     if (!threadId || session.writer !== "workbench" || !this.store.findItems(session.id, "turn", {}, { limit: 1 }).length) return;
     if (!this.options.amoToolsStale?.(session.id)) return;
     let stop = (): void => undefined;
-    const closed = new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, AMO_RELOAD_WAIT_MS);
+    const closed = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), AMO_RELOAD_WAIT_MS);
       timer.unref?.();
       const on = (n: { method: string; params?: unknown }) => {
-        if (n.method === "thread/closed" && (n.params as { threadId?: string } | undefined)?.threadId === threadId) resolve();
+        if (n.method === "thread/closed" && (n.params as { threadId?: string } | undefined)?.threadId === threadId) resolve(true);
       };
       handle.client.on("notification", on);
       stop = () => {
@@ -742,12 +779,12 @@ export class CodexRuntime extends RuntimeBase {
     try {
       const gone = (await handle.client.request("thread/unsubscribe", { threadId })) as { status?: string } | undefined;
       // notSubscribed / notLoaded: resumed all the same (it subscribes this client again, or loads it).
-      if (gone?.status === "unsubscribed") await closed;
+      const unloaded = gone?.status === "unsubscribed" ? await closed : gone?.status === "notLoaded";
       // The turn waits for the new list too: resume can answer before the app-server has listed the tools again, and
       // a turn started at once then went out on the old one (2026-12-04, R3-9; more often since resume skips the turns,
       // R3-11: canvas-mini-focus.spec.ts 5 of 24 with 4 workers, 0 of 24 before).
       const listed = this.options.amoToolsListed?.(session.id, AMO_RELIST_WAIT_MS);
-      await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(session.id), ...this.permissions(session.options) });
+      await this.resumeThread(handle, session, Promise.resolve(unloaded ? new Set<string>() : null));
       if (listed && !(await listed)) this.emit("log", `AMO tools of ${session.id}: not listed again within ${AMO_RELIST_WAIT_MS} ms of thread/resume`);
     } catch (err) {
       this.emit("log", `AMO tools of ${session.id} not listed anew: ${String(err)}`);

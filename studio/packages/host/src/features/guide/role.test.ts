@@ -9,6 +9,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { McpIdentities } from "../../mcp/identity.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
+import { threadLoaded } from "../../core/role.js";
 import { noteOwnDescription, recordRole, roleCard, roleCardFor } from "./role.js";
 
 // 2026-10-17: Codex threads start with the role card as developer instructions; a task's later changes (topic, canvas
@@ -34,8 +35,8 @@ beforeEach(() => {
     servers,
     profiles: PROFILES,
     identities: new McpIdentities(store),
-    roleInstructions: (draft) => roleCardFor(service, { ...draft, kind: "main", runtime: "codex" }),
-    roleGiven: (sessionId) => recordRole(service, sessionId),
+    roleInstructions: (who) => ("sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, { ...who, runtime: "codex" })),
+    roleGiven: (sessionId, how) => threadLoaded(service, sessionId, how),
   });
   service = new HostService(store, runtime, PROFILES, { commonDir: join(root, "common") });
   mkdirSync(join(root, "alpha"));

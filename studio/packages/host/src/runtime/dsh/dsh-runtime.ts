@@ -80,6 +80,8 @@ export interface DshRuntimeOptions {
   mcp?: () => { url: string; token: string } | null;
   /** MCP 设置 (2026-11-04): the session's other MCP servers (Studio's and the person's that are on). */
   mcpServers?: McpSource;
+  /** A new session's first message as it goes out (with its role card when that is too long for the instructions, R3-30); `told` once it did. */
+  firstMessage?: (sessionId: Id, text: string) => { text: string; told: () => void };
   identities?: McpIdentities;
   /** AMO MCP 瘦身 (plans/mcp-size.md): the session's AMO tools are out of date in its process (asked while it is idle; true counts as tried). */
   amoToolsStale?: (sessionId: Id) => boolean;
@@ -317,7 +319,11 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.mcpKey = extra.key;
     this.tellSkippedMcp(session.id, skipped);
     await this.applyOptions(session.id, live);
-    if (input.text) await this.sendMessage(session.id, input.text);
+    if (input.text) {
+      const first = this.options.firstMessage?.(session.id, input.text);
+      await this.sendMessage(session.id, first?.text ?? input.text);
+      first?.told();
+    }
     return this.store.getSession(session.id)!;
   }
 

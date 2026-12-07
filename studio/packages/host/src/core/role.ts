@@ -2,6 +2,7 @@ import { taskLeadIn, type Id, type Session, type Task, type Topic } from "@amo-s
 import type { Store } from "../store/store.js";
 import { coworkCards } from "./cowork.js";
 import { MEMBER_TASK_LEAD, squadCard, squadPlace, squadStamp } from "./squads.js";
+import { MCP_SESSION_PREFIX } from "../store/kv-keys.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
 // several features make (relays, task plans, the inbox's role updates), here since 2026-11-06 (plans/host-structure.md
@@ -192,8 +193,10 @@ const CUT_NOTE = "\n\n（角色卡太长，这里只有开头：完整的一份�
 interface CardRecord {
   /** It has its whole card: the newest compaction's seq then (a later one may have dropped it). Absent: not yet. */
   whole?: number;
-  /** What its last process was started with: the card's stamp, and whether it was cut. */
+  /** What its last process (Codex: its thread, when last loaded) was started with: the card's stamp, and whether it was cut. */
   process?: { stamp: string; cut: boolean };
+  /** Codex (R3-30): its conversation has AMO's general part — from its start, or told in a message later. */
+  general?: "start" | "told";
 }
 
 const cardKey = (sessionId: Id) => `role-card:${sessionId}`;
@@ -209,14 +212,31 @@ function cardRecord(host: RoleHost, sessionId: Id): CardRecord | null {
 
 const lastCompaction = (host: RoleHost, sessionId: Id): number => host.store.findItems(sessionId, "compaction", {}, { newest: true, limit: 1 })[0]?.seq ?? 0;
 
+const processNow = (host: RoleHost, sessionId: Id, cut: boolean): NonNullable<CardRecord["process"]> => ({ stamp: JSON.stringify(stampOf(host, roleFacts(host, sessionId))), cut });
+
+/** Compacted since it had its whole card, and what was shown again then was cut, older than what it was told, or nothing. */
+const lostToCompaction = (host: RoleHost, sessionId: Id, rec: CardRecord): boolean =>
+  rec.whole !== undefined && lastCompaction(host, sessionId) > rec.whole && (!rec.process || rec.process.cut || rec.process.stamp !== host.store.getKv(stampKey(sessionId))?.value);
+
+/**
+ * Its record before a new process is noted in it. What a compaction showed again is judged by the process it happened in:
+ * one that lost the card is kept as due (R3-30: the new process's stamp would have hidden it).
+ */
+function beforeProcess(host: RoleHost, sessionId: Id): CardRecord | null {
+  const rec = cardRecord(host, sessionId);
+  if (!rec || !lostToCompaction(host, sessionId, rec)) return rec;
+  const { whole: _, general, ...rest } = rec;
+  return { ...rest, ...(general && rec.process ? { general } : {}) };
+}
+
 /** A Claude process starts: its card as instructions. `fresh`: a new conversation, which shows them to the model. */
 export function cardInstructions(host: RoleHost, sessionId: Id, card: string, fresh: boolean): string {
   const cut = card.length > CLAUDE_INSTRUCTIONS_MAX;
-  const before = cardRecord(host, sessionId);
+  const before = beforeProcess(host, sessionId);
   const stamped = !!host.store.getKv(stampKey(sessionId))?.value;
   // A copy of a conversation from outside Studio never had AMO: it is shown them too.
   const shown = fresh || (!before && !stamped);
-  const next: CardRecord = { ...before, process: { stamp: JSON.stringify(stampOf(host, roleFacts(host, sessionId))), cut } };
+  const next: CardRecord = { ...before, process: processNow(host, sessionId, cut) };
   if (shown && !cut) next.whole = lastCompaction(host, sessionId);
   host.store.setKv(cardKey(sessionId), JSON.stringify(next));
   // Resumed, what changed since it was told stays to tell: these instructions are not shown again.
@@ -238,7 +258,7 @@ export function wholeCardDue(host: RoleHost, sessionId: Id, card: string): { tol
     const begun = !!host.store.getKv(stampKey(sessionId))?.value && host.store.lastItemSeq(sessionId) > 0;
     due = begun || card.length > CLAUDE_INSTRUCTIONS_MAX;
   } else if (rec.whole === undefined) due = true;
-  else due = compaction > rec.whole && (!rec.process || rec.process.cut || rec.process.stamp !== host.store.getKv(stampKey(sessionId))?.value);
+  else due = lostToCompaction(host, sessionId, rec);
   if (!due) {
     // Compacted, and shown what it was last told: what changes from here is told as usual.
     if (rec?.whole !== undefined && compaction > rec.whole) host.store.setKv(cardKey(sessionId), JSON.stringify({ ...rec, whole: compaction }));
@@ -255,6 +275,82 @@ export function wholeCardDue(host: RoleHost, sessionId: Id, card: string): { tol
 /** A branch of a Claude session: its conversation is a copy, with the card of the one it came from (or a cut one). */
 export function branchCardDue(host: RoleHost, sessionId: Id): void {
   host.store.setKv(cardKey(sessionId), JSON.stringify({} satisfies CardRecord));
+}
+
+// ---- the same in a Codex session (R3-30, 2026-12-07) ----------------------------------------------------------------
+// Codex keeps AMO's tools behind a search for the models it has now (supports_search_tool): of the server's instructions
+// they see the first 250 characters — and the whole again after each tool's description they look up. So Codex threads get
+// the general part with their card, as developer instructions, and the server's are one line (mcp/amo-mcp.ts). Tried with
+// codex-cli 0.173.0 and the mock model: developer instructions are in the history from thread/start; a compaction writes
+// them anew from what the thread was last loaded with, so a thread resumed without them lost them there; given at
+// thread/resume or thread/fork they are only used at the next compaction, and not at all when the thread is loaded already.
+
+/**
+ * A Codex thread was loaded with the general part and the card as developer instructions: started with them, resumed, or
+ * forked from the session `from` (`cut`: only up to an earlier turn).
+ */
+export function threadLoaded(host: RoleHost, sessionId: Id, how: "started" | "resumed" | { from: Id; cut: boolean }): void {
+  const process = processNow(host, sessionId, false);
+  let next: CardRecord;
+  if (how === "started") next = { process, whole: lastCompaction(host, sessionId), general: "start" };
+  else if (how === "resumed") next = { ...beforeProcess(host, sessionId), process };
+  else {
+    // A copy of the other's conversation: its general part is there too, its card is not this session's.
+    const general = beforeProcess(host, how.from)?.general;
+    next = { process, ...(general === "start" || (general && !how.cut) ? { general } : {}) };
+  }
+  host.store.setKv(cardKey(sessionId), JSON.stringify(next));
+  if (how === "started") recordRole(host, sessionId);
+}
+
+/**
+ * Whether a Codex session's next message must carry its whole card, and the general part with it: one from before R3-30
+ * (it has AMO's MCP, but no record), a branch, or one whose thread was compacted without them or with an older card.
+ */
+export function threadCardDue(host: RoleHost, sessionId: Id): { general: boolean; told: () => void } | null {
+  if (!host.store.getKv(MCP_SESSION_PREFIX + sessionId)) return null;
+  const was = cardRecord(host, sessionId);
+  const rec = beforeProcess(host, sessionId);
+  const compaction = lastCompaction(host, sessionId);
+  if (rec?.whole !== undefined) {
+    if (compaction > rec.whole) host.store.setKv(cardKey(sessionId), JSON.stringify({ ...was, whole: compaction }));
+    return null;
+  }
+  return {
+    general: !rec?.general,
+    told: () => {
+      const now = cardRecord(host, sessionId);
+      host.store.setKv(cardKey(sessionId), JSON.stringify({ ...now, whole: compaction, general: rec?.general ?? "told" } satisfies CardRecord));
+      recordRole(host, sessionId);
+    },
+  };
+}
+
+// ---- and in a DSH session (R3-30) -------------------------------------------------------------------------------------
+// DSH puts a server's instructions in its system prompt, whole, each time it connects — and does not connect to one whose
+// instructions are over 32768 bytes (its mcp-client's maxInstructionBytes), so the session would have no AMO tools at all.
+
+/** A DSH process connects to AMO's MCP: `cut`, its card did not fit and goes with a message. */
+export function acpCarded(host: RoleHost, sessionId: Id, cut: boolean): void {
+  const before = cardRecord(host, sessionId);
+  if (cut) host.store.setKv(cardKey(sessionId), JSON.stringify({ ...before, process: processNow(host, sessionId, true) } satisfies CardRecord));
+  else {
+    if (before) host.store.deleteKv(cardKey(sessionId));
+    recordRole(host, sessionId);
+  }
+}
+
+/** Whether a DSH session's next message must carry its card: it did not fit, and no message since (or not since a compaction) had it. */
+export function acpCardDue(host: RoleHost, sessionId: Id): { told: () => void } | null {
+  const rec = cardRecord(host, sessionId);
+  const compaction = lastCompaction(host, sessionId);
+  if (!rec?.process?.cut || (rec.whole !== undefined && compaction <= rec.whole)) return null;
+  return {
+    told: () => {
+      host.store.setKv(cardKey(sessionId), JSON.stringify({ ...cardRecord(host, sessionId), whole: compaction } satisfies CardRecord));
+      recordRole(host, sessionId);
+    },
+  };
 }
 
 function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStamp): string[] {

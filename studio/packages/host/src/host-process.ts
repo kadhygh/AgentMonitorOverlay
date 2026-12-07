@@ -23,7 +23,7 @@ import { amoApprovalNote, amoInstructions, amoToolsFor, listedTools, type AmoToo
 import { amoToolsStale } from "./mcp/amo-mcp.js";
 import { nextListing } from "./mcp/slim.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
-import { cardInstructions } from "./core/role.js";
+import { acpCarded, cardInstructions, threadLoaded } from "./core/role.js";
 import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager } from "./runtime/codex/server-manager.js";
@@ -292,11 +292,19 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
     // Only app-servers Studio launches have the AMO MCP configured; threads then name their session to it.
     const identities = new McpIdentities(store);
     // A DSH or agy session's card went out with its MCP instructions before the session existed: told from then on.
-    identities.onCarded = (sessionId): void => {
+    identities.onCarded = (sessionId, cut): void => {
       try {
-        recordRole(service, sessionId);
+        if (service.store.getSession(sessionId)?.runtime === "dsh") acpCarded(service, sessionId, cut);
+        else recordRole(service, sessionId);
       } catch {
         // Its card is still what amo_whoami says.
+      }
+    };
+    const firstMessage = (sessionId: string, text: string): { text: string; told: () => void } => {
+      try {
+        return service.sessions.withWholeCard(sessionId, text);
+      } catch {
+        return { text, told: () => undefined };
       }
     };
     const codex = new CodexRuntime({
@@ -305,18 +313,20 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       profiles,
       ...(options.stopGraceMs !== undefined ? { stopGraceMs: options.stopGraceMs } : {}),
       ...(manager ? { identities } : {}),
-      roleInstructions: (draft): string | undefined => {
+      roleInstructions: (who): string | undefined => {
         try {
-          // The AMO MCP server's own instructions say the rest.
-          return roleCardFor(service, { ...draft, kind: "main", runtime: "codex" });
+          // With the general part (R3-30): of the AMO MCP server's own instructions Codex shows the model 250 characters.
+          return `${amoInstructions(service)}
+
+${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, { ...who, runtime: "codex" })}`;
         } catch {
           return undefined;
         }
       },
       approvalNote: (sessionId, toolName, args): string | undefined => amoApprovalNote(amoToolsFor(service, { sessionId }), toolName, args),
-      roleGiven: (sessionId): void => {
+      roleGiven: (sessionId, how): void => {
         try {
-          recordRole(service, sessionId);
+          threadLoaded(service, sessionId, how);
         } catch {
           // Its card is still what amo_whoami says.
         }
@@ -358,13 +368,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
           return undefined;
         }
       },
-      firstMessage: (sessionId, text): { text: string; told: () => void } => {
-        try {
-          return service.sessions.withWholeCard(sessionId, text);
-        } catch {
-          return { text, told: () => undefined };
-        }
-      },
+      firstMessage,
     });
     await step("dsh");
     dsh = new DshRuntime({
@@ -374,6 +378,7 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
       providers: channels.dshProviders,
       dir: paths.dsh,
       mcp: () => mcp,
+      firstMessage,
       mcpServers: { launch: (target, native): McpLaunch => service.mcp.launch(target, native) },
       identities,
       amoToolsStale: (sessionId): boolean => amoToolsStale(service, sessionId),

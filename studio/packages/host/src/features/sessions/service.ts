@@ -5,10 +5,11 @@ import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { startedPeer } from "../../core/owner.js";
-import { branchCardDue, roleUpdate, wholeCardDue } from "../../core/role.js";
+import { acpCardDue, branchCardDue, roleUpdate, threadCardDue, wholeCardDue } from "../../core/role.js";
 import { memberOfLead, personTyped } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
+import { amoInstructions } from "../../mcp/instructions.js";
 import { tracksHint } from "../../core/tracks.js";
 import { whiteboardHint, readWhiteboard } from "../../core/whiteboard.js";
 import { readReviewProgress, reviewProgressHint } from "../../core/reviewprogress.js";
@@ -48,8 +49,9 @@ function peerGroups(v: unknown): string[] | undefined {
   return [...new Set(v as string[])];
 }
 
-/** Before a Claude session's whole card in a message (R3-28). */
-const WHOLE_CARD_LINE = "这是你完整的角色卡，不一定有变化：开场时 Claude Code 可能只给了你开头一段，或者给的是旧的。和之前看到的不一样时，以这份为准：";
+/** Before a session's whole card in a message (R3-28; Codex and DSH since R3-30), and before AMO's general part with it. */
+const WHOLE_CARD_LINE = "这是你完整的角色卡，不一定有变化：开场时可能只给了你开头一段，或者给的是旧的，压缩也可能把它丢了。和之前看到的不一样时，以这份为准：";
+const GENERAL_LINE = "这是 AMO Studio 的完整说明（开场时 Codex 只给了你开头一句，压缩也可能把它丢了），后面是你完整的角色卡，不一定有变化。和之前看到的不一样时，以这份为准：";
 
 /** Most images one message can carry. */
 const MAX_MESSAGE_IMAGES = 10;
@@ -282,15 +284,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (s.runtime === "claude" && parseSlashCommand(text)) return none;
     try {
       const changed = roleUpdate(this.host, sessionId);
-      // R3-28: a Claude session without its whole card (core/role.ts) gets that instead of what changed in it.
-      const card = s.runtime === "claude" ? roleCard(this.host, sessionId) : "";
-      const whole = card ? wholeCardDue(this.host, sessionId, card) : null;
+      // R3-28: a session without its whole card (core/role.ts) gets that instead of what changed in it.
+      const whole = this.wholeCard(s);
       const role = whole ? { lines: [], told: whole.told } : changed;
       // After a compaction, in a 协作 (plans/collab-agent-spec.md §6): the whole card it has now, and to read the 协作 again.
       const compacted = coworkCompaction(this.store, sessionId);
-      if (!compacted) return whole ? { lines: [`${WHOLE_CARD_LINE}\n\n${card}`], told: whole.told } : role;
+      if (!compacted) return whole ? { lines: [whole.text], told: whole.told } : role;
       return {
-        lines: [...role.lines, `${COMPACTED_LINE}\n\n${roleCard(this.host, sessionId)}`],
+        lines: [...role.lines, ...(whole?.general ? [whole.general] : []), `${COMPACTED_LINE}\n\n${roleCard(this.host, sessionId)}`],
         told: () => {
           role.told();
           compacted.told();
@@ -301,11 +302,24 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
   }
 
-  /** A new Claude session's first message: with its whole card when that is too long for its instructions (R3-28). */
+  /** The whole card a session's next message must carry (core/role.ts), a Codex one's with AMO's general part when it lacks that. */
+  private wholeCard(s: Session): { text: string; general: string; told: () => void } | null {
+    const card = s.runtime === "claude" || s.runtime === "codex" || s.runtime === "dsh" ? roleCard(this.host, s.id) : "";
+    if (!card) return null;
+    if (s.runtime === "codex") {
+      const due = threadCardDue(this.host, s.id);
+      const general = due?.general ? amoInstructions(this.f) : "";
+      return due && { text: general ? `${GENERAL_LINE}\n\n${general}\n\n${card}` : `${WHOLE_CARD_LINE}\n\n${card}`, general, told: due.told };
+    }
+    const due = s.runtime === "claude" ? wholeCardDue(this.host, s.id, card) : acpCardDue(this.host, s.id);
+    return due && { text: `${WHOLE_CARD_LINE}\n\n${card}`, general: "", told: due.told };
+  }
+
+  /** A new Claude or DSH session's first message: with its whole card when that is too long for its instructions (R3-28, R3-30). */
   withWholeCard(sessionId: Id, text: string): { text: string; told: () => void } {
-    const card = parseSlashCommand(text) ? "" : roleCard(this.host, sessionId);
-    const whole = card ? wholeCardDue(this.host, sessionId, card) : null;
-    return whole ? { text: this.withRole(text, [`${WHOLE_CARD_LINE}\n\n${card}`]), told: whole.told } : { text, told: () => undefined };
+    const s = this.store.getSession(sessionId);
+    const whole = !s || (s.runtime === "claude" && parseSlashCommand(text)) ? null : this.wholeCard(s);
+    return whole ? { text: this.withRole(text, [whole.text]), told: whole.told } : { text, told: () => undefined };
   }
 
   /** 测试功能 脉络 → 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
