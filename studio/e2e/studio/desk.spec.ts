@@ -128,9 +128,13 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
 
   // A page of the 主控's own: window.amo reads, writes and lists; it hears files change; the page reloads when page.html does.
   const own = `<!doctype html><html><head><meta charset="utf-8"></head><body>
-<h1 id="t">我的工作台</h1><p id="read"></p><p id="files"></p><p id="list"></p><p id="amo">0</p><p id="net"></p>
+<h1 id="t">我的工作台</h1><p id="read"></p><p id="files"></p><p id="list"></p><p id="amo">0</p><p id="net"></p><p id="first"></p><p id="data"></p>
 <button id="open">打开</button>
 <script>
+  // amo.data (R3-21 B): there for the first script, then kept as AMO is; already new when "amo" is heard.
+  const titles = () => amo.data["tasks.json"].tasks.map((t) => t.title).join(",");
+  document.getElementById("first").textContent = titles();
+  amo.on("data", (changed) => { if (changed["tasks.json"]) document.getElementById("data").textContent = titles(); });
   (async () => {
     await amo.write("AMO维护/README.md", "# AMO维护的规则");
     document.getElementById("read").textContent = await amo.read("AMO维护/README.md");
@@ -149,6 +153,7 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await expect(frame.locator("#list")).toContainText("AMO维护");
   await expect(frame.locator("#list")).toContainText("_amo");
   await expect(frame.locator("#net")).toHaveText("外网不通");
+  await expect(frame.locator("#first")).toHaveText("工作台主控");
   await studio.api("PUT", "/api/desk/file", { path: "AMO维护/记录.json", text: "{}" });
   await expect(frame.locator("#files")).toContainText("AMO维护/记录.json");
 
@@ -165,6 +170,7 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   };
   await expect.poll(startedBy, { timeout: 15_000 }).toBe(lead.id);
   await expect.poll(async () => Number(await frame.locator("#amo").textContent()), { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(frame.locator("#data")).toContainText("加金币掉落");
   // A session of another project is not listed the desk tools: its call is refused.
   await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "普通任务", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: `[[mcp: desk_task_create ${JSON.stringify({ project: "alpha", title: "不该建出来" })}]]` } });
   await page.waitForTimeout(3000);

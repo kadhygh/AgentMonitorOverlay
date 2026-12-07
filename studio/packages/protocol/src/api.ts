@@ -1114,6 +1114,8 @@ export interface HostRoutes
   "GET /api/desk/file": { req: void; res: import("./desk.js").DeskFile };
   "PUT /api/desk/file": { req: { path: string; text: string }; res: import("./desk.js").DeskFile };
   "GET /api/desk/list": { req: void; res: import("./desk.js").DeskEntry[] };
+  /** _amo/ as AMO is now, from memory, for a page's amo.data (R3-21 B). ?files=tasks.json,squads.json: only those. */
+  "GET /api/desk/snapshot": { req: void; res: import("./desk.js").DeskData };
   /** 工作台窗口 (R3-6): an absolute .html / .htm anywhere, read-only (?path=…&known=<mtime>: text null when unchanged). */
   "GET /api/desk/html": { req: void; res: { path: string; text: string | null; mtime: number } };
   /** The page's 「对主控说」: into the 工作台 task's latest main session. */
@@ -1344,7 +1346,7 @@ export type HostEvent = { seq: number } & (
   | { type: "tracks.changed"; sessionId: Id; on: boolean }
   /** A session's 白板 changed: turned on or off, its AI wrote it, the person pinned a note, their notes went to the AI. */
   | { type: "whiteboard.changed"; sessionId: Id; on: boolean; rev: number; seenRev: number }
-  /** 工作台: files of its folder changed (paths relative to it; not the Host's _amo/ snapshot), or its settings or task did (no paths). */
+  /** 工作台: files of its folder changed (paths relative to it), the Host wrote files of its _amo/ snapshot, or its settings or task did (no paths). */
   | { type: "desk.changed"; paths: string[] }
   /**
    * 工作台窗口 (R3-6 第 3 批, plans/done/desk-windows.md): a session called window_open / window_close / window_list; the

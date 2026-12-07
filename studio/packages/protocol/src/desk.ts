@@ -47,6 +47,12 @@ export interface DeskMove {
   leftover: string | null;
 }
 
+/**
+ * What _amo/ holds, by file name ("projects.json", "tasks.json", "sessions.json", "squads.json"), each as its file
+ * (R3-21 B, the user 12-05: 和 _amo/ 下的文件一模一样): a page's amo.data. The formats are _amo/'s: fields are only added.
+ */
+export type DeskData = Record<string, unknown>;
+
 export interface DeskFile {
   /** Relative to the folder, with forward slashes. */
   path: string;

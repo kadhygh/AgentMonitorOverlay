@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SquadMode, type SquadView, type Task } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SquadMode, type SquadView, type Task } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
@@ -743,11 +743,25 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
 
   private lastSnapshot = new Map<string, string>();
 
-  /** _amo/: what AMO knows now (snapshot.ts). Answers the files whose content changed (generatedAt aside). */
+  /** The files of _amo/ as AMO is now, by name (snapshot.ts, squads.ts). */
+  private snapshotFiles(): DeskData {
+    return { ...deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles }), "squads.json": this.squads.snapshot() };
+  }
+
+  /** The same for a page's amo.data (R3-21 B), without the disk; `files` (names, with commas): only those. */
+  snapshot(files?: string | null): DeskData {
+    this.requireEnabled();
+    const all = this.snapshotFiles();
+    if (!files) return all;
+    const names = files.split(",");
+    return Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)));
+  }
+
+  /** _amo/: what AMO knows now. Answers the files whose content changed (generatedAt aside). */
   writeSnapshot(): string[] {
     const dir = join(this.folder(), DESK_SNAPSHOT_DIR);
     mkdirSync(dir, { recursive: true });
-    const files = { ...deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles }), "squads.json": this.squads.snapshot() };
+    const files = this.snapshotFiles();
     const changed: string[] = [];
     for (const [name, value] of Object.entries(files)) {
       const { generatedAt: _at, ...rest } = value as { generatedAt?: string };

@@ -18,6 +18,7 @@ export function deskRoutes(service: HostService): Route[] {
       return readHtmlAnywhere(query.get("path"), query.get("known") ?? undefined);
     }),
     route("GET /api/desk/list", ({ query }) => service.desk.list(query.get("dir") ?? "")),
+    route("GET /api/desk/snapshot", ({ query }) => service.desk.snapshot(query.get("files"))),
     route("POST /api/desk/say", ({ body }) => service.desk.say(obj(body))),
     route("GET /api/desk/squads", () => service.desk.squadsView()),
     route("POST /api/desk/squads", ({ body }) => service.desk.startSquadByPerson(obj(body))),

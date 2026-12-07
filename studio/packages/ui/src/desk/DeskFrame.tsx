@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DeskInfo, Session } from "@amo-studio/protocol";
+import type { DeskData, DeskInfo, Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { whiteboardTheme } from "../whiteboard/frame.js";
 import { deskEvents, deskFrameDoc, type DeskFrameMessage } from "./frame.js";
 import { checkOpen, deskRelative, deskWinShell, htmlTitle, unwrap } from "./windows/shell.js";
 import { deskCall } from "./frameCall.js";
+import { dataFiles, DeskPageData } from "./data.js";
 
 /**
  * An HTML page of the 工作台 in its frame, answering the frame's window.amo and passing on what changed in the folder,
@@ -14,7 +15,8 @@ import { deskCall } from "./frameCall.js";
  * sandbox, the same amo. A file of its own so both use this one. `restricted` (R3-17, windows/shell.ts restrictedWindow):
  * a window's page outside the 工作台 folder not given trust — write and say refused here, where its calls arrive (the
  * frame reaches the Host only through these messages). `front` (R3-21 A): the 工作台 page is kept behind the other pages;
- * its page goes on running there and hears amo.on("visible").
+ * its page goes on running there and hears amo.on("visible"). Every page, a restricted one too (it may read _amo/ anyway),
+ * gets what _amo/ holds with its document: amo.data (R3-21 B, data.ts).
  */
 export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", windowId, onTitle, restricted = false, front = true }: { link: HostLink; info: DeskInfo; /** For amo.window.open({ session }): there and not archived. */ sessions: readonly Session[]; onOpen(taskId: string, sessionId?: string): void; path?: string; windowId?: string; onTitle?(title: string): void; restricted?: boolean; front?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -47,7 +49,19 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
     window.addEventListener("focus", load);
     return () => window.removeEventListener("focus", load);
   }, [rel, load]);
-  const doc = useMemo(() => (html === null ? null : deskFrameDoc(html, whiteboardTheme())), [html]);
+  // amo.data: read beside the page's HTML; the document waits for both, so the page's first script has it.
+  const [hasData, setHasData] = useState(false);
+  const linkNow = useRef(link);
+  linkNow.current = link;
+  const [data] = useState(() => new DeskPageData((files) => call(linkNow.current, "GET /api/desk/snapshot", {}, undefined, files ? { files: files.join(",") } : {}), (changed) => post({ type: "desk.event", event: "data", data: changed })));
+  useEffect(() => void data.refresh(null).then(() => setHasData(true)), [data, link]);
+  useEffect(() => onHostReconnect(() => void data.refresh(null)), [data]);
+  const given = useRef<DeskData>({});
+  const doc = useMemo(() => {
+    if (html === null || !hasData) return null;
+    given.current = data.current;
+    return deskFrameDoc(html, whiteboardTheme(), data.current);
+  }, [html, hasData, data]);
   const sessionsNow = useRef(sessions);
   sessionsNow.current = sessions;
   const titled = useRef(onTitle);
@@ -62,11 +76,12 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
       onHostEvent((e) => {
         if (e.type !== "desk.changed" || !e.paths.length) return;
         const { files, amo } = deskEvents(e.paths);
+        // amo.data first: what a page draws from it on "amo" is already new.
+        if (amo) void data.refresh(dataFiles(e.paths)).then(() => post({ type: "desk.event", event: "amo", paths: [] }));
         if (rel !== null && e.paths.includes(rel)) return load();
         if (files.length) post({ type: "desk.event", event: "files", paths: files });
-        if (amo) post({ type: "desk.event", event: "amo", paths: [] });
       }),
-    [load, rel],
+    [load, rel, data],
   );
   // 深浅色 switched while the page is open: its variables follow (as a 白板 page's do).
   useEffect(() => {
@@ -90,6 +105,12 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
   const tellFront = () => {
     told.current = front;
     post({ type: "desk.event", event: "visible", data: front });
+  };
+  const loaded = () => {
+    // What changed between making the document and its script listening.
+    const late = data.since(given.current);
+    if (Object.keys(late).length) post({ type: "desk.event", event: "data", data: late });
+    if (!front) tellFront();
   };
   useEffect(() => {
     if (told.current === front) return;
@@ -132,7 +153,7 @@ export function DeskFrame({ link, info, sessions, onOpen, path = "page.html", wi
           {error}
         </div>
       )}
-      {doc !== null && <iframe ref={frame} onLoad={() => !front && tellFront()} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
+      {doc !== null && <iframe ref={frame} onLoad={loaded} sandbox="allow-scripts allow-forms allow-modals" srcDoc={doc} title={windowId ? "工作台窗口" : "工作台页面"} data-testid="desk-frame" />}
     </div>
   );
 }

@@ -115,6 +115,12 @@ describe("工作台", () => {
     service.publish({ type: "task.upserted", task: store.listTasks().find((t) => t.title === "新任务")! });
     const tasksFile = join(service.desk.folder(), "_amo", "tasks.json");
     await until(() => readFileSync(tasksFile, "utf8").includes("新任务"));
+    // A page's amo.data (R3-21 B) is what the files hold; some of them by name; nothing while 工作台 is off.
+    const bare = (v: unknown) => ({ ...(v as Record<string, unknown>), generatedAt: null });
+    const data = service.desk.snapshot();
+    expect(Object.keys(data).sort()).toEqual(["projects.json", "sessions.json", "squads.json", "tasks.json"]);
+    for (const [name, value] of Object.entries(data)) expect(bare(JSON.parse(JSON.stringify(value)))).toEqual(bare(JSON.parse(readFileSync(join(service.desk.folder(), "_amo", name), "utf8"))));
+    expect(Object.keys(service.desk.snapshot("tasks.json,nope.json"))).toEqual(["tasks.json"]);
     await until(() => execFileSync("git", ["log", "--format=%s"], { cwd: service.desk.folder(), encoding: "utf8" }).includes("notes.md"));
   }, 20_000);
 
@@ -132,6 +138,7 @@ describe("工作台", () => {
     // Off again: nobody is listed them.
     service.config.updateSettings({ experimentalFeatures: [] });
     expect(names(lead.id).filter((n) => n.startsWith("desk_"))).toEqual([]);
+    expect(() => service.desk.snapshot()).toThrow(/没有打开/);
   });
 
   it("lets the 主控 make tasks, start sessions in them, pass a word on and archive — and nobody else", async () => {

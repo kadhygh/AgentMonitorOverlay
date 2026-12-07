@@ -25,10 +25,11 @@ export type DeskFrameMessage = { type: "desk.call"; id: number; op: { op: string
  * the shell by the workbench (desk/windows/shell.ts); "window" events say a window opened, closed or changed. send(id,
  * data) gives JSON to another window ("page" = the 工作台 page), heard there as on("message") with { from, data } (batch 3).
  * on("visible", shown) (R3-21 A): the 工作台 page went behind another page of Studio (false: it goes on running, and may stop
- * what costs something) or is in front again.
+ * what costs something) or is in front again. amo.data (R3-21 B): what _amo/ holds, by file name, there from the first
+ * script on; on("data", changed) says the files that changed, already in amo.data.
  */
-const BRIDGE = `(function () {
-  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [], visible: [] };
+const BRIDGE = `(function (DATA) {
+  var seq = 0, waits = {}, subs = { files: [], amo: [], window: [], message: [], visible: [], data: [] };
   function done() {}
   function wid(id) { return id === undefined || id === null ? null : String(id); }
   function ask(op) {
@@ -39,6 +40,7 @@ const BRIDGE = `(function () {
     });
   }
   window.amo = {
+    data: DATA,
     read: function (p) { return ask({ op: "read", path: String(p) }).then(function (r) { return r.text; }); },
     write: function (p, t) { return ask({ op: "write", path: String(p), text: String(t) }).then(function () {}); },
     list: function (d) { return ask({ op: "list", dir: d ? String(d) : "" }); },
@@ -63,6 +65,7 @@ const BRIDGE = `(function () {
       delete waits[m.id];
       if (m.ok) w.ok(m.value); else w.no(new Error(m.error));
     } else if (m.type === "desk.event") {
+      if (m.event === "data") for (var f in m.data) window.amo.data[f] = m.data[f];
       var list = subs[m.event] || [];
       var arg = m.event === "files" || m.event === "amo" ? m.paths || [] : m.data;
       for (var i = 0; i < list.length; i++) { try { list[i](arg); } catch (err) { console.error(err); } }
@@ -79,14 +82,16 @@ const BRIDGE = `(function () {
     e.preventDefault();
   }, true);
   addEventListener("error", function (e) { parent.postMessage({ type: "desk.error", message: String(e.message || "页面里的脚本出错了") }, "*"); });
-})();`;
+})`;
 
-/** page.html as the frame shows it: Studio's policy, theme and bridge first in its head. */
-export function deskFrameDoc(html: string, theme: Record<string, string>): string {
+/** page.html as the frame shows it: Studio's policy, theme and bridge (with `data`, its amo.data) first in its head. */
+export function deskFrameDoc(html: string, theme: Record<string, string>, data: Record<string, unknown> = {}): string {
+  // A title with </script> in it stays text.
+  const json = JSON.stringify(data).replace(/</g, "\\u003c");
   const vars = Object.entries(theme)
     .map(([k, v]) => `${k}: ${v};`)
     .join(" ");
-  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP}"><style>:root { ${vars} } html { background: var(--bg); color: var(--text); }</style><script>${BRIDGE}</script>`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${CSP}"><style>:root { ${vars} } html { background: var(--bg); color: var(--text); }</style><script>${BRIDGE}(${json});</script>`;
   const atHead = /<head(\s[^>]*)?>/i.exec(html);
   if (atHead) return html.slice(0, atHead.index + atHead[0].length) + head + html.slice(atHead.index + atHead[0].length);
   const atHtml = /<html(\s[^>]*)?>/i.exec(html);

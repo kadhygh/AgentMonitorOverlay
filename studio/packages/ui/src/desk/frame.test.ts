@@ -9,14 +9,15 @@ import { checkOpen, deskRelative, htmlTitle } from "./windows/shell.js";
 interface Ctx {
   sent: Array<{ type: string; id: number; op: Record<string, unknown> }>;
   amo: {
+    data: Record<string, unknown>;
     window: Record<string, (...a: unknown[]) => Promise<unknown>>;
     on(name: string, fn: (v: unknown) => void): void;
   };
   deliver(data: unknown): void;
 }
 
-function bridge(): Ctx {
-  const doc = deskFrameDoc("<p>hi</p>", {});
+function bridge(data?: Record<string, unknown>): Ctx {
+  const doc = deskFrameDoc("<p>hi</p>", {}, data);
   const script = /<script>([\s\S]*?)<\/script>/.exec(doc)![1]!;
   const sent: Ctx["sent"] = [];
   const listeners: Array<(e: { source: unknown; data: unknown }) => void> = [];
@@ -58,6 +59,17 @@ describe("desk frame bridge: amo.window", () => {
     expect(b.sent.every((m) => m.type === "desk.call")).toBe(true);
     b.deliver({ type: "desk.result", id: b.sent[0]!.id, ok: true, value: { id: "report", reused: false } });
     await expect(opened).resolves.toEqual({ id: "report", reused: false });
+  });
+
+  it("amo.data is there at once, whatever its text; a data event puts the changed files in and says them (R3-21 B)", () => {
+    const tasks = { tasks: [{ title: "</script><b>$& $1" }] };
+    const b = bridge({ "tasks.json": tasks, "squads.json": { squads: [] } });
+    expect(JSON.parse(JSON.stringify(b.amo.data))).toEqual({ "tasks.json": tasks, "squads.json": { squads: [] } });
+    const heard: unknown[] = [];
+    b.amo.on("data", (changed) => heard.push([changed, b.amo.data["tasks.json"]]));
+    b.deliver({ type: "desk.event", event: "data", data: { "tasks.json": { tasks: [] } } });
+    expect(heard).toEqual([[{ "tasks.json": { tasks: [] } }, { tasks: [] }]]);
+    expect(JSON.parse(JSON.stringify(b.amo.data["squads.json"]))).toEqual({ squads: [] });
   });
 
   it("amo.on(\"visible\") hears the 工作台 page go behind another page and come back (R3-21 A)", () => {

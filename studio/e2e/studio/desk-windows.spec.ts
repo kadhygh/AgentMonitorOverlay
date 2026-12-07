@@ -29,8 +29,9 @@ const REPORT = `<!doctype html><html><head><meta charset="utf-8"><title>周报</
 <h2 style="color: var(--text)">周报</h2><p id="self">…</p>
 <script>amo.window.self().then(function (s) { document.getElementById("self").textContent = JSON.stringify(s); });</script></body></html>`;
 // R3-17: it tries what a page outside the 工作台 may not do without trust (write, say), and shows what came back.
-const OUTSIDE = `<!doctype html><html><head><meta charset="utf-8"><title>项目里的报告</title></head><body><p id="hi">在工作台外面</p><p id="tries">…</p>
-<script>var out = [];
+const OUTSIDE = `<!doctype html><html><head><meta charset="utf-8"><title>项目里的报告</title></head><body><p id="hi">在工作台外面</p><p id="tries">…</p><p id="data"></p>
+<script>document.getElementById("data").textContent = amo.data["tasks.json"].tasks.map(function (t) { return t.title; }).join(",");
+var out = [];
 function t(name, p) { return p.then(function () { out.push(name + ":ok"); }, function (e) { out.push(name + ":" + e.message); }); }
 amo.window.self().then(function (me) {
   return t("read", amo.read("page.html")).then(function () { return t("write", amo.write("from-outside.md", "写进工作台")); })
@@ -110,6 +111,8 @@ test("工作台窗口: the page opens HTML windows by id; pin, top and the head'
   await expect(tries).toContainText("write:这个窗口里的页面不在工作台文件夹里，不能改工作台的文件");
   await expect(tries).toContainText("say:这个窗口里的页面不在工作台文件夹里，不能替人对调度说话");
   await expect(tries).toContainText("restricted:true");
+  // What it may read it also has at once: amo.data (R3-21 B).
+  await expect(ext.frameLocator('[data-testid="desk-frame"]').locator("#data")).toHaveText("工作台主控");
   // The 工作台 page gives trust: the same file writes.
   const third = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=ext-trusted") });
   expect(await f.evaluate((p) => (window as unknown as DeskPage).amo!.window.open!({ id: "ext-trusted", path: p, trust: true }), outside)).toEqual({ id: "ext-trusted", reused: false });

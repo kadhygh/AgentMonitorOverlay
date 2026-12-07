@@ -1,6 +1,6 @@
 # 工作台组件：页面留着、快照直接给、AMO 托管工作台服务（R3-21）
 
-> 状态：进行中（12-07 开工，A → B → C → D 一批一批合）。A 做完（12-07）。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
+> 状态：进行中（12-07 开工，A → B → C → D 一批一批合）。A、B 做完（12-07）。2026-12-05 出的方案（R3-21），要用户定的 10 条（A1、B1–B3、C1–C4、D1、E1）当天都定了，写在「用户定的」；四批见最后的表。
 
 需求来自工作台文件夹里的 `讨论/工作台组件与服务.md`（调度 12-04 写，用户批注 16–18），对应里面「建议的路线」的第 2、3、4 步。
 
@@ -66,6 +66,7 @@
 - `deskFrameDoc` 生成 `srcdoc` 时把当时的快照写进桥（`amo.data`，页面第一行脚本就能同步读到，不用等消息），所以**第一帧就有数据**；之后变了推 `amo.on("data", (changed) => …)`，`changed` 是变了的那几份（整份替换，不做 JSON 补丁），同时 `amo.data` 已经是新的。
 - 现在的 `amo.on("amo")` 照旧发（老页面不用改）；`_amo/*.json` 文件照旧写（主控和别的程序读文件）。
 - 告诉调度：`seed.ts` 的 AGENTS.md 那一节加一行「页面用 `amo.data` 不用读 `_amo/`」（已有工作台的 AGENTS.md 不会被改写，要调度自己补）。
+- 做的时候定的（12-07）：缓存就在 `DeskFrame` 里（`ui/src/desk/data.ts` 的 `DeskPageData`，每个框一份）：A 批以后工作台页面的框一直在，不用再单放一份。`_amo/` 变了先更新 `amo.data`、发 `data`，再发 `amo`，所以在 `amo` 里用 `amo.data` 画也是新的。快照取不到时页面照样打开，`amo.data` 是空的。
 - R3-17 受限的页面：它本来就能 `amo.read("_amo/…")`，所以快照**一样给**，不多放开什么。
 
 改哪些包：`host`（`features/desk/service.ts`、`routes.ts`、`seed.ts`）、`protocol`（`api.ts` 加路由的类型）、`ui`（`desk/frame.ts`、`DeskFrame.tsx`、新的 `desk/snapshot.ts` 缓存、`windows/DeskWindowApp.tsx` 开窗口时和读 HTML 一起取快照）。
