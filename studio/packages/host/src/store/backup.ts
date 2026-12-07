@@ -192,5 +192,6 @@ function reasonOf(err: unknown): string {
   // SQLITE_FULL
   if (e.code === "ENOSPC" || e.errcode === 13) return "磁盘满了";
   if (e.code === "EACCES" || e.code === "EPERM") return `没有权限写这个文件夹（${e.message ?? e.code}）`;
+  if (e.code === "EEXIST") return "那个位置有一个同名的文件，不是文件夹";
   return e.message ?? String(err);
 }

@@ -1,5 +1,8 @@
 // The 启动窗口's page (start-window.ts), on its own so it can be looked at without Electron (R3-11). It gets the state
 // through window.amo.start.onState and answers with window.amo.start.act.
+// A failed start (R3-25, 2026-12-07): a long reason pushed 重试 out of the window (start-window.ts caps its height at 560),
+// so the steps not reached are left out and the reason scrolls, the buttons staying; and it is drawn once, not every
+// 200 ms, which put the scroll and what was selected back to the start.
 
 export const START_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>AMO Studio 正在启动</title>
 <style>
@@ -12,7 +15,8 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.6 "Noto Sa
 .wc button{-webkit-app-region:no-drag;width:40px;height:100%;display:grid;place-items:center;padding:0;border:none;border-radius:0;background:transparent;color:var(--dim);cursor:pointer}
 .wc button:hover{background:var(--chip);color:var(--text)}.wc button.close:hover{background:var(--error);color:#fff}
 .wc svg{fill:none;stroke:currentColor;stroke-width:1;shape-rendering:crispEdges}
-main{padding:14px 18px 16px}
+body{display:flex;flex-direction:column;max-height:560px}.tb{flex:none;box-sizing:border-box}
+main{padding:14px 18px 16px;display:flex;flex-direction:column;min-height:0}main>*{flex:none}main>.toggle{align-self:flex-start}
 .head{font:600 15px "Noto Serif SC","Songti SC","SimSun",serif;margin-bottom:6px}
 .now{display:flex;justify-content:space-between;gap:12px}
 .t{font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
@@ -25,7 +29,7 @@ li .m{width:16px;text-align:center;flex:none}li .n{flex:1}li .d{color:var(--fain
 li.done .m{color:var(--ok)}li.cur{font-weight:600}li.cur .m{color:var(--primary)}li.todo{color:var(--faint)}
 li.stuck .m,li.stuck .d{color:var(--attention)}li.bad .m,li.bad .d{color:var(--error-text)}
 .slow{margin-top:10px;padding:8px 10px;border-radius:3px;background:var(--attention-bg);color:var(--attention);font-size:12.5px}
-.fail{margin-top:10px;padding:8px 10px;border-radius:3px;border:1px solid var(--error);color:var(--error-text);font-size:12.5px;user-select:text;word-break:break-all;white-space:pre-wrap;max-height:180px;overflow:auto}
+.fail{margin-top:10px;padding:8px 10px;border-radius:3px;border:1px solid var(--error);color:var(--error-text);font-size:12.5px;user-select:text;word-break:break-all;white-space:pre-wrap;overflow:auto}main>.fail{flex:0 1 auto;min-height:60px}
 .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
 button.b{height:30px;padding:0 14px;border-radius:3px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text);cursor:pointer;font:inherit;font-size:13px}
 button.b:hover{background:var(--raised)}button.b.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);font-weight:600}
@@ -38,12 +42,13 @@ button.toggle{background:none;border:none;color:var(--primary);padding:0;margin-
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const sec = (ms) => { const s = Math.max(0, ms) / 1000; return s < 10 ? s.toFixed(1) + " 秒" : Math.round(s) + " 秒"; };
-let st = null, expanded = false, waitFrom = 0, lastH = 0;
+let st = null, expanded = false, waitFrom = 0, lastH = 0, drawn = null;
 $("wmin").onclick = () => window.amo.start.act("minimize");
 $("wclose").onclick = () => window.amo.start.act("quit");
 window.amo.start.onState((s) => { if (st && s.since !== st.since) waitFrom = 0; st = s; render(); });
 function render() {
-  if (!st) return;
+  if (!st || (st.phase === "failed" && drawn === st)) return;
+  drawn = st;
   const now = Date.now(), el = now - st.since, i = st.steps.findIndex((s) => s.key === st.current);
   const waiting = st.phase === "waiting", failed = st.phase === "failed", ready = st.phase === "ready";
   const gave = waiting && now - Math.max(st.since, waitFrom) >= st.stallMs;
@@ -58,6 +63,7 @@ function render() {
       const took = st.took[s.key];
       if (k < i || (ready && k === i)) return '<li class="done"><span class="m">✓</span><span class="n">' + esc(s.label) + '</span><span class="d">' + (took !== undefined ? sec(took) : "") + '</span></li>';
       if (k === i) return '<li class="cur' + (failed ? " bad" : slow || gave ? " stuck" : "") + '"><span class="m">' + (failed ? "!" : "◐") + '</span><span class="n">' + esc(s.label) + '</span><span class="d">' + (failed ? "出错" : sec(el)) + '</span></li>';
+      if (failed) return "";
       return '<li class="todo"><span class="m">○</span><span class="n">' + esc(s.label) + '</span><span class="d"></span></li>';
     }).join("") + '</ul>';
   } else {

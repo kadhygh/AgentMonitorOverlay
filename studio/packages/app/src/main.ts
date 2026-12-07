@@ -644,8 +644,8 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
         } catch (err) {
           if (!(err instanceof HostStartError) || err.detail.quit) throw err;
           trace?.mark("start", `the Host did not start: ${err.message}`);
-          // Tests see the error (the window would wait for an answer nobody gives).
-          if (testMode) throw err;
+          // Tests see the error (the window would wait for an answer nobody gives), but one that brings the window answers it.
+          if (testMode && process.env.AMO_STUDIO_TEST_START_WINDOW !== "1") throw err;
           if ((await startWindow.failed(startErrorText(err))) === "quit") throw new HostStartError(err.message, err.forPerson, { ...err.detail, quit: true });
           startWindow.restart();
         }
