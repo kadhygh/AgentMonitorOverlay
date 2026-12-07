@@ -131,7 +131,7 @@
         { "label": "远程分支（被控端）", "path": "studio/packages/host/src/features/remote/grants.ts", "anchor": "case REMOTE_KINDS.fork:" }
       ],
       "related": ["studio.sessions", "ui.chat", "studio.remote"],
-      "next": ["studio/plans/done/session-fork.md"]
+      "next": ["studio/plans/done/session-fork.md", "studio/plans/model-switch.md"]
     },
     {
       "id": "studio.tasks",
