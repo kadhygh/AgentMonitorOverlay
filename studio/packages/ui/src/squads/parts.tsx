@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
+import { call, HostApiError, type HostLink } from "../host/client.js";
+import { showToast } from "../lib/toast.js";
 import type { DecisionRequest, SessionLatest, SquadSession } from "@amo-studio/protocol";
 import { lasted, personName, squadWords, STAND_LABEL, STAND_MARK, STAND_TONE, type Person, type SquadNow } from "./model.js";
+
+/** As long as a 小队's name may be (the Host cuts it there). */
+export const SQUAD_NAME_MAX = 60;
+
+/** 改名 (R4-6, 2026-12-08), from its page's head and the left column: every window hears of it from the Host. */
+export function renameSquad(link: HostLink, id: string, name: string): void {
+  call(link, "PATCH /api/desk/squads/:id", { id }, { name }).catch((err: unknown) => showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true }));
+}
 
 /** Ticks for the 「跑了 6 分钟」 times while shown. */
 export function useNow(every = 30_000): number {

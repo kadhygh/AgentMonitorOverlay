@@ -15,7 +15,10 @@ export const SQUAD_LAST_KEY = "desk:squad-last";
 
 export interface SquadRecord {
   id: Id;
+  /** What it is called, nothing else (R4-6, 2026-12-08): who is in it, its area, reports and template go by its id. */
   name: string;
+  /** The name it was started with, kept once it is 改名: the 队员's stamp goes by it (squadStamp). */
+  firstName?: string;
   /** Its 小队模板, relative to the 工作台 folder. */
   template: string;
   /** The 队员's default 档 (a 领队 may give another per 队员). */
@@ -216,10 +219,11 @@ export function memberCard(store: Store, squad: SquadRecord | null, member: Pick
 
 /**
  * What the card's 小队 part is now, short (core/role.ts's stamp: told again when it changes). Without the 事项 (R3-25): the
- * message that gives a 队员 its next one says so itself, and the whole card need not come with it.
+ * message that gives a 队员 its next one says so itself, and the whole card need not come with it. Nor does a 改名 (R4-6)
+ * send every 队员 its card again; the 领队 is told its 小队's new name.
  */
 export function squadStamp(store: Store, sessionId: Id): string {
   const place = squadPlace(store, sessionId);
-  const card = place?.role === "member" ? memberCard(store, place.squad, { ...place.member, item: null }) : place ? leadCard(place.squad) : null;
+  const card = place?.role === "member" ? memberCard(store, place.squad && { ...place.squad, name: place.squad.firstName ?? place.squad.name }, { ...place.member, item: null }) : place ? leadCard(place.squad) : null;
   return card ? createHash("sha1").update(card).digest("hex").slice(0, 16) : "";
 }

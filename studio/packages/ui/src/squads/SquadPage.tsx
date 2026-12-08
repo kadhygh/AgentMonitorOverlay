@@ -8,10 +8,11 @@ import { useDragWidth } from "../lib/dragWidth.js";
 import { relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import type { View, ViewContext } from "../shell/views.js";
+import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { lasted, personName, splitPeople, squadNow, squadOfSession, STAND_LABEL, stuckKey, type Person } from "./model.js";
-import { askedBy, doingText, PersonName, SquadWords, StandWord, useNow } from "./parts.js";
+import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, useNow } from "./parts.js";
 
 // 小队页 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批; the user: 按 调度 → 领队 → 队员 → 子会话 的层级看, 一眼看清谁在做什么、
 // 什么要他处理): on the left what waits for the person, then the 领队, its 队员 and what they opened; on the right the
@@ -124,9 +125,10 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   return (
     <section className="squad-page" aria-label={`小队「${squad.name}」`} data-testid="squad-page" data-squad={squad.id} data-pane={pane}>
       <div className="page-head squad-head">
-        <span className="squad-title" title={`模板 ${squad.template}`}>
-          {squad.name}
-        </span>
+        {/* 改名 (R4-6, 2026-12-08), as a task's. An archived one is not: 恢复 it first. */}
+        <h1 className="squad-title" title={`模板 ${squad.template}`} data-testid="squad-title">
+          <EditableName value={squad.name} placeholder="未命名小队" label="小队名" maxLength={SQUAD_NAME_MAX} onSave={(name) => renameSquad(link, squad.id, name)} />
+        </h1>
         <SquadWords now={now} />
         <span className="spacer" />
         {ending ? (

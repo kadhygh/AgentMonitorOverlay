@@ -302,6 +302,53 @@ describe("小队", () => {
     expect(reportLines(folder, squad.id).filter((l) => l.type === "squad").map((l) => l.event)).toEqual(["started", "ended", "restored"]);
   }, 60_000);
 
+  it("改名 (R4-6) is of the name only; of several with one name none is guessed", async () => {
+    const { dispatch, folder } = await ready();
+    const start = async (text: string) => {
+      const r = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text });
+      await idle(r.session.id);
+      return r;
+    };
+    const { squad, session: lead } = await start("第一队");
+    const { squad: twin } = await start("第二队");
+    const member = await service.desk.startSession(lead.id, { text: "改列表", item: "R1 · 列表" });
+    await idle(member.id);
+    await idle(lead.id);
+    for (const id of [lead.id, member.id]) recordRole(service, id);
+    const ask = service.collab.requestDecisionFromSession(member.id, "先修哪个？", ["列表", "筛选"]);
+    expect(ask.squad?.name).toBe("AMO 维护");
+    const record = (id: string) => readSquads(store).find((s) => s.id === id)!;
+    const before = record(squad.id);
+
+    // Two of one name: by name neither is changed nor archived; by id the one meant.
+    await expect(service.desk.updateSquad(dispatch.id, "AMO 维护", { name: "x" })).rejects.toThrow(/有 2 个小队叫「AMO 维护」.*用 id/);
+    await expect(service.desk.updateSquad(dispatch.id, "AMO 维护", { end: true })).rejects.toThrow(/用 id/);
+    await service.desk.updateSquad(null, squad.id, { name: "  第 5 轮  " });
+    expect(record(squad.id)).toEqual({ ...before, name: "第 5 轮", firstName: "AMO 维护" });
+    expect(record(twin.id).name).toBe("AMO 维护");
+    expect([lead.id, member.id].map((id) => store.getSession(id)!.title)).toEqual(["AMO 维护 · 领队", "R1 · 列表"]);
+    // At once, without the wait for the next snapshot; the open question too, and it is not written as asked again.
+    expect(JSON.parse(readFileSync(join(folder, "_amo", "squads.json"), "utf8")).squads.map((s: { name: string }) => s.name).sort()).toEqual(["AMO 维护", "第 5 轮"]);
+    expect(store.getDecision(ask.id)).toMatchObject({ state: "open", squad: { id: squad.id, name: "第 5 轮", item: "R1 · 列表" } });
+    expect(reportLines(folder, squad.id).filter((l) => l.type === "asked")).toHaveLength(1);
+    expect(reportLines(folder, squad.id).filter((l) => l.event === "changed")).toMatchObject([{ by: "person", name: "第 5 轮" }]);
+    // The 领队 is told with its next message; a 队员's card does not come again for it.
+    expect(roleUpdate(service, lead.id).lines.join(" ")).toContain("小队「第 5 轮」：你是领队");
+    expect(roleUpdate(service, member.id).lines).toEqual([]);
+    expect(squadCard(store, member.id)).toContain("小队「第 5 轮」：你是队员");
+    // Empty or the same: nothing.
+    await service.desk.updateSquad(null, squad.id, { name: "   " });
+    await service.desk.updateSquad(null, squad.id, { name: "第 5 轮" });
+    expect(reportLines(folder, squad.id).filter((l) => l.event === "changed")).toHaveLength(1);
+
+    // One live and one archived of a name: 归档 and 改名 mean the live one, 恢复 the archived one.
+    await service.desk.updateSquad(null, twin.id, { end: true });
+    await expect(service.desk.updateSquad(null, twin.id, { name: "旧的" })).rejects.toThrow(/已经归档了/);
+    await service.desk.updateSquad(null, squad.id, { name: "AMO 维护" });
+    expect((await service.desk.updateSquad(dispatch.id, "AMO 维护", { mode: "auto" })).id).toBe(squad.id);
+    expect(await service.desk.updateSquad(dispatch.id, "AMO 维护", { end: false })).toMatchObject({ id: twin.id, endedAt: null });
+  }, 60_000);
+
   it("the 调度's own 队员 are 自动, wake it at a handoff like the rest, and are listed as its own", async () => {
     const { dispatch, folder } = await ready();
     const s = await service.desk.startSession(dispatch.id, { taskId: work.id, text: "看看数值" });

@@ -156,7 +156,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 ### 提问卡片上加的（A4）
 
-- `DecisionRequest.squad?: { id: Id; name: string; item: string | null; role: "领队" | "队员" }`：问的时候从小队记录里抄上（会话后来离开小队，卡片照样标得对）。调度直接派的队员：`id` 是 `"desk"`，卡片上写「调度派的队员」。
+- `DecisionRequest.squad?: { id: Id; name: string; item: string | null; role: "领队" | "队员" }`：问的时候从小队记录里抄上（会话后来离开小队，卡片照样标得对；小队改名时还没回答的跟着改，12-08）。调度直接派的队员：`id` 是 `"desk"`，卡片上写「调度派的队员」。
 
 ### 回报文件（A3、A4）
 
@@ -216,7 +216,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 - `features/desk/service.ts`：`lead(sessionId)` 改成 `caller(sessionId, capability)`：调度的会话都行；小队领队看 `grants`；不然报「小队「X」没有「建任务」：找调度补，或者在工作台的小队面板里勾上」。`listedFor` 跟着改：领队只列它有的那几个，没有的不列（省 MCP 的大小）。现有的边界照旧：不在工作台自己的项目里建任务，不归档调度的任务，不归档自己。
 - 新工具（只列给调度）：
   - `desk_squad_start`：`template`、`project`（新领队在哪个项目干活，归小队、不进任务，12-07 改）或 `sessionId`（把已有会话设为领队，留在原任务里）、`text`、`model` / `effort` / `permission`、`grants`（不写 = 模板的）、`name`；
-  - `desk_squad_update`：`squadId`，`grant` / `revoke`（能力）、`name`、`lead`（换领队）、`end: true` 归档、`end: false` 恢复（12-07）。
+  - `desk_squad_update`：`squadId`（写名字也行，重名时拒绝，12-08）、`grant` / `revoke`（能力）、`name`、`lead`（换领队）、`end: true` 归档、`end: false` 恢复（12-07）。
 - 改了能力，领队下一条消息之前工具清单就会换（`mcp/slim.ts` 现在就这样），角色卡也说一句「你现在能……」。
 - 队员不给 `desk_*`。要给的话以后再说。
 

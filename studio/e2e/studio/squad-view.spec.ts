@@ -1,9 +1,9 @@
 // AMO Studio — e2e of the 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批).
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { DeskInfo, DeskSquads, Session, SquadSession, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import type { DeskInfo, DeskSquads, Session, SquadSession, SquadView, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // A 小队 with a 领队 of its own and 队员 in every state the mock can make (等你批准, 在问你, 卡住, 交接了, 在跑, 空闲), and one
@@ -213,4 +213,86 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await expect(page.getByTestId("task-list")).toBeVisible();
   await expect(page.getByTestId("nav-squads")).toHaveCount(0);
   await expect(page.getByTestId("list-squad")).toHaveCount(0);
+});
+
+test("小队改名 (R4-6): in its page's head and from the left column's menu; every place says the new name, the other 小队 of the old name keeps its own", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const start = (text: string) => studio!.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text } });
+  const { squad, session: lead } = await start('[[mcp: decision_request {"question":"先修列表还是筛选？","options":["列表","筛选"]}]]');
+  const { squad: twin } = await start("你好");
+  const nav = (id: string) => page.locator(`[data-testid="nav-squad"][data-squad="${id}"]`);
+  const block = page.locator(`[data-testid="list-squad"][data-squad="${squad.id}"]`);
+  const title = page.getByTestId("squad-title");
+  const field = page.getByRole("textbox", { name: "小队名" });
+  await expect(nav(twin.id)).toContainText("AMO 维护", { timeout: 30_000 });
+  await expect(nav(squad.id).getByTestId("nav-squad-needs")).toBeVisible({ timeout: 30_000 });
+  const focusOpening = app.waitForEvent("window", { predicate: (w) => w.url().endsWith("#focus") });
+  await page.getByTestId("focus-toggle").click();
+  const focus = await focusOpening;
+  const fb = focus.locator(`[data-testid="focus-squad"][data-squad="${squad.id}"]`);
+  await expect(fb.getByTestId("focus-decision")).toContainText("小队「AMO 维护」的领队");
+
+  // The head: Esc and an empty name change nothing, Enter saves.
+  await nav(squad.id).click();
+  for (const [text, key] of [["不要这个", "Escape"], ["  ", "Enter"]] as const) {
+    await title.getByRole("button").click();
+    await field.fill(text);
+    await field.press(key);
+    await expect(title).toHaveText("AMO 维护");
+  }
+  await title.getByRole("button").click();
+  await screenshot(app, "studio", "squad-rename-head", page);
+  await dark(page, () => screenshot(app, "studio", "squad-rename-head-dark", page));
+  await field.fill("维护第 5 轮");
+  await field.press("Enter");
+  await expect(title).toHaveText("维护第 5 轮");
+  await expect(nav(squad.id)).toContainText("维护第 5 轮");
+  await expect(nav(twin.id)).toContainText("AMO 维护");
+  await expect(fb.locator(".focus-squad-name")).toHaveText("维护第 5 轮");
+  await expect(fb.getByTestId("focus-decision")).toContainText("小队「维护第 5 轮」的领队");
+  const named = () => Object.fromEntries((JSON.parse(readFileSync(join(info.folder, "_amo", "squads.json"), "utf8")) as DeskSquads).squads.map((q) => [q.id, q.name]));
+  expect(named()).toEqual({ [squad.id]: "维护第 5 轮", [twin.id]: "AMO 维护" });
+  await page.getByTestId("squad-tools").click();
+  await expect(page.locator(`[data-testid="desk-squad"][data-squad="${squad.id}"] .desk-squad-name`)).toHaveText("维护第 5 轮");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.getByTestId("search-input").fill("第 5 轮");
+  await expect(page.getByTestId("search-row")).toHaveCount(1);
+  await expect(page.getByTestId("search-row")).toContainText("小队「维护第 5 轮」");
+  await page.keyboard.press("Escape");
+
+  // The left column's menu, with the list in front.
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await expect(block).toContainText("维护第 5 轮");
+  const rename = async () => {
+    await nav(squad.id).click({ button: "right" });
+    await page.getByTestId("nav-squad-rename").click();
+    await expect(field).toBeFocused();
+  };
+  await nav(squad.id).click({ button: "right" });
+  await screenshot(app, "studio", "squad-rename-menu", page);
+  await page.keyboard.press("Escape");
+  await rename();
+  await screenshot(app, "studio", "squad-rename-nav", page);
+  await dark(page, () => screenshot(app, "studio", "squad-rename-nav-dark", page));
+  await field.fill("不要这个");
+  await field.press("Escape");
+  await expect(nav(squad.id)).toContainText("维护第 5 轮");
+  await rename();
+  await field.fill("维护第 6 轮");
+  await field.press("Enter");
+  await expect(nav(squad.id)).toContainText("维护第 6 轮");
+  await expect(block).toContainText("维护第 6 轮");
+
+  // Still so after a reload; its 领队 keeps its title.
+  await page.reload();
+  await expect(nav(squad.id)).toContainText("维护第 6 轮", { timeout: 30_000 });
+  await expect(nav(twin.id)).toContainText("AMO 维护");
+  expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === lead.id)!.title).toBe(lead.title);
 });

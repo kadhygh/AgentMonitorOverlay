@@ -128,18 +128,25 @@ export class SquadKeeper {
   }
 
   require(id: unknown): SquadRecord {
-    const s = this.find(id);
+    const s = this.find(id, "live");
     if (s.endedAt) throw new HostError("bad_request", `小队「${s.name}」已经归档了：要接着用，先恢复它`);
     return s;
   }
 
-  /** By id or name, archived ones too; of one name, the live one, then the one archived last. */
-  find(id: unknown): SquadRecord {
+  /**
+   * By id, or by name as a 调度 may write it: among those it can mean (`want`: to change or 归档 one, the live ones; to 恢复
+   * one, the archived), else the others. Several of one name: refused rather than guessed (R4-6, since they can be 改名).
+   */
+  find(id: unknown, want: "live" | "archived"): SquadRecord {
     const all = readSquads(this.store);
-    const named = all.filter((x) => x.name === id).sort((a, b) => (b.endedAt ?? "~").localeCompare(a.endedAt ?? "~"));
-    const s = typeof id === "string" ? (all.find((x) => x.id === id) ?? named[0]) : undefined;
-    if (!s) throw new HostError("not_found", `没有小队 ${String(id)}`);
-    return s;
+    const byId = all.find((x) => x.id === id);
+    if (byId) return byId;
+    const named = all.filter((x) => x.name === id);
+    const meant = named.filter((x) => !x.endedAt === (want === "live"));
+    const hits = meant.length ? meant : named;
+    if (!hits.length) throw new HostError("not_found", `没有小队 ${String(id)}`);
+    if (hits.length > 1) throw new HostError("conflict", `有 ${hits.length} 个小队叫「${String(id)}」（${hits.map((x) => x.id).join("、")}）：用 id 说是哪一个`);
+    return hits[0]!;
   }
 
   /** Its 领队 and 队员, wherever they are. */
@@ -183,7 +190,7 @@ export class SquadKeeper {
     return { id: input.id ?? "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, input.id ?? "<小队 id>"), createdAt: "", endedAt: null };
   }
 
-  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants">>): SquadRecord {
+  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "firstName" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants">>): SquadRecord {
     let out: SquadRecord | null = null;
     writeSquads(
       this.store,

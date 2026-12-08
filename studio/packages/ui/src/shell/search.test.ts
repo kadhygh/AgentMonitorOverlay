@@ -40,6 +40,14 @@ describe("搜索", () => {
     expect(searchAll(state, "没有这个")).toEqual([]);
   });
 
+  it("finds a 小队's own sessions by its name as it is now (R4-6)", () => {
+    const own = [session("s4", "改筛选", { taskId: null, squadId: "sq-1" })];
+    const named = (name: string) => ({ ...state, sessions: own, squads: [{ id: "sq-1", name }] as never });
+    expect(searchAll(named("AMO 维护"), "维护")).toMatchObject([{ id: "s4", owner: "小队「AMO 维护」" }]);
+    expect(searchAll(named("第 5 轮"), "维护")).toEqual([]);
+    expect(searchAll({ ...state, sessions: own }, "改筛选")[0]).toMatchObject({ owner: "小队" });
+  });
+
   it("finds a session or task by its id, whole or its start from 6 characters, first (问题页 shows it, 2026-10-31)", () => {
     const ids = {
       ...state,

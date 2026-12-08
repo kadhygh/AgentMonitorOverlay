@@ -183,7 +183,7 @@ export interface SquadStartInput {
   session?: import("./api.js").NewSessionInput;
 }
 
-/** Which 小队 a question came from (DecisionRequest.squad, A4): copied when asked, so the card stays right afterwards. */
+/** Which 小队 a question came from (DecisionRequest.squad, A4): copied when asked, so the card stays right afterwards; an open one follows a 改名 (R4-6). */
 export interface DecisionSquad {
   /** The 小队's id, or DISPATCH_SQUAD for the 调度's own 队员. */
   id: Id;

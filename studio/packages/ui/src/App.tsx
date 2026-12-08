@@ -48,6 +48,7 @@ import { openSessionWindow, withoutTaskWaiting } from "./desk/windows/openSessio
 import { useStuckAcks } from "./squads/ack.js";
 import { squadOfSession, squadsNow } from "./squads/model.js";
 import { NavSquads } from "./squads/NavSquads.js";
+import { renameSquad } from "./squads/parts.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 
@@ -406,7 +407,7 @@ export function App() {
             state.squads && views.some((d) => d.kind === "squad")
               ? {
                   current: squadInFront !== null,
-                  section: <NavSquads squads={state.squads} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} />,
+                  section: <NavSquads squads={state.squads} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} onRename={(id, name) => renameSquad(link, id, name)} />,
                 }
               : undefined
           }

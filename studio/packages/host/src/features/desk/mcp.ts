@@ -106,7 +106,7 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       name: "desk_squad_update",
       title: "工作台：改小队",
       description:
-        "调度 only: change a 小队 (squadId from _amo/squads.json): grant / revoke capabilities of its 领队 (or grants: the whole set), name, mode (its 队员's default 档), lead (another session as its 领队), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
+        "调度 only: change a 小队 (squadId from _amo/squads.json; its name does when only one has it): grant / revoke capabilities of its 领队 (or grants: the whole set), name (what it is called, nothing else changes), mode (its 队员's default 档), lead (another session as its 领队), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
       inputSchema: {
         squadId: z.string(),
         grant: z.array(capability).optional(),

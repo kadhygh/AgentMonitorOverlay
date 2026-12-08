@@ -50,6 +50,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   private watcher: FSWatcher | null = null;
   private watching = "";
   private snapshotTimer: NodeJS.Timeout | null = null;
+  /** Open questions published again for a 小队's new name: not asked again (no line in its reports). */
+  private renaming = false;
   private filesTimer: NodeJS.Timeout | null = null;
   private commitTimer: NodeJS.Timeout | null = null;
   private changed = new Set<string>();
@@ -695,7 +697,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     }
     const change: Parameters<SquadKeeper["patch"]>[1] = {};
     if (DESK_CAPABILITIES.filter((c) => grants.includes(c)).join() !== squad.grants.join()) change.grants = grants;
-    if (typeof input.name === "string" && input.name.trim()) change.name = input.name.trim().slice(0, 60);
+    const name = typeof input.name === "string" ? input.name.trim().slice(0, 60).trim() : "";
+    if (name && name !== squad.name) Object.assign(change, { name, firstName: squad.firstName ?? squad.name });
     if (input.mode !== undefined && input.mode !== null && input.mode !== "") {
       const mode = modeOf(input.mode);
       if (!mode) throw new HostError("bad_request", "mode 只能是 manual / semi / auto（手动 / 半自动 / 自动）");
@@ -716,8 +719,25 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       this.leadTask(change.leadSessionId);
       this.squads.event(squad.id, "squad", { event: "lead", by: who, before: squad.leadSessionId, lead: next.leadSessionId });
     }
+    if (change.name) this.renamed(next);
     if (change.name || change.mode) this.squads.event(squad.id, "squad", { event: "changed", by: who, ...(change.name ? { name: next.name } : {}), ...(change.mode ? { mode: next.mode, label: SQUAD_MODE_LABEL[next.mode] } : {}) });
     return next;
+  }
+
+  /** 改名 (R4-6, 2026-12-08): the questions still open say the new name, and every window has it now, not in SNAPSHOT_DELAY. */
+  private renamed(squad: SquadRecord): void {
+    this.renaming = true;
+    try {
+      for (const d of this.store.listDecisions({ state: "open" })) {
+        if (d.squad?.id !== squad.id) continue;
+        const decision = { ...d, squad: { ...d.squad, name: squad.name } };
+        this.store.putDecision(decision);
+        this.publish({ type: "decision.upserted", decision });
+      }
+    } finally {
+      this.renaming = false;
+    }
+    if (this.watcher) this.publishSnapshot();
   }
 
   /**
@@ -737,7 +757,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
 
   /** 恢复: the sessions archived with it and its 领队's capabilities come back (one 解散 before 12-07: the template's). */
   private async restoreSquad(who: string, id: unknown): Promise<SquadRecord> {
-    const squad = this.squads.find(id);
+    const squad = this.squads.find(id, "archived");
     if (!squad.endedAt) return squad;
     const lead = this.store.getSession(squad.leadSessionId);
     if (!lead) throw new HostError("bad_request", `小队「${squad.name}」的领队会话已经删掉了，不能恢复：另起一个小队`);
@@ -768,7 +788,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       // A command left running ended, or began (how its session stands).
       if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "background") this.scheduleSnapshot();
       // 小队 (R3-4): a 领队's session_start in its own task makes a 队员 too; a turn of a 小队's session ended → a line.
-      if (e.type === "decision.upserted" && this.enabled()) {
+      if (e.type === "decision.upserted" && this.enabled() && !this.renaming) {
         try {
           this.squads.decision(e.decision);
           // Asked or answered: how the one asking stands changed (squads.json).
@@ -794,15 +814,19 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (this.snapshotTimer || !this.watcher) return;
     this.snapshotTimer = setTimeout(() => {
       this.snapshotTimer = null;
-      try {
-        // The page hears of it as a change of _amo/ (its amo.on("amo")) — only when what it says changed.
-        const paths = this.writeSnapshot();
-        if (paths.length) this.publish({ type: "desk.changed", paths });
-      } catch (err) {
-        this.log(`desk: _amo/ not written: ${String(err)}`);
-      }
+      this.publishSnapshot();
     }, SNAPSHOT_DELAY);
     this.snapshotTimer.unref?.();
+  }
+
+  private publishSnapshot(): void {
+    try {
+      // The page hears of it as a change of _amo/ (its amo.on("amo")) — only when what it says changed.
+      const paths = this.writeSnapshot();
+      if (paths.length) this.publish({ type: "desk.changed", paths });
+    } catch (err) {
+      this.log(`desk: _amo/ not written: ${String(err)}`);
+    }
   }
 
   private lastSnapshot = new Map<string, string>();

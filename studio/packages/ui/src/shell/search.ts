@@ -12,7 +12,7 @@ export type SearchHit =
       taskId: string | null;
       topicId: string | null;
       title: string;
-      /** Its task's or topic's name. */
+      /** Its task's, topic's or 小队's name. */
       owner: string;
       where: string;
       archived: boolean;
@@ -29,9 +29,10 @@ export const searchTokens = (query: string): string[] => query.toLowerCase().spl
  * the rest (found through the project or topic), each group most recently active first. An empty query lists the most
  * recently active live ones.
  */
-export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "workspaces" | "topics">, query: string, limit = 20): SearchHit[] {
+export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "workspaces" | "topics" | "squads">, query: string, limit = 20): SearchHit[] {
   const workspace = new Map(state.workspaces.map((w) => [w.id, w.name]));
   const topic = new Map(state.topics.map((t) => [t.id, t.title || "专题"]));
+  const squad = new Map(state.squads?.map((q) => [q.id, `小队「${q.name}」`]));
   const taskById = new Map(state.tasks.map((t) => [t.id, t]));
   const hits: SearchHit[] = [];
   for (const t of state.tasks) {
@@ -41,7 +42,7 @@ export function searchAll(state: Pick<StateSnapshot, "tasks" | "sessions" | "wor
   for (const s of state.sessions) {
     const task = s.taskId ? taskById.get(s.taskId) : undefined;
     if (s.taskId && !task) continue;
-    const owner = task ? task.title || "未命名任务" : s.topicId ? (topic.get(s.topicId) ?? "专题") : s.squadId ? "小队" : "";
+    const owner = task ? task.title || "未命名任务" : s.topicId ? (topic.get(s.topicId) ?? "专题") : s.squadId ? (squad.get(s.squadId) ?? "小队") : "";
     const topicId = task ? task.topicId : s.topicId;
     const where = [workspace.get(s.workspaceId), topicId ? topic.get(topicId) : undefined].filter(Boolean).join(" · ");
     hits.push({
