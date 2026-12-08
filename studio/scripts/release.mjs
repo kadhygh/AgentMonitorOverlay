@@ -19,7 +19,9 @@
 //                                                   120 by default), or every due one when 发布打包 was clicked; silent
 //                                                   when there are none; after a failure, not again on the same master
 //                                                   until 发布打包 is clicked again, and on a new master only once it has
-//                                                   been quiet --retry-quiet minutes (10 by default)
+//                                                   been quiet --retry-quiet minutes (10 by default); passes on a
+//                                                   发布打包 clicked in the 工作台 and writes there how things stand
+//                                                   (R4-24, desk-publish.mjs)
 //   npm run release -- relay-service [--skip-tests] [--dry-run]
 //                                                   AMO 中转's service and client content (relay-release, deploy: the service
 //                                                   restarts when it changed), its version in packages/relay
@@ -46,6 +48,7 @@ import { constants, setPriority, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { TOOLS, studio } from "./amo-tools.mjs";
 import { marketingVersion, releaseIos, withMarketingVersion } from "./ios-release.mjs";
+import { openPublish, publishReporter, syncPublish } from "./desk-publish.mjs";
 import { noteDesk } from "./desk-release.mjs";
 
 const repo = resolve(studio, "..");
@@ -405,7 +408,17 @@ function lastFailed() {
 /** This run's build is on 问题页 (its start reported): a failure before that is reported by auto --if-due itself. */
 let buildShown = false;
 
+/** Says where the build is: on 问题页, and in the 工作台 (R4-24). */
 async function buildReporter() {
+  const toPage = await pageReporter();
+  const toDesk = publishReporter(await openPublish());
+  return async (report) => {
+    await toPage(report);
+    await toDesk(report);
+  };
+}
+
+async function pageReporter() {
   const a = await account();
   if (!a) {
     console.log("（没登录 AMO 平台：问题页上看不到这次打包的进度）");
@@ -427,6 +440,36 @@ async function buildReporter() {
       }
     }
   };
+}
+
+/** What the 工作台 shows as waiting, and when each goes out by itself at the earliest (`ready` and the rules after a failure). */
+function waitingList(all) {
+  const failed = lastFailed();
+  // Failed on this master: not by itself at all until it moves.
+  const stuck = !!failed && failed.sha === git("rev-parse", "master");
+  const quiet = failed ? masterAt() + minutes("--retry-quiet", 10) : 0;
+  const readyAt = (d) => Math.max(quiet, Math.min(d.latest + minutes("--wait", 30), d.firstEntry + minutes("--max", 120)));
+  return all.map((d) => ({ id: d.t.id, name: d.t.label, changes: d.changes.length, readyAt: stuck ? null : new Date(readyAt(d)).toISOString() }));
+}
+
+/**
+ * 已请求发布 on the team server (ms, null without one), after the 工作台's click is passed on and its file brought up to
+ * date (R4-24). Without a 工作台, the server is asked only when something waits to go out, as before.
+ */
+async function requestedRelease(all) {
+  const desk = await openPublish();
+  if (!all.length && !desk) return null;
+  const signedIn = !!(await account());
+  // after: no issues, only how the release stands.
+  const server = signedIn ? await issuesApi("/api/issues?after=1000000000000").then((l) => ({ signedIn, requestedAt: l.release.requestedAt })).catch((err) => ({ signedIn, why: err.message })) : { signedIn };
+  if (!desk) return server.requestedAt ?? null;
+  let waiting;
+  try {
+    waiting = waitingList(all);
+  } catch {
+    return server.requestedAt ?? null;
+  }
+  return syncPublish(desk, { waiting, server, ask: (on) => issuesApi("/api/issues/release", { on }).then((r) => r.release.requestedAt) });
 }
 
 // ---- commands
@@ -587,8 +630,8 @@ try {
       }
       // 值守 item 自动打包 (2026-11-01, the user: 打包真的有必要跑个agent么): runs every minute; says nothing unless it builds.
       const all = due();
+      const requestedAt = await requestedRelease(all);
       if (!all.length) break;
-      const requestedAt = (await account()) ? await issuesApi("/api/issues").then((l) => l.release.requestedAt, () => null) : null;
       const list = requestedAt ? all : ready(all, minutes("--wait", 30), minutes("--max", 120));
       if (!list.length) break;
       const tip = git("rev-parse", "master");
@@ -623,6 +666,12 @@ try {
           await report({ end: { ok: false, message: err.message } });
         }
         throw err;
+      }
+      // What went out no longer waits: the 工作台 says so now, not a minute later.
+      try {
+        await requestedRelease(due());
+      } catch {
+        // It is out; the next minute says it.
       }
       break;
     }

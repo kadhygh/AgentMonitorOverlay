@@ -108,7 +108,8 @@
         "改动说明写进各包 CHANGELOG.md「## 下一版」，没写的不发（工具和包见 amo-tools.mjs 的 TOOLS）。",
         "主工作区有没提交的改动时到值守目录发。中转服务只用 `release -- relay-service` 部署（先问用户）。",
         "发布后自动删旧版本（留最新 3 个和两个通道指着的）。",
-        "维护记录在工作台的 `AMO维护/items/R<轮>-<号>.json`（领队写）；发布后 release.mjs 给提交标题开头写了编号、又在这次包里的事项记上版本，done 改 released（desk-release.mjs 的 noteDesk；工作台位置问开着的 Studio 的 GET /api/desk，找不到就跳过）。"
+        "维护记录在工作台的 `AMO维护/items/R<轮>-<号>.json`（领队写）；发布后 release.mjs 给提交标题开头写了编号、又在这次包里的事项记上版本，done 改 released（desk-release.mjs 的 noteDesk；工作台位置问开着的 Studio 的 GET /api/desk，找不到就跳过）。",
+        "工作台里点「发布打包」：页面写 `AMO维护/发布/请求.json`，`auto --if-due` 转给问题页的接口，把进度写进 `状态.json`（desk-publish.mjs，格式见 plans/release.md「在工作台点「发布打包」」）。"
       ],
       "anchors": [
         { "label": "入口和用法", "path": "studio/scripts/release.mjs", "anchor": "case \"auto\"" },
@@ -116,7 +117,8 @@
         { "label": "上传和通道", "path": "studio/scripts/relay-mac.mjs" },
         { "label": "发布到平台", "path": "studio/scripts/platform-publish.mjs", "anchor": "export async function publish" },
         { "label": "中转服务打包", "path": "studio/scripts/relay-release.mjs" },
-        { "label": "发布后记进工作台", "path": "studio/scripts/desk-release.mjs", "anchor": "export function noteItems" }
+        { "label": "发布后记进工作台", "path": "studio/scripts/desk-release.mjs", "anchor": "export function noteItems" },
+        { "label": "工作台里点发布打包", "path": "studio/scripts/desk-publish.mjs", "anchor": "export async function syncPublish" }
       ],
       "related": ["flow.platformChangelog", "infra.packaging", "studio.duty", "tool.issues"],
       "next": ["studio/plans/release.md", "studio/packages/relay/README.md"]
