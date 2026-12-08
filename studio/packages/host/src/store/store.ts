@@ -699,6 +699,11 @@ export class Store extends DocumentStore {
     return (this.db.prepare("SELECT * FROM items WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?").all(sessionId, afterSeq, limit) as Row[]).map(toItem);
   }
 
+  /** A session's items before `beforeSeq` (and after `afterSeq`), oldest first; `count`: only the last so many of them. */
+  listItemsBefore(sessionId: Id, beforeSeq: number, afterSeq = 0, count = -1): SessionItem[] {
+    return (this.db.prepare("SELECT * FROM (SELECT * FROM items WHERE session_id = ? AND seq > ? AND seq < ? ORDER BY seq DESC LIMIT ?) ORDER BY seq").all(sessionId, afterSeq, beforeSeq, Math.floor(count)) as Row[]).map(toItem);
+  }
+
   /** The last `count` items of a session, oldest first. */
   listLastItems(sessionId: Id, count: number): SessionItem[] {
     return (this.db.prepare("SELECT * FROM (SELECT * FROM items WHERE session_id = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq").all(sessionId, Math.floor(count)) as Row[]).map(toItem);

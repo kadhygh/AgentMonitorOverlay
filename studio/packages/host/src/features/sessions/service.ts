@@ -113,7 +113,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return this.wrap(() => this.runtime.setOptions(sessionId, next));
   }
 
-  /** `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. */
   /** 任务列表 · 会话在前 (2026-12-01): each session's row words from its last items (protocol latest.ts). */
   latest(ids: unknown): Record<Id, SessionLatest> {
     if (!Array.isArray(ids) || ids.length > 200 || ids.some((id) => typeof id !== "string")) throw new HostError("bad_request", "ids must be at most 200 session ids");
@@ -125,9 +124,16 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return out;
   }
 
-  items(sessionId: Id, afterSeq = 0, tail = 0): SessionItem[] {
+  /**
+   * `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. `beforeSeq`
+   * (2026-12-08, scrolling up a long conversation: plans/remote-machine.md): only items before that seq, with `tail` the
+   * last that many of those and nothing besides (who scrolls up has the waiting ones already). With `afterSeq` too: the
+   * items between the two. Without `beforeSeq`, `tail` goes by itself and `afterSeq` does not count, as it always did.
+   */
+  items(sessionId: Id, afterSeq = 0, tail = 0, beforeSeq?: number): SessionItem[] {
     this.requireSession(sessionId);
     if (this.forking.has(sessionId)) return [];
+    if (beforeSeq !== undefined) return this.store.listItemsBefore(sessionId, beforeSeq, afterSeq, tail > 0 ? tail : -1);
     if (tail <= 0) return this.store.listItems(sessionId, afterSeq);
     const last = this.store.listLastItems(sessionId, tail);
     const from = last[0]?.seq ?? Infinity;

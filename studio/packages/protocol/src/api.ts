@@ -1126,7 +1126,7 @@ export interface HostRoutes
    * Returns the sessions whose place changed. A remote task's copy: done on its own computer (rt.order).
    */
   "PUT /api/tasks/:id/session-order": { req: { order: Id[] }; res: Session[] };
-  /** `?after=<seq>`: only later ones. `?tail=<n>`: only the last n, and pending questions and approvals from before them (Focus shows a session's latest; 2026-10-24). */
+  /** `?after=<seq>`: only later ones. `?tail=<n>`: only the last n, and pending questions and approvals from before them (Focus shows a session's latest; 2026-10-24). `?before=<seq>`: only earlier ones; with tail, the last n of those and nothing besides; with after, those between the two (2026-12-08). */
   "GET /api/sessions/:id/items": { req: void; res: SessionItem[] };
   /** 任务列表 · 会话在前 (2026-12-01): each session's row words (latest.ts); ids not found are left out. At most 200 ids. */
   "POST /api/sessions/latest": { req: { ids: Id[] }; res: Record<Id, SessionLatest> };
