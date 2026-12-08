@@ -125,6 +125,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   items(sessionId: Id, afterSeq = 0, tail = 0): SessionItem[] {
     this.requireSession(sessionId);
+    if (this.forking.has(sessionId)) return [];
     if (tail <= 0) return this.store.listItems(sessionId, afterSeq);
     const last = this.store.listLastItems(sessionId, tail);
     const from = last[0]?.seq ?? Infinity;
@@ -139,6 +140,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   async sendMessage(sessionId: Id, text: string, attachments: readonly Id[] = [], annotations: readonly Id[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
     this.requireSession(sessionId);
+    await this.forking.get(sessionId);
     const referenced = annotations.length ? this.f.review.referencedAnnotations(sessionId, annotations) : null;
     if (referenced) {
       const result = await this.sendMessage(sessionId, composeAnnotationRefs(text ?? "", referenced.refs), attachments, [], options);
@@ -384,17 +386,54 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const child = await this.wrap(() => this.runtime.fork(s.id, { ...(profileId ? { profileId } : {}), ...(through ? { through } : {}), title, peer: b.as === "peer", options }));
     if (s.runtime === "claude") branchCardDue(this.host, child.id);
     // Its conversation in Studio: what the model remembers (the copied transcript or thread), ending where it was cut.
-    // Told as they go in: the list may have read the new session already.
-    const add = (input: SessionItemInput) => this.publish({ type: "item.appended", item: this.store.appendItem(input) });
-    for (const it of itemsThrough(items, pick?.turnId)) {
+    // The windows told once (items.reloaded: one may have the new session open already). R4-11, 2026-12-08: one by one, each with two commits that wait for the disk, 5500 items held the Host 28 s on an SSD; a
+    // colleague's Host did not answer for minutes. A device the task is granted to sees the notice's seq leave a gap and
+    // asks for the rest (RemoteCopies.apply).
+    const copied = itemsThrough(items, pick?.turnId).map((it) => {
       const { seq: _seq, ...rest } = it;
-      add({ ...rest, id: newId("i"), sessionId: child.id } as SessionItemInput);
+      return { ...rest, id: newId("i"), sessionId: child.id } as SessionItemInput;
+    });
+    const filled = this.fillFork(child.id, copied);
+    this.forking.set(child.id, filled);
+    try {
+      await filled;
+    } catch (err) {
+      this.dropForks([child.id]);
+      throw err;
+    } finally {
+      this.forking.delete(child.id);
+      this.store.setKv(FORKING_KEY, JSON.stringify([...this.forking.keys()]));
     }
+    if (copied.length) this.publish({ type: "items.reloaded", sessionId: child.id });
     const from = s.title || "会话";
-    add({ type: "notice", level: "info", message: pick ? `从「${from}」第 ${pick.n} 轮分出：上面是原会话到这一轮为止的对话，原会话不受影响。` : `从「${from}」分出，原会话不受影响。`, id: newId("i"), sessionId: child.id, createdAt: new Date().toISOString() } as SessionItemInput);
+    this.publish({ type: "item.appended", item: this.store.appendItem({ type: "notice", level: "info", message: pick ? `从「${from}」第 ${pick.n} 轮分出：上面是原会话到这一轮为止的对话，原会话不受影响。` : `从「${from}」分出，原会话不受影响。`, id: newId("i"), sessionId: child.id, createdAt: new Date().toISOString() } as SessionItemInput) });
     const session = pick ? this.store.setSessionForkOf(child.id, { sessionId: s.id, turn: pick.n }) : this.store.getSession(child.id)!;
     this.publish({ type: "session.upserted", session });
     return session;
+  }
+
+  /** Branches whose conversation is still being copied in: messages to them wait, and their items are not shown. */
+  private readonly forking = new Map<Id, Promise<void>>();
+
+  /**
+   * The branch's items, a thousand at a time with the event loop let go between (50 000 in one go held it 3 s). All or
+   * nothing to the person: FORKING_KEY names it until it is whole, and one left half by a Host that ended is removed at
+   * the next start (watchReports).
+   */
+  private async fillFork(sessionId: Id, items: readonly SessionItemInput[]): Promise<void> {
+    this.store.setKv(FORKING_KEY, JSON.stringify([...this.forking.keys(), sessionId]));
+    for (let i = 0; i < items.length; i += 1000) {
+      if (i) await new Promise((r) => setImmediate(r));
+      this.store.appendItems(sessionId, items.slice(i, i + 1000));
+    }
+  }
+
+  /** Branches that did not get their whole conversation: gone, as if they had never been made. */
+  private dropForks(ids: readonly Id[]): void {
+    const sessionIds = ids.filter((id) => this.store.getSession(id));
+    if (!sessionIds.length) return;
+    this.store.purge({ sessionIds, taskIds: [], topicIds: [], workspaceIds: [] });
+    this.publish({ type: "data.purged", workspaceIds: [], topicIds: [], taskIds: [], sessionIds });
   }
 
   async archive(sessionId: Id): Promise<Session[]> {
@@ -884,6 +923,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * has not ended. Which turn was told last is kept, so a restart neither repeats nor loses one.
    */
   watchReports(): void {
+    this.dropForks(JSON.parse(this.store.getKv(FORKING_KEY)?.value ?? "[]") as Id[]);
+    this.store.deleteKv(FORKING_KEY);
     this.host.on("event", (e) => {
       if (e.type !== "session.upserted") return;
       if (e.session.reportTo) this.checkReport(e.session);
@@ -1009,6 +1050,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
 /** Since when the person's own messages to a session were told to its caller (personSince). */
 const REPORT_PERSON_KEY = "report-person:";
+/** Branches being made (fillFork): a JSON list of session ids. */
+const FORKING_KEY = "sessions.forking";
 
 /**
  * From now on (a session joining a 小队, R3-22): what the person said to it before is not told to its caller. 设为领队

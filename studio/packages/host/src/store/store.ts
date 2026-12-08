@@ -587,6 +587,19 @@ export class Store extends DocumentStore {
     });
   }
 
+  /**
+   * Many items of one session at once: one transaction. Each commit waits for the disk (synchronous = FULL, 2.5 ms on an
+   * SSD here), so thousands of appendItem in a row hold the Host for minutes (R4-11, 2026-12-08). Nobody is told: the
+   * caller publishes items.reloaded.
+   */
+  appendItems(sessionId: Id, inputs: readonly SessionItemInput[]): void {
+    this.transaction(() => {
+      let seq = Number((this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS m FROM items WHERE session_id = ?").get(sessionId) as Row).m);
+      const insert = this.db.prepare("INSERT INTO items (session_id, seq, id, type, created_at, body) VALUES (?, ?, ?, ?, ?, ?)");
+      for (const input of inputs) insert.run(sessionId, ++seq, input.id, input.type, input.createdAt, JSON.stringify({ ...input, sessionId }));
+    });
+  }
+
   getItem(id: Id): SessionItem | undefined {
     const r = this.db.prepare("SELECT * FROM items WHERE id = ?").get(id) as Row | undefined;
     return r && toItem(r);

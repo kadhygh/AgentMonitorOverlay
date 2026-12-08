@@ -33,8 +33,15 @@ export function hasTranscript(ref: string, home: ClaudeHome): boolean {
   return readdirSync(projects).some((dir) => existsSync(join(projects, dir, `${ref}.jsonl`)));
 }
 
-/** Turns transcript messages (written by a terminal) into items; returns how many were added. */
+/**
+ * Turns transcript messages (written by a terminal) into items; returns how many were added. In one transaction (R4-11,
+ * 2026-12-08): each commit waits for the disk, and a long conversation taken over held the Host as a 分支 did.
+ */
 export function importTranscript(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>): number {
+  return core.store.transaction(() => importMessages(core, sessionId, cwd, messages));
+}
+
+function importMessages(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>): number {
   let added = 0;
   const tools = new Map<string, Id>();
   for (const m of messages) {
