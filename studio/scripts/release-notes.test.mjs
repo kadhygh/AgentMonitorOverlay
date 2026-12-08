@@ -8,7 +8,7 @@ beforeEach(openRelease);
 afterEach(closeRelease);
 
 describe("release.mjs auto --if-due", () => {
-  // R4-33, plans/change-notes.md: a change's note in a file of its own, changes/*.md beside the CHANGELOG.
+  // R4-33, plans/done/change-notes.md: a change's note in a file of its own, changes/*.md beside the CHANGELOG.
   describe("change notes", () => {
     const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
 

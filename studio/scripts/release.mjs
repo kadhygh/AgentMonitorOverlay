@@ -45,7 +45,7 @@
 // (R4-25), when the team server says it has neither that version nor a later one. New 「下一版」 entries by then: the next
 // version takes them and the unsent one's, whose section goes into its own.
 // 「下一版」 above is what waits for the next version: the .md files in changes/ beside the tool's CHANGELOG.md, one per
-// change (R4-33, plans/change-notes.md; README.md is none), and what is written under the CHANGELOG's 「## 下一版」, the old
+// change (R4-33, plans/done/change-notes.md; README.md is none), and what is written under the CHANGELOG's 「## 下一版」, the old
 // way. The release commit puts the files' lines into the version's section, in the order they came, and deletes them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -107,7 +107,7 @@ const PROTOCOL = join(studio, "packages", "relay", "src", "protocol.ts");
 const VERSION_RE = /export const RELAY_VERSION = "([^"]+)";/;
 const pkgFile = (t) => t.versionFile ?? (t.service ? PROTOCOL : join(studio, "packages", t.pkg, "package.json"));
 const changelogFile = (t) => t.changelog ?? join(studio, "packages", t.pkg, "CHANGELOG.md");
-/** What waits for the next version, a file per change (R4-33, plans/change-notes.md): changes/ beside the CHANGELOG. */
+/** What waits for the next version, a file per change (R4-33, plans/done/change-notes.md): changes/ beside the CHANGELOG. */
 const notesDir = (t) => join(dirname(changelogFile(t)), "changes");
 const versionOf = (t, text = readFileSync(pkgFile(t), "utf8")) => (t.ios ? marketingVersion(text) : t.service ? VERSION_RE.exec(text)[1] : JSON.parse(text).version);
 const tagOf = (t, v) => `${t.id}-v${v}`;

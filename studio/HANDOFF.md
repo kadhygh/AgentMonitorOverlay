@@ -50,7 +50,7 @@
 | 脉络（tracks） | 11-20 冻结：开关和代码留着、不再加东西，删不删等用户说（`plans/tracks.md`） |
 | 白板 | 在测试功能「白板」后面，等用户用真任务试；要定的在 `plans/whiteboard.md`「还要用户用过再定的」 |
 | 工作台（desk） | 都在测试功能「工作台」后面，等用户真用：`plans/desk.md`、`plans/desk-squads.md`、`plans/squad-view.md`、`plans/done/desk-windows.md`、`plans/done/desk-components.md` |
-| 工作台开放 | `plans/desk-open.md`（R4-26）：服务借小队领队的身份调 AMO 工具，等用户定 3 条，没写代码；排在 `plans/r4-33.md` 第 4 批 |
+| 工作台开放 | `plans/desk-open.md`（R4-26）：服务借小队领队的身份调 AMO 工具，用户 12-08 定了照建议做第 1 步，没写代码。排在 `plans/r4-33.md` 第 4 批，先做 `plans/callers.md`（调用方身份）第 1、2 步 |
 | 领队对话分流 | 三步做完（`plans/done/lead-talk.md`），等用户在真的小队里用 |
 | 协作（cowork） | 到 11-27 的改动都发了测试通道，还没用真模型跑过，等用户真用（`plans/cowork.md`） |
 | 协作「要你看」降噪 | 已部署，真协作里还没用过；用过没问题就把 `plans/cowork-attention.md` 挪进 `plans/done/` |
