@@ -1,4 +1,4 @@
-import type { ForkTurn, SessionItem, SessionRuntime } from "@amo-studio/protocol";
+import { capabilitiesOf, type ForkTurn, type SessionItem, type SessionRuntime } from "@amo-studio/protocol";
 import { STARTED_OVER } from "../../runtime/runtime.js";
 
 // 分支 精确到每轮 (2026-11-10, plans/done/session-fork.md): which turns of a session can be forked through, and the items
@@ -41,6 +41,7 @@ const excerpt = (text: string) => {
 /** The session's turns, oldest first, with whether each can be forked through and why not. */
 export function forkTurns(items: readonly SessionItem[], runtime: SessionRuntime): Array<ForkTurn & { forkPoint?: string }> {
   const spans = cuts(items);
+  const can = capabilitiesOf(runtime);
   // R4-16: what came before it is not in Claude's record any more.
   const over = runtime === "claude" ? items.findLastIndex((i) => i.type === "notice" && i.raw?.method === STARTED_OVER) : -1;
   return spans.map(({ turn, at, end }, n) => {
@@ -50,15 +51,13 @@ export function forkTurns(items: readonly SessionItem[], runtime: SessionRuntime
     const reply = [...part].reverse().find((i) => i.type === "agent" && i.markdown.trim());
     const latest = n === spans.length - 1;
     const why =
-      runtime === "dsh"
-        ? "DeepSeek 会话不能分支：DSH 不支持"
-        : runtime === "agy"
-          ? "Gemini 会话不能分支：Antigravity 不支持"
+      can.noFork
+        ? can.noFork
         : turn.state === "running"
           ? "这一轮还在跑，等它结束再分支"
           : at < over
             ? "Claude 那边没有这一轮的记录了，不能从这里分支"
-          : runtime === "claude" && !turn.forkPoint && !latest
+          : can.forkNeedsPoint && !turn.forkPoint && !latest
             ? "这一轮是 Studio 开始记录分支位置之前跑的，只能从最新一轮分支"
             : undefined;
     return {

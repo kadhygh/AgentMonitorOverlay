@@ -51,6 +51,7 @@ import { awaitsPerson, useMarkSessionSeen, useSessionSeen } from "../lib/session
 import { cameFromFocus, forgetFocusJump } from "../lib/focusJump.js";
 import { TurnStartHint, useTurnStartHint } from "./TurnStartHint.js";
 import { useAnnotationMarks } from "./annotationMarks.js";
+import { composerCan } from "./sessionCan.js";
 import { AnnotationRefChips, ComposerStats, composerPlaceholder } from "./ThreadParts.js";
 import { useReviewProgress, type ReviewView } from "../chat/ReviewProgress.js";
 
@@ -436,7 +437,8 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
 
   // A Claude subagent has no conversation of its own; it is followed from its parent session. So is a DSH one
   // (2026-11-06): Studio shows it from DSH's log; messages to it go through its parent (DSH's send_message).
-  const claudeSub = (session?.runtime === "claude" || session?.runtime === "dsh") && session.kind === "sub";
+  const can = composerCan(session);
+  const claudeSub = can.quietSub;
   // 远程 (step 2): a copy of another computer's session — its subagents follow their parent there too, a revoked one is
   // only read, and while that computer is away nothing goes out (what is typed stays).
   const isRemote = session?.runtime === "remote";
@@ -469,12 +471,12 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
   useMarkSessionSeen(session);
   // Codex steers the running turn at once; Claude reads it after the next tool call, or as the next turn; DSH only
   // after the turn (stage 17: one prompt at a time).
-  const queues = session?.runtime === "claude" || session?.runtime === "dsh" || session?.runtime === "agy";
+  const queues = can.queues;
   const placeholder = remoteSub
     ? "子 agent 不能单独接收消息，请在父会话里继续。"
     : blocked
       ? `${blocked}${readOnly ? "" : "（可以先写好）"}`
-      : composerPlaceholder({ readOnly, claudeSub, isRevising, planReview: !!planReview, planWindow: !!openPlan, generating, queues, waitsForTurn: session?.runtime === "dsh" || session?.runtime === "agy" });
+      : composerPlaceholder({ readOnly, claudeSub, isRevising, planReview: !!planReview, planWindow: !!openPlan, generating, queues, waitsForTurn: can.waitsForTurn });
   const stats = useMemo(() => sessionStats(items), [items]);
   const sendLabel = generating ? (queues ? "排队" : "插话") : "发送";
   // 立即发送 (2026-11-02): Claude and Codex (a remote copy's computer says what it can); DSH waits for the turn's end.
@@ -976,7 +978,7 @@ ${d}` : back));
                 className="composer-hint"
                 {...(blocked ? { "data-testid": "remote-blocked" } : {})}
                 {...(sending && sending === session?.id && !blocked && !attachHold ? { title: `Host 还没回应这条消息；${SEND_GIVE_UP_MS / 1000} 秒内还没有，文字会放回输入框` } : halting && !blocked && !attachHold ? { title: "模型手上的命令或回复收住可能要几秒，这一轮结束前会一直显示" } : {})}
-              >{blocked || attachHold || (sending && sending === session?.id ? "正在发送…" : "") || (halting === "stop" ? "正在停止…" : halting === "now" ? "正在打断，停下后马上发出…" : "") || (generating && !readOnly && !planReview ? (session?.runtime === "dsh" || session?.runtime === "agy" ? "本轮结束后发出 · Ctrl+Enter 立即发送" : `${sendsNow ? "" : "生成中："}${queues ? "工具调用后或本轮结束后读到" : "发送会插入到当前回合"}${sendsNow ? " · Ctrl+Enter 立即发送" : ""}`) : "")}</span>
+              >{blocked || attachHold || (sending && sending === session?.id ? "正在发送…" : "") || (halting === "stop" ? "正在停止…" : halting === "now" ? "正在打断，停下后马上发出…" : "") || (generating && !readOnly && !planReview ? (can.waitsForTurn ? "本轮结束后发出 · Ctrl+Enter 立即发送" : `${sendsNow ? "" : "生成中："}${queues ? "工具调用后或本轮结束后读到" : "发送会插入到当前回合"}${sendsNow ? " · Ctrl+Enter 立即发送" : ""}`) : "")}</span>
               <span className="spacer" />
               {generating && !readOnly && !blocked && (
                 <button
@@ -1003,7 +1005,7 @@ ${d}` : back));
             </div>
           </div>
           )}
-          <ComposerStats stats={stats} canCompact={!readOnly && session?.runtime !== "dsh" && session?.runtime !== "agy" && !isRemote} busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
+          <ComposerStats stats={stats} canCompact={!readOnly && can.compact} busy={generating || compacting} compacting={compacting} onCompact={() => void runCommand(COMPACT, "")} />
         </div>
       )}
       </div>

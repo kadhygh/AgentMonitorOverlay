@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, parseSlashCommand, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
+import { capabilitiesOf, experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, parseSlashCommand, REMOTE_KINDS, REMOTE_WITHDRAW_SINCE, REPORT_WHEN, type Matter, type ReportWhen, sessionLatest, type SessionLatest, isCommon, sessionParty, titleFrom, type ModelOption, type SubsessionNote, type SubsessionSetup, type Workspace, asyncAnswerText, composeAnnotationRefs, composeRoleUpdate, formContent, type Attachment, type SessionOptions, type ProfileChoices, type ApprovalDecision, type ForkRequest, type ForkTurn, type Id, type QuestionAnswer, type QuestionReply, type Session, type SessionItem, type TerminalAttach } from "@amo-studio/protocol";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
@@ -370,8 +370,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be forked");
     // 远程分支 (2026-11-12): a copy's branch is made where the task runs; its copy comes back here (RemoteCopies.fork).
     if (s.runtime === "remote") return this.f.remote.forkCopy(s.id, (body && typeof body === "object" ? body : {}) as ForkRequest);
-    if (s.runtime === "dsh") throw new HostError("bad_request", "DeepSeek 会话不能分支：DSH 不支持");
-    if (s.runtime === "agy") throw new HostError("bad_request", "Gemini 会话不能分支：Antigravity 不支持");
+    const can = capabilitiesOf(s.runtime);
+    if (can.noFork) throw new HostError("bad_request", can.noFork);
     const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
     const profileId = typeof b.profileId === "string" && b.profileId ? b.profileId : undefined;
     if (profileId && this.requireProfile(profileId).runtime !== s.runtime) throw new HostError("bad_request", "分支只能用同一个渠道的模型");
@@ -386,7 +386,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const options = patchOptions(s.options, asked);
     const mcp = this.f.mcp.chooseFor(s.workspaceId, s.taskId, s.runtime, asked.mcp, s.options.mcp ?? {});
     if (mcp) options.mcp = mcp;
-    const through = pick ? { turnId: pick.turnId, ...(s.runtime === "claude" && pick.forkPoint ? { forkPoint: pick.forkPoint } : {}) } : undefined;
+    const through = pick ? { turnId: pick.turnId, ...(can.forkNeedsPoint && pick.forkPoint ? { forkPoint: pick.forkPoint } : {}) } : undefined;
     const child = await this.wrap(() => this.runtime.fork(s.id, { ...(profileId ? { profileId } : {}), ...(through ? { through } : {}), title, peer: b.as === "peer", options }));
     if (s.runtime === "claude") branchCardDue(this.host, child.id);
     // Its conversation in Studio: what the model remembers (the copied transcript or thread), ending where it was cut.
@@ -495,7 +495,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   async terminal(sessionId: Id, launch: boolean): Promise<TerminalAttach> {
     const s = this.requireSession(sessionId);
     if (s.archivedAt) throw new HostError("read_only", "archived sessions cannot be opened in a terminal");
-    if (s.runtime === "claude") return this.handToTerminal(s, launch);
+    if (capabilitiesOf(s.runtime).terminal === "handoff") return this.handToTerminal(s, launch);
     const info = await this.wrap(() => this.runtime.attachInfo(sessionId));
     const command = `codex --remote ${info.url} --remote-auth-token-env ${TERMINAL_TOKEN_ENV} resume ${info.threadId}`;
     if (launch) {

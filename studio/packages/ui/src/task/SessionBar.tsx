@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from "react";
-import { isCommon, taskLeadIn, type ModelProfile, type Session, type Task, type TodoView, type Workspace } from "@amo-studio/protocol";
+import { capabilitiesOf, isCommon, taskLeadIn, type ModelProfile, type Session, type Task, type TodoView, type Workspace } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { openReview, useIsGitRepo } from "../gitreview/open.js";
 import { sessionModelName, useProfileChoices } from "../lib/choices.js";
@@ -69,7 +69,7 @@ export function SessionBar({
   const terminal = () =>
     run(async () => {
       const r = await call(link, "POST /api/sessions/:id/terminal", { id }, { launch: true });
-      showToast(session.runtime === "claude" ? { text: "已交给新终端窗口里的 Claude。工作台暂时只读，关闭终端后会自动收回。" } : { text: "已在新终端窗口接入同一会话。两边实时同步，都可以输入。", command: r.command });
+      showToast(capabilitiesOf(session.runtime).terminal === "handoff" ? { text: "已交给新终端窗口里的 Claude。工作台暂时只读，关闭终端后会自动收回。" } : { text: "已在新终端窗口接入同一会话。两边实时同步，都可以输入。", command: r.command });
     });
   return (
     <>

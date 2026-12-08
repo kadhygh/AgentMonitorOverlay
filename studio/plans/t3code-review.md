@@ -270,7 +270,11 @@ Claude 这边，AMO 把自己的工具**全部** `alwaysLoad`（`runtime/claude/
 1. **换模型分支**：在分支弹窗里能选别的渠道，Host 按 t3code 的顺序从会话记录挑一份历史拼进新会话，加 `session_read` 工具按需读省略的——解决「同一段对话换模型接着做」和 DSH/agy 不能分支，中。
 2. **AMO 工具清单再收一步**（R3-26：延迟加载不做，原因和数字在开头第 2 条下面）：Claude 会话只常驻核心几个、其余交给 ToolSearch；`amo_tools` 加关键词搜索；上限测试把 instructions、角色卡、协作主控卡量进去——协作主控还在 40 KB，小（Claude 那一步要用真模型验）。
 3. **AMO 工具说明的真模型回归用例**：把 agent 用错 AMO 工具的真案例攒成固定用例集，改说明（`mcp-size.md` 的「说明写短」）前后各跑一遍——让瘦身不靠猜，中。
-4. **runtime 能力声明**：`protocol` 加 `RuntimeCapabilities`，各 runtime 报 fork / steer / 撤回 / resume，界面按它灰按钮，不再按 runtime 名字分支——新 runtime 少改几处，小。
+4. **runtime 能力声明**：`protocol` 加 `RuntimeCapabilities`，各 runtime 报 fork / steer / 撤回 / resume，界面按它灰按钮，不再按 runtime 名字分支——新 runtime 少改几处，小。**R4-35 做了前 24 处（2026-12-08）**：`protocol/src/runtime-capabilities.ts` 一张表（能不能分支和原因、早的轮次要不要分支点、生成中发的消息什么时候读到、撤回、子 agent 能不能对话、在终端打开、手动压缩、Fast、接续已有会话），界面和 Host 用 `capabilitiesOf(runtime)` 读；行为没变。各家的格式、文案、设置本来就不一样的地方照旧按名字写。还剩 15 处按名字判断的，没做：
+   - MCP 8 处：`host/src/features/mcp/service.ts` 的 `session()`（实时状态、`codex` 两处）、`setSession`、`enableFor`、`chooseFor`、`offered`、`changed()` 的过滤；`features/remote/requests.ts` 的 `known`（等整机远程定了再看）。
+   - 远端能不能收图片 4 处：`features/remote/create.ts`、`grants.ts` 两处、`requests.ts`。等整机远程定了再看。
+   - 文字开头的 `/` 会不会被当成命令 2 处：`features/sessions/service.ts` 的 `roleUpdate`、`withWholeCard`。
+   - 彻底删除时模型那边的记录要不要忘掉 1 处：`features/datamgmt` 的 `FORGETS`。
 5. **对话流的增量合并和有界首屏**：`item.delta` 30–50 ms 合并，对话区先取尾部、上翻再取——先量一下长会话和多窗口时的负担再定，中。**R4-3 量过（2026-12-07，`plans/long-conversation.md`）**：打开不卡；输出时界面费 CPU，旧轮次不跟着重画、界面合并 50 ms 内的文字 R4-5 做了（长对话主线程 72% → 23%），另外两样现在不做。
 6. **外来文字进会话前加框**：中转、协作、值守送进会话的别人的文字，包一层来源标记、中和行首的 `/` 命令——t3code 对 webhook 的做法，小。**R4-34 做了（2026-12-08）**：`protocol/src/outside.ts`；会话之间的留言、传话、派活是要照做的，首行已写明来源，不加框。
 7. **按轮次的快照和回到某一轮**（要用户定）：隐藏 git ref 快照、先退对话再还原文件、失败整体撤回——大；先做「看这一轮改了什么」是中。

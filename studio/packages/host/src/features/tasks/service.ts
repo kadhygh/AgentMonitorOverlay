@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { CanvasDoc, Id, NewSessionInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, Workspace, MessageSender } from "@amo-studio/protocol";
-import { inTurn, isCommon, titleFromText, MAIN_CANVAS_ID, removeTask, sessionSiblings, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
+import { capabilitiesOf, inTurn, isCommon, titleFromText, MAIN_CANVAS_ID, removeTask, sessionSiblings, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
 import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, COMMON_NAME, SCHEDULER_TASK_KEY } from "../../core/shared.js";
 import { notPurging, purging } from "../../core/purging.js";
 import { Feature } from "../../core/feature.js";
@@ -375,7 +375,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   private resumeFrom(input: NewSessionInput): string | undefined {
     if (input.resumeFrom === undefined || input.resumeFrom === null) return undefined;
     if (typeof input.resumeFrom !== "string" || !/^[0-9a-f-]{36}$/i.test(input.resumeFrom)) throw new HostError("bad_request", "resumeFrom must be a Claude session id");
-    if (this.requireProfile(input.profileId).runtime !== "claude") throw new HostError("bad_request", "接续已有会话只能用 Claude");
+    if (!capabilitiesOf(this.requireProfile(input.profileId).runtime).resumeOutside) throw new HostError("bad_request", "接续已有会话只能用 Claude");
     return input.resumeFrom;
   }
 }

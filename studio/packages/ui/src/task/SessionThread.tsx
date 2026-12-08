@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { projectWorkspaces, REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, type ApprovalDecision, type DecisionRequest, type ModelProfile, type Session, type SquadView, type StudioSettings, type SubsessionSetup, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { capabilitiesOf, projectWorkspaces, REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, type ApprovalDecision, type DecisionRequest, type ModelProfile, type Session, type SquadView, type StudioSettings, type SubsessionSetup, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -58,8 +58,8 @@ export function forkOffOf(task: Task | null, copy: CopyStatus | null): string | 
 
 /** Whether the session can be branched from here (远程分支 2026-11-12: a copy's on the computer it runs on, as its runtime there allows). */
 export function canFork(task: Task | null, copy: CopyStatus | null, session: Session | null): boolean {
-  const runtime = sessionRuntime(task, session);
-  return !!session && !session.archivedAt && runtime !== "dsh" && runtime !== "agy" && !(runtime === "claude" && session.kind === "sub") && !!session.runtimeRef && (copy ? session.kind !== "sub" && copy.state !== "revoked" : session.runtime !== "remote");
+  const can = capabilitiesOf(sessionRuntime(task, session));
+  return !!session && !session.archivedAt && !can.noFork && !(session.kind === "sub" && !can.subagentsTalk) && !!session.runtimeRef && (copy ? session.kind !== "sub" && copy.state !== "revoked" : session.runtime !== "remote");
 }
 
 interface SessionThreadProps {
@@ -115,7 +115,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
   const sendNowOff = copy && !task?.remote?.sendNow ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_SEND_NOW_SINCE} 或更新的版本，才能从这台电脑立即发送` : undefined;
   // 撤回 a waiting message (R3-5, 2026-12-03): not Codex — the user 12-03: its message goes to app-server at once
   // (turn/steer) and cannot be recalled, so leave it as it is.
-  const canWithdraw = forkRuntime !== undefined && forkRuntime !== "codex";
+  const canWithdraw = forkRuntime !== undefined && capabilitiesOf(forkRuntime).withdraw;
   const withdrawOff = copy && !task?.remote?.kinds?.includes(REMOTE_KINDS.withdrawWaiting) ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_WITHDRAW_SINCE} 或更新的版本，才能从这台电脑撤回消息` : undefined;
   const forkSessionId = canFork(task, copy, session) ? session!.id : null;
   const forkCall = useRef(onForkTurn);

@@ -118,7 +118,7 @@
       "purpose": "从会话的某一轮分出新会话（子会话挂在下面，平级会话并列）：Codex 按 turnId 截（thread/fork 的 lastTurnId），Claude 按每轮记下的最后一条消息截（forkSession 的 upToMessageId，turn 条目的 forkPoint）；新会话复制到那一轮为止的条目，可改标题、同渠道的模型、强度、Fast、审批、（Claude）MCP。DSH 不支持分支。远程任务的副本（2026-11-12）：分支经 rt.fork 建在被控端，轮次列表经 rt.fork-turns 问被控端，只能选轮次、方式、标题；被控端旧版（快照里没有 fork）时按钮变灰并写明要更新到 REMOTE_FORK_SINCE。",
       "steps": [
         "截到哪、复制哪些条目：features/sessions/fork.ts（forkTurns / itemsThrough）。复制用 store.appendItems 一次写完，再发一次 items.reloaded：逐条 appendItem + publish 每条等两次落盘，长会话会把 Host 卡死（R4-11）。",
-        "各 runtime 的截断：claude-runtime.ts、codex-runtime.ts 的 fork(sessionId, ForkSpec)；新 runtime 不支持就抛错，并在 forkTurns 里写明原因。",
+        "各 runtime 的截断：claude-runtime.ts、codex-runtime.ts 的 fork(sessionId, ForkSpec)；新 runtime 不支持就抛错，原因写在能力表的 noFork（runtime.common）。",
         "界面：每轮回复下面的分支图标（Transcript.tsx TurnFooter）和会话 ⋯ 里的「从最新一轮分支…」都打开 ForkDialog。",
         "远程副本的分支：控制端 SessionsFeature.fork / forkTurns 遇到 runtime remote 交给 RemoteCopies.fork / forkTurns；被控端在 grants.ts 的 rt.fork 里照本机分支做（远端允许的模型、远程权限上限）。界面用 TaskRemote.profiles 的 runtime 判断 Claude / DSH，TaskRemote.fork 判断被控端版本。"
       ],
@@ -996,11 +996,15 @@
     {
       "id": "runtime.common",
       "label": "runtime 公共层：路由、发送、自动压缩",
-      "aliases": ["runtime", "RuntimeRouter", "RuntimeBase", "agent-env", "自动压缩", "auto compact", "items"],
+      "aliases": ["runtime", "RuntimeRouter", "RuntimeBase", "agent-env", "自动压缩", "auto compact", "items", "RuntimeCapabilities", "capabilitiesOf", "能力声明", "各模型能做什么"],
       "category": "runtime",
       "purpose": "三个模型后端（Codex、Claude、DSH）共用的接口和路由：RuntimeRouter 按 profile 把会话交给对应 runtime（远程副本交给 remote runtime）；会话行（items）、自动压缩、agent 命令的环境变量和 PATH。",
+      "steps": [
+        "某个模型能不能做某件事（分支、撤回、终端、压缩、Fast…）：读 capabilitiesOf(runtime)，不按 runtime 名字判断；加 runtime 就在表里加一行。"
+      ],
       "anchors": [
         { "label": "接口和路由", "path": "studio/packages/host/src/runtime/runtime.ts", "anchor": "export class RuntimeRouter" },
+        { "label": "各模型能做什么（一张表）", "path": "studio/packages/protocol/src/runtime-capabilities.ts", "anchor": "export const RUNTIME_CAPABILITIES" },
         { "label": "会话行", "path": "studio/packages/host/src/runtime/items.ts" },
         { "label": "自动压缩", "path": "studio/packages/host/src/runtime/compact.ts" },
         { "label": "agent 命令的环境", "path": "studio/packages/host/src/runtime/agent-env.ts" }

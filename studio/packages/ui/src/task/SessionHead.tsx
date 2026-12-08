@@ -9,6 +9,7 @@ import { openInEditor, revealInExplorer } from "../lib/openin.js";
 import { useVsCode } from "../files/FileLinks.js";
 import { ArchiveIcon, formatDay } from "./Archived.js";
 import { EditableName } from "./EditableName.js";
+import { menuCan } from "./sessionCan.js";
 import { PopMenu, below, folderIcon, type Anchor } from "./TaskHead.js";
 import { ASK_FIRST_HINT, ASK_FIRST_LABEL, ASK_FIRST_ON } from "../collab/release.js";
 
@@ -150,11 +151,7 @@ export function SessionHead({
       .finally(() => setNaming(false));
   };
   const dir = remote ? undefined : workdir;
-  // DSH shows it greyed (2026-11-10, the user: 灰掉就行); a Claude subagent has no conversation of its own.
-  // A copy's (2026-11-12) is made on the computer it runs on; its subagents and delegated sessions follow their parent there.
-  const canFork = !session.archivedAt && !(remote && session.kind === "sub") && !(forkRuntime === "claude" && session.kind === "sub");
-  // DSH sessions (stage 17) have no terminal of their own to hand to, and no fork.
-  const terminal = !session.archivedAt && !remote && session.writer !== "terminal-handoff" && session.runtime !== "dsh" && session.runtime !== "agy" && !(session.runtime === "claude" && session.kind === "sub");
+  const { fork: canFork, noFork, terminal } = menuCan(session, forkRuntime);
   const pick = (f: () => void) => () => {
     setSessionMenu(null);
     f();
@@ -246,8 +243,8 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
               <button
                 type="button"
                 role="menuitem"
-                title={forkOff ?? (forkRuntime === "dsh" ? "DeepSeek 会话不能分支：DSH 不支持" : forkRuntime === "agy" ? "Gemini 会话不能分支：Antigravity 不支持" : "从最新一轮分出一个新会话，原会话不受影响；也可以点每轮回复下面的分支图标")}
-                disabled={busy || !session.runtimeRef || forkRuntime === "dsh" || forkRuntime === "agy" || !!forkOff}
+                title={forkOff ?? noFork ?? "从最新一轮分出一个新会话，原会话不受影响；也可以点每轮回复下面的分支图标"}
+                disabled={busy || !session.runtimeRef || !!noFork || !!forkOff}
                 onClick={pick(onFork)}
                 data-testid="session-fork"
               >
@@ -277,15 +274,15 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
             <button
               type="button"
               role="menuitem"
-              title={session.runtime === "claude" ? "交给终端里的 Claude 继续，工作台暂时只读" : "终端接入同一会话，两边都能输入"}
-              disabled={busy || !session.runtimeRef || (session.runtime === "claude" && session.status === "running")}
+              title={terminal === "handoff" ? "交给终端里的 Claude 继续，工作台暂时只读" : "终端接入同一会话，两边都能输入"}
+              disabled={busy || !session.runtimeRef || (terminal === "handoff" && session.status === "running")}
               onClick={pick(onTerminal)}
               data-testid="session-terminal"
             >
               在终端打开
             </button>
           )}
-          {(!!dir || terminal) && <div className="menu-sep" role="separator" />}
+          {(!!dir || !!terminal) && <div className="menu-sep" role="separator" />}
           <button
             type="button"
             role="menuitem"

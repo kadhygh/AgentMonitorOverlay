@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ModelProfile, Session, SessionOptions, SessionPreset } from "@amo-studio/protocol";
+import { capabilitiesOf } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { activeModel, optionsSummary, sameOptions, useProfileChoices } from "../lib/choices.js";
 import { rememberPick } from "../lib/recents.js";
@@ -177,7 +178,7 @@ export function SessionOptionsBar({
         {model && model.efforts.length > 0 && (
           <EffortBars efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort} onChange={setEffort} disabled={disabled || busy} small />
         )}
-        {(session.runtime === "codex" || session.runtime === "claude") && <FastToggle fast={model?.fast} value={session.options.fast} onChange={setFast} disabled={disabled || busy} small when={when} />}
+        {capabilitiesOf(session.runtime).fast && <FastToggle fast={model?.fast} value={session.options.fast} onChange={setFast} disabled={disabled || busy} small when={when} />}
         <button
           type="button"
           className="seg-btn"

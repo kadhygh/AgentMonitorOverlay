@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { nameLine, type ForkRequest, type ForkTurn, type McpSessionState, type ModelProfile, type Session } from "@amo-studio/protocol";
+import { capabilitiesOf, nameLine, type ForkRequest, type ForkTurn, type McpSessionState, type ModelProfile, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { activeModel, effortLabel, useProfileChoices } from "../lib/choices.js";
@@ -118,7 +118,7 @@ export function ForkDialog({ link, session, profile, turnId, remote, onClose, on
               带上第 1 到第 {turn.n} 轮{turns.length > turn.n ? `，后面 ${turns.length - turn.n} 轮不带` : ""}
             </span>
           )}
-          {claude && turns?.some((t) => !t.forkable && t.state !== "running") && <span className="settings-hint">灰掉的轮次是 Studio 开始记录分支位置之前跑的，只能从最新一轮分支。</span>}
+          {capabilitiesOf(remote ? remote.runtime : session.runtime).forkNeedsPoint && turns?.some((t) => !t.forkable && t.state !== "running") && <span className="settings-hint">灰掉的轮次是 Studio 开始记录分支位置之前跑的，只能从最新一轮分支。</span>}
         </div>
       </div>
       <div className="fork-field">

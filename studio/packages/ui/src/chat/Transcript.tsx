@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
-import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate, whoSaid, withoutFrames } from "@amo-studio/protocol";
+import { capabilitiesOf, inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate, whoSaid, withoutFrames } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
 import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
@@ -90,17 +90,17 @@ export const DrawnAsContext = createContext<ReadonlyMap<string, ReactNode> | nul
 /** onDelivery for the person's messages, however deep in the turns they are drawn. */
 const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"]; givingWay: boolean; waitsForSubagents: boolean; sendNowOff?: string; idle?: boolean; canWithdraw?: boolean; withdrawOff?: string }>({ onDelivery: undefined, givingWay: false, waitsForSubagents: false });
 /**
- * onFork for each turn's footer. `claude`: a Claude turn from before fork points (none recorded) can only be forked
+ * onFork for each turn's footer. `needsPoint`: a Claude turn from before fork points (none recorded) can only be forked
  * when it is the latest (plans/done/session-fork.md), so the older ones show no button.
  */
-const ForkContext = createContext<{ onFork: TranscriptProps["onFork"]; claude: boolean; off?: string }>({ onFork: undefined, claude: false });
+const ForkContext = createContext<{ onFork: TranscriptProps["onFork"]; needsPoint: boolean; off?: string }>({ onFork: undefined, needsPoint: false });
 
 /** Drawn again only when what it shows changes (2026-10-20: every key typed in the composer drew the whole conversation). */
 export const Transcript = memo(TranscriptBody);
 
 function TranscriptBody(props: TranscriptProps) {
-  const claude = (props.forkRuntime ?? props.session?.runtime) === "claude";
-  const fork = useMemo(() => ({ onFork: props.onFork, claude, ...(props.forkOff ? { off: props.forkOff } : {}) }), [props.onFork, claude, props.forkOff]);
+  const needsPoint = capabilitiesOf(props.forkRuntime ?? props.session?.runtime).forkNeedsPoint;
+  const fork = useMemo(() => ({ onFork: props.onFork, needsPoint, ...(props.forkOff ? { off: props.forkOff } : {}) }), [props.onFork, needsPoint, props.forkOff]);
   return (
     <ForkContext.Provider value={fork}>
       <TranscriptInner {...props} />
@@ -614,7 +614,7 @@ const speedTitle = (basis: TurnDecode["basis"]) => (basis === "request" ? APPROX
 function TurnFooter({ answer, turnId, forkable, usage, speed, basis, subs, endedAt, model, always }: { answer: AgentItem; turnId?: string; forkable: boolean; usage?: TurnUsage; speed: number | null; basis: TurnDecode["basis"]; subs: SubsUsage | null; endedAt?: string; model: string; always: boolean }) {
   const [copied, setCopied] = useState(false);
   const fork = useContext(ForkContext);
-  const onFork = fork.onFork && (forkable || !fork.claude) ? fork.onFork : undefined;
+  const onFork = fork.onFork && (forkable || !fork.needsPoint) ? fork.onFork : undefined;
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 1500);

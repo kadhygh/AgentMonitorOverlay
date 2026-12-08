@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { autoCompactFor, type Session, type SessionItem } from "@amo-studio/protocol";
+import { autoCompactFor, capabilitiesOf, type Session, type SessionItem } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
 import { formatTokens, type ContextUse } from "./turns.js";
@@ -67,7 +67,7 @@ export function ContextHint({
         {auto && context.used < auto ? ` · 到 ${formatTokens(auto)} 自动压缩` : ""}
         {" · 换阶段可开新会话"}
       </span>
-      {!dsh && !agy && (
+      {capabilitiesOf(session.runtime).compact && (
         <button type="button" className="btn-ghost small" disabled={busy} onClick={onCompact} data-testid="context-hint-compact">
           现在压缩
         </button>
