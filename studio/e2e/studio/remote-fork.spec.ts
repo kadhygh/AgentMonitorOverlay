@@ -144,6 +144,8 @@ test("B forks a remote task's session from its first turn: made on A, shown on B
   await composer.fill("[[slow]]");
   await composer.press("Enter");
   await expect.poll(claudeStatus, { timeout: 30_000 }).toBe("running");
+  // The composer says when A's model reads it, not 插话 (R4-36).
+  await expect(page.locator(".composer-hint")).toHaveText("工具调用后或本轮结束后读到 · Ctrl+Enter 立即发送");
   await composer.fill("插一句");
   await composer.press("Enter");
   const waiting = page.getByTestId("msg-delivery");

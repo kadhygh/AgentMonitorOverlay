@@ -7,9 +7,9 @@ import type { SessionRuntime } from "./entities.js";
 const ROWS: Array<[keyof RuntimeCapabilities, codex: unknown, claude: unknown, dsh: unknown, agy: unknown, remote: unknown]> = [
   ["noFork", null, null, "DeepSeek 会话不能分支：DSH 不支持", "Gemini 会话不能分支：Antigravity 不支持", null],
   ["forkNeedsPoint", false, true, false, false, false],
-  ["whileRunning", "steer", "step", "turn", "turn", "steer"],
+  ["whileRunning", "steer", "step", "turn", "turn", null],
   ["withdraw", false, true, true, true, true],
-  ["subagentsTalk", true, false, false, true, true],
+  ["subagentsTalk", true, false, false, false, true],
   ["terminal", "shared", "handoff", null, null, null],
   ["compact", true, true, false, false, false],
   ["fast", true, true, false, false, false],

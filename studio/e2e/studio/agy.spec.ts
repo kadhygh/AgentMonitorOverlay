@@ -194,5 +194,7 @@ test("Gemini (Antigravity): a background workflow's agents as subagents", async 
   await subs.filter({ hasText: "Echo alpha" }).getByRole("button", { name: "查看" }).click();
   await expect(page.getByTestId("thread-head")).toContainText("Echo alpha");
   await expect(page.getByTestId("msg-agent").filter({ hasText: "Alpha" })).toBeVisible();
+  // It takes no message of its own (R4-36: the composer took one, and the Host refused it).
+  await expect(page.getByLabel("输入消息")).toHaveAttribute("placeholder", "子 agent 不能单独接收消息，请在父会话里继续。");
   await screenshot(studio.app, "studio", "agy-workflow-agent-child", page);
 });

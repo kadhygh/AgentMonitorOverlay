@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Session, SessionRuntime, Task } from "@amo-studio/protocol";
-import { composerCan, menuCan } from "./sessionCan.js";
+import { composerCan, menuCan, runningWords } from "./sessionCan.js";
 import { canFork } from "./SessionThread.js";
 
 // R4-35 moved these from the runtime's name to what it says it can do, changing nothing the person sees: the conditions as
@@ -29,12 +29,12 @@ describe("what a session's menu and composer offer (R4-35)", () => {
     }
   });
 
-  it.each(RUNTIMES)("%s: the composer as before", (runtime) => {
+  it.each(RUNTIMES)("%s: the composer", (runtime) => {
     for (const kind of ["main", "sub"] as const) {
       expect(composerCan({ runtime, kind })).toEqual({
-        quietSub: (runtime === "claude" || runtime === "dsh") && kind === "sub",
-        queues: runtime === "claude" || runtime === "dsh" || runtime === "agy",
-        waitsForTurn: runtime === "dsh" || runtime === "agy",
+        // agy's since R4-36: the Host refuses a message to one (AgyRuntime.writable).
+        quietSub: (runtime === "claude" || runtime === "dsh" || runtime === "agy") && kind === "sub",
+        reads: { codex: "steer", claude: "step", dsh: "turn", agy: "turn", remote: null }[runtime],
         compact: runtime !== "dsh" && runtime !== "agy" && runtime !== "remote",
       });
     }
@@ -53,7 +53,11 @@ describe("what a session's menu and composer offer (R4-35)", () => {
     }
   });
 
-  it("no session yet: no words about queues", () => {
-    expect(composerCan(null)).toMatchObject({ quietSub: false, queues: false, waitsForTurn: false });
+  it("a copy says when the model on the other computer reads it; what that is not known: words true of them all (R4-36)", () => {
+    const copy = { runtime: "remote", kind: "main" } as const;
+    expect((["codex", "claude", "dsh", "agy"] as const).map((runs) => runningWords(composerCan(copy, runs).reads).send)).toEqual(["插话", "排队", "排队", "排队"]);
+    for (const runs of [undefined, "later" as SessionRuntime]) expect(runningWords(composerCan(copy, runs).reads)).toEqual({ placeholder: "回复生成中，发出的内容最晚在这一轮结束后被读到", send: "发送", hint: "最晚本轮结束后读到" });
+    // Compacting stays with the computer it runs on.
+    expect(composerCan(copy, "claude").compact).toBe(false);
   });
 });

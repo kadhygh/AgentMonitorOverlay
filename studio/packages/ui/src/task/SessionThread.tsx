@@ -212,7 +212,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         {...(cover ? { cover } : {})}
         {...(composerAway ? { composerAway } : {})}
         shortView={shortView}
-        {...(forkSessionId ? { onFork: forkTurn, ...(forkRuntime ? { forkRuntime } : {}), ...(forkOff ? { forkOff } : {}) } : {})}
+        {...(forkRuntime ? { forkRuntime } : {})}
+        {...(forkSessionId ? { onFork: forkTurn, ...(forkOff ? { forkOff } : {}) } : {})}
         onSaveAnnotation={(anchor, note) => annotationCall(() => call(link, "POST /api/sessions/:id/annotations", { id: session!.id }, { ...anchor, note }))}
         onEditAnnotation={(id, note) => annotationCall(() => call(link, "PATCH /api/annotations/:id", { id }, { note }))}
         onDeleteAnnotation={(id) => void run(() => call(link, "DELETE /api/annotations/:id", { id }))}
