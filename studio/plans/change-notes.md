@@ -48,7 +48,7 @@
 
 ## 测试
 
-照 `scripts/desk-publish.test.mjs` 的办法，在临时仓库里跑，不碰真的 master、不连服务器：
+在 `scripts/release-notes.test.mjs` 里，用 `scripts/release-fixture.mjs` 建的临时仓库跑，不碰真的 master、不连服务器：
 
 - 只有小文件；只有老写法；两种都有：发布后的那一节内容和顺序对，小文件没了，「下一版」空着留在最上面。
 - 两个小文件的先后按进 master 的时间，不按文件名。
