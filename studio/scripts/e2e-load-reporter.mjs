@@ -9,12 +9,15 @@
 // Not exact: a process ending between two samples loses its last half second, and a test of a few hundred ms may get
 // no sample. Windows only (the sampler is Win32); elsewhere it does nothing.
 // Which worker is which process: each worker loads the config, which notes its pid (workerPidDir).
+// Apart from the load, and on every system: at the end the tests that failed or passed only on a retry are added to this
+// machine's record (e2e-flaky.mjs).
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recordFlaky } from "./e2e-flaky.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SAMPLE_MS = 500;
@@ -124,7 +127,10 @@ export class LoadBook {
 }
 
 export default class LoadReporter {
-  constructor() {
+  /** options.flakyFile: another record file than this machine's. */
+  constructor(options = {}) {
+    this.flakyFile = options.flakyFile;
+    this.suite = null;
     this.book = new LoadBook();
     this.results = [];
     this.sampler = null;
@@ -136,7 +142,8 @@ export default class LoadReporter {
     return false;
   }
 
-  onBegin(config) {
+  onBegin(config, suite) {
+    this.suite = suite;
     if (process.platform !== "win32") return;
     this.rootDir = config.rootDir;
     this.out = resolve(dirname(config.configFile ?? join(config.rootDir, "x")), "..", "test-results", "e2e-load.json");
@@ -184,6 +191,11 @@ export default class LoadReporter {
   }
 
   onEnd() {
+    this.writeLoad();
+    recordFlaky(this.suite, { file: this.flakyFile });
+  }
+
+  writeLoad() {
     if (!this.sampler) return;
     this.sampler.kill();
     rmSync(workerPidDir(process.pid), { recursive: true, force: true });

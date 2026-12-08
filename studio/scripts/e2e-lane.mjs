@@ -71,7 +71,7 @@ export function dirProblem({ linked, branch, dirty, dirName, dirOk }) {
 
 // ---- a run's line
 
-const firstLine = (text) => String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "").trim().split(/\r?\n/)[0].slice(0, 200);
+export const firstLine = (text) => String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "").trim().split(/\r?\n/)[0].slice(0, 200);
 
 /** 「文件:行 标题」 */
 const nameOf = (t) => `${t.file}${t.line ? `:${t.line}` : ""} ${t.title}`;
@@ -143,8 +143,9 @@ export function readLane(file) {
   });
 }
 
+/** `line`: one, or several at once (e2e-flaky.mjs). */
 export function appendLane(file, line, keep = KEEP) {
-  const all = [...readLane(file), line].slice(-keep);
+  const all = [...readLane(file), ...[line].flat()].slice(-keep);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(`${file}.tmp`, all.map((l) => `${JSON.stringify(l)}\n`).join(""));
   renameSync(`${file}.tmp`, file);
@@ -153,7 +154,7 @@ export function appendLane(file, line, keep = KEEP) {
 // ---- looking at it
 
 const pad = (n) => String(n).padStart(2, "0");
-const when = (ms) => {
+export const when = (ms) => {
   const d = new Date(ms);
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };

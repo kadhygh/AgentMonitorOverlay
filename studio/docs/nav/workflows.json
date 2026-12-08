@@ -142,9 +142,9 @@
     {
       "id": "infra.e2e",
       "label": "测试：e2e、假服务器和 mock 模型",
-      "aliases": ["e2e", "Playwright", "testkit", "mock", "假服务器", "launchStudio", "截图", "vitest", "端口", "standInPort", "listenInStudioRange", "偶发", "flaky", "打包失败"],
+      "aliases": ["e2e", "Playwright", "testkit", "mock", "假服务器", "launchStudio", "截图", "vitest", "端口", "standInPort", "listenInStudioRange", "偶发", "flaky", "flaky.jsonl", "e2e:timings", "重试才过", "打包失败"],
       "category": "infra",
-      "purpose": "单测用 vitest（packages/*/src/**/*.test.ts 和 scripts/**/*.test.mjs）；e2e 用 Playwright，按程序分 project（studio、notes、reviewer、relay、platform）；testkit 有假的 Codex app-server、Anthropic、ACP agent、团队服务器。都用 BelowNormal 和 --maxWorkers=6 跑，截图放 screenshots/<程序>/。",
+      "purpose": "单测用 vitest（packages/*/src/**/*.test.ts 和 scripts/**/*.test.mjs）；e2e 用 Playwright，按程序分 project（studio、notes、reviewer、relay、platform）；testkit 有假的 Codex app-server、Anthropic、ACP agent、团队服务器。都用 BelowNormal 和 --maxWorkers=6 跑，截图放 screenshots/<程序>/。每次 e2e 把挂了、重试才过的用例记进 %LOCALAPPDATA%\\amo-dev\\e2e\\flaky.jsonl（本机各目录共用），查「这条是不是老毛病」用 `npm run e2e:timings -- --flaky`。",
       "anchors": [
         { "label": "e2e 配置", "path": "studio/e2e/playwright.config.ts", "anchor": "projects" },
         { "label": "开一个测试用 Studio", "path": "studio/e2e/support/studio.ts", "anchor": "launchStudio" },
@@ -155,7 +155,9 @@
         { "label": "假团队服务器", "path": "studio/packages/testkit/src/fake-platform-server.ts", "anchor": "export async function startFakePlatformServer" },
         { "label": "测试的端口：随机拿一个、假地址用的", "path": "studio/packages/testkit/src/ports.ts", "anchor": "export function standInPort" },
         { "label": "不让测试写死随机端口段的检查", "path": "studio/scripts/test-ports.test.mjs", "anchor": "export function fixedSparePorts" },
-        { "label": "本机同一时间只跑一套 e2e：开跑前拿的锁", "path": "studio/scripts/e2e-lock.mjs", "anchor": "export async function takeE2eLock" }
+        { "label": "本机同一时间只跑一套 e2e：开跑前拿的锁", "path": "studio/scripts/e2e-lock.mjs", "anchor": "export async function takeE2eLock" },
+        { "label": "最慢、最吃资源的用例", "path": "studio/scripts/e2e-timings.mjs", "anchor": "export function testsOf" },
+        { "label": "挂了、重试才过的记录和汇总", "path": "studio/scripts/e2e-flaky.mjs", "anchor": "export function recordFlaky" }
       ],
       "related": ["infra.e2eLane", "infra.release"],
       "next": ["studio/HANDOFF.md", "studio/plans/maintenance.md"]
