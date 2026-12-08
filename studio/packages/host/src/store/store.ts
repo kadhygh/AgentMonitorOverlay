@@ -204,7 +204,7 @@ export class Store extends DocumentStore {
   }
 
   listWorkspaces(): Workspace[] {
-    return (this.db.prepare("SELECT * FROM workspaces ORDER BY created_at, id").all() as Row[]).map(toWorkspace);
+    return (this.db.prepare("SELECT * FROM workspaces ORDER BY created_at, rowid").all() as Row[]).map(toWorkspace);
   }
 
   /** 编辑项目: its name in Studio (the folder keeps its own) and its note. */
@@ -245,7 +245,7 @@ export class Store extends DocumentStore {
 
   /** Tasks from the old cross-workspace area that still have no workspace (resolved at Host start-up). */
   listTasksWithoutWorkspace(): Task[] {
-    return (this.db.prepare("SELECT * FROM tasks WHERE workspace_id IS NULL ORDER BY created_at, id").all() as Row[]).map(toTask);
+    return (this.db.prepare("SELECT * FROM tasks WHERE workspace_id IS NULL ORDER BY created_at, rowid").all() as Row[]).map(toTask);
   }
 
   getTask(id: Id): Task | undefined {
@@ -254,7 +254,7 @@ export class Store extends DocumentStore {
   }
 
   listTasks(): Task[] {
-    return (this.db.prepare("SELECT * FROM tasks ORDER BY created_at, id").all() as Row[]).map(toTask);
+    return (this.db.prepare("SELECT * FROM tasks ORDER BY created_at, rowid").all() as Row[]).map(toTask);
   }
 
   /** `description`, `firstMessage`: empty removes it. */
@@ -293,7 +293,7 @@ export class Store extends DocumentStore {
   }
 
   listTopics(): Topic[] {
-    return (this.db.prepare("SELECT * FROM topics ORDER BY created_at, id").all() as Row[]).map(toTopic);
+    return (this.db.prepare("SELECT * FROM topics ORDER BY created_at, rowid").all() as Row[]).map(toTopic);
   }
 
   updateTopic(id: Id, patch: Partial<Pick<Topic, "title" | "workspaceIds" | "archivedAt" | "description">>): Topic {
@@ -336,12 +336,12 @@ export class Store extends DocumentStore {
   /** All sessions, or one owner's (a task's, a topic's or a 小队's). */
   listSessions(filter: { taskId?: Id; topicId?: Id; squadId?: Id } = {}): Session[] {
     const rows = filter.taskId
-      ? this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY created_at, id").all(filter.taskId)
+      ? this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY created_at, rowid").all(filter.taskId)
       : filter.topicId
-        ? this.db.prepare("SELECT * FROM sessions WHERE topic_id = ? ORDER BY created_at, id").all(filter.topicId)
+        ? this.db.prepare("SELECT * FROM sessions WHERE topic_id = ? ORDER BY created_at, rowid").all(filter.topicId)
         : filter.squadId
-          ? this.db.prepare("SELECT * FROM sessions WHERE squad_id = ? ORDER BY created_at, id").all(filter.squadId)
-          : this.db.prepare("SELECT * FROM sessions ORDER BY created_at, id").all();
+          ? this.db.prepare("SELECT * FROM sessions WHERE squad_id = ? ORDER BY created_at, rowid").all(filter.squadId)
+          : this.db.prepare("SELECT * FROM sessions ORDER BY created_at, rowid").all();
     return (rows as Row[]).map(toSession);
   }
 
@@ -350,7 +350,7 @@ export class Store extends DocumentStore {
     if (s.taskId) return this.listSessions({ taskId: s.taskId });
     if (s.topicId) return this.listSessions({ topicId: s.topicId });
     if (s.squadId) return this.listSessions({ squadId: s.squadId });
-    return (this.db.prepare("SELECT * FROM sessions WHERE task_id IS NULL AND topic_id IS NULL AND squad_id IS NULL ORDER BY created_at, id").all() as Row[]).map(toSession);
+    return (this.db.prepare("SELECT * FROM sessions WHERE task_id IS NULL AND topic_id IS NULL AND squad_id IS NULL ORDER BY created_at, rowid").all() as Row[]).map(toSession);
   }
 
   /**
