@@ -1,6 +1,8 @@
 # Android 版 AMO Studio：首版的边界和做法
 
 > 状态：做完（首版 0.1.0 2026-10-31 做完；11-01 按 `plans/done/android-mobile-redesign.md` 重做界面和数据层，出 0.2.0；11-02 工程从 `studio/android` 移到 `studio/mobile`，改成 Kotlin Multiplatform，见 `plans/ios.md`）。下面的路径有的还是 `studio/android` 时的写法；构建环境和用法看 `studio/mobile/README.md`。验证记录、交付清单（APK 大小、校验值、测试日志）和开发前的本机环境检查 2026-11-06 删掉了，原文见 git 历史（提交 f46907f2 之前的版本）。还没验的见末节。
+>
+> 12-08 用户定了以后的方向：手机改用和桌面同一套界面，`mobile/` 只留外壳（登录配对、推送、装网页的壳），见 `plans/remote-machine.md`（待确认，没开工）。它要等「整机远程」的隧道做出来；在那之前手机端照这份。
 
 ## 结论（10-31 开发前的调查）
 

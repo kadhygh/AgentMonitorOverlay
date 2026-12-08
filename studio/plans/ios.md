@@ -9,7 +9,7 @@
 | 事 | 决定 |
 |---|---|
 | 分发 | TestFlight 内部测试，不走 Ad Hoc（打包机本来就走这条路） |
-| 代码路线 | **Kotlin Multiplatform + Compose Multiplatform**：协议层、数据层和界面跟 Android 共用，功能只改一处。动 Android 工程结构的部分，开工前先跟用户说清楚怎么拆 |
+| 代码路线 | **Kotlin Multiplatform + Compose Multiplatform**：协议层、数据层和界面跟 Android 共用，功能只改一处。动 Android 工程结构的部分，开工前先跟用户说清楚怎么拆。（12-08 用户定了以后手机改用和桌面同一套网页界面、`mobile/` 只留外壳：`plans/remote-machine.md`，待确认、没开工；它开工前这里照旧，签名和发布流程不受影响） |
 | 目录 | `studio/android` 改名为 `studio/mobile`（第 1 步已做） |
 | App 记录 | **已建好**（用户经日常维护会话转来）：App 名称 `AMOStudio`，Bundle ID **`com.gorilla.amo`**，Team ID `D39JR23NC7`，Apple ID（App 的编号）`6829620999`，描述文件 `AMOStudio_AppStore`。iOS 用这个 Bundle ID；Android 的 applicationId 仍是 `dev.amo.studio`，不改 |
 | 测试人员 | 先不管：先把包打好、传上 TestFlight，之后用户让 wunaiyu 邀请测试的人 |

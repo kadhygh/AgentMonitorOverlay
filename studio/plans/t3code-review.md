@@ -84,7 +84,7 @@ CREATE TABLE orchestration_v2_projection_turn_items (
 
 | 点 | t3code | AMO | 借不借 |
 |---|---|---|---|
-| 存储模式 | 事件 + 投影同事务，副作用走 outbox | 直接写行 + 事件日志只为界面续传 | **不借整套**。事件溯源是为了多端、断线重发、重启恢复都确定；AMO 只有本机界面和一个远程副本，改成本极大、收益小 |
+| 存储模式 | 事件 + 投影同事务，副作用走 outbox | 直接写行 + 事件日志只为界面续传 | **不借整套**。事件溯源是为了多端、断线重发、重启恢复都确定；AMO 只有本机界面和一个远程副本，改成本极大、收益小。（12-08：要做整机远程和手机的话这个前提变了一半，结论仍是不借整套，只拆出重连补差、首屏有界等几件，见 `plans/remote-machine.md`） |
 | 统一会话行 | TurnItem 联合 | SessionItem 联合 | 已经对齐，不用动 |
 | 能力声明 | 分组布尔结构，界面只读能力 | 按 runtime 名字分支 | **可借，小**：在 `protocol` 加一个 `RuntimeCapabilities`（fork、steer、withdraw、resume、rollback……），各 runtime 报，界面按它灰按钮。新 runtime（agy 那样的）不用到处加分支 |
 | 流式合并 | 50 ms 合并成全文 | 每块推一次 | **可借，中**：在 runtime 公共层（`runtime/runtime.ts` 附近）给 `item.delta` 加 30–50 ms 合并；先量多窗口、多会话同时输出时 Host 和界面的负担 |
