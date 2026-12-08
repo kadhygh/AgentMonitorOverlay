@@ -786,6 +786,36 @@ describe("小队 第二批", () => {
     await notice({ question: "那我直接说" });
   }, 30_000);
 
+  it("a 事项 begins no later than the message that gives it, so 小队动态 shows 领队交代 under it (R4-33)", async () => {
+    const { dispatch } = await ready();
+    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    // Sending takes a moment longer than writing the message's row, always: else the two times are the same now and then.
+    const sessions = service.sessions as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+    for (const name of ["startPeer", "sendMessage", "sendPeer"]) {
+      const real = sessions[name]!.bind(service.sessions);
+      sessions[name] = async (...args) => {
+        const out = await real(...args);
+        await new Promise((r) => setTimeout(r, 30));
+        return out;
+      };
+    }
+    // The 事项 each of the 领队's words is under, as the window finds it (leadTalk.ts itemAt).
+    const under = (id: string) => service.desk.given(id).map((g) => service.desk.squadsView().squads[0]!.sessions.find((x) => x.sessionId === id)!.items.findLast((i) => i.since <= g.at)?.item ?? null);
+
+    const member = await service.desk.startSession(lead.id, { text: "改列表", mode: "semi", item: "R1 · 列表" });
+    expect(under(member.id)).toEqual(["R1 · 列表"]);
+    await idle(member.id);
+    await service.desk.message(lead.id, { sessionId: member.id, text: "再改分组", item: "R2 · 分组" });
+    await answered(member.id);
+    await tool(lead.id, "session_send", { sessionId: member.id, text: "再改排序", item: "R3 · 排序" });
+    await answered(member.id);
+    expect(under(member.id)).toEqual(["R1 · 列表", "R2 · 分组", "R3 · 排序"]);
+
+    const own = JSON.parse((await tool(lead.id, "session_start", { text: "查日志", item: "R4 · 日志" })).text) as { sessionId: string };
+    expect(under(own.sessionId)).toEqual(["R4 · 日志"]);
+  }, 30_000);
+
   it("小队动态 (R4-14): what the 领队 told a 队员 is there whole, without Studio's card; what had to wait says when it was read", async () => {
     const { dispatch } = await ready();
     const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });

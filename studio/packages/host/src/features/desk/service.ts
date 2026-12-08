@@ -513,22 +513,24 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     // Its name: given, else its item, else its own first line — not the card's heading, which now comes first.
     if (rest.title === undefined || rest.title === null || rest.title === "") rest.title = item ?? (titleFromText(text) || undefined);
     const card = memberCard(this.store, squad, { mode, item });
+    const since = new Date().toISOString();
     const session = await this.squads.starting(from.id, () => this.f.sessions.startPeer(from.id, { ...rest, text: text ? `${card}\n\n---\n\n${text}` : text, ...(report !== undefined ? { report } : {}), ...(mode === "manual" ? { forPerson: true } : {}) }, task ? task.id : { squadId: squad!.id }, squad ? `小队「${squad.name}」的领队` : "调度"));
-    this.squads.join(session.id, { squad: squad?.id ?? DISPATCH_SQUAD, mode, item });
+    this.squads.join(session.id, { squad: squad?.id ?? DISPATCH_SQUAD, mode, item }, since);
     recordRole(this.host, session.id);
     return session;
   }
 
   /**
    * The 事项 a message gives a 队员 (`item` of desk_message, session_send, session_start; R3-25, 2026-12-07): its 领队's word
-   * only (or the 调度's, for its own). Read before the message goes: whether it waits for the turn the 队员 is in.
+   * only (or the 调度's, for its own). Read before the message goes: whether it waits for the turn the 队员 is in, and
+   * from when it is on it (`since`: session_start's, whose session is there only once its message went).
    */
-  itemFor(fromId: Id, sessionId: Id, item: unknown): { item: string; note(waits: boolean): void } | null {
+  itemFor(fromId: Id, sessionId: Id, item: unknown, since = new Date().toISOString()): { item: string; note(waits: boolean): void } | null {
     const text = typeof item === "string" ? item.trim().slice(0, 120) : "";
     if (!text || !this.enabled()) return null;
     const place = squadPlace(this.store, sessionId);
     if (place?.role !== "member" || (place.squad ? place.squad.leadSessionId !== fromId : !this.isDispatch(fromId))) return null;
-    return { item: text, note: (waits) => this.squads.give(sessionId, text, waits && inTurn(this.store.getSession(sessionId)?.status ?? "idle")) };
+    return { item: text, note: (waits) => this.squads.give(sessionId, text, waits && inTurn(this.store.getSession(sessionId)?.status ?? "idle"), since) };
   }
 
   async message(fromId: Id, input: { taskId?: unknown; sessionId?: unknown; text?: unknown; item?: unknown }): Promise<{ sessionId: Id; mode: string }> {

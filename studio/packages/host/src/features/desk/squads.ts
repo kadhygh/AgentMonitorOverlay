@@ -216,10 +216,13 @@ export class SquadKeeper {
     });
   }
 
-  /** A 队员 joins (its 领队, or the 调度, started it); a turn it already ended is written now. */
-  join(sessionId: Id, member: Omit<SquadMemberRecord, "since">): void {
+  /**
+   * A 队员 joins (its 领队, or the 调度, started it); a turn it already ended is written now. `since`: from before its first
+   * message was written — 小队动态 puts what the 领队 said under the 事项 it was on at that time (R4-33, 2026-12-09: taken
+   * after, the message was some ms too early in 5 of 40 and not shown).
+   */
+  join(sessionId: Id, member: Omit<SquadMemberRecord, "since">, since = new Date().toISOString()): void {
     const map = readMembers(this.store);
-    const since = new Date().toISOString();
     map[sessionId] = { ...member, since, items: member.item ? [{ item: member.item, since }] : [] };
     writeMembers(this.store, map);
     this.personFromNow(sessionId);
@@ -268,16 +271,16 @@ export class SquadKeeper {
 
   /**
    * A 队员 is given its next 事项 with a message (R3-25). `later`: the message waits for the turn it is in to end, and so
-   * does the 事项 — a handoff before then is still of the one it is on.
+   * does the 事项 — a handoff before then is still of the one it is on. `since`: from before the message, as join's.
    */
-  give(sessionId: Id, item: string, later: boolean): void {
-    this.editMember(sessionId, (m) => (later ? { ...m, next: [...(m.next ?? []), item] } : onto(m, item)));
+  give(sessionId: Id, item: string, later: boolean, since?: string): void {
+    this.editMember(sessionId, (m) => (later ? { ...m, next: [...(m.next ?? []), item] } : onto(m, item, since)));
   }
 
   /** Its turn is over: what waited for that is what it is on now. */
   settleItems(s: Session): void {
     if (inTurnish(s) || !readMembers(this.store)[s.id]?.next?.length) return;
-    this.editMember(s.id, ({ next = [], ...m }) => next.reduce(onto, m as SquadMemberRecord));
+    this.editMember(s.id, ({ next = [], ...m }) => next.reduce((on, item) => onto(on, item), m as SquadMemberRecord));
   }
 
   /**
@@ -600,11 +603,11 @@ export class SquadKeeper {
 /** How many 事项 a 队员 keeps. */
 const ITEMS_KEPT = 50;
 
-/** On a 事项 from now. The same one again (more to do on it) is not a new one, and no longer handed over. */
-function onto(m: SquadMemberRecord, item: string): SquadMemberRecord {
+/** On a 事项 from now (or `since`, never before the last one). The same one again (more to do on it) is not a new one, and no longer handed over. */
+function onto(m: SquadMemberRecord, item: string, since = new Date().toISOString()): SquadMemberRecord {
   const items = itemsOf(m);
   const last = items.at(-1);
-  const next = last?.item === item ? [...items.slice(0, -1), { item, since: last.since }] : [...items, { item, since: new Date().toISOString() }];
+  const next = last?.item === item ? [...items.slice(0, -1), { item, since: last.since }] : [...items, { item, since: last && last.since > since ? last.since : since }];
   return { ...m, item, items: next.slice(-ITEMS_KEPT) };
 }
 
