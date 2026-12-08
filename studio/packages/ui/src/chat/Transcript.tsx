@@ -1,4 +1,4 @@
-import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
 import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
@@ -83,6 +83,9 @@ export type DeliveryAction = "now" | "resend" | "withdraw";
 
 /** A message of the person's → how many of a 领队's 队员's the model read with it (R4-14, squads/leadTalk): shown as a number, whole in 小队动态. */
 export const AlsoReadContext = createContext<ReadonlyMap<string, number> | null>(null);
+
+/** Notices drawn as something else, by their id (a 领队's 领队告诉你 cards, R4-14). */
+export const DrawnAsContext = createContext<ReadonlyMap<string, ReactNode> | null>(null);
 
 /** onDelivery for the person's messages, however deep in the turns they are drawn. */
 const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"]; givingWay: boolean; waitsForSubagents: boolean; sendNowOff?: string; idle?: boolean; canWithdraw?: boolean; withdrawOff?: string }>({ onDelivery: undefined, givingWay: false, waitsForSubagents: false });
@@ -363,6 +366,7 @@ const RowView = memo(function RowView({
 });
 
 function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionItem; busy: boolean; highlights(id: string): Annotation[]; onApprove: TranscriptProps["onApprove"] }) {
+  const drawnAs = useContext(DrawnAsContext);
   switch (item.type) {
     case "user":
       return <UserBubble item={item} />;
@@ -381,7 +385,7 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
         </div>
       );
     case "notice":
-      return <NoticeRow item={item} />;
+      return drawnAs?.get(item.id) ?? <NoticeRow item={item} />;
     case "compaction":
       return <CompactionRow item={item} />;
     case "command":

@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import type { SquadRecap, SquadTold, SquadView } from "@amo-studio/protocol";
 import { relativeTime } from "../lib/status.js";
 import { ackStuck } from "../squads/ack.js";
 import { personName, squadWords, STAND_LABEL, stuckKey, type Person, type SquadNow } from "../squads/model.js";
@@ -69,5 +70,48 @@ export function FocusSquad({ block, open, onToggle, onOpen, goTo, children }: { 
       ))}
       {children}
     </div>
+  );
+}
+
+/** What the 领队 told the person, and a line of 小结 (R4-14 第 3 步): 知道了 takes both, as being at its conversation does. */
+export function FocusLeadWords({ squad, told, recap, onOpen, onAck }: { squad: SquadView; told: readonly (SquadTold & { id: string })[]; recap: SquadRecap | undefined; onOpen(): void; onAck(): void }) {
+  if (!told.length && !recap) return null;
+  const words = recap ? [recap.done.length ? `做完 ${recap.done.length}` : "", recap.asked.length ? `问过领队 ${recap.asked.length}` : ""].filter(Boolean).join(" · ") : "";
+  return (
+    <div className="focus-entry" data-tone={told.length ? "att" : "done"} data-testid="focus-lead-words" data-squad={squad.id}>
+      {told.map((t) => (
+        <button key={t.id} type="button" className="focus-told" onClick={onOpen} title="在工作台打开领队的对话" data-testid="focus-told">
+          <b>领队告诉你 · {t.item}</b>
+          <span>{t.text}</span>
+        </button>
+      ))}
+      <div className="focus-row-line">
+        <button type="button" className="focus-row" onClick={onOpen} title={recap ? [...recap.done, ...recap.asked].map((l) => `${l.name}：${l.text}`).join("\n") : "在工作台打开领队的对话"}>
+          <span className="focus-row-text">
+            <span className="focus-sub" data-testid="focus-recap">
+              {words ? `你不在的时候：${words}` : "看领队的对话"}
+            </span>
+          </span>
+        </button>
+        <button type="button" className="focus-subs-toggle" onClick={onAck} data-testid="focus-lead-ack">
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A 小队's questions: the first, the rest behind 「还有 N 个」. */
+export function FocusFew({ rows }: { rows: ReactNode[] }) {
+  const [all, setAll] = useState(false);
+  return (
+    <>
+      {all ? rows : rows.slice(0, 1)}
+      {!all && rows.length > 1 && (
+        <button type="button" className="focus-subs-toggle" onClick={() => setAll(true)} data-testid="focus-asks-more">
+          还有 {rows.length - 1} 个问题
+        </button>
+      )}
+    </>
   );
 }

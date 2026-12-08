@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadRecap, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
@@ -384,7 +384,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (this.listedFor(sessionId)) return new Set([...DESK_CAPABILITIES.map((c) => DESK_CAPABILITY_TOOL[c]), ...DISPATCH_TOOLS]);
     const s = this.store.getSession(sessionId);
     const squad = s && s.kind !== "sub" && !s.archivedAt ? squadLedBy(this.store, sessionId) : null;
-    return new Set(squad ? squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]) : []);
+    return new Set(squad ? [...squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]), "desk_tell"] : []);
   }
 
   /** The caller, when it is a session of the 工作台主控 task: the 调度. */
@@ -734,6 +734,22 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (change.name) this.renamed(next);
     if (change.name || change.mode) this.squads.event(squad.id, "squad", { event: "changed", by: who, ...(change.name ? { name: next.name } : {}), ...(change.mode ? { mode: next.mode, label: SQUAD_MODE_LABEL[next.mode] } : {}) });
     return next;
+  }
+
+  /** desk_tell (R4-14): 领队告诉你, for a 领队 whatever it was given. */
+  tell(fromId: Id, input: { item?: unknown; text?: unknown }): { item: string; changed: boolean } {
+    this.requireEnabled();
+    const s = this.store.getSession(fromId);
+    const squad = s && s.kind !== "sub" ? squadLedBy(this.store, fromId) : null;
+    if (!s || !squad) throw new HostError("bad_request", "只有小队的领队能用 desk_tell");
+    return this.squads.tell(s, squad, input);
+  }
+
+  /** GET /api/desk/squads/:id/recap: 小结 since the person was last there. */
+  recap(squadId: Id, since: string | null, until: string | null): SquadRecap {
+    this.requireEnabled();
+    if (!since || Number.isNaN(Date.parse(since)) || (until && Number.isNaN(Date.parse(until)))) throw new HostError("bad_request", "since (and until) must be times");
+    return this.squads.recap(squadId, since, until ?? undefined);
   }
 
   /** GET /api/desk/members/:sessionId/given (R4-14): what the 领队 told a 队员 — its first message without the role card Studio put in front, then every message another session sent it. */

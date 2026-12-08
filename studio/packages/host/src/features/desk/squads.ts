@@ -1,11 +1,12 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asyncAnswerText, DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
 import { openedForPersonBy, personToldFromNow, reportWhenFor } from "../sessions/service.js";
 import { handoffOf, peopleOf, personOf, readPass } from "./people.js";
+import { noteLeadChat, readLeadChat, readTold, recapOf, tell } from "./lead-words.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -396,6 +397,7 @@ export class SquadKeeper {
       commits: this.commits(s.id, turn, earlier?.seq ?? 0),
       woke,
     });
+    if (place.role === "领队") noteLeadChat(this.store, this.viewOf(place.squad));
     const lastMap = readLast(this.store);
     lastMap[s.id] = { at, turn: n, state } satisfies SquadLastTurn;
     this.store.setKv(SQUAD_LAST_KEY, JSON.stringify(lastMap));
@@ -475,6 +477,26 @@ export class SquadKeeper {
     this.write(squadId, { type: what, at: new Date().toISOString(), squad: squadId, ...detail });
   }
 
+  // ---- for the person (R4-14, lead-words.ts)
+
+  private viewOf(squadId: Id): SquadView {
+    const v = this.views().find((q) => q.id === squadId);
+    if (!v) throw new HostError("not_found", `没有小队 ${squadId}`);
+    return v;
+  }
+
+  /** desk_tell: a card in the person's chat with the 领队; a line of the reports. Nobody is woken. */
+  tell(s: Session, squad: SquadRecord, input: { item?: unknown; text?: unknown }): { item: string; changed: boolean } {
+    const { told, first } = tell(this.store, s.id, input);
+    this.write(squad.id, { type: "told", at: told.at, ...this.who(s, { squad: squad.id, role: "领队", mode: null, item: told.item }), text: told.text });
+    this.ctx.changed();
+    return { item: told.item, changed: !first };
+  }
+
+  recap(squadId: Id, since: string, until?: string): SquadRecap {
+    return recapOf(this.store, this.viewOf(squadId), join(this.ctx.folder(), DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, squadId), since, until);
+  }
+
   // ---- what the panel and _amo/squads.json show
 
   /** The live 小队 (also the state the windows get). */
@@ -490,13 +512,15 @@ export class SquadKeeper {
       const task = lead?.taskId ? this.store.getTask(lead.taskId) : undefined;
       const ws = lead ? this.store.getWorkspace(lead.workspaceId) : undefined;
       const members = Object.values(pass.members).filter((m) => m.squad === s.id).length;
+      const told = readTold(this.store, s.leadSessionId);
+      const chat = readLeadChat(this.store, s.leadSessionId);
       return {
         id: s.id,
         name: s.name,
         template: s.template,
         mode: s.mode,
         grants: s.grants,
-        lead: { sessionId: s.leadSessionId, title: lead?.title ?? "（找不到这个会话）", taskId: task?.id ?? null, task: task?.title ?? null, project: ws ? (isCommon(ws) ? "公共" : ws.name) : null, archived: !!lead?.archivedAt },
+        lead: { sessionId: s.leadSessionId, title: lead?.title ?? "（找不到这个会话）", taskId: task?.id ?? null, task: task?.title ?? null, project: ws ? (isCommon(ws) ? "公共" : ws.name) : null, ...(told.length ? { told } : {}), ...(chat ? { chat } : {}), archived: !!lead?.archivedAt },
         members,
         sessions: peopleOf(pass, s),
         createdAt: s.createdAt,

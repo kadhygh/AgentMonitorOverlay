@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { inTurn, originLabel, type Session, type SessionItem, type SquadGiven, type SquadView } from "@amo-studio/protocol";
+import { fromMember, inTurn, itemKey, originLabel, splitLeadTalk, type LeadTalk, type Session, type SessionItem, type SquadGiven, type SquadView } from "@amo-studio/protocol";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
 import { relativeTime } from "../lib/status.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { revealRow } from "../task/revealRow.js";
-import { fromMember, rowKey, splitLeadTalk, talkRows, type LeadTalk, type TalkEvent, type TalkRow } from "./leadTalk.js";
+import { rowKey, talkRows, withTold, type TalkEvent, type TalkRow } from "./leadTalk.js";
+import { OPEN_FEED_EVENT } from "./LeadWords.js";
 
-// 小队动态 (R4-14 第 2 步, 2026-12-08, plans/lead-talk.md 「B」): one line over the 领队's conversation — what its 队员 last sent or
+// 小队动态 (R4-14 第 2 步, 2026-12-08, plans/done/lead-talk.md 「B」): one line over the 领队's conversation — what its 队员 last sent or
 // it last wrote about them — that opens to a row per 事项, each with every message whole. 全部按时间看 is the conversation as it
 // was before: every turn in its place.
 
@@ -30,6 +31,8 @@ const keep = (key: string, leadId: string, value: unknown) => {
 export interface LeadTalkView {
   squad: SquadView;
   talk: LeadTalk;
+  /** What the conversation shows now, with the 领队告诉你 cards. */
+  shown: readonly SessionItem[];
   all: boolean;
   setAll(all: boolean): void;
 }
@@ -44,6 +47,10 @@ export function useLeadTalk(squad: SquadView | undefined, session: Session | nul
   const isMember = useMemo(() => (squad ? fromMember(squad, sessions) : null), [members]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = !!session && inTurn(session.status);
   const talk = useMemo(() => (isMember ? splitLeadTalk(items, isMember, running) : null), [items, isMember, running]);
+
+  const told = squad?.lead.told;
+  const toldId = told?.map((t) => `${t.key} ${t.at}`).join("|") ?? "";
+  const shown = useMemo(() => withTold(all || !talk ? items : talk.chat, told ?? []), [items, talk, all, toldId]); // eslint-disable-line react-hooks/exhaustive-deps -- the cards by content
 
   // Going to a row the chat does not have (a search hit, a 书签, 批注, 看这一轮): everything is shown first.
   const now = useRef({ talk, all });
@@ -64,10 +71,11 @@ export function useLeadTalk(squad: SquadView | undefined, session: Session | nul
 
   return useMemo(
     () =>
-      squad && talk?.rounds.length
+      squad && talk && (talk.rounds.length || toldId)
         ? {
             squad,
             talk,
+            shown,
             all,
             setAll: (v) => {
               setAllState(v);
@@ -75,7 +83,7 @@ export function useLeadTalk(squad: SquadView | undefined, session: Session | nul
             },
           }
         : null,
-    [squad, talk, all, leadId],
+    [squad, talk, shown, toldId, all, leadId],
   );
 }
 
@@ -85,12 +93,12 @@ const oneLine = (text: string) => text.replace(/^【[^】\n]*】[^\n]*\n+/, "").
 const eventMark = (e: TalkEvent): { mark: string; tone: string } =>
   e.kind !== "wrote" ? { mark: "›", tone: "rest" } : e.origin?.kind === "report" ? (e.origin.state === "failed" ? { mark: "✕", tone: "bad" } : e.origin.state === "stopped" ? { mark: "○", tone: "rest" } : { mark: "✓", tone: "done" }) : { mark: "?", tone: "rest" };
 
-const eventLabel = (e: TalkEvent): string => (e.kind === "given" ? "领队交代" : e.kind === "reply" ? "领队的回复" : `${e.origin ? originLabel(e.origin) : "队员"}${e.read === false ? "（领队还没读到）" : ""}`);
+const eventLabel = (e: TalkEvent): string => (e.kind === "given" ? "领队交代" : e.kind === "told" ? "领队告诉你" : e.kind === "reply" ? "领队的回复" : `${e.origin ? originLabel(e.origin) : "队员"}${e.read === false ? "（领队还没读到）" : ""}`);
 
 export function LeadFeed({ link, view, sessions, onJump }: { link: HostLink; view: LeadTalkView; sessions: readonly Session[]; onJump(sessionId: string): void }) {
   const { squad, talk, all, setAll } = view;
   const leadId = squad.lead.sessionId;
-  const rows = useMemo(() => talkRows(talk, squad, sessions), [talk, squad, sessions]);
+  const rows = useMemo(() => talkRows(talk, squad, sessions, squad.lead.told), [talk, squad, sessions]);
   const [open, setOpen] = useState(false);
   const [row, setRow] = useState<string | null>(null);
   const [more, setMore] = useState(false);
@@ -110,7 +118,8 @@ export function LeadFeed({ link, view, sessions, onJump }: { link: HostLink; vie
     if (!open) setSince(seen);
     setOpen(!open);
   };
-  const fresh = seen ? rows.filter((r) => r.at > seen).length : 0;
+  // (What the 领队 told the person is in the chat itself.)
+  const fresh = seen ? rows.filter((r) => r.at > seen && r.events.some((e) => e.kind !== "told")).length : 0;
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -127,6 +136,23 @@ export function LeadFeed({ link, view, sessions, onJump }: { link: HostLink; vie
       window.removeEventListener("keydown", key);
     };
   }, [open]);
+  // From a 领队告诉你 card or 小结: at that 事项.
+  const rowsNow = useRef(rows);
+  rowsNow.current = rows;
+  const begin = useRef(() => undefined as void);
+  begin.current = () => setSince(seen);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const to = (e as CustomEvent<{ leadId: string; rows: string[]; item?: string }>).detail;
+      if (to.leadId !== leadId) return;
+      begin.current();
+      setOpen(true);
+      setMore(true);
+      setRow((rowsNow.current.find((r) => to.rows.includes(r.key)) ?? rowsNow.current.find((r) => to.item && itemKey(r.name) === to.item))?.key ?? null);
+    };
+    window.addEventListener(OPEN_FEED_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FEED_EVENT, onOpen);
+  }, [leadId]);
   if (!latest) return null;
   const last = latest.events.at(-1);
   const shown = more ? rows : rows.slice(0, ROWS);
@@ -141,7 +167,7 @@ export function LeadFeed({ link, view, sessions, onJump }: { link: HostLink; vie
             </span>
           )}
           <span className="lead-feed-name">{latest.name}</span>
-          <span className="lead-feed-text">{latest.running ? "领队正在处理…" : last ? `${last.kind === "reply" ? "领队：" : ""}${oneLine(last.text)}` : ""}</span>
+          <span className="lead-feed-text">{latest.running ? "领队正在处理…" : last ? `${last.kind === "reply" || last.kind === "told" ? "领队：" : ""}${oneLine(last.text)}` : ""}</span>
           <span className="sq-time">{relativeTime(latest.at)}</span>
           <span aria-hidden="true">{open ? "▴" : "▾"}</span>
         </button>
@@ -223,12 +249,12 @@ function FeedRow({ link, squad, r, fresh, open, onOpen, onTurn, onJump }: { link
         </span>
         <span className="lead-feed-name">{r.name}</span>
         {fresh && <span className="lead-feed-new">新</span>}
-        <span className="lead-feed-text">{open ? "" : r.running ? "领队正在处理…" : last ? `${last.kind === "reply" ? "领队：" : ""}${oneLine(last.text)}` : ""}</span>
+        <span className="lead-feed-text">{open ? "" : r.running ? "领队正在处理…" : last ? `${last.kind === "reply" || last.kind === "told" ? "领队：" : ""}${oneLine(last.text)}` : ""}</span>
         <span className="sq-time">{relativeTime(r.at)}</span>
       </button>
       {open && (
         <div className="lead-feed-body" ref={body}>
-          {(given === "failed" || !r.sessionId) && <p className="lead-feed-note">这个队员的会话读不到了（可能删掉了），领队交代它的话看「全部按时间看」。</p>}
+          {(given === "failed" || (!r.sessionId && wrote)) && <p className="lead-feed-note">这个队员的会话读不到了（可能删掉了），领队交代它的话看「全部按时间看」。</p>}
           {events.map((e) => (
             <article key={e.id} className={`lead-feed-event ${e.kind}`} data-testid="lead-feed-event" data-kind={e.kind}>
               <div className="lead-feed-who">

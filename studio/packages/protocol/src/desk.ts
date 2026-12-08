@@ -190,6 +190,41 @@ export interface SquadGiven {
   text: string;
 }
 
+/**
+ * 领队告诉你 (R4-14 第 3 步, desk_tell): what the 领队 wants the person to know, a card in their chat. One per 事项 (`key`: its
+ * number, or the whole name without one): told again it changes, and moves down only when the person has spoken since.
+ */
+export interface SquadTold {
+  key: string;
+  item: string;
+  text: string;
+  at: Timestamp;
+  /** Where it stands in the conversation. */
+  placedAt: Timestamp;
+  /** What it said before, oldest first. */
+  before: Array<{ at: Timestamp; text: string }>;
+}
+
+/** The last the 领队 said in the chat (not to its 队员's messages): what Focus shows of it. `at` "": nothing yet. */
+export interface LeadChat {
+  at: Timestamp | "";
+  text: string;
+}
+
+/** 小结: what a 小队 did while the person was away from its 领队, from its reports and the 领队's rows, without a model. */
+export interface SquadRecap {
+  /** Handed over, each 事项 once. */
+  done: SquadRecapLine[];
+  /** Came to the 领队 with something, each 队员 once. */
+  asked: SquadRecapLine[];
+}
+export interface SquadRecapLine {
+  sessionId: Id;
+  name: string;
+  at: Timestamp;
+  text: string;
+}
+
 /** Which 小队 a question came from (DecisionRequest.squad, A4): copied when asked, so the card stays right afterwards; an open one follows a 改名 (R4-6). */
 export interface DecisionSquad {
   /** The 小队's id, or DISPATCH_SQUAD for the 调度's own 队员. */
@@ -246,7 +281,7 @@ export interface SquadView {
   template: string;
   mode: SquadMode;
   grants: DeskCapability[];
-  lead: { sessionId: Id; title: string; taskId: Id | null; task: string | null; project: string | null; archived: boolean };
+  lead: { sessionId: Id; title: string; taskId: Id | null; task: string | null; project: string | null; archived: boolean; /** R4-14. */ told?: SquadTold[]; chat?: LeadChat };
   members: number;
   /** Its 领队, 队员 and what they opened, each followed by its own; archived ones left out. */
   sessions: SquadSession[];

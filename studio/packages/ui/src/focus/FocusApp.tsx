@@ -3,7 +3,7 @@ import { nameLine, remoteHeldTasks, type Session, type StateSnapshot } from "@am
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
-import { hangsUnderOf, interruptedSince, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
+import { hangsUnderOf, interruptedSince, leadsTalking, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
 import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { liveDecisions } from "../lib/decisions.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
@@ -23,8 +23,9 @@ import { usePetSkin } from "./petSkin.js";
 import { FocusEntry, isToReview, summary, TO_REVIEW } from "./FocusEntry.js";
 import { PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
 import { StatusWord } from "./StatusWord.js";
-import { FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
+import { FocusFew, FocusLeadWords, FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
 import { useStuckAcks } from "../squads/ack.js";
+import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
 import { isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
 import { ALSO_MINE_KEY, PINNED_KEY, pinnedSession, SUBS_OPEN_KEY } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
@@ -197,7 +198,7 @@ export function FocusApp() {
   useEffect(() => void (liveSessionsId !== null && subsOpen.keepOnly(new Set(liveSessionsId.split("|")))), [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const waiting = live ? needsMe(live).filter(mine) : [];
-  const finished = live ? unseenSessions(live.sessions, seenData).filter((s) => !waiting.includes(s) && mine(s)) : [];
+  const finished = live ? leadsTalking(unseenSessions(live.sessions, seenData), live.squads, seenData).filter((s) => !waiting.includes(s) && mine(s)) : [];
   // Seen means reviewed (我知道了, 在工作台打开, or looked at in the workbench) and it leaves at once, open or not
   // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
   // title folded it). Opening it here no longer counts as seeing it.
@@ -207,7 +208,11 @@ export function FocusApp() {
   const relays = live ? pendingRelays.filter((r) => live.tasks.some((t) => t.id === r.toTaskId && !t.archivedAt)) : [];
   // The waiting messages with an entry of their own here (a 传话's is its card).
   const mails = mailAsks.filter((m) => !m.relayId);
-  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...mails.map((m) => `mail:${m.id}`)]);
+  // 领队告诉你 (R4-14) not seen yet: 知道了 here, or being at the 领队's conversation.
+  const leadHere = useLeadHere();
+  const told = (live?.squads ?? []).flatMap((q) => (q.lead.told ?? []).filter((t) => t.at > (leadHere[q.lead.sessionId]?.at ?? "")).map((t) => ({ ...t, squadId: q.id, id: `told:${q.id}:${t.key}:${t.at}` })));
+  const recaps = useRecaps(host.kind === "ready" ? host.link : null, live?.squads ?? []);
+  const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...told.map((t) => t.id), ...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...mails.map((m) => `mail:${m.id}`)]);
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the keys by content
@@ -246,7 +251,7 @@ export function FocusApp() {
   const reviewKeys = new Set(attentionKeys(toReview, [], []));
   // Green when everything new is finished work to look at.
   const calm = alerting && keys.every((k) => seen.has(k) || reviewKeys.has(k));
-  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck - toReview.length;
+  const things = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck + told.length - toReview.length;
   // Folded, Focus opens by itself for something new that needs the person — not for finished work to look at (the tile
   // shows that) — and folds again once nothing does; with the pointer on it, when the pointer leaves.
   const needKeys = keys.filter((k) => !reviewKeys.has(k));
@@ -349,7 +354,7 @@ export function FocusApp() {
   }
 
   const { state, link } = host;
-  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck;
+  const needs = waiting.length + finished.length + asks.length + proposals.length + plans.length + relays.length + teamSends.length + canvasAsks.length + pairAsks.length + taskAsks.length + mails.length + stuck + told.length;
   const running = state.sessions.filter((s) => !s.archivedAt && s.status === "running" && mine(s)).length;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
@@ -370,7 +375,7 @@ export function FocusApp() {
   // A block for each 小队 with something going on: what is its is there and nowhere else (a pinned task's session is on top).
   const blocks: FocusSquadBlock[] = squads
     .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id) }))
-    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id));
+    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id) || recaps.has(b.now.squad.id) || told.some((t) => t.squadId === b.now.squad.id));
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
   const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
@@ -440,6 +445,8 @@ export function FocusApp() {
       pin={s.taskId ? <PinButton pinned={false} onToggle={() => pins.toggle(s.taskId!)} /> : undefined}
       onOpen={squadOf(s.id) ? () => goTo(s.id, null) : undefined}
       cut={interruptedSince(s, state.sessions, seenData).length}
+      // Its last words in the chat, not its reply to a 队员.
+      words={s.status === "idle" || s.status === "completed" ? state.squads?.find((q) => q.lead.sessionId === s.id)?.lead.chat?.text : undefined}
     />
   );
 
@@ -636,7 +643,8 @@ export function FocusApp() {
               const first = b.now.lead ?? b.now.people[0];
               return (
                 <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)}>
-                  {asks.filter((d) => squadOf(d.sessionId) === id).map(askCard)}
+                  <FocusLeadWords squad={b.now.squad} told={told.filter((t) => t.squadId === id)} recap={recaps.get(id)?.recap} onOpen={() => goTo(b.now.squad.lead.sessionId, null)} onAck={() => readRecap(b.now.squad.lead.sessionId)} />
+                  <FocusFew rows={asks.filter((d) => squadOf(d.sessionId) === id).map(askCard)} />
                   {shown.filter((s) => squadOf(s.id) === id).map(entry)}
                 </FocusSquad>
               );

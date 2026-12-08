@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { MessageOrigin, SessionItem, SquadView } from "@amo-studio/protocol";
+import { fromMember, itemKey, splitLeadTalk, type MessageOrigin, type SessionItem, type SquadTold, type SquadView } from "@amo-studio/protocol";
 import { buildTranscript } from "../chat/turns.js";
-import { fromMember, splitLeadTalk, talkRows } from "./leadTalk.js";
+import { arrive, awaySpan } from "./leadHere.js";
+import { talkRows, withTold } from "./leadTalk.js";
 
-// 领队对话分流 (R4-14 第 2 步, plans/lead-talk.md): what is with the person stays in the chat, what a 队员 set off goes to 小队动态,
+// 领队对话分流 (R4-14 第 2 步, plans/done/lead-talk.md): what is with the person stays in the chat, what a 队员 set off goes to 小队动态,
 // what cannot be told stays. Rows as the runtimes store them: Claude's message before its turn, Codex's behind it.
 
 const T0 = Date.parse("2026-12-08T10:00:00Z");
@@ -272,5 +273,67 @@ describe("talkRows", () => {
       ["reply", "先看\n\n筛选合了"],
     ]);
     expect(rows[0]!.events.at(-1)!.text).toBe("两件都看了");
+  });
+});
+
+describe("领队告诉你, 小结", () => {
+  const told = (item: string, placed: number, text: string, before: SquadTold["before"] = []): SquadTold => ({ key: itemKey(item), item, text, at: at(placed), placedAt: at(placed), before });
+
+  it("one card per number", () => {
+    expect(["R4-14 · 分流", "r4-14：第 3 步", "R4-14"].map(itemKey)).toEqual(["r4-14", "r4-14", "r4-14"]);
+    expect(itemKey("R4-1 · 列表")).not.toBe(itemKey("R4-14 · 分流"));
+    expect(itemKey("整理 文档")).toBe("整理 文档");
+  });
+
+  it("stands behind the turn that ran where it was placed, also one the chat does not show; a turn stays one", () => {
+    const t = talk();
+    t.me(0, "查一下");
+    t.start(1, "t1");
+    t.tool(2);
+    t.say(6, "查到了");
+    t.end(7);
+    t.report(10, "a", "做完了");
+    t.start(11, "t2");
+    t.say(14, "合了");
+    t.end(15);
+    t.me(20, "好");
+    const s = t.split();
+    const cards = [told("R1 · 筛选", 3, "第一张"), told("R2 · 列表", 12, "第二张")];
+    const shown = withTold(s.chat, cards);
+    expect(words(shown)).toEqual(["查一下", "查到了", "第一张", "第二张", "好"]);
+    expect(buildTranscript(shown, false)[0]!.answer?.id).toBe("查到了");
+    // The same rows while nothing about them changes: the turns they stand in are not drawn again.
+    expect(withTold(s.chat, cards).filter((i) => i.type === "notice")).toEqual(shown.filter((i) => i.type === "notice"));
+    expect(withTold(s.chat, cards).find((i) => i.type === "notice")).toBe(shown.find((i) => i.type === "notice"));
+    expect(words(withTold(t.items, cards))).toEqual(["查一下", "查到了", "第一张", "做完了", "合了", "第二张", "好"]);
+  });
+
+  it("is in its 事项's row of 小队动态 with what it said before, or in one of its own", () => {
+    const t = talk();
+    t.report(40, "a", "做完了");
+    t.start(41, "t1");
+    t.say(42, "合了");
+    t.end(45);
+    const rows = talkRows(t.split(), squad, [], [told("R1 · 筛选上线", 50, "能用了", [{ at: at(41.5), text: "快好了" }]), told("备份", 60, "坏了")]);
+    expect(rows.map((r) => [r.name, r.events.map((e) => `${e.kind} ${e.text.split("\n").at(-1)}`)])).toEqual([
+      ["备份", ["told 坏了"]],
+      ["R1 · 筛选", ["wrote 做完了", "told 快好了", "reply 合了", "told 能用了"]],
+    ]);
+  });
+
+  it("away is ten minutes without a sign of being there; a 小结 not read goes on from where it began", () => {
+    const now = (min: number) => at(min * 60);
+    const ms = (min: number) => Date.parse(now(min));
+    expect(awaySpan(undefined, ms(0))).toBeNull();
+    let here = arrive(undefined, now(0));
+    expect(awaySpan(here, ms(9))).toBeNull();
+    expect(awaySpan(here, ms(11))).toEqual({ from: now(0) });
+    here = arrive(here, now(5));
+    expect(here).toEqual({ at: now(5) });
+    here = arrive(here, now(30));
+    expect(awaySpan(here, ms(31))).toEqual({ from: now(5), to: now(30) });
+    here = arrive(here, now(32));
+    expect(awaySpan(here, ms(60))).toEqual({ from: now(5) });
+    expect(awaySpan(arrive(here, now(60)), ms(60))).toEqual({ from: now(5), to: now(60) });
   });
 });

@@ -197,9 +197,13 @@ export const MODE_DUTY: Record<SquadMode, string> = {
 const LEAD_DUTY =
   "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。人可以在小队页改队员的档位，以 _amo/squads.json 为准。";
 
-/** Asking the person (R4-14, 2026-12-08, plans/lead-talk.md; the user: 「多次重复说xxxx等3个问题再等你」). */
+/** Asking the person (R4-14, 2026-12-08, plans/done/lead-talk.md; the user: 「多次重复说xxxx等3个问题再等你」). */
 const LEAD_ASKS =
   "要人拍板的事用 decision_request 问，一件事一张：item 写哪件事，options 写选项，recommend 写你建议的那个，background 写一两句背景。卡片钉在人和你对话的输入框上面，人没答之前一直在。所以不要把问题只写在回复里，也不要在别的回复里再催、再数一遍还有几个在等。人在对话里直接答了，用 withdraw 撤掉那张；情况变了用 edit 改。手动、半自动的队员直接问人的问题也显示在那里，人的回答直接回给队员，不用你转述、也不叫醒你；问了什么、答了什么在回报的 asked、answered 行。自动档的队员来问你、你定不了的，由你发卡片问人，答了再转给它。";
+
+/** What the person is told without asking (R4-14 第 3 步). */
+const LEAD_TELLS =
+  "队员的消息引起的那几轮，你的回复不在人和你的聊天里，在「小队动态」里，人默认不看。人必须知道的用 desk_tell 说：做完了可以看、可以验的，影响到人的问题，要人动手的。写结论，几句话。同一件事用同一个编号，情况变了再发一次就是改原来那张。平常的进度不用发，人回来时 Studio 会列出做完了哪些。人正在和你说话的那一轮，直接回复就行，不用再发卡片。";
 
 /**
  * The head of the role card of a 执行 session in a 小队 (R3-15, 12-04): 「你在 AMO Studio 里的角色：执行」 and its duty
@@ -241,6 +245,8 @@ export function leadCard(s: SquadRecord): string {
     LEAD_DUTY,
     "",
     LEAD_ASKS,
+    "",
+    LEAD_TELLS,
     "",
     `- 你能用的派活工具：${has.length ? has.map((c) => `${DESK_CAPABILITY_LABEL[c]}（desk_${c}）`).join("、") : "还没有"}${lacks.length ? `；没有 ${lacks.map((c) => DESK_CAPABILITY_LABEL[c]).join("、")}：要用时请调度补，或者人在工作台的小队面板里勾上` : ""}`,
     `- 队员默认的档：${SQUAD_MODE_LABEL[s.mode]}（${s.mode}）`,

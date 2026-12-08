@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Session, Task } from "@amo-studio/protocol";
+import type { Session, SquadView, Task } from "@amo-studio/protocol";
 import { needsPerson } from "./status.js";
 
 // When the person last looked at each session in the workbench (2026-10-15). Focus lists a session whose reply ended,
@@ -35,6 +35,15 @@ export function readSeen(storage: Pick<Storage, "getItem" | "setItem"> | null = 
     // no storage: nothing is remembered
   }
   return fresh;
+}
+
+/**
+ * A 领队 is to look at only for what it said in its chat (R4-14, SquadView.lead.chat): a turn its 队员's messages set off
+ * changes nothing for the person. Failed or stopped it is as any other.
+ */
+export function leadsTalking(sessions: readonly Session[], squads: readonly Pick<SquadView, "lead">[] | undefined, data: SeenData): Session[] {
+  const chat = new Map((squads ?? []).flatMap((q) => (q.lead.chat ? [[q.lead.sessionId, q.lead.chat.at] as const] : [])));
+  return sessions.filter((s) => !chat.has(s.id) || s.status === "error" || s.status === "interrupted" || chat.get(s.id)! > maxIso(data.since, data.seen[s.id]));
 }
 
 /** The person looked at these sessions now. */

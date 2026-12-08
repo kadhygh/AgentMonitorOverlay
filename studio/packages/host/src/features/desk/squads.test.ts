@@ -110,17 +110,17 @@ describe("小队", () => {
     await until(() => userTexts(lead.id).some((t) => t.includes("接着管 AMO 维护") && t.includes("小队「AMO 维护」：你是领队")));
     expect(roleCard(service, lead.id)).toContain("小队「AMO 维护」：你是领队");
     expect(roleCard(service, lead.id)).toContain(join(folder, "_amo", "reports", squad.id));
-    expect(names(lead.id).sort()).toEqual(["desk_message", "desk_session_start"]);
+    expect(names(lead.id).sort()).toEqual(["desk_message", "desk_session_start", "desk_tell"]);
     expect(names(dispatch.id)).toEqual(expect.arrayContaining(["desk_squad_start", "desk_squad_update", "desk_task_create"]));
     await expect(service.desk.createTask(lead.id, { project: "alpha", title: "x" })).rejects.toThrow(/没有「建任务」这项能力：找调度补/);
     await expect(service.desk.startSquad(lead.id, { template: "通用小队", sessionId: lead.id })).rejects.toThrow(/只有调度/);
     await expect(service.desk.startSquad(dispatch.id, { template: "通用小队", sessionId: lead.id })).rejects.toThrow(/已经是小队「AMO 维护」的领队/);
 
     service.desk.updateSquad(dispatch.id, squad.id, { grant: ["task_create"], revoke: ["message"] });
-    expect(names(lead.id).sort()).toEqual(["desk_session_start", "desk_task_create"]);
+    expect(names(lead.id).sort()).toEqual(["desk_session_start", "desk_task_create", "desk_tell"]);
     // The person in the 小队 panel: the whole set.
     service.desk.updateSquad(null, squad.id, { grants: ["message"] });
-    expect(names(lead.id)).toEqual(["desk_message"]);
+    expect(names(lead.id)).toEqual(["desk_message", "desk_tell"]);
     // The 领队's own turns are written too (its reply to the message).
     await until(() => reportLines(folder, squad.id).some((l) => l.type === "turn"));
     expect(reportLines(folder, squad.id).find((l) => l.type === "turn")).toMatchObject({ session: { id: lead.id, role: "领队" }, state: "done" });
@@ -144,11 +144,11 @@ describe("小队", () => {
     await expect(service.desk.updateSquad(null, squad.id, { grants: ["message"] })).rejects.toThrow(/已经归档了/);
     // 恢复 (the 调度 too): what it had.
     await service.desk.updateSquad(dispatch.id, squad.id, { end: false });
-    expect(names(lead.id)).toEqual(["desk_message"]);
+    expect(names(lead.id)).toEqual(["desk_message", "desk_tell"]);
     // One 解散 before 12-07 (nothing kept of what it had): the template's.
     writeSquads(store, readSquads(store).map((s) => ({ ...s, endedAt: "2026-12-05T00:00:00.000Z", grants: [] })));
     await service.desk.updateSquad(null, squad.id, { end: false });
-    expect(names(lead.id)).toHaveLength(5);
+    expect(names(lead.id)).toHaveLength(6);
   }, 30_000);
 
   it("starts a new 领队 in a project, the 小队's own and in no task, with its card at the head of its first message, the person's session", async () => {
@@ -299,7 +299,7 @@ describe("小队", () => {
     await service.desk.updateSquad(null, squad.id, { end: false });
     // The one archived before it stays archived.
     expect([lead, a, b, sub].map((s) => !!store.getSession(s.id)!.archivedAt)).toEqual([false, false, false, true]);
-    expect(names(lead.id).sort()).toEqual(["desk_message", "desk_session_archive", "desk_session_start", "desk_task_create"]);
+    expect(names(lead.id).sort()).toEqual(["desk_message", "desk_session_archive", "desk_session_start", "desk_task_create", "desk_tell"]);
     expect(reportLines(folder, squad.id).filter((l) => l.type === "squad").map((l) => l.event)).toEqual(["started", "ended", "restored"]);
   }, 60_000);
 
@@ -406,7 +406,7 @@ describe("小队 第二批", () => {
     expect(squad).toMatchObject({ name: "通用小队", grants: ["session_start"], lead: { sessionId: session.id, taskId: null, project: "alpha" } });
     expect(session).toMatchObject({ taskId: null, squadId: squad.id, workspaceId: alpha.id });
     expect(userTexts(session.id)[0]).toMatch(/^## 小队「通用小队」：你是领队[\s\S]*把 alpha 的待办理一遍/);
-    expect(names(session.id)).toEqual(["desk_session_start"]);
+    expect(names(session.id)).toEqual(["desk_session_start", "desk_tell"]);
     expect(reportLines(folder, squad.id)[0]).toMatchObject({ type: "squad", event: "started", by: "person" });
     await idle(session.id);
 
@@ -732,6 +732,53 @@ describe("小队 第二批", () => {
     const held = { id: "u", sessionId: lead.id, seq: 1, createdAt: "2026-12-08T00:00:00.000Z", type: "user" as const, text: "x", delivery: "held" as const };
     expect(withDelivery(held, "waiting").readAt).toBeUndefined();
     expect(withDelivery(held, undefined)).toMatchObject({ text: "x", readAt: expect.any(String) });
+  }, 30_000);
+
+  it("领队告诉你 and 小结 (R4-14): one card per 事项, moved only once the person has spoken; what was done and asked since; the 领队's last words in the chat", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const view = () => service.desk.squadsView().squads.find((q) => q.id === squad.id)!;
+    await service.sessions.sendMessage(lead.id, "先说说打算");
+    await answered(lead.id);
+    await until(() => !!view().lead.chat?.at);
+    const chat = view().lead.chat!;
+    expect(chat.text).toBeTruthy();
+
+    // Whatever it was given; nobody else.
+    await service.desk.updateSquad(null, squad.id, { grants: [] });
+    expect(service.desk.toolsFor(lead.id)).toEqual(new Set(["desk_tell"]));
+    expect(() => service.desk.tell(dispatch.id, { item: "x", text: "y" })).toThrow(/领队/);
+    expect((await tool(lead.id, "desk_tell", { item: "R6 · 备份", text: "旧备份恢复不了" })).error).toBe(false);
+    const first = view().lead.told!;
+    expect(first).toMatchObject([{ key: "r6", item: "R6 · 备份", text: "旧备份恢复不了", before: [] }]);
+    await tool(lead.id, "desk_tell", { item: "R6 · 备份修好了", text: "能恢复了" });
+    expect(view().lead.told).toMatchObject([{ key: "r6", text: "能恢复了", placedAt: first[0]!.placedAt, before: [{ text: "旧备份恢复不了" }] }]);
+    expect(reportLines(folder, squad.id).filter((l) => l.type === "told")).toHaveLength(2);
+    await service.sessions.sendMessage(lead.id, "好");
+    await answered(lead.id);
+    await tool(lead.id, "desk_tell", { item: "R6", text: "12 份都试过" });
+    expect(view().lead.told).toHaveLength(1);
+    expect(view().lead.told![0]!.placedAt > first[0]!.placedAt).toBe(true);
+    expect((await tool(lead.id, "desk_tell", { item: "R6", text: "" })).error).toBe(true);
+
+    // A 队员 comes to it and hands over: in the 小结 of that time, not in its chat.
+    await service.desk.updateSquad(null, squad.id, { grants: ["session_start"] });
+    const since = new Date().toISOString();
+    const r1 = await service.desk.startSession(lead.id, { text: "修列表", mode: "semi", item: "R1 · 列表" });
+    await idle(r1.id);
+    const before = view().lead.chat!;
+    await tool(r1.id, "mailbox_send", { toSessionId: lead.id, text: "按钮叫什么？" });
+    await until(() => userTexts(lead.id).some((t) => t.includes("按钮叫什么？")));
+    await answered(lead.id);
+    await tool(r1.id, "handoff_submit", { summary: "列表修好了\n细节" });
+    await until(() => userTexts(lead.id).some((t) => t.includes("列表修好了")));
+    await answered(lead.id);
+    expect(service.desk.recap(squad.id, since, null)).toMatchObject({ done: [{ sessionId: r1.id, name: "R1 · 列表", text: "列表修好了" }], asked: [{ sessionId: r1.id, name: "R1 · 列表", text: "按钮叫什么？" }] });
+    expect(service.desk.recap(squad.id, new Date().toISOString(), null)).toEqual({ done: [], asked: [] });
+    expect(service.desk.recap(squad.id, "2026-01-01T00:00:00.000Z", since)).toEqual({ done: [], asked: [] });
+    expect(() => service.desk.recap(squad.id, "x", null)).toThrow();
+    expect(view().lead.chat).toEqual(before);
   }, 30_000);
 
   it("a question of the model's own is in the reports as a card's is; 卡住 says where (R4-14)", async () => {

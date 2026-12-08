@@ -16,6 +16,8 @@ import type { CopyStatus } from "../remote/remote.js";
 import { mainSessionId } from "../viewer/owner.js";
 import { LeadDock } from "../squads/LeadDock.js";
 import { useLeadTalk } from "../squads/LeadFeed.js";
+import { readRecap, useBeingThere, useRecaps } from "../squads/leadHere.js";
+import { RecapCard } from "../squads/LeadWords.js";
 import { Thread } from "./Thread.js";
 import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
@@ -135,6 +137,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
       const sent = await orStartOver((over) => call(link, "POST /api/sessions/:id/messages", { id: session.id }, { ...over, text, ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(subsessions.length ? { subsessions } : {}) }), asking);
       if (!sent) return false;
       annotationRefs.sent();
+      // Back at work with the 领队: its 小结 is read.
+      if (led) readRecap(led.lead.sessionId);
       return true;
     } catch (err) {
       onError(err instanceof HostApiError ? err.message : String(err));
@@ -169,6 +173,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
 
   const led = session && !copy ? squads?.find((q) => q.lead.sessionId === session.id) : undefined;
   const leadTalk = useLeadTalk(led, session, sessions, items);
+  useBeingThere(led ? led.lead.sessionId : null, led?.lead.told?.map((t) => t.at).join("|") ?? "");
+  const recap = useRecaps(link, led ? [led] : []).get(led?.id ?? "");
   const squadJump = (id: string) => (led && onSquadJump ? onSquadJump(led.id, id) : onJump(id));
   return (
     <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} windowSession={session ? mainSessionId(sessions, session.id) : null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
@@ -213,7 +219,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotations={annotations}
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
-        {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={squadJump} />, leadTalk, onSquadJump: squadJump } : {})}
+        {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={squadJump} />, leadTalk, onSquadJump: squadJump, afterChat: recap && <RecapCard got={recap} squad={led} sessions={sessions} decisions={decisions} /> } : {})}
       />
       {startOverDialog}
     </FileLinks>

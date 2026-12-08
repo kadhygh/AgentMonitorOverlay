@@ -7,8 +7,10 @@ import { readSelection, type SelectionAnchor } from "../lib/selection.js";
 import { ReplyNav } from "./ReplyNav.js";
 import { navHistory } from "../shell/navHistory.js";
 import { FindBar } from "../gitreview/FindBar.js";
-import { AlsoReadContext, Transcript, type DeliveryAction } from "../chat/Transcript.js";
+import { AlsoReadContext, DrawnAsContext, Transcript, type DeliveryAction } from "../chat/Transcript.js";
 import { LeadFeed, type LeadTalkView } from "../squads/LeadFeed.js";
+import { toldId } from "../squads/leadTalk.js";
+import { ToldCard } from "../squads/LeadWords.js";
 import { SubagentStatusContext } from "../chat/ProcessRows.js";
 import { useScrollOnSend, useTranscriptView } from "../chat/prefs.js";
 import { IconArrowDown, IconArrowUp, IconStop } from "../chat/icons.js";
@@ -139,6 +141,8 @@ interface ThreadProps {
   /** A 领队's: its 队员's turns are in 小队动态 over the conversation (squads/LeadFeed), unless 全部按时间看. */
   leadTalk?: LeadTalkView | null;
   onSquadJump?(sessionId: string): void;
+  /** Under the last turn (a 领队's 小结, squads/LeadWords). */
+  afterChat?: ReactNode;
   /**
    * 远程 (step 2): the session is a copy of one on another computer. `blocked`: why nothing can be sent or answered now
    * (that computer is away: the draft stays, the send button greys); `revoked`: the grant is gone, read only.
@@ -150,9 +154,11 @@ interface ThreadProps {
 const NO_DECISIONS: readonly DecisionRequest[] = [];
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, leadTalk = null, onSquadJump, remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
+  const told = leadTalk?.squad.lead.told;
+  const toldCards = useMemo(() => new Map((told ?? []).map((t): [string, ReactNode] => [toldId(t), <ToldCard key={t.key} told={t} leadId={session?.id ?? ""} />])), [told?.map((t) => `${t.key} ${t.at}`).join("|"), session?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- by content
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -346,7 +352,7 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   };
-  useLayoutEffect(toBottom, [items, session?.status]);
+  useLayoutEffect(toBottom, [items, leadTalk?.shown, !!afterChat, session?.status]);
   // 后退 back here: where it had been read, not the end; once the messages are in.
   const restoreTo = useRef(initialScroll);
   // …and the first "a new session: follow its end" below is not for this one.
@@ -768,8 +774,11 @@ ${d}` : back));
                 {/* A remote session's approvals grey while its computer is away (or the grant is gone): they are checked again there. */}
                 <SubagentStatusContext.Provider value={subagentStatus}>
                   <AlsoReadContext.Provider value={split?.also ?? null}>
-                  <Transcript session={session} items={split?.chat ?? items} {...(split ? { elsewhere: "领队正在处理队员的消息，在上面的「小队动态」里" } : {})} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={onJump} keepTurn={switching.current?.at?.key ?? initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} {...(onFork && !readOnly && !blocked ? { onFork, ...(forkRuntime ? { forkRuntime } : {}), ...(forkOff ? { forkOff } : {}) } : {})} {...(review ? { review } : {})} />
+                  <DrawnAsContext.Provider value={toldCards}>
+                  <Transcript session={session} items={leadTalk?.shown ?? items} {...(split ? { elsewhere: "领队正在处理队员的消息，在上面的「小队动态」里" } : {})} annotations={annotations} model={model} busy={busy || !!blocked} view={view} onApprove={onApprove} onJump={onJump} keepTurn={switching.current?.at?.key ?? initialScroll?.key} {...(onDelivery && !readOnly && !blocked ? { onDelivery: deliver, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) } : {})} givingWay={halting === "now"} waitsForSubagents={waitsForSubagents} {...(onFork && !readOnly && !blocked ? { onFork, ...(forkRuntime ? { forkRuntime } : {}), ...(forkOff ? { forkOff } : {}) } : {})} {...(review ? { review } : {})} />
+                  </DrawnAsContext.Provider>
                   </AlsoReadContext.Provider>
+                  {afterChat}
                 </SubagentStatusContext.Provider>
               </QuestionSeatContext.Provider>
             </AttachLink.Provider>

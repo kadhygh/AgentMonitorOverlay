@@ -11,7 +11,7 @@
 // window_* (工作台窗口, R3-6 第 3 批, 2026-12-03): only put a window in front of the person, as view_open.
 // amo_tools (2026-11-26, plans/mcp-size.md): changes only which AMO tools the session itself is listed; what it calls for
 // the session runs only tools that need no approval.
-export const AUTO_APPROVED_WRITE_TOOLS = ["amo_tools", "task_note_add", "session_rename", "task_rename", "handoff_submit", "mailbox_send", "mailbox_mark", "decision_request", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_squad_start", "desk_squad_update", "window_open", "window_close", "window_list"] as const;
+export const AUTO_APPROVED_WRITE_TOOLS = ["amo_tools", "task_note_add", "session_rename", "task_rename", "handoff_submit", "mailbox_send", "mailbox_mark", "decision_request", "checklist_check", "schedule_propose", "session_start", "session_send", "session_archive", "review_open", "view_open", "desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_tell", "desk_squad_start", "desk_squad_update", "window_open", "window_close", "window_list"] as const;
 
 // Writes the person approves first. Codex's default ("auto") lets tools annotated as non-destructive run unasked
 // (S5-05: canvas_group_create ran without a prompt), so these are set to "prompt" explicitly.

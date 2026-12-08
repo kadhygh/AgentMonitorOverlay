@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DESK_CAPABILITIES, REPORT_WHEN } from "@amo-studio/protocol";
-import { writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 const startFields = {
   text: z.string().describe("its first message: enough to work on its own; name the 工作台 files it should read or write by their absolute paths"),
@@ -77,6 +77,20 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
       run: (args) => writeAsync(caller, (c) => service.desk.archiveTask(c.sessionId, args)),
     },
     {
+      name: "desk_tell",
+      title: "小队：告诉人",
+      description:
+        "领队 only: a card in the person's chat with you (「领队告诉你」, also in Focus) for what they must know; your replies to your 队员's reports are not in that chat. One card per item (which work, e.g. 'R5-3 · 列表筛选'; the same number is the same card): told again, it changes. A question: decision_request.",
+      inputSchema: { item: z.string(), text: z.string() },
+      readOnly: false,
+      autoApprove: true,
+      run: (args) =>
+        write(caller, (c) => {
+          const { item, changed } = service.desk.tell(c.sessionId, args);
+          return { item, note: changed ? "The card of this item now says this." : "Shown to the person; do not repeat it in your replies." };
+        }),
+    },
+    {
       name: "desk_squad_start",
       title: "工作台：起小队",
       description:
@@ -129,4 +143,4 @@ export function deskTools({ service, caller }: ToolContext): AmoTool[] {
   return listed ? tools.filter((t) => listed.has(t.name)) : tools;
 }
 
-export const DESK_TOOLS = ["desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_squad_start", "desk_squad_update"] as const;
+export const DESK_TOOLS = ["desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_tell", "desk_squad_start", "desk_squad_update"] as const;

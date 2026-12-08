@@ -255,3 +255,8 @@ html.focus-mode, html.focus-mode body, html.bot-mode, html.bot-mode body { backg
 .focus-squad-words .focus-st { min-width: 0; }
 .focus-squad-open { flex: none; height: 24px; padding: 0 8px; font-size: 12px; }
 .focus-squad .focus-subs { padding: 0 0 2px 10px; }
+
+/* 领队告诉你 in its 小队's block (R4-14). */
+.focus-told { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 6px 10px; border: none; border-bottom: 1px solid var(--border); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.focus-told b { font-weight: 600; }
+.focus-told span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; }

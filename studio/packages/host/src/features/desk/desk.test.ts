@@ -133,7 +133,8 @@ describe("工作台", () => {
     expect(service.desk.info().taskId).toBe(deskTask.id);
     expect(service.config.settings().pinnedTasks).toContain(deskTask.id);
     const names = (sessionId: string) => amoToolsFor(service, { sessionId }).map((t) => t.name);
-    expect(names(lead.id)).toEqual(expect.arrayContaining([...DESK_TOOLS]));
+    // desk_tell is a 领队's alone.
+    expect(names(lead.id).filter((n) => n.startsWith("desk_")).sort()).toEqual(DESK_TOOLS.filter((n) => n !== "desk_tell").sort());
     expect(names(worker.id).filter((n) => n.startsWith("desk_"))).toEqual([]);
     // Off again: nobody is listed them.
     service.config.updateSettings({ experimentalFeatures: [] });

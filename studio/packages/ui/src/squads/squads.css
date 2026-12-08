@@ -79,7 +79,7 @@
 .squad-tree > li > .sq-mode { position: absolute; top: 5px; right: 8px; }
 .squad-tree > li:has(> .sq-mode) .squad-row-top { padding-right: 56px; }
 
-/* 领队输入框上面的卡片区 (R4-14, plans/lead-talk.md): as wide as the composer. */
+/* 领队输入框上面的卡片区 (R4-14, plans/done/lead-talk.md): as wide as the composer. */
 .lead-dock { width: 100%; max-width: var(--chat-width); display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
 .lead-stuck { display: flex; align-items: center; gap: 6px; padding: 3px 5px 3px 10px; border: 1px solid var(--error-border); border-radius: var(--r-l); background: var(--error-bg); }
 .lead-stuck-text { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
@@ -146,3 +146,18 @@ button.lead-ask-line:hover { background: var(--panel-raised); }
 .thread-wrap:has(> .lead-feed) > .reply-nav { top: 42px; }
 .thread-wrap:has(> .lead-feed) > .find-bar { top: 78px; }
 .msg-also { align-self: flex-end; color: var(--text-dim); font-size: var(--fs-cap); }
+
+/* 领队告诉你, 小结 (R4-14 第 3 步). */
+.lead-told { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 4px 0; padding: 9px 14px; border: 1px solid var(--border); border-left: 3px solid var(--primary); border-radius: var(--r-l); background: var(--panel-raised); overflow-wrap: anywhere; }
+.lead-told-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--text-dim); font-size: var(--fs-cap); }
+.lead-told-top b { color: var(--primary); }
+.lead-recap { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-top: 12px; padding: 9px 14px; border: 1px solid var(--border-strong); border-radius: var(--r-l); background: var(--panel); font-size: var(--fs-sm); }
+.lead-recap-top { display: flex; align-items: baseline; gap: 10px; }
+.lead-recap-top .sq-time { flex: 1; }
+.lead-recap dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; max-height: min(40vh, 360px); overflow-y: auto; scrollbar-width: thin; }
+.lead-recap dt { color: var(--text-dim); }
+.lead-recap dt.done { color: var(--running-text); }
+.lead-recap dd { display: flex; flex-direction: column; margin: 0; min-width: 0; }
+.lead-recap dd button { min-width: 0; padding: 0 4px; border: none; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.lead-recap dd button:hover { background: var(--panel-raised); }
+.lead-recap p { margin: 0; color: var(--text-dim); }

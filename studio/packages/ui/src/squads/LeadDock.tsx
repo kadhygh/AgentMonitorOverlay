@@ -7,7 +7,7 @@ import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { leadAsks, personName, squadNow, stuckKey, type LeadAsk } from "./model.js";
 
-// 领队输入框上面的卡片区 (R4-14 第 1 步, 2026-12-08, plans/lead-talk.md; the user: 回来看到的是领队回了好几件别的事，还反复说
+// 领队输入框上面的卡片区 (R4-14 第 1 步, 2026-12-08, plans/done/lead-talk.md; the user: 回来看到的是领队回了好几件别的事，还反复说
 // 「3 个问题在等你」): what the 小队 waits for the person with, kept in place over the 领队's composer instead of told again in
 // its replies. Its 队员's own questions are the same cards (the user: 只是将要我回答的窗口汇总到一起): the answer goes to who
 // asked, and a card answered anywhere is gone everywhere. Approvals are not here (小队页 「要你做的」 has them).

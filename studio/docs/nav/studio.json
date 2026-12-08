@@ -590,8 +590,18 @@
         },
         {
           "label": "领队对话分流：哪一轮放聊天、哪一轮放小队动态（R4-14）",
-          "path": "studio/packages/ui/src/squads/leadTalk.ts",
+          "path": "studio/packages/protocol/src/lead-talk.ts",
           "anchor": "export function splitLeadTalk"
+        },
+        {
+          "label": "领队告诉你（desk_tell）、小结、领队在聊天里最后说的话（Host）",
+          "path": "studio/packages/host/src/features/desk/lead-words.ts",
+          "anchor": "export function recapOf"
+        },
+        {
+          "label": "领队告诉你和小结的卡片",
+          "path": "studio/packages/ui/src/squads/LeadWords.tsx",
+          "anchor": "export function RecapCard"
         },
         {
           "label": "小队动态那一条和「全部按时间看」",
@@ -633,7 +643,7 @@
         "studio/plans/desk.md",
         "studio/plans/desk-squads.md",
         "studio/plans/squad-view.md",
-        "studio/plans/lead-talk.md"
+        "studio/plans/done/lead-talk.md"
       ]
     },
     {

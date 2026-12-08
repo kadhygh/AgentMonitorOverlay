@@ -35,6 +35,7 @@ export * from "./origin.js";
 export * from "./tower.js";
 export * from "./whiteboard.js";
 export * from "./desk.js";
+export * from "./lead-talk.js";
 export * from "./reviewprogress.js";
 export * from "./refs.js";
 export * from "./matters.js";

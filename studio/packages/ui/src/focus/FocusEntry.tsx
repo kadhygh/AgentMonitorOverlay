@@ -61,6 +61,7 @@ export function FocusEntry({
   pin,
   cut = 0,
   onOpen,
+  words,
 }: {
   link: HostLink;
   session: Session;
@@ -77,6 +78,8 @@ export function FocusEntry({
   cut?: number;
   /** 在工作台打开, when it is not its task's page (a 小队's session, R4-2). */
   onOpen?: (() => void) | undefined;
+  /** Shown instead of its last reply. */
+  words?: string | undefined;
 }) {
   const look = toReview ? TO_REVIEW : SESSION_LOOK[session.status];
   const word = sessionWord(session.status, { toReview });
@@ -102,16 +105,18 @@ export function FocusEntry({
         </button>
         {pin}
       </div>
-      {open && <FocusDetail link={link} session={session} onOpen={onOpen} {...(toReview && finished ? { onDone } : {})} />}
+      {open && <FocusDetail link={link} session={session} onOpen={onOpen} words={words} {...(toReview && finished ? { onDone } : {})} />}
     </div>
   );
 }
 
 /** The session's latest content and what can be done about it; `children` adds actions (取消置顶). */
-export function FocusDetail({ link, session, onDone, onOpen, children }: { link: HostLink; session: Session; onDone?(): void; onOpen?: (() => void) | undefined; children?: ReactNode }) {
+export function FocusDetail({ link, session, onDone, onOpen, words, children }: { words?: string | undefined; link: HostLink; session: Session; onDone?(): void; onOpen?: (() => void) | undefined; children?: ReactNode }) {
   // Its latest only: what is pending sits at the end (a long session's whole log was 10 MB, 2026-10-24).
   const { items } = useSessionItems(link, session.id, FOCUS_TAIL);
-  const { text, approval } = latestSnippet(items);
+  const latest = latestSnippet(items);
+  const approval = latest.approval;
+  const text = words && !approval ? words : latest.text;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

@@ -1,0 +1,101 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fromMember, itemKey, messageOrigin, splitLeadTalk, type Id, type LeadChat, type SquadRecap, type SquadRecapLine, type SquadTold, type SquadView } from "@amo-studio/protocol";
+import { personTyped } from "../../core/squads.js";
+import { HostError } from "../../core/shared.js";
+import type { Store } from "../../store/store.js";
+
+// What a 领队 and its 小队 have for the person besides the conversation (R4-14 第 3 步, 2026-12-08, plans/done/lead-talk.md):
+// 领队告诉你, the last it said in the chat, and 小结. No model.
+
+const TOLD_KEY = "desk-told:";
+const CHAT_KEY = "desk-lead-chat:";
+const TOLD_KEPT = 50;
+const BEFORE_KEPT = 5;
+const TOLD_MAX = 2000;
+const LINE_MAX = 120;
+const CHAT_MAX = 300;
+/** How many turns back the last one is told apart with: one without a message goes by those before it. */
+const TURNS_BACK = 8;
+const RECAP_ROWS = 30;
+
+function readJson<T>(store: Store, key: string): T | undefined {
+  try {
+    const raw = store.getKv(key)?.value;
+    return raw ? (JSON.parse(raw) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const readTold = (store: Store, leadId: Id): SquadTold[] => readJson<SquadTold[]>(store, TOLD_KEY + leadId) ?? [];
+export const readLeadChat = (store: Store, leadId: Id): LeadChat | undefined => readJson<LeadChat>(store, CHAT_KEY + leadId);
+
+/** desk_tell: the card of this 事项, new or changed. */
+export function tell(store: Store, leadId: Id, input: { item?: unknown; text?: unknown }, now = new Date().toISOString()): { told: SquadTold; first: boolean } {
+  const item = typeof input.item === "string" ? input.item.trim().slice(0, 80) : "";
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!item || !text) throw new HostError("bad_request", "item（哪件事）和 text 都要写");
+  if (text.length > TOLD_MAX) throw new HostError("bad_request", `太长了（${text.length} 字，最多 ${TOLD_MAX}）：只写人必须知道的`);
+  const all = readTold(store, leadId);
+  const old = all.find((t) => t.key === itemKey(item));
+  const spoke = !!old && store.findItems(leadId, "user", {}, { newest: true, limit: 50 }).some((u) => u.createdAt > old.placedAt && personTyped(u) !== null);
+  const told: SquadTold = { key: itemKey(item), item, text, at: now, placedAt: old && !spoke ? old.placedAt : now, before: old ? [...old.before, { at: old.at, text: old.text }].slice(-BEFORE_KEPT) : [] };
+  store.setKv(TOLD_KEY + leadId, JSON.stringify([...all.filter((t) => t !== old), told].slice(-TOLD_KEPT)));
+  return { told, first: !old };
+}
+
+/** A turn of the 领队 ended: kept when it is one the chat shows. Only its last turns are read. */
+export function noteLeadChat(store: Store, squad: SquadView): void {
+  const leadId = squad.lead.sessionId;
+  const turns = store.findItems(leadId, "turn", {}, { newest: true, limit: TURNS_BACK });
+  const last = turns[0];
+  if (!last || last.type !== "turn") return;
+  const from = turns.at(-1)!.seq;
+  // What set off the first of them may stand right before it.
+  const items = store.listItems(leadId, Math.max(0, from - 20));
+  const { chat } = splitLeadTalk(items, fromMember(squad, store.listSessions({})), false);
+  const shown = chat.findLast((i) => i.seq > last.seq && (i.type === "agent" || i.type === "error"));
+  if (!shown && readLeadChat(store, leadId)) return;
+  const text = shown?.type === "agent" ? shown.markdown.trim() : shown?.type === "error" ? shown.message : "";
+  store.setKv(CHAT_KEY + leadId, JSON.stringify({ at: shown ? new Date().toISOString() : "", text: text.length > CHAT_MAX ? `${text.slice(0, CHAT_MAX)}…` : text } satisfies LeadChat));
+}
+
+/** The first line of what a 队员 sent, without the heads Studio and it put over it. */
+const firstLine = (text: string): string => {
+  const line = text.replace(/[#*`>]/g, "").split("\n").map((l) => l.trim()).find((l) => l && !/^【[^】]*】/.test(l)) ?? "";
+  return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX)}…` : line;
+};
+
+/** 小结 from the reports' days since then and the 领队's rows. */
+export function recapOf(store: Store, squad: SquadView, reports: string, since: string, until = "9999"): SquadRecap {
+  const inside = (at: string) => at > since && at <= until;
+  const done = new Map<string, SquadRecapLine>();
+  // A day's file is named by the local day: one day earlier is read too.
+  const firstDay = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10);
+  for (const name of existsSync(reports) ? readdirSync(reports).sort() : []) {
+    if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) || name.slice(0, 10) < firstDay) continue;
+    for (const raw of readFileSync(join(reports, name), "utf8").split("\n")) {
+      if (!raw.includes('"type":"handoff"')) continue;
+      try {
+        const l = JSON.parse(raw) as { type: string; at: string; text?: string; session?: { id: Id; title?: string; role?: string; item?: string } };
+        if (l.type !== "handoff" || !inside(l.at) || !l.session || l.session.role !== "队员") continue;
+        const key = `${l.session.id}|${l.session.item ?? ""}`;
+        done.delete(key);
+        done.set(key, { sessionId: l.session.id, name: l.session.item || l.session.title?.split("\n")[0] || "队员", at: l.at, text: firstLine(l.text ?? "") });
+      } catch {
+        // a line cut short: left out
+      }
+    }
+  }
+  const isMember = fromMember(squad, store.listSessions({}));
+  const asked = new Map<string, SquadRecapLine>();
+  for (const u of store.findItems(squad.lead.sessionId, "user", {}, { newest: true, limit: 200 }).reverse()) {
+    if (u.type !== "user" || u.delivery === "withdrawn" || !inside(u.createdAt)) continue;
+    const from = messageOrigin(u);
+    if (!from?.origin.sessionId || from.origin.kind === "report" || !isMember(from.origin)) continue;
+    const p = squad.sessions.find((x) => x.sessionId === from.origin.sessionId);
+    asked.set(from.origin.sessionId, { sessionId: from.origin.sessionId, name: p?.item || p?.title.split("\n")[0] || from.origin.from, at: u.createdAt, text: firstLine(from.body) });
+  }
+  return { done: [...done.values()].slice(-RECAP_ROWS), asked: [...asked.values()].slice(-RECAP_ROWS) };
+}
