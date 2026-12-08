@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -254,8 +254,10 @@ describe("release.mjs auto --if-due", () => {
         const body = JSON.parse(text);
         if (req.url === "/api/issues/release") team.requestedAt = body.on ? Date.now() : null;
         if (req.url === "/api/issues/release/done") team.requestedAt = null;
-        if (req.url === "/api/issues/release/build") team.steps.push(body);
-        else team.posts.push([req.url, body]);
+        if (req.url === "/api/issues/release/build") {
+          team.steps.push(body);
+          if (body.start) team.onStart?.();
+        } else team.posts.push([req.url, body]);
       }
       send(200, { issues: [], release: { requestedAt: team.requestedAt } });
     });
@@ -333,9 +335,9 @@ process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") 
   }
 
   /** As 自动打包 runs it, with no tests; nothing of this machine's Studio, platform or AMO. */
-  async function auto({ studio = true, args = [] } = {}) {
+  async function auto({ studio = true, args = [], root = repo(), cmd = ["auto", "--if-due"] } = {}) {
     const env = { ...process.env, APPDATA: join(dir, "appdata"), AMO_HOME: join(dir, "amo"), AMO_STUDIO_HOME: join(dir, "studio-home"), AMO_STUDIO_DATA_DIR: studio ? join(dir, "data") : join(dir, "none") };
-    const child = spawn(process.execPath, [join(repo(), "studio", "scripts", "release.mjs"), "auto", "--if-due", "--skip-tests", ...args], { cwd: repo(), env, windowsHide: true });
+    const child = spawn(process.execPath, [join(root, "studio", "scripts", "release.mjs"), ...cmd, "--skip-tests", ...args], { cwd: root, env, windowsHide: true });
     let out = "";
     child.stdout.on("data", (b) => (out += b));
     child.stderr.on("data", (b) => (out += b));
@@ -513,4 +515,96 @@ process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") 
     rmSync(join(repo(), ".git", "amo-release-going.json"));
     expect((await again("now")).out).toContain("已发布到测试通道：AMO Studio 0.1.1");
   }, 120_000);
+
+  // R4-33: others' commits come onto master between the build's start and its release commit's landing.
+  describe("master moves during a build in the 打包目录", () => {
+    const root = () => join(dir, "release");
+    const failedFile = () => join(repo(), ".git", "worktrees", "release", "amo-release-failed.json");
+    const MOVED = (from, to) => `master 在打包途中往前走了（${from.slice(0, 7)} → ${to.slice(0, 7)}），这次不发，下一次重来`;
+    /** The main checkout with master, the 打包目录 (detached) beside it; 发布打包 clicked. */
+    function setupRelease() {
+      setup();
+      git("worktree", "add", "-q", "--detach", root(), "master");
+      cpSync(join(repo(), "studio", "node_modules"), join(root(), "studio", "node_modules"), { recursive: true });
+      team.requestedAt = Date.now();
+    }
+    /** Another session's commit, not on master yet. */
+    const other = () => git("commit-tree", "master^{tree}", "-p", "master", "-m", "fix: other");
+    const move = (to) => git("update-ref", "refs/heads/master", to);
+    /** Nothing of the build is left in the 打包目录 or on master. */
+    function untouched(master) {
+      expect(head()).toBe(master);
+      expect(git("-C", root(), "status", "--porcelain")).toBe("");
+      expect(shop().out).toEqual([]);
+      expect(git("tag", "--list", "studio-v*")).toBe("studio-v0.1.0");
+    }
+    /** Runs in the repository after its first release commit, before that lands. */
+    function afterCommit(sh) {
+      mkdirSync(join(dir, "hooks"));
+      writeFileSync(join(dir, "hooks", "post-commit"), `#!/bin/sh\n${sh}\n`, { mode: 0o755 });
+      git("config", "core.hooksPath", join(dir, "hooks").replaceAll("\\", "/"));
+    }
+
+    it("before the version is written: nothing written or committed, no failure, an earlier one kept; the next run sends it", async () => {
+      setupRelease();
+      const from = head();
+      const to = other();
+      const earlier = JSON.stringify({ sha: "0".repeat(40), at: 1 });
+      writeFileSync(failedFile(), earlier);
+      // A release commit would leave its mark.
+      afterCommit(`echo x > '${join(dir, "committed").replaceAll("\\", "/")}'`);
+      team.onStart = () => move(to);
+      const r = await auto({ root: root() });
+      expect(r.out).toContain(MOVED(from, to));
+      expect(r.out).not.toContain("发布停下了");
+      expect(r.code).toBe(0);
+      expect(existsSync(join(dir, "committed"))).toBe(false);
+      expect(git("-C", root(), "rev-parse", "HEAD")).toBe(from);
+      untouched(to);
+      expect(readFileSync(failedFile(), "utf8")).toBe(earlier);
+
+      team.onStart = undefined;
+      const next = await auto({ root: root() });
+      expect(next.out).toContain("已发布到测试通道：AMO Studio 0.1.1");
+      expect(next.code).toBe(0);
+      expect(git("rev-parse", "master~1")).toBe(to);
+      expect(existsSync(failedFile())).toBe(false);
+    }, 60_000);
+
+    it("after the release commit, so it cannot land: the same, back on master", async () => {
+      setupRelease();
+      const from = head();
+      const to = other();
+      afterCommit(`git update-ref refs/heads/master ${to}`);
+      const r = await auto({ root: root() });
+      expect(r.out).toContain(MOVED(from, to));
+      expect(r.code).toBe(0);
+      expect(git("-C", root(), "rev-parse", "HEAD")).toBe(to);
+      untouched(to);
+      expect(existsSync(failedFile())).toBe(false);
+    }, 60_000);
+
+    it("master where it was, the main checkout's uncommitted change in the way: a failure as before", async () => {
+      setupRelease();
+      const from = head();
+      team.onStart = () => put("studio/packages/app/CHANGELOG.md", `${changelog("app")}x\n`);
+      const r = await auto({ root: root() });
+      expect(r.out).toContain("发布停下了：发布提交合不进 master（主工作区没提交的改动和它冲突），这次没发");
+      expect(r.code).toBe(1);
+      untouched(from);
+      expect(JSON.parse(readFileSync(failedFile(), "utf8")).sha).toBe(from);
+    }, 60_000);
+
+    it("released by hand: the same line, exit 1", async () => {
+      setupRelease();
+      const from = head();
+      const to = other();
+      team.onStart = () => move(to);
+      const r = await auto({ root: root(), cmd: ["studio"] });
+      expect(r.out).toContain(MOVED(from, to));
+      expect(r.out).not.toContain("发布停下了");
+      expect(r.code).toBe(1);
+      untouched(to);
+    }, 60_000);
+  });
 });

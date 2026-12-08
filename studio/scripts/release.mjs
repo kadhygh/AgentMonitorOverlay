@@ -19,7 +19,8 @@
 //                                                   120 by default), or every due one when 发布打包 was clicked; silent
 //                                                   when there are none; after a failure, not again on the same master
 //                                                   until 发布打包 is clicked again, and on a new master only once it has
-//                                                   been quiet --retry-quiet minutes (10 by default); passes on a
+//                                                   been quiet --retry-quiet minutes (10 by default); master moving
+//                                                   during the build is no failure: the next minute looks again; passes on a
 //                                                   发布打包 clicked in the 工作台 and writes there how things stand
 //                                                   (R4-24, desk-publish.mjs)
 //   npm run release -- relay-service [--skip-tests] [--dry-run]
@@ -320,8 +321,20 @@ function writeLockVersion(t, version) {
   return [lock];
 }
 
-/** Commits the release and lands it on master: directly in the main checkout, by a fast-forward from the 值守 directory. */
-function commit(w, files, message) {
+/**
+ * Others' commits came onto master while this build was being tested (R4-33, 2026-12-08, the user agreed; 11-27, 12-04 and
+ * 12-08 each counted as a failure, called 值守 in and then waited for 10 quiet minutes): nothing went out, and nothing is wrong.
+ */
+class MasterMoved extends Error {}
+
+/** Throws MasterMoved when master is no longer `base`, the commit this build is made from. */
+function sameMaster(base) {
+  const now = git("rev-parse", "master");
+  if (now !== base) throw new MasterMoved(`master 在打包途中往前走了（${base.slice(0, 7)} → ${now.slice(0, 7)}），这次不发，下一次重来`);
+}
+
+/** Commits the release and lands it on master (`base` until now): directly in the main checkout, by a fast-forward from the 值守 directory. */
+function commit(w, base, files, message) {
   git("add", ...files);
   git("commit", "-q", "-m", message);
   const sha = git("rev-parse", "HEAD");
@@ -330,7 +343,8 @@ function commit(w, files, message) {
     const ff = spawnSync("git", ["merge", "--ff-only", "-q", sha], { cwd: w.main, encoding: "utf8" });
     if (ff.status !== 0) {
       git("checkout", "-q", "--detach", "master");
-      throw new Error(`发布提交合不进 master（master 刚动过，或主工作区没提交的改动和它冲突），这次没发：\n${ff.stderr.trim()}`);
+      sameMaster(base);
+      throw new Error(`发布提交合不进 master（主工作区没提交的改动和它冲突），这次没发：\n${ff.stderr.trim()}`);
     }
   }
   return sha;
@@ -558,7 +572,7 @@ function status() {
   run(process.execPath, [join(studio, "scripts", "relay-mac.mjs"), "platform-status"], { shell: false });
 }
 
-/** Whether all of it went out (a tool that could not be published does not stop the others). */
+/** Whether all of it went out (a tool that could not be published does not stop the others); throws MasterMoved when master did. */
 async function release(ids) {
   const targets = ids.map((id) => TARGETS[id] ?? (() => { throw new Error(`没有这个工具：${id}（${Object.keys(TARGETS).join("、")}）`); })());
   if (!targets.length) {
@@ -568,6 +582,8 @@ async function release(ids) {
   const service = targets.filter((t) => t.service);
   if (service.length && targets.length > 1) throw new Error("中转服务单独发：npm run release -- relay-service");
   const { w, plan } = await preflight(targets);
+  // HEAD, not master: preflight put it on master's tip, and master may have moved since (it can run npm ci).
+  const base = git("rev-parse", "HEAD");
   // 2026-10-31: 0.7.1, deployed from the 值守 directory, dropped a feature another session had deployed straight from
   // the main checkout without committing. The server holds one build: relay changes left uncommitted there would go.
   if (service.length && w.main && !has("--main-dirty-ok")) {
@@ -584,7 +600,7 @@ async function release(ids) {
   }
   // The service restarts 中转 while it deploys: its builds are not shown on 问题页.
   if (service.length) {
-    await publishService(w, plan, service[0]);
+    await publishService(w, base, plan, service[0]);
     return true;
   }
 
@@ -602,9 +618,10 @@ async function release(ids) {
     let sha = git("rev-parse", "HEAD");
     if (fresh.length) {
       await at("提交版本");
+      sameMaster(base);
       const files = fresh.flatMap((p) => writeVersion(p.t, p.to, p.fold));
       const names = fresh.map((p) => `${p.t.label} ${p.to}`).join("、");
-      sha = commit(w, files, `chore(release): test channel — ${names}${has("--skip-tests") ? "（没跑测试）" : ""}`);
+      sha = commit(w, base, files, `chore(release): test channel — ${names}${has("--skip-tests") ? "（没跑测试）" : ""}`);
       landed = sha;
       console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
     }
@@ -639,7 +656,8 @@ async function release(ids) {
     await report({ end: { ok: !failed.length, message: [done.length ? `已发到测试通道：${done.map((p) => `${p.t.label} ${p.to}`).join("、")}` : "", failed.length ? `没发出去：${failed.join("、")}` : ""].filter(Boolean).join("；") } });
     return !failed.length;
   } catch (err) {
-    // The step it was at stays as where it stopped.
+    // The step it was at stays as where it stopped. MasterMoved too, for now: the team server knows only ok and failed, so
+    // 问题页 and 值守's check still take it for a failed build (R4-33, open).
     await report({ end: { ok: false, message: err.message } });
     throw err;
   } finally {
@@ -648,12 +666,13 @@ async function release(ids) {
 }
 
 /** 中转's service: its version committed, its content built and deployed (the service restarts). */
-async function publishService(w, plan, t) {
+async function publishService(w, base, plan, t) {
   await tests();
   const fresh = plan.filter((p) => !p.resume);
   let sha = git("rev-parse", "HEAD");
   if (fresh.length) {
-    sha = commit(w, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}`);
+    sameMaster(base);
+    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}`);
     console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
   }
   // The desktop client's zip only when its shell changed since the last deploy: relay-app, the shell API, and the
@@ -747,6 +766,11 @@ try {
         if (await release(list.map((d) => d.t.id))) rmSync(failedFile(), { force: true });
         else noteFailed();
       } catch (err) {
+        // Not a failure, and not a fix of an earlier one: the next minute looks at the new master.
+        if (err instanceof MasterMoved) {
+          console.log(`\n${err.message}`);
+          break;
+        }
         noteFailed();
         // Stopped before its build showed on 问题页 (2026-11-01: one that did was not retried and nobody heard): shown
         // there now, so 值守's check sees it.
@@ -770,6 +794,6 @@ try {
   }
 } catch (err) {
   // What stopped it, as a sentence (the runs before it printed their own output).
-  console.error(`\n发布停下了：${err.message}`);
+  console.error(err instanceof MasterMoved ? `\n${err.message}` : `\n发布停下了：${err.message}`);
   process.exitCode = 1;
 }
