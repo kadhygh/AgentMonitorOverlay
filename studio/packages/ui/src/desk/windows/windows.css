@@ -12,9 +12,9 @@
 .desk-win-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 10px; padding: 24px; color: var(--text-dim); font-size: var(--fs-sm); text-align: center; }
 /* A conversation in a window (a session's, the 主控对话): the composer and its bar as in the 会话弹窗 (tracks.css). */
 .desk-win .composer-dock { flex: none; min-width: 0; padding: 4px 12px 10px; }
-.desk-win .chat-bar .session-options { flex: 0 1 auto; min-width: 0; }
-.desk-win .chat-bar .status-line { flex-wrap: wrap; row-gap: 2px; }
-.desk-win .composer-stats { flex-wrap: wrap; row-gap: 0; }
-.desk-win .composer-stats > * { white-space: nowrap; }
+:is(.desk-win, .pop-body) .chat-bar .session-options { flex: 0 1 auto; min-width: 0; }
+:is(.desk-win, .pop-body) .chat-bar .status-line { flex-wrap: wrap; row-gap: 2px; }
+:is(.desk-win, .pop-body) .composer-stats { flex-wrap: wrap; row-gap: 0; }
+:is(.desk-win, .pop-body) .composer-stats > * { white-space: nowrap; }
 .desk-win-head .amo-mark { flex: none; }
 .desk-win-head .desk-lead-status { flex: none; }

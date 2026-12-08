@@ -4,6 +4,7 @@ import { call, HostApiError, type HostLink } from "../../host/client.js";
 import { showToast } from "../../lib/toast.js";
 import { SESSION_LOOK } from "../../lib/status.js";
 import { PopThread } from "../../task/PopThread.js";
+import { SideToggle, useSideShown } from "../../task/SessionSide.js";
 import { WinBy, WinClose, WinSwitches } from "./WinHead.js";
 import type { DeskWinSpec } from "./shell.js";
 
@@ -26,6 +27,8 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
     document.title = name;
   }, [name]);
   const [busy, setBusy] = useState(false);
+  const [side, setSide] = useSideShown("amo.windowSidebar");
+  const [unsent, setUnsent] = useState(0);
   const alone = !!session && !session.taskId && !session.topicId;
   const working = !!session && AT_WORK.includes(session.status);
   async function setArchived(archive: boolean) {
@@ -63,6 +66,7 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
             归档
           </button>
         )}
+        {session && !gone && <SideToggle className="desk-win-btn" on={side} count={unsent} what={task ? "批注，和它任务的进度、清单" : "这个会话的批注，发过的也在"} onToggle={setSide} />}
         <WinSwitches spec={spec} onSet={onSet} />
         <WinClose />
       </div>
@@ -88,6 +92,7 @@ export function SessionWindow({ link, state, spec, onSet }: { link: HostLink; st
               if (to && !to.topicId) toWorkbench(to.taskId, id);
             }}
             onForked={(s) => toWorkbench(s.taskId, s.id)}
+            side={{ open: side, onCount: setUnsent }}
           />
         )}
       </div>

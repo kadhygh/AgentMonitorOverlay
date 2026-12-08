@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, isCommon, remoteHeldTasks, taskLeadIn, taskRefText, type Annotation, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, isCommon, remoteHeldTasks, taskLeadIn, taskRefText, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { rememberSession } from "../shell/lastPlace.js";
 import { navHistory } from "../shell/navHistory.js";
@@ -9,16 +9,16 @@ import { sessionModelName, useProfileChoices } from "../lib/choices.js";
 import { SessionTree } from "./SessionTree.js";
 import { forkOffOf, SessionThread, sessionRuntime, useSessionData } from "./SessionThread.js";
 import { revealRow } from "./revealRow.js";
+import { SessionSide, SideToggle, useSideShown } from "./SessionSide.js";
 import { ForkDialog } from "./ForkDialog.js";
 import { NewSessionDialog } from "./NewSessionDialog.js";
 import { MakeLeadDialog, SquadSessionDialog } from "../desk/SquadStart.js";
 import { useDesk } from "../desk/useDesk.js";
 import { flash } from "./ReplyNav.js";
-import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
+import { annotationRange, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
 import { useSettings } from "../settings/useSettings.js";
 import { showToast } from "../lib/toast.js";
-import { AnnotationPanel } from "../review/AnnotationPanel.js";
 import { useLocalPending, useTaskMail } from "../collab/useInbox.js";
 import { AskPanel } from "../collab/MailAsk.js";
 import { DecisionPanel, useOpenDecisions } from "../collab/DecisionPanel.js";
@@ -125,7 +125,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [task.id, session?.id]);
   const settings = useSettings(link);
   const sessionData = useSessionData(link, session?.id ?? null);
-  const { items, annotations, annotationRefs } = sessionData;
+  const { items, annotations } = sessionData;
   // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
   const { choices: sessionChoices } = useProfileChoices(link, session?.profileId);
   const modelText = session ? sessionModelName(sessionChoices, session.options) : null;
@@ -199,11 +199,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   }, [towerId]);
   // While one shows the building's own session, the composer is there: here a line says so (and brings it forward).
   const composerAway = !!towerId && composerInWindow(rounds, towerId);
-  const [sidebar, setSidebarState] = useState(() => readFlag(SIDEBAR_KEY));
-  const setSidebar = (on: boolean) => {
-    setSidebarState(on);
-    writeFlag(SIDEBAR_KEY, on);
-  };
+  const [sidebar, setSidebar] = useSideShown(SIDEBAR_KEY);
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
   const [sessionsHidden, setSessionsHiddenState] = useState(() => justCreated || readFlag(SESSIONS_KEY));
@@ -313,7 +309,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const pending = useLocalPending(link, task.id);
   const pendingAsks = pending.asks.filter((m) => !m.relayId).length;
 
-  const readOnly = !session || session.writer === "archived" || session.writer === "terminal-handoff";
   // What waits in the hidden right column: shown as a count on 侧栏.
   const sideCount =
     liveDecisions(decisions, sessions).filter((d) => d.taskId === task.id).length + pendingAsks + annotations.filter((a) => !a.sentAt).length;
@@ -377,26 +372,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     const range = source !== null && highlightsSupported() ? annotationRange(reply, p, source) : null;
     if (range) return flashRange(range);
     const target = [...reply.querySelectorAll<HTMLElement>("[data-src-start]")].find((b) => Number(b.dataset.srcStart) < p.end && Number(b.dataset.srcEnd) > p.start) ?? reply;
-    scrollToBox(target, () => target.getBoundingClientRect());
-    flash(target);
-  }
-
-  /** Scrolls to the annotated text of a reply and flashes it (its block, where highlights are not available). */
-  function locate(a: Annotation, retry = true) {
-    const reply = document.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(a.itemId)}"]`);
-    if (reply && flashAnnotation(a.id)) return;
-    if (!reply) {
-      // A reply between steps hides in a folded turn: unfold it, then look again once it has rendered.
-      if (!retry) return;
-      window.dispatchEvent(new CustomEvent(REVEAL_ITEM_EVENT, { detail: a.itemId }));
-      requestAnimationFrame(() => requestAnimationFrame(() => locate(a, false)));
-      return;
-    }
-    const blocks = [...reply.querySelectorAll<HTMLElement>("[data-src-start]")];
-    const target =
-      blocks.find((b) => Number(b.dataset.srcStart) < a.end && Number(b.dataset.srcEnd) > a.start) ??
-      blocks.find((b) => b.textContent?.includes(a.quote)) ??
-      reply;
     scrollToBox(target, () => target.getBoundingClientRect());
     flash(target);
   }
@@ -511,21 +486,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             会话
             {sessionsHidden && liveCount > 1 && <span className="sidebar-count">{liveCount}</span>}
           </button>
-          <button
-            type="button"
-            className="btn-ghost small sidebar-toggle"
-            aria-pressed={sidebar}
-            title={sidebar ? "收起侧栏" : "显示侧栏：进度、批注、留言、清单"}
-            onClick={() => setSidebar(!sidebar)}
-            data-testid="sidebar-toggle"
-          >
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2" y="2.5" width="12" height="11" rx="1" />
-              <path d="M10 2.5v11" />
-            </svg>
-            侧栏
-            {!sidebar && sideCount > 0 && <span className="sidebar-count">{sideCount}</span>}
-          </button>
+          <SideToggle on={sidebar} count={sideCount} what="进度、批注、留言、清单" onToggle={setSidebar} />
         </div>
       </div>
       {statusAt && <StatusMenu at={statusAt} value={task.column} onPick={(c) => void setColumn(c)} onClose={() => setStatusAt(null)} />}
@@ -842,7 +803,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           />
         )}
         {sidebar && (
-        <AnnotationPanel
+        <SessionSide
           header={
             <>
             {/* 事项清单 (2026-11-15; 设置 → 测试功能 → 脉络): the loops the session in front has going. */}
@@ -855,14 +816,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             <NotesPanel link={link} taskId={task.id} notes={notes} sessions={sessions} />
             </>
           }
-          annotations={annotations}
+          link={link}
+          session={session}
+          data={sessionData}
           busy={busy}
-          canSend={!readOnly}
-          onEdit={(id, note) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { note }))}
-          onDelete={(id) => void run(() => call(link, "DELETE /api/annotations/:id", { id }))}
-          onPin={(id, pinned) => void run(() => call(link, "PATCH /api/annotations/:id", { id }, { pinned }))}
-          onLocate={locate}
-          refs={annotationRefs}
+          run={run}
         />
         )}
       </div>

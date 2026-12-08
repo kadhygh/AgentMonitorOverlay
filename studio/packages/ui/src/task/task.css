@@ -114,6 +114,14 @@
 
 /* Chat panel (S1-11b) */
 .thread-col .thread { flex: 1; }
+/* A conversation outside its task page with its right column (PopThread, R4-28); where both do not fit, the column goes over it. */
+.pop-body { flex: 1; min-height: 0; display: flex; container: pop-body / inline-size; }
+.pop-main { flex: 1; min-width: 0; display: flex; }
+.pop-main > .thread-col { min-height: 0; }
+@container pop-body (max-width: 600px) {
+  .pop-main { flex-direction: column; }
+  .pop-main > .anno-panel { order: -1; flex: none; max-width: none; max-height: 34%; box-sizing: border-box; border-left: none; border-bottom: 1px solid var(--border); }
+}
 .md { display: flex; flex-direction: column; gap: 8px; }
 .md-p { margin: 0; white-space: pre-wrap; }
 .md-pre {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import { selectAndRelease } from "../support/selection.js";
 import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
@@ -458,4 +459,131 @@ test("知会 (R4-23): over the 队员's and the 领队's composer and in Focus, 
   await expect(own).toHaveCount(0);
   await expect.poll(async () => (await texts(r1)).at(-1), { timeout: 30_000 }).toContain("我回一句：我的脚本里有一处，你一起改了");
   await clickClosing(win, win.getByTestId("desk-win-close"));
+});
+
+test("侧栏 (R4-28): the 批注 of the session picked, sent ones too; one in a turn with a 队员 is gone to in 全部按时间看; a session's own window has it", async () => {
+  test.setTimeout(240_000);
+  const { s, squad, lead, idle, texts, items, tool, member } = await withSquad();
+  const { page, app } = s;
+  const squadPage = page.getByTestId("squad-page");
+  const row = (id: string) => squadPage.locator(`[data-testid="squad-row"][data-session="${id}"]`);
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  const thread = squadPage.getByTestId("thread");
+  await expect(thread.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const r1 = await member("R1 · 列表的筛选", "先看看列表的代码");
+  await idle(lead.id);
+  const before = (await texts(lead.id)).length;
+  await tool(r1, "handoff_submit", { summary: "筛选做完了" });
+  await expect.poll(async () => (await texts(lead.id)).length, { timeout: 30_000 }).toBe(before + 1);
+  await expect(squadPage.getByTestId("lead-feed")).toContainText("领队：MOCK", { timeout: 30_000 });
+  await idle(lead.id);
+
+  const annotate = async (quote: string, note: string) => {
+    await selectAndRelease(thread.getByTestId("msg-agent").first(), quote);
+    await page.getByTestId("selection-bar").getByRole("button", { name: "批注" }).click();
+    await page.getByTestId("annotation-bubble").getByLabel("批注内容").fill(note);
+    await page.getByTestId("annotation-bubble").getByLabel("批注内容").press("Control+Enter");
+    await expect(page.getByTestId("annotation-bubble")).toHaveCount(0);
+  };
+
+  // Written with the column away: its button counts it, and the column opens with it. No task, so nothing of one.
+  await annotate("MOCK", "领队这句再想想");
+  const toggle = squadPage.getByTestId("sidebar-toggle");
+  await expect(toggle).toHaveText(/侧栏\s*1/);
+  await toggle.click();
+  const panel = squadPage.getByRole("complementary", { name: "批注" });
+  const cards = panel.getByTestId("annotation");
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("领队这句再想想");
+  await expect(panel.getByRole("region", { name: "进度" })).toHaveCount(0);
+
+  // The 队员's own: changed, pinned, and back.
+  await row(r1).click();
+  await expect(thread.getByTestId("msg-agent").first()).toContainText("MOCK", { timeout: 30_000 });
+  await expect(cards).toHaveCount(0);
+  await annotate("MOCK", "队员这句写具体");
+  await expect(cards).toContainText("队员这句写具体");
+  await cards.getByRole("button", { name: "编辑" }).click();
+  await cards.getByLabel("修改批注").fill("队员这句写具体些");
+  await cards.getByRole("button", { name: "保存" }).click();
+  await expect(cards).toContainText("队员这句写具体些");
+  await cards.getByTestId("annotation-pin").click();
+  await expect(panel.locator(".anno-card.pinned")).toHaveCount(1);
+  await row(lead.id).click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText("领队这句再想想");
+
+  // Sent with the next message: still there, folded under 已发送, also after another session.
+  await squadPage.locator("textarea").last().fill("看批注");
+  await squadPage.locator("textarea").last().press("Enter");
+  await expect(cards).toHaveCount(0, { timeout: 15_000 });
+  await idle(lead.id);
+  await row(r1).click();
+  await expect(cards).toContainText("队员这句写具体些");
+  await row(lead.id).click();
+  await panel.getByRole("button", { name: /已发送 1/ }).click();
+  await expect(panel.getByTestId("annotation-sent")).toContainText("领队这句再想想");
+  await panel.getByTestId("annotation-sent").getByTitle("定位到原文").click();
+  await expect(thread.locator(".md-flash")).toContainText("MOCK");
+
+  // One on the 领队's reply to the 队员, which the chat does not have.
+  const all = await items(lead.id);
+  const report = all.findIndex((i) => i.type === "user" && i.text.includes("筛选做完了"));
+  const reply = all.slice(report).find((i) => i.type === "agent")!;
+  const source = reply.type === "agent" ? reply.markdown : "";
+  await s.api("POST", `/api/sessions/${lead.id}/annotations`, { itemId: reply.id, start: source.indexOf("MOCK"), end: source.indexOf("MOCK") + 4, quote: "MOCK", note: "这轮的回复不对" });
+  await expect(cards).toContainText("这轮的回复不对");
+  await expect(thread.locator(`[data-item-id="${reply.id}"]`)).toHaveCount(0);
+  await screenshot(app, "studio", "squad-side", page);
+  await dark(page, () => screenshot(app, "studio", "squad-side-dark", page));
+  await cards.getByTitle("定位到原文").click();
+  await expect(squadPage.getByTestId("lead-feed-all")).toHaveAttribute("aria-pressed", "true");
+  await expect(thread.locator(`[data-item-id="${reply.id}"]`)).toBeInViewport();
+
+  // Its own window: the same column, over the conversation where both do not fit; remembered apart from the page's.
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
+  await squadPage.getByTestId("squad-window").click();
+  const win = await opening;
+  await expect(win.getByTestId("sidebar-toggle")).toHaveText(/侧栏\s*1/, { timeout: 30_000 });
+  await win.getByTestId("sidebar-toggle").click();
+  await expect(win.getByTestId("annotation")).toContainText("这轮的回复不对");
+  await win.getByTestId("annotation").getByTitle("定位到原文").click();
+  await expect(win.locator(`[data-item-id="${reply.id}"]`)).toBeInViewport();
+  await screenshot(app, "studio", "squad-side-window", win, "desk-win");
+  await clickClosing(win, win.getByTestId("desk-win-close"));
+
+  // Narrower.
+  const size = (width: number) =>
+    app.evaluate(({ BrowserWindow }, w) => {
+      const main = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().includes("#"))!;
+      main.setMinimumSize(400, 400);
+      main.setSize(w, 760);
+    }, width);
+  for (const width of [1100, 1020, 960]) {
+    await size(width);
+    await expect(panel).toBeVisible();
+    // The composer's last button is not pushed out.
+    await expect.poll(() => squadPage.locator(".thread-col .composer-dock").evaluate((d) => d.scrollWidth <= d.clientWidth && d.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await screenshot(app, "studio", `squad-side-${width}`, page);
+  }
+  await size(700);
+  await expect(panel).toBeVisible();
+  await screenshot(app, "studio", "squad-side-narrow", page);
+
+  // Its reply is gone: said so.
+  await page.route("**/annotations", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const got = await route.fetch();
+    const list = (await got.json()) as Array<Record<string, unknown>>;
+    return route.fulfill({ response: got, json: list.map((a) => ({ ...a, itemId: "gone" })) });
+  });
+  await size(1300);
+  await row(r1).click();
+  await cards.getByTitle("定位到原文").click();
+  await expect(page.getByText("找不到这段原文")).toBeVisible();
+  // Put away: stays so.
+  await toggle.click();
+  await expect(panel).toHaveCount(0);
+  await row(lead.id).click();
+  await expect(panel).toHaveCount(0);
 });

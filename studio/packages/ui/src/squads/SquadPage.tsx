@@ -10,6 +10,7 @@ import { showToast } from "../lib/toast.js";
 import type { View, ViewContext } from "../shell/views.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
+import { SideToggle, useSideShown } from "../task/SessionSide.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
 import { lasted, personName, splitPeople, squadNow, squadOfSession, STAND_LABEL, stuckKey, type Person } from "./model.js";
@@ -35,6 +36,9 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   useEffect(() => {
     if (view.nav) setPane(view.sessionId ? "thread" : "list");
   }, [view.nav]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The right column (R4-28): of the session picked; with it open the list gives way earlier (squads.css).
+  const [side, setSide] = useSideShown("amo.squadSidebar");
+  const [unsent, setUnsent] = useState(0);
   const [openRest, setOpenRest] = useState(false);
   const [details, setDetails] = useState(false);
   const [ending, setEnding] = useState(false);
@@ -126,7 +130,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   );
 
   return (
-    <section className="squad-page" aria-label={`小队「${squad.name}」`} data-testid="squad-page" data-squad={squad.id} data-pane={pane}>
+    <section className="squad-page" aria-label={`小队「${squad.name}」`} data-testid="squad-page" data-squad={squad.id} data-pane={pane} data-side={(side && !!picked?.s) || undefined}>
       <div className="page-head squad-head">
         {/* 改名 (R4-6, 2026-12-08), as a task's. An archived one is not: 恢复 it first. */}
         <h1 className="squad-title" title={`模板 ${squad.template}`} data-testid="squad-title">
@@ -217,6 +221,17 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               <button type="button" className="btn-ghost small" onClick={() => openSessionWindow(picked.p.sessionId)} title="在单独的窗口里打开这个对话" data-testid="squad-window">
                 单独窗口
               </button>
+              {picked.s && (
+                <SideToggle
+                  on={side}
+                  count={unsent}
+                  what={picked.p.taskId ? "批注，和它任务的进度、清单" : "这个会话的批注，发过的也在"}
+                  onToggle={(on) => {
+                    setSide(on);
+                    setPane("thread");
+                  }}
+                />
+              )}
             </div>
           )}
           {picked && details && <Details link={link} x={picked} clock={clock} />}
@@ -233,6 +248,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                   if (to) goTo(to);
                 }}
                 onForked={goTo}
+                side={{ open: side, onCount: setUnsent }}
               />
             ) : (
               <div className="placeholder">{picked ? "正在读取会话…" : "这个小队现在没有会话。"}</div>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Session, StateSnapshot, Task } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
@@ -8,6 +8,7 @@ import { showToast } from "../lib/toast.js";
 import { openViewer } from "../viewer/open.js";
 import { mainSessionId } from "../viewer/owner.js";
 import type { PreviewTarget } from "../files/FileLinks.js";
+import { SessionSide, TaskSide } from "./SessionSide.js";
 import { SessionThread, sessionRuntime, useSessionData } from "./SessionThread.js";
 import { ForkDialog } from "./ForkDialog.js";
 
@@ -31,6 +32,7 @@ export function PopThread({
   onJump,
   onForked,
   atPassage,
+  side,
 }: {
   link: HostLink;
   state: StateSnapshot;
@@ -40,6 +42,8 @@ export function PopThread({
   onJump(sessionId: string): void;
   onForked(session: Session): void;
   atPassage?: boolean;
+  /** The right column (R4-28): whether it shows; `onCount` is told how many annotations are not sent yet. The same shape while mounted. */
+  side?: { open: boolean; onCount(unsent: number): void };
 }) {
   const settings = useSettings(link);
   const remote = useRemote(link);
@@ -60,31 +64,46 @@ export function PopThread({
   }
   const [forking, setForking] = useState<string | null>(null);
   const forkRuntime = sessionRuntime(task, session);
+  const unsent = data.annotations.filter((a) => !a.sentAt).length;
+  const onCount = side?.onCount;
+  useEffect(() => onCount?.(unsent), [onCount, unsent]);
+  const thread = (
+    <SessionThread
+      link={link}
+      task={task}
+      session={session}
+      sessions={state.sessions}
+      tasks={state.tasks}
+      workspaces={state.workspaces}
+      topics={state.topics}
+      profiles={state.profiles}
+      settings={settings}
+      copy={copy}
+      data={data}
+      decisions={decisions}
+      squads={state.squads}
+      busy={busy}
+      run={run}
+      onError={showError}
+      onJump={onJump}
+      onForkTurn={(_sessionId, turnId) => setForking(turnId)}
+      onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}
+      shortView
+      atPassage={!!atPassage}
+    />
+  );
   return (
     <>
-      <SessionThread
-        link={link}
-        task={task}
-        session={session}
-        sessions={state.sessions}
-        tasks={state.tasks}
-        workspaces={state.workspaces}
-        topics={state.topics}
-        profiles={state.profiles}
-        settings={settings}
-        copy={copy}
-        data={data}
-        decisions={decisions}
-        squads={state.squads}
-        busy={busy}
-        run={run}
-        onError={showError}
-        onJump={onJump}
-        onForkTurn={(_sessionId, turnId) => setForking(turnId)}
-        onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}
-        shortView
-        atPassage={!!atPassage}
-      />
+      {side ? (
+        <div className="pop-body">
+          <div className="pop-main">
+            <div className="thread-col">{thread}</div>
+            {side.open && <SessionSide link={link} session={session} data={data} busy={busy} run={run} header={task && <TaskSide key={task.id} link={link} state={state} task={task} session={session} />} />}
+          </div>
+        </div>
+      ) : (
+        thread
+      )}
       {forking && (
         <ForkDialog
           link={link}

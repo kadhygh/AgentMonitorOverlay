@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DeskInfo, StateSnapshot, Task } from "@amo-studio/protocol";
 import type { HostLink } from "../../host/client.js";
+import { SideToggle, useSideShown } from "../../task/SessionSide.js";
 import { keepLead, LeadSessionSwitch, LeadThread, readLeadKept, useLeadSession } from "../LeadBody.js";
 import { WinClose, WinSwitches } from "./WinHead.js";
 import { deskWinShell, type DeskWinSpec } from "./shell.js";
@@ -61,6 +62,8 @@ export function LeadWindow({ link, state, info, spec, onSet }: { link: HostLink;
 function LeadInside({ link, state, task, spec, onSet }: { link: HostLink; state: StateSnapshot; task: Task; spec: DeskWinSpec; onSet(patch: { pin?: boolean; top?: boolean }): void }) {
   const { sessions, session, pick } = useLeadSession(task, state);
   const body = useRef<HTMLDivElement>(null);
+  const [side, setSide] = useSideShown("amo.windowSidebar");
+  const [unsent, setUnsent] = useState(0);
   // Opened (or another session picked): straight into the composer.
   useEffect(() => {
     body.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
@@ -76,11 +79,12 @@ function LeadInside({ link, state, task, spec, onSet }: { link: HostLink; state:
         <button type="button" className="desk-win-btn" onClick={() => toWorkbench(task.id, session?.id)} title="在任务页打开：会话列表、侧栏、Review、书签都在那里" data-testid="desk-lead-task">
           任务页
         </button>
+        {session && <SideToggle className="desk-win-btn" on={side} count={unsent} what="批注、任务的进度和清单" onToggle={setSide} />}
         <WinSwitches spec={spec} onSet={onSet} />
         <WinClose title="收起（Ctrl J）" />
       </div>
       <div className="desk-win-body thread-col" ref={body}>
-        <LeadThread link={link} state={state} task={task} session={session} pick={pick} toTask={(taskId, sessionId) => toWorkbench(taskId, sessionId)} />
+        <LeadThread link={link} state={state} task={task} session={session} pick={pick} toTask={(taskId, sessionId) => toWorkbench(taskId, sessionId)} side={{ open: side, onCount: setUnsent }} />
       </div>
     </>
   );
