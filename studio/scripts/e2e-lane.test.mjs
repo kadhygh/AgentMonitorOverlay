@@ -89,7 +89,8 @@ function repoWithWorktree(name) {
   return { main, tree, git };
 }
 
-describe("on a real git folder", () => {
+// 60 s: each starts git many times (1-2 s in all on a quiet computer, past 5 s on a busy one).
+describe("on a real git folder", { timeout: 60_000 }, () => {
   it("reads whether it is a linked worktree, its branch and its uncommitted changes", () => {
     const { main, tree, git } = repoWithWorktree("x-lane");
     expect(lookAtDir(main)).toMatchObject({ linked: false, branch: "master", dirty: [] });
