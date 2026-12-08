@@ -115,6 +115,8 @@ export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDi
   /** Studio's own (问题 #10): it is told to open a task, and gets none of the windows' events. */
   const studios = new Set<WebSocket>();
   let seq = 0;
+  /** When each was last told (its seq): a window whose socket opens later than what it read gets it then. */
+  const told = { scratchpad: 0, todo: 0 };
 
   const authorised = (req: IncomingMessage, url: URL): boolean => {
     const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? url.searchParams.get("token") ?? "";
@@ -123,7 +125,11 @@ export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDi
   };
 
   const announce = (scratchpad: Scratchpad = store.scratchpad()) => {
-    const msg = JSON.stringify({ type: "scratchpad.updated", scratchpad, seq: ++seq });
+    const msg = JSON.stringify({ type: "scratchpad.updated", scratchpad, seq: (told.scratchpad = ++seq) });
+    for (const ws of sockets) ws.send(msg);
+  };
+  const announceTodo = (todo: TodoView) => {
+    const msg = JSON.stringify({ type: "todo.updated", todo, seq: (told.todo = ++seq) });
     for (const ws of sockets) ws.send(msg);
   };
   const changed = (s: Scratchpad) => {
@@ -308,6 +314,11 @@ export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDi
       }
       sockets.add(ws);
       ws.on("close", () => sockets.delete(ws));
+      // A window reads the state, then opens its socket with the seq it read (`since`, as with the Host). What was told in
+      // between went to nobody: 待办 stayed at 同步中 until the next sync, 10 s later (R4-36, 2026-12-09).
+      const since = Number(url.searchParams.get("since") ?? seq);
+      if (told.scratchpad > since) ws.send(JSON.stringify({ type: "scratchpad.updated", scratchpad: store.scratchpad(), seq: told.scratchpad }));
+      if (told.todo > since) ws.send(JSON.stringify({ type: "todo.updated", todo: shell.todo.view(), seq: told.todo }));
     });
   });
 
@@ -319,10 +330,7 @@ export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDi
         url: `http://127.0.0.1:${port}`,
         token,
         announce: () => announce(),
-        announceTodo: (view) => {
-          const msg = JSON.stringify({ type: "todo.updated", todo: view, seq: ++seq });
-          for (const ws of sockets) ws.send(msg);
-        },
+        announceTodo,
         studioLinked: () => studios.size > 0,
         close: () =>
           new Promise<void>((done) => {
