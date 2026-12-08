@@ -1,8 +1,8 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { AgyStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgyStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, SubscriptionAccounts, Task, Workspace } from "@amo-studio/protocol";
 import { fakeAgyAgent, removeTempDir } from "@amo-studio/testkit";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
@@ -585,7 +585,7 @@ describe("agy runtime", () => {
       const s = await start(host, "[[verify]]");
       await until(() => status(host, s.id), (x) => x === "error");
       const [message] = errors(await items(host, s.id));
-      expect(message).toMatch(/^这个 Google 账号现在用不了 Gemini（Gemini 账号「本机默认账号」；agy：.*Verify your account/);
+      expect(message).toMatch(/^这个 Google 账号现在用不了 Gemini（Gemini 账号「本机账号」；agy：.*Verify your account/);
       expect(message).toContain("https://accounts.google.com/v3/signin/continue?plt=fake");
       expect(message).toContain("「重新登录」");
       const st = await call<AgyStatus>(host, "GET", "/api/agy");
@@ -650,7 +650,7 @@ describe("agy runtime", () => {
       expect(replies(await items(host, s.id))).toEqual(["MOCK-AGY: 你好"]);
       await expect(call(host, "DELETE", `/api/agy/accounts/${acc.id}`)).rejects.toThrow(/正在使用的账号不能删除/);
       // Signing it out: the session's next message says so (nothing signs in again).
-      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts.find((a) => a.id === acc.id)?.email).toBe("fake@example.com");
+      expect((await call<AgyStatus>(host, "GET", "/api/agy")).accounts.find((a) => a.id === acc.id)?.email).toBe(`${acc.id}@example.com`);
       const out = await call<AgyStatus>(host, "POST", `/api/agy/accounts/${acc.id}/logout`);
       expect(out.accounts.find((a) => a.id === acc.id)).toMatchObject({ signIn: { state: "signed-out" }, email: null });
       // 左下角 names the accounts once there are several: no old email there either.
@@ -662,6 +662,46 @@ describe("agy runtime", () => {
       expect(existsSync(acc.dir)).toBe(false);
       // The linked records are the default account's: still there.
       expect(existsSync(join(home(), "antigravity-cli", "conversations"))).toBe(true);
+    }, 30_000);
+
+    // R4-9: the browser picks the account that is signed in already. One row, once agy itself named both; the folder of the
+    // second goes without agy's logout (the other sign-in is the terminal's).
+    it("the same Google account signed in twice is one row, and stays signed in when the second goes", async () => {
+      const host = await boot();
+      await call(host, "POST", "/api/agy/accounts/default/check");
+      const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { signIn: false });
+      const acc = added.accounts.find((a) => !a.isDefault)!;
+      writeFileSync(join(acc.dir, "fake-agy-email"), "fake@example.com");
+      const rows = async () => (await call<SubscriptionAccounts[]>(host, "GET", "/api/accounts")).find((s) => s.provider === "agy")!;
+      expect((await rows()).accounts).toHaveLength(2);
+      await call(host, "POST", `/api/agy/accounts/${acc.id}/login`, {});
+      const one = await until(rows, (x) => x.accounts.length === 1);
+      expect(one).toMatchObject({ current: "default", accounts: [{ id: "default", label: "fake@example.com", withTerminal: true, logins: ["default", acc.id] }] });
+      const logout = vi.spyOn(host.service.options.agy!, "logout");
+      await call(host, "DELETE", `/api/agy/accounts/${acc.id}`);
+      expect(logout).not.toHaveBeenCalled();
+      expect(existsSync(acc.dir)).toBe(false);
+      expect((await rows()).accounts).toMatchObject([{ id: "default", signIn: "ok", logins: ["default"] }]);
+    }, 30_000);
+
+    it("a switch while the quota is read leaves each account its own numbers", async () => {
+      const host = await boot();
+      await call(host, "POST", "/api/agy/accounts/default/check");
+      const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { signIn: false });
+      const acc = added.accounts.find((a) => !a.isDefault)!;
+      // The added account is not signed in: its entry has no windows, the default one's has.
+      const runtime = host.service.options.agy as unknown as { accounts: { setCurrent(id: string): void }; readUsage(id: string): Promise<unknown>; usageReading(id?: string): unknown; usage(id: string, refresh: boolean): Promise<Array<{ windows: unknown[]; account: { id: string; current: boolean } }>> };
+      const held = runtime.readUsage.bind(runtime);
+      runtime.usageReading = () => null;
+      runtime.readUsage = async (id) => {
+        runtime.accounts.setCurrent(acc.id);
+        return held(id);
+      };
+      const list = await runtime.usage(AGY_PROFILE_ID, true);
+      expect(list.map((u) => [u.account.id, u.account.current, u.windows.length > 0])).toEqual([
+        [acc.id, true, false],
+        ["default", false, true],
+      ]);
     }, 30_000);
 
     it("refuses to switch accounts while a Gemini session is at work", async () => {

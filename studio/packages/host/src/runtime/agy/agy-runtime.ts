@@ -133,6 +133,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly usageRuns = new Map<Id, Promise<AgyUsageReading>>();
   /** Turns whose speed is still to be read from agy's record (readSpeed). */
   private readonly speedTimers = new Set<NodeJS.Timeout>();
+  private readonly twinsAsked = new Set<Id>();
   /** Per account: a 「检查」 going on (the passive one before a first /usage too). */
   private readonly checks = new Map<Id, Promise<AgyCheck>>();
   /** Gemini 子 agent (2026-12-01): the agents of agy's background workflows, read from agy's own files. */
@@ -340,10 +341,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
     if (!profile) return null;
     const current = this.accounts.currentId();
+    const order = this.accountOrder();
+    if (refresh) this.confirmTwins();
     // The accounts side by side (2026-12-03): each is its own agy run of a few seconds; one after another, 刷新 with two
     // accounts waited for both in turn (and 左下角's other accounts with them).
     const entries = await Promise.all(
-      this.accountOrder().map(async (id): Promise<AccountUsage | null> => {
+      order.map(async (id): Promise<AccountUsage | null> => {
         let reading = this.usageReading(id);
         if (!this.closing) {
           const state = this.signInState(id);
@@ -362,13 +365,15 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
         return this.usageOf(profile, id, reading);
       }),
     );
-    return this.usageList(entries);
+    return this.usageList(order, entries);
   }
 
   /** 远程额度: what was read last, without running agy. */
   cachedUsage(profileId: Id): AccountUsage | AccountUsage[] | null {
     const profile = this.options.profiles.find((p) => p.id === profileId && p.runtime === "agy");
-    return profile ? this.usageList(this.accountOrder().map((id) => this.usageOf(profile, id, this.usageReading(id)))) : null;
+    if (!profile) return null;
+    const order = this.accountOrder();
+    return this.usageList(order, order.map((id) => this.usageOf(profile, id, this.usageReading(id))));
   }
 
   /** The current account first, then the others in the order they were added. */
@@ -377,17 +382,29 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return [current, ...this.accounts.ids().filter((x) => x !== current)];
   }
 
-  /** One account: its entry as before multi-account; several: each named (`account`), as Claude's. */
-  private usageList(entries: Array<AccountUsage | null>): AccountUsage | AccountUsage[] | null {
-    const ids = this.accountOrder();
+  /**
+   * One account: its entry as before multi-account; several: each named (`account`), as Claude's, the one in use first.
+   * `entries` are `ids`' in that order: a switch during the reading must not give an account another's numbers (R4-9).
+   */
+  private usageList(ids: readonly Id[], entries: ReadonlyArray<AccountUsage | null>): AccountUsage | AccountUsage[] | null {
     if (ids.length <= 1) return entries[0] ?? null;
     const current = this.accounts.currentId();
     const list = this.accounts.list(() => ({ tier: null }));
-    return entries.flatMap((u, i) => {
-      if (!u) return [];
+    const named = entries.flatMap((u, i) => {
       const a = list.find((x) => x.id === ids[i]);
-      return [{ ...u, account: { id: ids[i]!, label: a?.label ?? ids[i]!, current: ids[i] === current, email: a?.email ?? null, plan: readAgyTier(this.store, accountKey(AGY_TIER_KEY, ids[i]!)) } }];
+      if (!u || !a) return [];
+      return [{ ...u, account: { id: ids[i]!, label: a.label, current: ids[i] === current, email: a.email, plan: readAgyTier(this.store, accountKey(AGY_TIER_KEY, ids[i]!)) } }];
     });
+    return [...named.filter((u) => u.account.current), ...named.filter((u) => !u.account.current)];
+  }
+
+  /** Two sign-ins that look like one Google account: agy is asked once each (「检查」, no browser) before they make one row. */
+  private confirmTwins(): void {
+    for (const id of this.accounts.unconfirmedTwins()) {
+      if (this.closing || this.twinsAsked.has(id)) continue;
+      this.twinsAsked.add(id);
+      void this.check(id).catch(() => undefined);
+    }
   }
 
   private usageOf(profile: ModelProfile, id: Id, reading: AgyUsageReading | null): AccountUsage | null {
@@ -660,6 +677,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     };
     if (resolved && "error" in resolved) return result(false, resolved.error);
     let probed: { protocolVersion: number; models: number };
+    const since = Date.now();
     try {
       probed = await this.probe(id);
     } catch (err) {
@@ -671,7 +689,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       return result(false, `不能用：${this.explain(err, id).message}`);
     }
     if (this.signInState(id) !== "unusable") this.noteSignIn(id, "signed-in");
-    this.noteEmail(id);
+    this.noteEmail(id, since);
     const reading = await this.readUsage(id);
     const state = this.signInState(id);
     if (state === "signed-out") return result(false, "agy 没有登录这个账号：点「登录」", true);
@@ -758,9 +776,11 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** 删除: an added account, not the current one — agy's logout for it (its sign-in), then its folder. */
   async removeAccount(id: Id): Promise<void> {
     if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
-    if (id === AGY_DEFAULT_ACCOUNT) throw Object.assign(new Error("本机默认账号不能删除（可以登出）"), { code: "bad_request" });
+    if (id === AGY_DEFAULT_ACCOUNT) throw Object.assign(new Error("和终端共用的账号不能删除（可以登出）"), { code: "bad_request" });
     if (id === this.accounts.currentId()) throw Object.assign(new Error("正在使用的账号不能删除：先切换到别的账号"), { code: "conflict" });
-    if (this.signInState(id) !== "signed-out") await this.logout(id).catch((err: unknown) => this.emit("log", `agy logout of a removed account failed (${id}): ${String(err)}`));
+    // Another sign-in of the same Google account (R4-9): only the folder goes. Whether agy's logout ends the account's other
+    // sign-ins too is not known, and the other one may be the terminal's.
+    if (this.signInState(id) !== "signed-out" && !this.accounts.hasTwin(id)) await this.logout(id).catch((err: unknown) => this.emit("log", `agy logout of a removed account failed (${id}): ${String(err)}`));
     this.accounts.remove(id, [AGY_USAGE_KEY, AGY_TIER_KEY, AGY_CHECK_KEY, AGY_QUOTA_KEY]);
   }
 
@@ -797,9 +817,13 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /** The Google account agy says it signed in as (its own log; quietly nothing when it does not). */
-  private noteEmail(id: Id): void {
-    const email = emailFromLogs(this.accounts.geminiDirOf(id));
-    if (email) this.accounts.setEmail(id, email);
+  private noteEmail(id: Id, since: number): void {
+    const dir = this.accounts.geminiDirOf(id);
+    // Said by the agy that just ran (a second's slack for the file's time): who it is signed in as now.
+    const now = emailFromLogs(dir, since - 1_000);
+    const email = now ?? emailFromLogs(dir);
+    if (now) this.accounts.confirmEmail(id, now);
+    else if (email) this.accounts.setEmail(id, email);
   }
 
   /** Starts agy for the account and opens a session (no model call, no browser); keeps the models it offers. */

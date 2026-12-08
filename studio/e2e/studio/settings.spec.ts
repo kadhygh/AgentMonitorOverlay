@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { ClaudeAccountsState, Session, Task, Workspace, Topic, StateSnapshot, StudioSettings } from "@amo-studio/protocol";
+import type { AccountUsage, ClaudeAccountsState, Session, Task, Workspace, Topic, StateSnapshot, StudioSettings } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 设置: the theme (dark, light, or following the system; remembered, shared with Focus), the common space, and how the
@@ -249,6 +249,26 @@ test("Claude 多账号: a second account in 设置, the quota per account at the
   await expect(page.locator(`[data-testid="usage-account"][data-current="1"][data-account="${work.id}"]`)).toBeVisible();
   await expect.poll(async () => (await studio!.api<StudioSettings>("GET", "/api/settings")).claudeAccounts.current).toBe(work.id);
   await screenshot(app, "settings", "claude-accounts-usage", page);
+  // R4-9: switched somewhere else (设置, another window), 左下角 follows at once, and a window starting again never names
+  // the account in use when its numbers were kept.
+  const inUse = page.locator('[data-testid="usage-account"][data-current="1"]');
+  await studio.api("PUT", "/api/claude-accounts/current", { id: "default" });
+  await expect(inUse).toHaveAttribute("data-account", "default", { timeout: 2_000 });
+  await expect(inUse).toHaveCount(1);
+  await page.evaluate((id) => {
+    const kept = JSON.parse(localStorage.getItem("amo.usage") ?? "[]") as AccountUsage[];
+    localStorage.setItem("amo.usage", JSON.stringify(kept.map((u) => (u.account ? { ...u, account: { ...u.account, current: u.account.id === id } } : u))));
+  }, work.id);
+  await page.addInitScript(() => {
+    const seen = new Set<string>();
+    (window as unknown as { seenInUse: Set<string> }).seenInUse = seen;
+    new MutationObserver(() => document.querySelectorAll('[data-testid="usage-account"][data-current="1"]').forEach((e) => seen.add(e.getAttribute("data-account") ?? ""))).observe(document, { subtree: true, childList: true, attributes: true });
+  });
+  await page.reload();
+  await expect(inUse).toHaveAttribute("data-account", "default");
+  expect(await page.evaluate(() => [...(window as unknown as { seenInUse: Set<string> }).seenInUse])).toEqual(["default"]);
+  await studio.api("PUT", "/api/claude-accounts/current", { id: work.id });
+  await expect(inUse).toHaveAttribute("data-account", work.id, { timeout: 2_000 });
   // 收起其他账号 (2026-12-03, the user: 折叠后和单账号时差不多): only the one in use, as one account shows; kept.
   const list = page.getByTestId("usage-list");
   await list.getByTestId("usage-fold").click();

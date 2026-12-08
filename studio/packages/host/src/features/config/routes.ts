@@ -5,7 +5,11 @@ import { route, type Route, obj } from "../../http/route.js";
 export function configRoutes(service: HostService): Route[] {
   return [
     route("GET /api/settings", () => service.config.settings()),
-    route("GET /api/usage", ({ query }) => service.config.usage(query.get("refresh") === "1")),
+    route("GET /api/usage", async ({ query }) => {
+      const usage = await service.config.usage(query.get("refresh") === "1");
+      service.accounts.tell();
+      return usage;
+    }),
     route("PUT /api/settings", ({ body }) => service.config.updateSettings(obj(body))),
     route("GET /api/profiles/:id/choices", ({ params }) => service.config.choices(params.id!)),
     route("GET /api/credentials", () => service.config.credentials()),

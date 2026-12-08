@@ -49,7 +49,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
 interface McpServer {
@@ -82,10 +82,16 @@ const signedIn = () => !needsLogin || existsSync(signedInFile);
 const ineligible = () => existsSync(join(account, "fake-agy-ineligible"));
 /** agy's own words for an account it will not serve (11-24, its log), with Google's page to verify it. */
 const VERIFY = "PERMISSION_DENIED (code 403): Verify your account to continue. https://accounts.google.com/v3/signin/continue?plt=fake&flowName=GlifWebSignIn";
+/** An added account's own (its folder's name), or what `fake-agy-email` in the account's folder says. */
+const email = () => {
+  const own = join(account, "fake-agy-email");
+  if (existsSync(own)) return readFileSync(own, "utf8").trim();
+  return process.env.FAKE_AGY_EMAIL ?? (account === home ? "fake@example.com" : `${basename(dirname(account))}@example.com`);
+};
 function logEmail(): void {
   const dir = join(account, "antigravity-cli", "log");
   mkdirSync(dir, { recursive: true });
-  appendFileSync(join(dir, `acp-server-fake-${process.pid}.log`), `I1201 server_oauth.go:226] OAuth: authenticated successfully as ${process.env.FAKE_AGY_EMAIL ?? "fake@example.com"}\n`);
+  appendFileSync(join(dir, `acp-server-fake-${process.pid}.log`), `I1201 server_oauth.go:226] OAuth: authenticated successfully as ${email()}\n`);
 }
 const skip = process.argv.includes("--dangerously-skip-permissions");
 

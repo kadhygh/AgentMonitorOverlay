@@ -47,6 +47,7 @@ import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
 import { StatsFeature } from "./features/stats/service.js";
+import { AccountsFeature } from "./features/accounts/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
 import { MaintenanceFeature } from "./features/maintenance/service.js";
 import { RemoteFeature } from "./features/remote/service.js";
@@ -68,6 +69,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly config: ConfigFeature = new ConfigFeature(this);
   /** Claude 多账号 (2026-11-03): the Claude subscription's accounts, signing in and switching. */
   readonly claudeAccounts: ClaudeAccountsFeature = new ClaudeAccountsFeature(this);
+  /** 多账号 (R4-9): which account of the Claude and Gemini subscriptions is in use, told to every window. */
+  readonly accounts: AccountsFeature = new AccountsFeature(this);
   readonly tasks: TasksFeature = new TasksFeature(this);
   readonly topics: TopicsFeature = new TopicsFeature(this);
   readonly sessions: SessionsFeature = new SessionsFeature(this);
@@ -158,6 +161,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.on("log", (line) => this.log(line));
     this.config.watchClaudeAccounts();
     this.agy.watch();
+    this.accounts.watch();
     this.tasks.ensureStructure();
     // 本机的事项 (2026-11-25): before the inbox starts sending what the last Host left, so their receipts follow.
     this.collab.matters.watch();

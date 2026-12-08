@@ -13,6 +13,7 @@ export type FeatureName =
   | "projects"
   | "config"
   | "claudeAccounts"
+  | "accounts"
   | "tasks"
   | "topics"
   | "sessions"

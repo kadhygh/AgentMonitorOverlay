@@ -76,15 +76,17 @@ export function withPathFirst(env: NodeJS.ProcessEnv, dir: string): NodeJS.Proce
 
 /**
  * The Google account agy last signed in as, from its own log (`acp-server-*.log`: "OAuth: authenticated successfully as
- * <email>", 1.5.20). agy's internal log: null when it is not there or says nothing.
+ * <email>", 1.5.20). agy's internal log: null when it is not there or says nothing. `since`: only logs written after it
+ * (ms), for who it is signed in as now.
  */
-export function emailFromLogs(geminiDir: string): string | null {
+export function emailFromLogs(geminiDir: string, since = 0): string | null {
   const dir = join(geminiDir, "antigravity-cli", "log");
   let files: Array<{ name: string; at: number }>;
   try {
     files = readdirSync(dir)
       .filter((n) => /^acp-server-.*\.log$/.test(n))
       .map((name) => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+      .filter((f) => f.at >= since)
       .sort((a, b) => b.at - a.at)
       .slice(0, 8);
   } catch {

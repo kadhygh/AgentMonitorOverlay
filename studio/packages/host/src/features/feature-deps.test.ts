@@ -18,6 +18,7 @@ const HOW = "（依赖图：src/features/feature-deps.test.ts；为什么、怎�
 
 /** features/<folder> → the folders it uses. Sorted; GRAPH lists every folder that uses another. */
 const GRAPH: Record<string, string[]> = {
+  accounts: ["claudeaccounts"],
   canvasreview: ["canvas", "sessions", "tasks"],
   cli: ["gitreview"],
   collab: ["pending", "sessions"],

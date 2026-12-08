@@ -648,6 +648,38 @@ export const DEFAULT_QUOTA_DISPLAY: QuotaDisplay = { footer: true, focus: false 
 export type ClaudeLogin = "token" | "local";
 
 /**
+ * 多账号 (R4-9, 2026-12-08, plans/multi-account.md): the accounts of a subscription, Claude's and Gemini's alike, as 左下角
+ * and 设置 show them. `current` is the only word on which account is in use — the one the next message runs on —, told
+ * to every window with `accounts.updated`.
+ */
+export interface SubscriptionAccounts {
+  provider: "claude" | "agy";
+  /** The profiles that run on them (AccountUsage.profileId). */
+  profileIds: Id[];
+  /** The row in use: always one of `accounts`. */
+  current: Id;
+  accounts: AccountRow[];
+}
+
+/** "signed-out" cannot be switched to; "unusable": signed in, but the provider will not serve it; "unknown": not found out. */
+export type AccountSignIn = "ok" | "signed-out" | "unusable" | "unknown";
+
+export interface AccountRow {
+  /** The sign-in it runs on (switching takes this id). */
+  id: Id;
+  /** The person's name for it, else the email it is signed in as now, else a stand-in. */
+  label: string;
+  name: string | null;
+  email: string | null;
+  plan: string | null;
+  signIn: AccountSignIn;
+  /** One of its sign-ins is the one the person's terminal uses. */
+  withTerminal: boolean;
+  /** Every sign-in of this account (more than one when the same account was signed in twice: one row). */
+  logins: Id[];
+}
+
+/**
  * Claude 多账号 (2026-11-03, the user): Claude Code keeps one login per config dir (CLAUDE_CONFIG_DIR, its documented
  * way to use several accounts). "default" is the person's own Claude Code dir (~/.claude, what a terminal uses); each
  * account added in 设置 → 模型 gets its own dir under ~/.claude-accounts, which shares the default dir's conversation
@@ -975,6 +1007,8 @@ export interface HostRoutes
    * accounts now (GPT: may start its app-server); otherwise the last numbers read.
    */
   "GET /api/usage": { req: void; res: AccountUsage[] };
+  /** 多账号 (R4-9): the accounts of the Claude and Gemini subscriptions; `accounts.updated` follows every change. */
+  "GET /api/accounts": { req: void; res: SubscriptionAccounts[] };
   /**
    * 接续已有会话 (2026-11-05): Claude sessions started outside Studio (a terminal, the Claude desktop app) that are not
    * Studio's and were not taken on yet, most recent first. Start one with `firstSession.resumeFrom` (POST /api/tasks).
@@ -1402,6 +1436,8 @@ export type HostEvent = { seq: number } & (
   | { type: "settings.updated"; settings: StudioSettings }
   /** The model profiles changed: a channel was added, edited or removed, or one was hidden or shown (设置 → 模型). */
   | { type: "profiles.updated"; profiles: ModelProfile[] }
+  /** 多账号 (R4-9): another account is in use, or the accounts changed (added, removed, renamed, signed in or out). */
+  | { type: "accounts.updated"; accounts: SubscriptionAccounts[] }
   /** File marks (S12-D) changed: one was added, edited or removed (`workspaceId` is its project, null for 其他). */
   | { type: "marks.changed"; markId: Id; workspaceId: Id | null; topicId?: Id | null }
   /** 提示词模板 (2026-10-31): one was added, edited or removed. */

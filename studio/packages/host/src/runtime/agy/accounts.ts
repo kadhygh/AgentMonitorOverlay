@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import type { AgyAccount, AgySignInState, Id, Timestamp } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { linkAccountDir, removeAccountTree } from "../account-dirs.js";
+import type { SignInEntry } from "../account-rows.js";
 
 // Gemini 多账号 (2026-12-01, the user: 多账号，整个流程都要有; 方案 plans/agy.md「多账号」). agy keeps its Google sign-in in
 // the Windows Credential Manager (`gemini:antigravity`), one per Windows user whatever USERPROFILE says (tried 12-01:
@@ -85,6 +86,12 @@ export class AgyAccounts {
   private readonly listeners = new Set<() => void>();
   /** A sign-in or sign-out going on (or the last one that failed), per account. */
   private readonly busy = new Map<Id, { state: "running" | "failed"; at: Timestamp; message: string }>();
+
+  /**
+   * Who agy said each account is signed in as since the Host started (a 「检查」 that just ran). The saved email is the last
+   * one known: the terminal may have signed in to another account since, so it alone makes no two accounts one (R4-9).
+   */
+  private readonly confirmed = new Map<Id, string>();
 
   constructor(
     private readonly store: Store,
@@ -195,7 +202,47 @@ export class AgyAccounts {
     if (!was || was.state !== record.state || was.said !== record.said || was.verifyUrl !== record.verifyUrl) this.changed();
   }
 
+  /** agy just said who the account is signed in as. */
+  confirmEmail(id: Id, email: string): void {
+    const was = this.confirmed.get(id);
+    this.confirmed.set(id, email.toLowerCase());
+    const saved = this.read().accounts.find((a) => a.id === id)?.email ?? null;
+    if (saved !== email) this.setEmail(id, email);
+    else if (was !== email.toLowerCase()) this.changed();
+  }
+
+  /** Signed-in accounts with the same saved email that agy has not named since the Host started: to 「检查」 before they make one row. */
+  unconfirmedTwins(): Id[] {
+    const list = this.read().accounts.filter((a) => a.email && this.signIn(a.id)?.state === "signed-in");
+    return list.filter((a) => !this.confirmed.has(a.id) && list.some((b) => b.id !== a.id && b.email!.toLowerCase() === a.email!.toLowerCase())).map((a) => a.id);
+  }
+
+  /** Another sign-in of the same Google account, as far as Studio knows (the saved emails). */
+  hasTwin(id: Id): boolean {
+    const list = this.read().accounts;
+    const email = list.find((a) => a.id === id)?.email?.toLowerCase();
+    return !!email && list.some((a) => a.id !== id && a.email?.toLowerCase() === email && this.signIn(a.id)?.state !== "signed-out");
+  }
+
+  /** Every sign-in, for the rows windows show (runtime/account-rows.ts). */
+  signIns(tier: (id: Id) => string | null): SignInEntry[] {
+    return this.read().accounts.map((a) => {
+      const state = this.signIn(a.id)?.state ?? "unknown";
+      return {
+        id: a.id,
+        label: labelOf(a),
+        named: !!a.label,
+        withTerminal: a.id === AGY_DEFAULT_ACCOUNT,
+        signIn: state === "signed-in" ? "ok" : state,
+        email: a.email ?? null,
+        plan: tier(a.id),
+        key: state === "signed-in" ? (this.confirmed.get(a.id) ?? null) : null,
+      };
+    });
+  }
+
   setEmail(id: Id, email: string | null): void {
+    if (email === null) this.confirmed.delete(id);
     const saved = this.read();
     const a = saved.accounts.find((x) => x.id === id);
     if (!a || (a.email ?? null) === email) return;
@@ -265,13 +312,14 @@ export class AgyAccounts {
   remove(id: Id, keys: readonly string[]): void {
     const saved = this.read();
     const a = this.require(saved, id);
-    if (!a.dir) throw Object.assign(new Error("本机默认账号不能删除"), { code: "bad_request" });
+    if (!a.dir) throw Object.assign(new Error("和终端共用的账号不能删除"), { code: "bad_request" });
     if (saved.current === id) throw Object.assign(new Error("正在使用的账号不能删除：先切换到别的账号"), { code: "conflict" });
     removeAccountTree(this.root, a.dir);
     saved.accounts = saved.accounts.filter((x) => x.id !== id);
     this.write(saved);
     for (const k of [AGY_SIGN_IN_KEY, ...keys]) this.store.deleteKv(accountKey(k, id));
     this.busy.delete(id);
+    this.confirmed.delete(id);
     this.changed();
   }
 
@@ -283,5 +331,5 @@ export class AgyAccounts {
 }
 
 function labelOf(a: SavedAccount): string {
-  return a.label || a.email || (a.id === AGY_DEFAULT_ACCOUNT ? "本机默认账号" : "新账号");
+  return a.label || a.email || (a.id === AGY_DEFAULT_ACCOUNT ? "本机账号" : "新账号");
 }

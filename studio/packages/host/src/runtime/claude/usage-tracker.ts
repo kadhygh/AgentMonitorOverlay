@@ -33,7 +33,10 @@ export class ClaudeUsageTracker {
     if (readClaudeLogin(this.store) === "local") {
       const homes = this.opts.accounts.homes();
       if (homes.length === 1) return this.accountUsage(profile, homes[0]!, refresh);
-      const list = await Promise.all(homes.map(async (h) => ({ ...(await this.accountUsage(profile, h, refresh)), account: { id: h.id, label: h.label, current: h.current, name: h.name, email: h.email, plan: h.plan } })));
+      const values = await Promise.all(homes.map((h) => this.accountUsage(profile, h, refresh)));
+      // Which one is in use: asked after the reading, a switch may have come meanwhile (R4-9).
+      const current = this.opts.accounts.currentId();
+      const list = homes.map((h, i) => ({ ...values[i]!, account: { id: h.id, label: h.label, current: h.id === current, name: h.name, email: h.email, plan: h.plan } }));
       return [...list.filter((u) => u.account.current), ...list.filter((u) => !u.account.current)];
     }
     const key = `${profile.id}|${this.opts.accounts.currentId()}`;
@@ -99,10 +102,11 @@ export class ClaudeUsageTracker {
     return value;
   }
 
-  private async renew(home: { dir: string; explicit: boolean }): Promise<void> {
+  private async renew(home: { id: string; dir: string; explicit: boolean }): Promise<void> {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v !== undefined && !/^(ANTHROPIC_|CLAUDE)/i.test(k))) as Record<string, string>;
     try {
-      await authStatus(requireClaudeCode(), { ...env, ...(home.explicit ? { CLAUDE_CONFIG_DIR: home.dir } : {}), DISABLE_AUTOUPDATER: "1" });
+      const status = await authStatus(requireClaudeCode(), { ...env, ...(home.explicit ? { CLAUDE_CONFIG_DIR: home.dir } : {}), DISABLE_AUTOUPDATER: "1" });
+      if (status) this.opts.accounts.noteStatus(home.id, status.loggedIn);
     } catch {
       // still expired: said so below
     }

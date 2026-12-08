@@ -81,9 +81,9 @@ describe("removeAccountDir", () => {
 describe("ClaudeAccounts", () => {
   it("starts with the person's own dir only; added accounts sign in before they can be switched to", async () => {
     signIn(mine);
-    const accounts = new ClaudeAccounts(store, { defaultDir: mine, defaultExplicit: false, root: join(root, "accounts") });
-    expect(accounts.state()).toMatchObject({ current: "default", accounts: [{ id: "default", isDefault: true, label: "本机默认账号", dir: mine, signedIn: true }], switchBlocked: null });
-    expect(accounts.currentHome()).toEqual({ id: "default", dir: mine, explicit: false });
+    const accounts = new ClaudeAccounts(store, { defaultDir: mine, defaultExplicit: true, root: join(root, "accounts") });
+    expect(accounts.state()).toMatchObject({ current: "default", accounts: [{ id: "default", isDefault: true, label: "本机账号", dir: mine, signedIn: true }], switchBlocked: null });
+    expect(accounts.currentHome()).toEqual({ id: "default", dir: mine, explicit: true });
 
     const id = accounts.add("工作", { signIn: false });
     const dir = join(root, "accounts", id);
@@ -104,15 +104,44 @@ describe("ClaudeAccounts", () => {
     expect(() => accounts.remove("default")).toThrow(/不能删除/);
 
     // Kept across a restart (the Host's settings).
-    expect(new ClaudeAccounts(store, { defaultDir: mine, defaultExplicit: false, root: join(root, "accounts") }).currentId()).toBe(id);
+    expect(new ClaudeAccounts(store, { defaultDir: mine, defaultExplicit: true, root: join(root, "accounts") }).currentId()).toBe(id);
     await accounts.switchTo("default");
     accounts.rename(id, "公司");
     expect(accounts.homes().map((h) => [h.label, h.current])).toEqual([
-      ["本机默认账号", true],
+      ["本机账号", true],
       ["公司", false],
     ]);
     accounts.remove(id);
     expect(existsSync(dir)).toBe(false);
     expect(accounts.count()).toBe(1);
+  });
+
+  // R4-9: who a dir is signed in as is read each time, and only a known, signed-in account can be the same as another.
+  it("names an account by who it is signed in as now, and knows the same account signed in twice", () => {
+    const who = (dir: string, email: string, uuid?: string, org = "org-1") => writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email, organizationUuid: org, ...(uuid ? { accountUuid: uuid } : {}) } }));
+    signIn(mine);
+    who(mine, "mei@example.com", "u-1");
+    const accounts = new ClaudeAccounts(store, { defaultDir: mine, defaultExplicit: true, root: join(root, "accounts") });
+    const id = accounts.add("", { signIn: false });
+    const dir = join(root, "accounts", id);
+    const keys = () => accounts.signIns().map((a) => a.key);
+    expect(keys()[1]).toBeNull();
+    who(dir, "mei@example.com", "u-1");
+    // Named, but not signed in (any more): not taken for the same.
+    expect(keys()[1]).toBeNull();
+    signIn(dir);
+    expect(keys()[0]).toBe(keys()[1]);
+    // The same person in another organization has another quota.
+    who(dir, "mei@example.com", "u-1", "org-2");
+    expect(keys()[0]).not.toBe(keys()[1]);
+    // Signed in to another account in a terminal: its name follows.
+    expect(accounts.signIns()[0]!.label).toBe("mei@example.com");
+    who(mine, "sam@example.com", "u-2");
+    expect(accounts.state().accounts[0]!.label).toBe("sam@example.com");
+    // `claude auth status` said the login is none: it cannot be switched to until a sign-in.
+    accounts.noteStatus(id, false);
+    expect(accounts.signIns()[1]).toMatchObject({ signIn: "signed-out", key: null });
+    accounts.noteStatus(id, true);
+    expect(accounts.signIns()[1]!.signIn).toBe("ok");
   });
 });

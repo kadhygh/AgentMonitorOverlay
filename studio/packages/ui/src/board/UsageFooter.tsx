@@ -6,6 +6,7 @@ import { IconClock } from "../chat/icons.js";
 import { useSettings } from "../settings/useSettings.js";
 import { balanceText, money, useBalance, useProfiles } from "../lib/balance.js";
 import { quotaOf, shownWindows } from "../lib/quota.js";
+import { useAccounts, withAccounts } from "../lib/accounts.js";
 import { readStored, writeStored, readStoredJson, writeStoredJson } from "../lib/stored.js";
 
 // Bottom of the left column: whether the Host runs, how much of the GPT and Claude subscriptions is used, and the
@@ -125,12 +126,14 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
   // The folded line leaves out windows reset since; it ticks while folded too.
   const now = useNow(true);
   const settings = useSettings(link);
+  // Which account is in use: the Host's word, as it changes — never the readings' (R4-9).
+  const subs = useAccounts(link);
   const profiles = useProfiles(link) ?? [];
   const balances = profiles.filter((p) => p.balance && quotaOf(settings, p.id).footer);
   // Which entries are Gemini's accounts (their 切换 goes to agy's accounts, and waits for Gemini sessions).
   const agyProfiles = new Set(profiles.filter((p) => p.runtime === "agy").map((p) => p.id));
   const isAgy = (u: AccountUsage) => agyProfiles.has(u.profileId);
-  const shown = usage.filter((u) => quotaOf(settings, u.profileId).footer).map((u) => ({ ...u, windows: shownWindows(settings, u) }));
+  const shown = withAccounts(usage, subs).filter((u) => quotaOf(settings, u.profileId).footer).map((u) => ({ ...u, windows: shownWindows(settings, u) }));
   const accounts = shown.filter((u) => u.account);
   const [switching, setSwitching] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -159,7 +162,9 @@ export function UsageFooter({ link, live, sessions = [] }: { link: HostLink; liv
     [link],
   );
 
-  useEffect(() => load(false), [load]);
+  // An account came or went (here or in another window): its numbers.
+  const known = (subs ?? []).map((s) => s.accounts.map((a) => a.id).sort().join(",")).join("|");
+  useEffect(() => load(false), [load, known]);
   // Open: read the accounts now and every few minutes.
   useEffect(() => {
     if (!open) return;
@@ -296,7 +301,7 @@ function AccountCard({ usage: u, now, action }: { usage: AccountUsage; now: Date
     <div className={a.current ? "usage-card current" : "usage-card"} data-testid="usage-account" data-account={a.id} data-current={a.current ? "1" : "0"}>
       <div className="usage-card-head">
         <b className="usage-card-name" title={a.email ? `${a.label} · ${a.email}` : a.label}>
-          {a.label}
+          {u.label} · {a.label}
         </b>
         {a.current ? <span className="usage-card-tag">✓ 正在使用</span> : action}
       </div>
