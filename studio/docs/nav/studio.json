@@ -1047,7 +1047,9 @@
       "anchors": [
         { "label": "主进程", "path": "studio/packages/app/src/main.ts" },
         { "label": "连 Host", "path": "studio/packages/app/src/host-link.ts", "anchor": "export async function connectHost" },
-        { "label": "启动窗口（Host 启动的每一步、卡住时问人）", "path": "studio/packages/app/src/start-window.ts", "anchor": "export class StartWindow" },
+        { "label": "启动窗口（Host 启动的每一步、卡住时问人；Studio 开着时 Host 没反应也用它）", "path": "studio/packages/app/src/start-window.ts", "anchor": "export class StartWindow" },
+        { "label": "Host 现在是什么情况、结束它（host.lock 的 pid 还是不是它；壳、Host 共用，平台以后也用）", "path": "studio/packages/locate/src/studio-host.ts", "anchor": "export async function lookAtHost" },
+        { "label": "Host 卡住时另一个线程记下卡在哪（host.log）", "path": "studio/packages/host/src/stall-watch.ts", "anchor": "export function watchStalls" },
         { "label": "Host 报启动步骤", "path": "studio/packages/host/src/host-process.ts", "anchor": "await step(\"database\")" },
         { "label": "数据目录和 running.json", "path": "studio/packages/app/src/paths.ts", "anchor": "studioRunningFile" },
         { "label": "拉起便签", "path": "studio/packages/app/src/notes-link.ts", "anchor": "installNotesLink" },

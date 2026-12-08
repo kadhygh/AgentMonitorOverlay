@@ -8,9 +8,19 @@ import { START_PAGE } from "./start-page.js";
 // slow one while its seconds go up. It gives up only after a long time without a new step, and then asks the person
 // (继续等 / 打开记录 / 退出) instead of ending the Host; a Host that failed says why here (重试 / 打开记录 / 退出).
 // A self-contained page: the Host that serves the UI is what is starting.
+// R4-11 (2026-12-08): a wait that is long, or a failed start, also says how the Host stands (@amo-studio/locate/studio-host),
+// and after the long wait offers 「结束后台并重新启动」 — asked twice, never done by itself, and not offered where the process
+// cannot be told to be the Host. The same window comes up, without taking the focus, when the Host stops answering while
+// Studio is open (silent).
 
 /** What the person chose in the window. */
-export type StartChoice = "retry" | "quit";
+export type StartChoice = "retry" | "quit" | "end";
+
+/** How the Host stands, for the person, and whether 「结束后台并重新启动」 is offered. */
+export interface HostStanding {
+  text: string;
+  canEnd: boolean;
+}
 
 export interface StartWindowOptions {
   preload: string;
@@ -24,6 +34,8 @@ export interface StartWindowOptions {
   stallMs?: number;
   /** Connecting to a Host that is already running: the window shows only if that takes longer than this (default 1 s). */
   quietMs?: number;
+  /** Asked (by the page, every 10 s) while a wait is long or after a failure. */
+  look(step: HostStartPhase): Promise<HostStanding>;
   /**
    * Whether the window is made at all. e2e runs leave it out (AMO_STUDIO_TEST_START_WINDOW=1 brings it): their helpers
    * take Studio's first window for the workbench. The steps are still recorded (seen).
@@ -33,8 +45,12 @@ export interface StartWindowOptions {
 
 /** The page's state (sent whole each time). */
 export interface StartWindowState {
-  /** waiting: the start goes on; ready: the Host answers; failed: it did not start (`error`). */
-  phase: "waiting" | "ready" | "failed";
+  /**
+   * waiting: the start goes on; ready: the Host answers; failed: it did not start (`error`); silent: Studio is open and its
+   * Host has not answered since `since`; ending: it is being ended, as the person asked.
+   */
+  phase: "waiting" | "ready" | "failed" | "silent" | "ending";
+  host: HostStanding | null;
   steps: Array<{ key: HostStartPhase; label: string }>;
   current: HostStartPhase;
   /** ms since the epoch. */
@@ -55,7 +71,11 @@ export class StartWindow {
   private win: BrowserWindow | null = null;
   private quietTimer: NodeJS.Timeout | null = null;
   private state: StartWindowState;
-  private readonly abort = new AbortController();
+  private abort = new AbortController();
+  private loaded = false;
+  private looking = false;
+  /** The person chose 结束后台并重新启动 while the start was going on (it was stopped for that, not to quit). */
+  ending = false;
   private choose: ((choice: StartChoice) => void) | null = null;
   private closed = false;
   /** Tests: every step the window was told, and whether it was shown. */
@@ -72,6 +92,7 @@ export class StartWindow {
       startedAt: now,
       took: {},
       error: null,
+      host: null,
       logFile: options.logFile,
       slowMs: options.slowMs ?? 15_000,
       stallMs: options.stallMs ?? 90_000,
@@ -91,8 +112,9 @@ export class StartWindow {
     const prev = this.state;
     const took = { ...prev.took };
     if (prev.current !== p.step && prev.current !== "connect") took[prev.current] = p.since - prev.since;
-    const steps = p.step === "connect" && !prev.steps.some((s) => s.key === "spawn") ? prev.steps : hostSteps(p.step === "upgrade" || prev.steps.some((s) => s.key === "upgrade")).map((key) => ({ key, label: startPhaseLabel(key) }));
-    this.state = { ...prev, phase: "waiting", steps, current: p.step, since: p.since, startedAt: p.startedAt, took, error: null };
+    // Back to 连接后台 after spawn: another Host has the data dir, and its steps are not told here.
+    const steps = p.step === "connect" ? [{ key: p.step, label: startPhaseLabel(p.step) }] : hostSteps(p.step === "upgrade" || prev.steps.some((s) => s.key === "upgrade")).map((key) => ({ key, label: startPhaseLabel(key) }));
+    this.state = { ...prev, phase: "waiting", steps, current: p.step, since: p.since, startedAt: p.startedAt, took, error: null, host: prev.current === p.step ? prev.host : null };
     // A Host already running answers within a moment: no window flashing up for that.
     if (p.step === "connect" && !this.win && !this.quietTimer) this.quietTimer = setTimeout(() => this.show(), this.options.quietMs ?? 1000);
     else if (p.step !== "connect") this.show();
@@ -103,7 +125,24 @@ export class StartWindow {
   failed(message: string): Promise<StartChoice> {
     if (this.closed) return Promise.resolve("quit");
     const prev = this.state;
-    this.state = { ...prev, phase: "failed", error: message };
+    this.state = { ...prev, phase: "failed", error: message, host: null };
+    return this.asked();
+  }
+
+  /** Studio is open and its Host has not answered since `since`: wait (`quit`, also ×) or end it. `error`: why it was not ended. */
+  silent(since: number, error: string | null = null): Promise<StartChoice> {
+    if (this.closed) return Promise.resolve("quit");
+    this.state = { ...this.state, phase: "silent", since, error, host: null };
+    return this.asked();
+  }
+
+  /** It is being ended. */
+  end(): void {
+    this.state = { ...this.state, phase: "ending", since: Date.now() };
+    this.send();
+  }
+
+  private asked(): Promise<StartChoice> {
     this.show();
     this.send();
     return new Promise((resolve) => {
@@ -114,7 +153,9 @@ export class StartWindow {
   /** Back to the start of a new attempt (重试). */
   restart(): void {
     const now = Date.now();
-    this.state = { ...this.state, phase: "waiting", steps: [{ key: "connect", label: startPhaseLabel("connect") }], current: "connect", since: now, startedAt: now, took: {}, error: null };
+    this.abort = new AbortController();
+    this.ending = false;
+    this.state = { ...this.state, host: null, phase: "waiting", steps: [{ key: "connect", label: startPhaseLabel("connect") }], current: "connect", since: now, startedAt: now, took: {}, error: null };
     this.send();
   }
 
@@ -137,6 +178,25 @@ export class StartWindow {
     ipcMain.removeListener("amo:start-act", this.onAct);
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
+    this.choose?.("quit");
+    this.choose = null;
+  }
+
+  private async lookAgain(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    const { phase, current } = this.state;
+    try {
+      const host = await this.options.look(current);
+      // The start went on meanwhile: not what is shown now.
+      if (this.closed || this.state.phase !== phase || this.state.current !== current) return;
+      this.state = { ...this.state, host };
+      this.send();
+    } catch {
+      // asked again in a while
+    } finally {
+      this.looking = false;
+    }
   }
 
   private readonly onAct = (event: Electron.IpcMainEvent, action: unknown, value?: unknown): void => {
@@ -144,6 +204,8 @@ export class StartWindow {
     if (action === "log") shell.showItemInFolder(this.options.logFile);
     else if (action === "size" && typeof value === "number" && Number.isFinite(value)) this.win.setContentSize(WIDTH, Math.max(120, Math.min(560, Math.ceil(value))));
     else if (action === "minimize") this.win.minimize();
+    else if (action === "look") void this.lookAgain();
+    else if (action === "end" && this.state.host?.canEnd) this.answer("end");
     else if (action === "retry") this.answer("retry");
     else if (action === "quit") this.answer("quit");
   };
@@ -153,7 +215,10 @@ export class StartWindow {
       const choose = this.choose;
       this.choose = null;
       choose(choice);
-    } else if (choice === "quit") this.abort.abort();
+    } else if (choice !== "retry" && this.state.phase === "waiting") {
+      this.ending = choice === "end";
+      this.abort.abort();
+    }
   }
 
   private show(): void {
@@ -165,7 +230,7 @@ export class StartWindow {
       width: WIDTH,
       height: 190,
       useContentSize: true,
-      title: "AMO Studio 正在启动",
+      title: this.state.phase === "silent" ? "AMO Studio 后台没有反应" : "AMO Studio 正在启动",
       icon: this.options.icon,
       // Like the first-run setup: the system's light or dark (the person's 主题 is the Host's to say), AMO's colours.
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#111316" : "#efede8",
@@ -189,14 +254,18 @@ export class StartWindow {
       event.preventDefault();
       this.answer("quit");
     });
-    win.webContents.once("did-finish-load", () => this.send());
-    win.once("ready-to-show", () => (this.options.testMode ? win.showInactive() : win.show()));
+    win.webContents.once("did-finish-load", () => {
+      this.loaded = true;
+      this.send();
+    });
+    win.once("ready-to-show", () => (this.options.testMode || this.state.phase === "silent" ? win.showInactive() : win.show()));
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(START_PAGE)}`);
   }
 
   private send(): void {
     const wc = this.win?.webContents;
-    if (!wc || wc.isDestroyed() || wc.isLoading()) return;
+    // Not isLoading(): it may still say so in did-finish-load, and a window told only once (silent) stayed empty.
+    if (!wc || wc.isDestroyed() || !this.loaded) return;
     wc.send("amo:start-state", this.state);
   }
 }

@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { StartHostOptions } from "./host-process.js";
+import { watchStalls } from "./stall-watch.js";
 import { HOST_START_FAILED, HOST_START_STEP, HOST_START_STEP_LABELS, type HostStartFailedMessage, type HostStartStep, type HostStartStepMessage } from "@amo-studio/protocol";
 
 // Command-line entry: `node packages/host/dist/bin.js`. The Electron shell starts it the same way (S1-08).
@@ -109,8 +110,11 @@ process.on("unhandledRejection", survive("unhandled promise rejection"));
 // Stalls of the Host's event loop: every window waits on it meanwhile (2026-10-21, "it has felt slow these ten minutes").
 if (process.env.AMO_STUDIO_TEST !== "1") {
   const TICK = 100;
+  // One still held says where it is from another thread (R4-11, 2026-12-08: a Host that never went on left no line).
+  const beat = watchStalls();
   let last = performance.now();
   setInterval(() => {
+    beat();
     const now = performance.now();
     const late = now - last - TICK;
     if (late >= 500) console.log(`Host stalled ${Math.round(late)}ms (event loop)`);

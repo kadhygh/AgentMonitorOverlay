@@ -2,7 +2,7 @@ import { crashDumpsChoice, listCrashDumps, platformChannel, startCrashDumps } fr
 import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, nativeImage, nativeTheme, powerSaveBlocker, screen, shell, Tray } from "electron";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { connectHost, HostStartError, keepHostAlive, startErrorText, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions } from "./host-link.js";
+import { connectHost, HostStartError, keepHostAlive, startErrorText, startPhaseLabel, putHostJson, readHostJson, requestShutdown, stopHost, waitForExit, type HostConnection, type HostLinkOptions, type HostStartPhase } from "./host-link.js";
 import { remoteInUse, remoteQuitNote, type RemoteState } from "@amo-studio/protocol";
 import { createFocusWindow, displays, focusResizer, letTitleDragsMove, mainBounds, pagePressed, recoverLostClicks, refitFocusWindow, rescaleFocusWindow, setFocusActivatable, ShellPrefs, UI_SCALES, uiScaleOk } from "./focus-window.js";
 import { centreIn, displayFor } from "./placement.js";
@@ -11,7 +11,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { platformDataDir, removeStudioRunning, resolveDataDir, staleSetupProfiles, writeStudioRunning } from "./paths.js";
 import { runSetup, SETUP_TEMP_PROFILE } from "./setup.js";
-import { StartWindow } from "./start-window.js";
+import { StartWindow, type HostStanding } from "./start-window.js";
+import { endHost, hostEndText, hostLookText, lookAtHost } from "@amo-studio/locate/studio-host";
 import { installNotesLink } from "./notes-link.js";
 import { findRelayExe, openInRelay } from "./relay-link.js";
 import { installCopyImage, installSaveFile, installWindowControls, sendMaximized, setupReviewWindows, setupViewerWindows } from "@amo-studio/reviewer";
@@ -75,6 +76,8 @@ let host: HostConnection | null = null;
 let stopKeepAlive: (() => void) | null = null;
 /** 启动窗口 (R3-11): while the Host starts; closed once the workbench window shows. */
 let startWindow: StartWindow | null = null;
+/** The Host stopped answering while Studio is open (R4-11): the same window, until it answers or the person is done with it. */
+let silentWindow: StartWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let focusWindow: BrowserWindow | null = null;
 /** 拖拽调整大小: the open Focus window's resizer (focusResizer). */
@@ -627,7 +630,14 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       };
       // 启动窗口 (R3-11, 2026-12-04): each step of the Host's start, waited for as long as it moves on; the person decides
       // when to give up (it was a fixed 20 s, then the Host was killed and an English line shown).
-      startWindow = new StartWindow({
+      const look = async (step: HostStartPhase): Promise<HostStanding> => {
+        const seen = await lookAtHost(dataDir);
+        // A step of its start is known: this shell started it.
+        if (step !== "connect" && seen.kind !== "foreign")
+          return { text: seen.pid && seen.kind !== "none" ? `后台正在启动，停在「${startPhaseLabel(step)}」（进程 ${seen.pid}）。` : "后台没有在运行。", canEnd: step !== "upgrade" && seen.kind === "running" };
+        return { text: hostLookText(seen), canEnd: seen.kind === "running" || seen.kind === "foreign" };
+      };
+      const windowOptions = {
         preload: join(here, "preload.cjs"),
         icon: APP_ICON,
         testMode,
@@ -635,14 +645,26 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
         display: !testMode || process.env.AMO_STUDIO_TEST_START_WINDOW === "1",
         ...(process.env.AMO_STUDIO_START_STALL_MS ? { stallMs: Number(process.env.AMO_STUDIO_START_STALL_MS) } : {}),
         ...(process.env.AMO_STUDIO_START_SLOW_MS ? { slowMs: Number(process.env.AMO_STUDIO_START_SLOW_MS) } : {}),
-      });
+        look,
+      };
+      startWindow = new StartWindow(windowOptions);
       if (testMode) (globalThis as { __amoStartWindow?: StartWindow }).__amoStartWindow = startWindow;
       for (;;) {
         try {
           host = await connectHost({ ...link, stallMs: null, signal: startWindow.signal, onProgress: (p) => startWindow?.progress(p) });
           break;
         } catch (err) {
-          if (!(err instanceof HostStartError) || err.detail.quit) throw err;
+          if (!(err instanceof HostStartError)) throw err;
+          // 结束后台并重新启动, asked for twice by the person (R4-11): ended only when it is certainly this data dir's Host.
+          if (err.detail.quit && startWindow.ending) {
+            startWindow.end();
+            const ended = await endHost(dataDir);
+            trace?.mark("start", `the person ended the Host: ${JSON.stringify(ended)}`);
+            if (!ended.ok && ended.reason !== "answers" && (await startWindow.failed(hostEndText(ended))) === "quit") throw err;
+            startWindow.restart();
+            continue;
+          }
+          if (err.detail.quit) throw err;
           trace?.mark("start", `the Host did not start: ${err.message}`);
           // Tests see the error (the window would wait for an answer nobody gives), but one that brings the window answers it.
           if (testMode && process.env.AMO_STUDIO_TEST_START_WINDOW !== "1") throw err;
@@ -652,12 +674,42 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       }
       startWindow.ready();
       writeShellFile();
+      // R4-11: not answering for as long as the 启动窗口 waits — the person is asked, again every 5 minutes after 继续等.
+      let askAgain = 0;
+      const askSilent = async (since: number): Promise<void> => {
+        if (silentWindow || appQuitting || Date.now() < Math.max(since + (windowOptions.stallMs ?? 90_000), askAgain)) return;
+        const win = (silentWindow = new StartWindow({ ...windowOptions, display: !testMode || process.env.AMO_STUDIO_TEST_SILENT_WINDOW === "1" }));
+        let choice = await win.silent(since);
+        while (choice === "end") {
+          win.end();
+          const ended = await endHost(dataDir);
+          trace?.mark("host", `the person ended the Host: ${JSON.stringify(ended)}`);
+          // Gone: the keepalive starts it again.
+          if (ended.ok || ended.reason === "answers") return closeSilent();
+          choice = await win.silent(since, hostEndText(ended));
+        }
+        // Closed because the Host is back: the next time is a new one.
+        if (silentWindow !== win) return;
+        askAgain = Date.now() + 5 * 60_000;
+        closeSilent();
+      };
+      const closeSilent = (): void => {
+        const win = silentWindow;
+        silentWindow = null;
+        win?.close();
+      };
       // The Host crashed or was killed: start it again; the windows reconnect and say what happened.
       stopKeepAlive = keepHostAlive({
         link,
         current: () => host!,
+        onBusy: (since) => void askSilent(since),
+        onAnswers: () => {
+          askAgain = 0;
+          closeSilent();
+        },
         onRestarted: (conn) => {
           host = conn;
+          closeSilent();
           for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("amo:host-restarted");
         },
         // Also into logs/resize-trace.log (2026-10-27): the shell runs detached, so its console went nowhere.
@@ -791,6 +843,9 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     appQuitting = true;
     // Quitting stops (in tests) or leaves the Host; it is not to be restarted.
     stopKeepAlive?.();
+    // It keeps its × from closing it otherwise.
+    silentWindow?.close();
+    silentWindow = null;
     // The Host is resident; only a Host this shell attached (tests) stops with the app.
     if (quitting || !host?.child || !testMode) return;
     event.preventDefault();

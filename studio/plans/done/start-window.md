@@ -44,3 +44,12 @@ R3-10：一位同事升级到 0.9.110 后 Studio 打不开，弹「Studio 的后
 - 索引不是迁移：`CREATE INDEX IF NOT EXISTS`，不改表、不升数据库版本，退回旧版本照样能打开（旧版本不知道它，SQLite 照样维护）。条件写在 `Store` 的 `UNFINISHED_ITEM`，查询必须和它一字不差 SQLite 才用索引（store.test.ts 查 query plan）。
 - 推测（没有量）：同事 12-04 listening 之后那两次 8.3 s、11.2 s 的卡顿，时间上紧挨着 Codex 的「Full-history hydration is deprecated」：壳连上后 `resubscribe` 对每个活着的 Codex 会话 `thread/resume`，app-server 把整段历史发回来在事件循环上解析。现在带 `excludeTurns: true`（只用到了 status）。
 - 推测（没有量）：「升级就起不来、降级就好」：新版本文件夹第一次启动没有磁盘缓存、杀毒软件要扫几百个新文件，加上冷盘读 800 MB 数据库做上面的扫描，超过了 20 秒；降级回已经跑过的文件夹，缓存是热的。启动窗口和 host.log 里的步骤时间以后能直接看出来。
+
+## 后台没反应时（R4-11，2026-12-08）
+
+来由：同事分支一个很长的会话，Host 卡住几分钟以上，再开 Studio 每次都等那个旧进程。用户：「我觉得我们的amo平台或者我们开始的loading页面应该能有host的管理功能」。平台的界面是 R4-12，另外定。
+
+- 等得久（15 秒）或起不来时写明 Host 的情况；等到 90 秒才有「结束后台并重新启动」，点了再确认一次。**从不自动结束**（10-27：忙的 Host 被当成死的换掉，打断了会话）。只结束 Host 这一个进程，Codex 的 app-server 留着，新 Host 接回来。「备份并升级数据」这一步不给这个按钮。
+- 怎么认：同一时刻一个 pid 只属于一个进程，而 host.lock 是 Host 活着时写的。所以比锁早启动、看起来也是 Host 的，就是它；比锁晚 60 秒以上启动、不是 Host 的命令、数据库也没被谁开着的，是别的程序，旧 Host 已经没了，直接接手。其余都算拿不准：不接手，也不结束。两个 Host 开同一个数据库是最坏的结果。
+- 数据库有没有被开着：把 studio.db 改名成它自己。SQLite 开着时 Windows 不让改，没开着时什么都不变。
+- `host-owner.json`（pid、程序、版本）另放一个文件，不写进 host.lock：旧版 Studio 只认锁里的数字，读不出来就当失效的锁删掉。

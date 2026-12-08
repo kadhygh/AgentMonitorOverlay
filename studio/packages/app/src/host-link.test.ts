@@ -33,6 +33,39 @@ describe("keepHostAlive", () => {
     expect(lines).toEqual(["Host has not answered 3 times in a row but its process runs: busy, left alone"]);
   });
 
+  // R4-11 (2026-12-08): the Host crashed and its pid went to another program. Only when that is certain; looked at once
+  // a minute, not each round.
+  it("starts the Host again when its pid is another program's now, and not while that is unsure", async () => {
+    root = mkdtempSync(join(tmpdir(), "amo-studio-test-keepalive-"));
+    const bin = join(root, "new-host.mjs");
+    writeFileSync(bin, "process.exit(1);");
+    const run = async (kind: "unsure" | "foreign") => {
+      const lines: string[] = [];
+      let looks = 0;
+      const busy: number[] = [];
+      const stop = keepHostAlive({
+        link: { dataDir: root, hostBin: bin, attached: true, stallMs: 5000 },
+        current: () => ({ url: "http://127.0.0.1:9", token: "t", child: null }),
+        onRestarted: () => undefined,
+        log: (line) => lines.push(line),
+        intervalMs: 20,
+        answerMs: 200,
+        isAlive: () => true,
+        look: () => (looks++, Promise.resolve({ kind, pid: 4242, name: "game.exe", version: null, started: null })),
+        onBusy: (since) => busy.push(since),
+      });
+      await expect.poll(() => lines.length, { timeout: 5000 }).toBeGreaterThan(kind === "foreign" ? 1 : 0);
+      await new Promise((r) => setTimeout(r, 300));
+      stop();
+      return { lines, looks, busy: busy.length };
+    };
+    const unsure = await run("unsure");
+    expect(unsure.lines).toEqual(["Host has not answered 3 times in a row but its process runs: busy, left alone"]);
+    expect(unsure.looks).toBe(1);
+    expect(unsure.busy).toBeGreaterThan(1);
+    expect((await run("foreign")).lines.slice(0, 2)).toEqual(["pid 4242 is another program now (game.exe): the Host is gone", "Host is not answering and its process is gone; starting it again"]);
+  }, 20_000);
+
   // 2026-10-29: 完全退出 or the platform's 重启 Studio stopped the Host (POST /api/shutdown wrote host-exit.json with its
   // pid): the shell quits with it at the first missed answer instead of starting it again.
   it("does not start again a Host that was asked to stop, and says so at the first missed answer", async () => {

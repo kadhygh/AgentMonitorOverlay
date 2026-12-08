@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pidAlive } from "@amo-studio/locate/processes";
+import { clearHostLock, hostAnswers, lookAtHost, readHostLock, removeHostOwner, writeHostOwner } from "@amo-studio/locate/studio-host";
 import { HOST_DEFAULT_PORT, inTurn, type HostStartStep, type ModelProfile } from "@amo-studio/protocol";
 import { startHostServer, type HostServer } from "./http/server.js";
 import { CodexRuntime, type CodexServers } from "./runtime/codex/codex-runtime.js";
@@ -158,30 +160,45 @@ export function readHostInfo(dataDir: string): HostInfo | null {
   }
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Takes the lock, clearing it when the owner is gone. Returns a release function. */
-function acquireLock(dataDir: string): () => void {
+/**
+ * Takes the lock, clearing it when the owner is gone — its pid not running, or another program's by now (R4-11,
+ * 2026-12-08: Windows gives pids out again, and a crashed Host's data dir then said 「already running」 for good). Not
+ * certain: it counts as running. Returns a release function.
+ */
+async function acquireLock(dataDir: string, version: string): Promise<() => void> {
   const { lock } = hostPaths(dataDir);
+  let cleared = false;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const fd = openSync(lock, "wx");
       writeFileSync(fd, String(process.pid));
       closeSync(fd);
-      return () => rmSync(lock, { force: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-      const owner = Number(readFileSync(lock, "utf8").trim());
-      if (owner && pidAlive(owner)) throw new HostAlreadyRunningError(readHostInfo(dataDir));
-      rmSync(lock, { force: true });
+      const judged = readHostLock(dataDir);
+      if (judged && pidAlive(judged.pid)) {
+        // Answering is enough (Windows is asked only about one that does not).
+        if (await hostAnswers(dataDir, 1500)) throw new HostAlreadyRunningError(readHostInfo(dataDir));
+        const look = await lookAtHost(dataDir);
+        if (look.kind === "running" || look.kind === "unsure") throw new HostAlreadyRunningError(readHostInfo(dataDir));
+        if (look.kind === "foreign") console.log(`host.lock names pid ${judged.pid}, now another program (${look.name ?? "?"}): the Host that wrote it is gone, taking over`);
+      }
+      if (judged ? !clearHostLock(dataDir, judged) : (rmSync(lock, { force: true }), false)) throw new HostAlreadyRunningError(readHostInfo(dataDir));
+      cleared = true;
+      continue;
     }
+    // Two Hosts started at once may both have found the old lock stale, the second clearing the first one's new lock:
+    // only the one still named in it goes on.
+    if (cleared) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (readHostLock(dataDir)?.pid !== process.pid) throw new HostAlreadyRunningError(readHostInfo(dataDir));
+    }
+    writeHostOwner(dataDir, version);
+    return () => {
+      if (readHostLock(dataDir)?.pid !== process.pid) return;
+      removeHostOwner(dataDir);
+      rmSync(lock, { force: true });
+    };
   }
   throw new HostAlreadyRunningError(readHostInfo(dataDir));
 }
@@ -199,7 +216,7 @@ function loadOrCreateToken(file: string): string {
 export async function startHost(options: StartHostOptions): Promise<RunningHost> {
   mkdirSync(options.dataDir, { recursive: true });
   const paths = hostPaths(options.dataDir);
-  const release = acquireLock(options.dataDir);
+  const release = await acquireLock(options.dataDir, options.version ?? "dev");
   let store: Store | undefined;
   let http: HostServer | undefined;
   let manager: CodexServerManager | undefined;

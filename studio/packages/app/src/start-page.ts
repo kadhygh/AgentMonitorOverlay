@@ -16,7 +16,7 @@ html,body{margin:0;background:var(--bg);color:var(--text);font:13px/1.6 "Noto Sa
 .wc button:hover{background:var(--chip);color:var(--text)}.wc button.close:hover{background:var(--error);color:#fff}
 .wc svg{fill:none;stroke:currentColor;stroke-width:1;shape-rendering:crispEdges}
 body{display:flex;flex-direction:column;max-height:560px}.tb{flex:none;box-sizing:border-box}
-main{padding:14px 18px 16px;display:flex;flex-direction:column;min-height:0}main>*{flex:none}main>.toggle{align-self:flex-start}
+main{padding:14px 18px 16px;display:flex;flex-direction:column;min-height:0}#body,#foot{display:contents}#body>*,#foot>*{flex:none}#body>.toggle{align-self:flex-start}
 .head{font:600 15px "Noto Serif SC","Songti SC","SimSun",serif;margin-bottom:6px}
 .now{display:flex;justify-content:space-between;gap:12px}
 .t{font-variant-numeric:tabular-nums;color:var(--dim);white-space:nowrap}
@@ -29,36 +29,59 @@ li .m{width:16px;text-align:center;flex:none}li .n{flex:1}li .d{color:var(--fain
 li.done .m{color:var(--ok)}li.cur{font-weight:600}li.cur .m{color:var(--primary)}li.todo{color:var(--faint)}
 li.stuck .m,li.stuck .d{color:var(--attention)}li.bad .m,li.bad .d{color:var(--error-text)}
 .slow{margin-top:10px;padding:8px 10px;border-radius:3px;background:var(--attention-bg);color:var(--attention);font-size:12.5px}
-.fail{margin-top:10px;padding:8px 10px;border-radius:3px;border:1px solid var(--error);color:var(--error-text);font-size:12.5px;user-select:text;word-break:break-all;white-space:pre-wrap;overflow:auto}main>.fail{flex:0 1 auto;min-height:60px}
-.btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+.fail{margin-top:10px;padding:8px 10px;border-radius:3px;border:1px solid var(--error);color:var(--error-text);font-size:12.5px;user-select:text;word-break:break-all;white-space:pre-wrap;overflow:auto}#body>.fail{flex:0 1 auto;min-height:60px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.host{margin-top:8px;font-size:12.5px;color:var(--dim);user-select:text;word-break:break-word}
+.sure{margin-top:10px;padding:8px 10px;border-radius:3px;background:var(--attention-bg);color:var(--attention);font-size:12.5px}
 button.b{height:30px;padding:0 14px;border-radius:3px;border:1px solid var(--border-strong);background:var(--panel);color:var(--text);cursor:pointer;font:inherit;font-size:13px}
 button.b:hover{background:var(--raised)}button.b.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary);font-weight:600}
+button.b.danger{border-color:var(--error);color:var(--error-text)}
 button.toggle{background:none;border:none;color:var(--primary);padding:0;margin-top:6px;cursor:pointer;font:inherit;font-size:12px}
 </style></head><body>
 <header class="tb"><svg class="mark" viewBox="24 24 464 464" aria-hidden="true"><rect x="140" y="140" width="232" height="232" rx="62" fill="#2f5a92"/><g transform="translate(256 256) scale(0.78)"><circle cx="-52" cy="-22" r="32.3" fill="#fbfaf7"/><circle cx="52" cy="-22" r="32.3" fill="#fbfaf7"/><path d="M-62 46 Q0 92 62 46" fill="none" stroke="#fbfaf7" stroke-width="34" stroke-linecap="round"/></g></svg>
 <span>AMO Studio</span><span class="sp"></span>
 <div class="wc" role="group" aria-label="窗口"><button id="wmin" aria-label="最小化" title="最小化"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 5.5 H9.5"/></svg></button><button id="wclose" class="close" aria-label="退出" title="退出（不再启动 Studio）"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5 L9.5 9.5 M9.5 0.5 L0.5 9.5"/></svg></button></div>
-</header><main id="main" aria-live="polite"></main><script>
+</header><main id="main" aria-live="polite"><div id="body"></div><div id="foot"></div></main><script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const sec = (ms) => { const s = Math.max(0, ms) / 1000; return s < 10 ? s.toFixed(1) + " 秒" : Math.round(s) + " 秒"; };
-let st = null, expanded = false, waitFrom = 0, lastH = 0, drawn = null;
+let st = null, expanded = false, waitFrom = 0, lastH = 0, asked = 0, sure = false;
+// Written only when it changes: a button replaced between press and release takes no click, and a selection would go.
+const put = (id, html) => { const el = $(id); if (el.dataset.was === html) return false; el.dataset.was = html; el.innerHTML = html; return true; };
 $("wmin").onclick = () => window.amo.start.act("minimize");
 $("wclose").onclick = () => window.amo.start.act("quit");
-window.amo.start.onState((s) => { if (st && s.since !== st.since) waitFrom = 0; st = s; render(); });
+$("main").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "tg") expanded = !expanded;
+  else if (b.id === "end") sure = true;
+  else if (b.id === "no") sure = false;
+  else if (b.id === "yes") { sure = false; window.amo.start.act("end"); }
+  else if (b.id === "wait" && st.phase === "waiting") { waitFrom = Date.now(); window.amo.start.act("wait"); }
+  else window.amo.start.act(b.id === "wait" ? "quit" : b.id);
+  render();
+};
+window.amo.start.onState((s) => { if (st && s.since !== st.since) waitFrom = 0; if (st && (s.phase !== st.phase || s.current !== st.current)) { sure = false; asked = 0; } st = s; if (!st.host || !st.host.canEnd) sure = false; render(); });
 function render() {
-  if (!st || (st.phase === "failed" && drawn === st)) return;
-  drawn = st;
+  if (!st) return;
   const now = Date.now(), el = now - st.since, i = st.steps.findIndex((s) => s.key === st.current);
-  const waiting = st.phase === "waiting", failed = st.phase === "failed", ready = st.phase === "ready";
+  const waiting = st.phase === "waiting", failed = st.phase === "failed", ready = st.phase === "ready", silent = st.phase === "silent", ending = st.phase === "ending";
   const gave = waiting && now - Math.max(st.since, waitFrom) >= st.stallMs;
   const slow = waiting && !gave && el >= st.slowMs;
   const auto = slow || gave || failed;
+  // How the Host stands, while the wait is long or after a failure.
+  if ((auto || silent) && now - asked >= 10000) { asked = now; window.amo.start.act("look"); }
+  const host = (auto || silent) && st.host ? '<div class="host" id="host">' + esc(st.host.text) + '</div>' : "";
+  const canEnd = (gave || silent) && st.host && st.host.canEnd;
+  if (!canEnd) sure = false;
+  const buttons = (last) => '<div class="btns"><button class="b" id="log">打开记录</button>' + (canEnd ? '<button class="b danger" id="end">结束后台并重新启动</button>' : "") + last + '</div>';
   const open = (expanded || auto) && st.steps.length > 1;
   const label = st.steps[i] ? st.steps[i].label : "";
-  const head = ready ? "AMO Studio 已就绪" : failed ? "AMO Studio 没能启动" : gave ? "AMO Studio 启动卡住了" : "AMO Studio 正在启动";
+  const head = silent ? "AMO Studio 的后台没有反应" : ending ? "正在结束后台" : ready ? "AMO Studio 已就绪" : failed ? "AMO Studio 没能启动" : gave ? "AMO Studio 启动卡住了" : "AMO Studio 正在启动";
   let h = '<div class="head">' + head + '</div>';
-  if (open) {
+  if (silent || ending) {
+    h += '<div class="now"><span>' + (silent ? "! 已经没有反应" : "◐ 结束后会重新启动") + '</span><span class="t">' + (silent && now - st.since >= 60000 ? Math.floor((now - st.since) / 60000) + " 分钟" : sec(now - st.since)) + '</span></div>';
+  } else if (open) {
     h += '<div class="small">已等 ' + sec(now - st.startedAt) + '</div><ul>' + st.steps.map((s, k) => {
       const took = st.took[s.key];
       if (k < i || (ready && k === i)) return '<li class="done"><span class="m">✓</span><span class="n">' + esc(s.label) + '</span><span class="d">' + (took !== undefined ? sec(took) : "") + '</span></li>';
@@ -74,17 +97,24 @@ function render() {
     h += '<div class="bar"><i style="width:' + w + '%"></i></div>';
     if (!ready) h += '<div class="small">' + (st.steps.length > 1 ? "第 " + Math.min(i + 1, st.steps.length) + " 步，共 " + st.steps.length + " 步 · " : "") + "已等 " + sec(now - st.startedAt) + '</div>';
   }
-  if (!auto && st.steps.length > 1 && !ready) h += '<button class="toggle" id="tg">' + (expanded ? "收起" : "看全部步骤") + '</button>';
-  if (failed) h += '<div class="fail" role="alert">! ' + esc(st.error) + '\\n记录在 ' + esc(st.logFile) + '</div><div class="btns"><button class="b" id="log">打开记录</button><button class="b" id="quit">退出</button><button class="b primary" id="retry">重试</button></div>';
-  else if (gave) h += '<div class="fail" role="alert">! 「' + esc(label) + '」已经 ' + Math.round(st.stallMs / 1000) + ' 秒没有进展。后台还开着，可以再等等；也可以看看记录。\\n记录在 ' + esc(st.logFile) + '</div><div class="btns"><button class="b" id="log">打开记录</button><button class="b" id="quit">退出</button><button class="b primary" id="wait">继续等</button></div>';
-  else if (slow) h += '<div class="slow">◐ 这一步比平时慢（升级后第一次启动、杀毒软件在扫新文件时常见）。后台还在运行，不用关。</div>';
-  $("main").innerHTML = h;
-  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
-  on("tg", () => { expanded = !expanded; render(); });
-  on("log", () => window.amo.start.act("log"));
-  on("quit", () => window.amo.start.act("quit"));
-  on("retry", () => window.amo.start.act("retry"));
-  on("wait", () => { waitFrom = Date.now(); window.amo.start.act("wait"); render(); });
+  let f = "";
+  if (!auto && st.steps.length > 1 && waiting) h += '<button class="toggle" id="tg">' + (expanded ? "收起" : "看全部步骤") + '</button>';
+  if (failed) {
+    h += '<div class="fail" role="alert">! ' + esc(st.error) + '\\n记录在 ' + esc(st.logFile) + '</div>' + host;
+    f = '<div class="btns"><button class="b" id="log">打开记录</button><button class="b" id="quit">退出</button><button class="b primary" id="retry">重试</button></div>';
+  } else if (sure) {
+    h += host;
+    f = '<div class="sure" role="alert">结束后台会打断正在跑的会话，没发完的回复可能丢。Codex 的会话会接回来。确定要结束吗？</div><div class="btns"><button class="b" id="no">先不结束</button><button class="b danger" id="yes">结束并重新启动</button></div>';
+  } else if (gave) {
+    h += '<div class="fail" role="alert">! 「' + esc(label) + '」已经 ' + Math.round(st.stallMs / 1000) + ' 秒没有进展。可以再等等，也可以看看记录。\\n记录在 ' + esc(st.logFile) + '</div>' + host;
+    f = buttons('<button class="b" id="quit">退出</button><button class="b primary" id="wait">继续等</button>');
+  } else if (silent) {
+    h += (st.error ? '<div class="fail" role="alert">! ' + esc(st.error) + '</div>' : '<div class="slow">它可能只是忙，会自己恢复；这时窗口里的操作都不会有反应。一直不恢复，再结束它。</div>' + host);
+    f = buttons('<button class="b primary" id="wait">继续等</button>');
+  } else if (slow) h += '<div class="slow">◐ ' + (st.current === "connect" ? "后台开着，但还没有回应，可能正忙。再等等。" : "这一步比平时慢（升级后第一次启动、杀毒软件在扫新文件时常见）。后台还在运行，不用关。") + '</div>' + host;
+  if (silent) { $("wclose").title = "关掉这个窗口，继续等"; $("wclose").setAttribute("aria-label", "继续等"); }
+  put("body", h);
+  put("foot", f);
   const hgt = document.body.scrollHeight;
   if (hgt !== lastH) { lastH = hgt; window.amo.start.act("size", hgt); }
 }

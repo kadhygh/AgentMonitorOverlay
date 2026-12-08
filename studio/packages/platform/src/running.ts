@@ -1,7 +1,7 @@
 import { appendFileSync, readFileSync, statSync, truncateSync } from "node:fs";
-import { basename, join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { amoFile, readJsonFile, updateJsonFile, type Env } from "@amo-studio/account";
-import type { ProcessInfo } from "./system.js";
+import { inFolder, isStranger, isSurelyIt, pidAlive, type RunningRecord } from "@amo-studio/locate/processes";
 
 // Which of the platform's tools run, without asking Windows for every process (2026-11-04, the user: 关闭 and 重启 on
 // the cards were slow — each look at what runs started PowerShell for Get-CimInstance, 1.8 s here, and 关闭 then waited
@@ -18,48 +18,8 @@ import type { ProcessInfo } from "./system.js";
 // crashed) outlives a restart of the computer —, so a pid that lives may be another program's (R4-4, 2026-12-07: 正在运行
 // on a tool that was not): layer 3's answer says which program has it, and a record whose pid is a stranger's is dropped.
 
-export interface RunningRecord {
-  pid: number;
-  exe: string;
-  /** When the tool wrote it, at its start (ms): its process started before that. Studio's shell.json says. */
-  startedAt?: number;
-}
-
-export function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Whether `exe` is inside `folder` (case-insensitive, as Windows paths are). */
-export function inFolder(exe: string, folder: string): boolean {
-  return exe.toLowerCase().startsWith((resolve(folder) + sep).toLowerCase());
-}
-
-/**
- * Whether Windows' list has this record's pid as another program. Windows tells no path of an elevated process: the name
- * alone then. A pid not in the list says nothing (it started, or ended, since).
- */
-export function isStranger(rec: RunningRecord, processes: readonly ProcessInfo[], folder: string | null): boolean {
-  const p = processes.find((x) => x.pid === rec.pid);
-  if (!p) return false;
-  // A second for the two clocks' rounding.
-  if (rec.startedAt && p.started && p.started > rec.startedAt + 1000) return true;
-  return p.name.toLowerCase() !== basename(rec.exe).toLowerCase() || (!!p.path && !!folder && !inFolder(p.path, folder));
-}
-
-/**
- * Whether the process with this record's pid is the one that wrote it, as sure as to end it: the same exe, path and all,
- * started before the record was written (a name or a path alone also fits Studio's other processes). Anything Windows or
- * the record does not say: not sure.
- */
-export function isSurelyIt(rec: RunningRecord, processes: readonly ProcessInfo[]): boolean {
-  const p = processes.find((x) => x.pid === rec.pid);
-  return !!p?.path && !!p.started && !!rec.startedAt && resolve(p.path).toLowerCase() === resolve(rec.exe).toLowerCase() && !isStranger(rec, processes, null);
-}
+// The checks themselves are in @amo-studio/locate/processes since R4-11 (2026-12-08): Studio checks its Host's pid the same way.
+export { inFolder, isStranger, isSurelyIt, pidAlive, type RunningRecord };
 
 function appData(env: Env): string | null {
   return env.APPDATA ?? null;

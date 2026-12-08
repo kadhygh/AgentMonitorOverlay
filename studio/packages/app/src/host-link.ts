@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { lookAtHost, type HostLook } from "@amo-studio/locate/studio-host";
 import { HOST_START_FAILED, HOST_START_STEP, HOST_START_STEP_LABELS, HOST_START_STEPS, type HostStartFailedMessage, type HostStartStep, type HostStartStepMessage } from "@amo-studio/protocol";
 
 // Finds a running Host for the data dir, or starts one with Electron's own Node (ELECTRON_RUN_AS_NODE).
@@ -168,6 +169,15 @@ export async function connectHost(options: HostLinkOptions): Promise<HostConnect
     child.unref();
     child.channel?.unref();
   }
+  // How it ended, when it did not say so itself (R4-11, 2026-12-08: a crash in native code writes nothing). 3: another runs.
+  child.once("exit", (code, signal) => {
+    if (code === 0 || code === 3) return;
+    try {
+      appendFileSync(join(options.dataDir, "host.log"), `${new Date().toLocaleString("sv-SE")} Host pid ${child.pid} ended: ${signal ?? `exit code ${code}`} (seen by the shell)\n`);
+    } catch {
+      // a log only
+    }
+  });
   const refusal: { message: string | null } = { message: null };
   child.on("message", (msg) => {
     if (isStartFailed(msg)) refusal.message = msg.message;
@@ -223,6 +233,16 @@ export interface KeepAliveOptions {
   answerMs?: number;
   /** Tests: whether the Host's process still runs (default: by its pid in host.json). */
   isAlive?(): boolean;
+  /**
+   * Whose the pid is, asked while the Host does not answer but its pid runs (at once, then each `lookMs`, default 60 s): another
+   * program's since (R4-11), the Host is gone and is started again. Not certain: busy, as before. Default: lookAtHost.
+   */
+  look?(): Promise<HostLook>;
+  lookMs?: number;
+  /** It has not answered since `since` though its process runs; called each round. */
+  onBusy?(since: number): void;
+  /** It answers again after that. */
+  onAnswers?(): void;
   /** Restarts allowed within `windowMs`; past that the shell stops trying (something keeps killing it). */
   maxRestarts?: number;
   windowMs?: number;
@@ -249,6 +269,17 @@ export function keepHostAlive(options: KeepAliveOptions): () => void {
     const pid = current(options.link.dataDir)?.pid;
     return typeof pid === "number" && alive(pid);
   });
+  const look = options.look ?? (() => lookAtHost(options.link.dataDir));
+  let looked = 0;
+  /** The pid the Host had is another program's now. */
+  const taken = async (): Promise<boolean> => {
+    if (Date.now() - looked < (options.lookMs ?? 60_000)) return false;
+    looked = Date.now();
+    const seen = await look();
+    if (seen.kind !== "foreign") return false;
+    options.log(`pid ${seen.pid} is another program now (${seen.name ?? "?"}): the Host is gone`);
+    return true;
+  };
   let busySince: number | null = null;
   const max = options.maxRestarts ?? 5;
   const windowMs = options.windowMs ?? 10 * 60_000;
@@ -262,7 +293,11 @@ export function keepHostAlive(options: KeepAliveOptions): () => void {
     try {
       const conn = options.current();
       if (await ping(conn.url, conn.token, answerMs)) {
-        if (busySince !== null) options.log(`Host answers again after ${Math.round((Date.now() - busySince) / 1000)} s`);
+        if (busySince !== null) {
+          options.log(`Host answers again after ${Math.round((Date.now() - busySince) / 1000)} s`);
+          options.onAnswers?.();
+        }
+        looked = 0;
         busySince = null;
         misses = 0;
         return;
@@ -276,11 +311,12 @@ export function keepHostAlive(options: KeepAliveOptions): () => void {
         return;
       }
       if (++misses < needed || stopped) return;
-      if (isAlive()) {
+      if (isAlive() && !(await taken())) {
         if (busySince === null) {
           busySince = Date.now();
           options.log(`Host has not answered ${misses} times in a row but its process runs: busy, left alone`);
         }
+        options.onBusy?.(busySince);
         return;
       }
       const now = Date.now();

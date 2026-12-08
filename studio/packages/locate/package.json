@@ -10,6 +10,14 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./processes": {
+      "types": "./dist/processes.d.ts",
+      "default": "./dist/processes.js"
+    },
+    "./studio-host": {
+      "types": "./dist/studio-host.d.ts",
+      "default": "./dist/studio-host.js"
+    },
     "./download": {
       "types": "./dist/download.d.ts",
       "default": "./dist/download.js"

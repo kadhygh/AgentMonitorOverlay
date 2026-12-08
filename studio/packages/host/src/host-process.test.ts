@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -65,6 +65,33 @@ describe("Host process", () => {
     // The lock belongs to this live process, so another start must fail rather than share the database.
     await expect(startHost({ dataDir, port: 0, profiles: PROFILES, servers: new FakeServers(PROFILES), launcher })).rejects.toBeInstanceOf(HostAlreadyRunningError);
   });
+
+  // R4-11 (2026-12-08): a crashed Host's pid given to another program kept every later start out (「already running」). This
+  // test's own process stands in for that program: no Host command, started before or after the lock was written.
+  it.skipIf(process.platform !== "win32")("takes over a lock whose pid is another program's by now; in doubt it does not", async () => {
+    const { lock, db } = hostPaths(dataDir);
+    mkdirSync(dataDir, { recursive: true });
+    const stale = (at: number) => {
+      writeFileSync(lock, String(process.pid));
+      utimesSync(lock, at / 1000, at / 1000);
+    };
+    // Written while this process ran: it may be the one that wrote it.
+    stale(Date.now());
+    await expect(boot()).rejects.toBeInstanceOf(HostAlreadyRunningError);
+    expect(readFileSync(lock, "utf8")).toBe(String(process.pid));
+    // Long before it started, but the database is open somewhere.
+    stale(performance.timeOrigin - 3600_000);
+    const open = new DatabaseSync(db);
+    open.exec("PRAGMA user_version = 0; CREATE TABLE held (a); DROP TABLE held");
+    await expect(boot()).rejects.toBeInstanceOf(HostAlreadyRunningError);
+    open.close();
+    const host = await boot();
+    expect(Number(readFileSync(lock, "utf8"))).toBe(process.pid);
+    expect(JSON.parse(readFileSync(join(dataDir, "host-owner.json"), "utf8"))).toMatchObject({ pid: process.pid, exe: process.execPath });
+    await host.shutdown();
+    running.splice(running.indexOf(host), 1);
+    expect(existsSync(join(dataDir, "host-owner.json"))).toBe(false);
+  }, 60_000);
 
   // R3-23 (2026-12-06): the fixed port now waits a moment when taken and then fails with PortInUseError. A Studio Host
   // already running on it must still be told apart first (the lock, before the port), so a second Studio connects to it.

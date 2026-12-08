@@ -1,51 +1,12 @@
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { killProcess, parseProcesses, powershell, runningProcesses, waitForExit, type ProcessInfo } from "@amo-studio/locate/processes";
 import { compareVersions, isVersion } from "./manifest.js";
 
 // What the platform asks of Windows and of a running Studio — only reading, never changing anything.
 
-export function powershell(): string {
-  const root = process.env.SystemRoot || process.env.windir || "C:\\Windows";
-  const full = join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  return existsSync(full) ? full : "powershell.exe";
-}
-
-/** A running process: its exe's name, and the exe's path where Windows tells it (not of an elevated or a system one). */
-export interface ProcessInfo {
-  pid: number;
-  name: string;
-  path: string | null;
-  /** When it started (ms); null where Windows does not say. */
-  started: number | null;
-}
-
-/** The running processes (UTF-8, so folders with Chinese names come through); empty when Windows could not be asked. */
-export function runningProcesses(): Promise<ProcessInfo[]> {
-  if (process.platform !== "win32") return Promise.resolve([]);
-  // One line on stdin, not an encoded command (10-28: an antivirus took encoded PowerShell in AMO for a trojan).
-  // CIM, not Get-Process (2026-11-03): Get-Process's .Path opens every process and took 10.9 s here (the platform read
-  // 正在连接 that long after each login, and an install's clean-up would wait as long); Win32_Process gives the same
-  // list (compared: the same 107 paths) in under a second.
-  const script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId, Name, ExecutablePath, CreationDate -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.ProcessId)|$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') })|$($_.Name)|$($_.ExecutablePath)\" }\n";
-  return new Promise((done) => {
-    const child = spawn(powershell(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"], { windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
-    let out = "";
-    child.stdout.setEncoding("utf8").on("data", (d: string) => (out += d));
-    child.on("error", () => done([]));
-    child.on("close", () => done(parseProcesses(out)));
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(script);
-  });
-}
-
-/** runningProcesses' lines, `pid|started|name|path` (no file name has a |). */
-export function parseProcesses(out: string): ProcessInfo[] {
-  return out.split(/\r?\n/).flatMap((l) => {
-    const m = /^(\d+)\|([^|]*)\|([^|]*)\|(.*)$/.exec(l.trim());
-    return m ? [{ pid: Number(m[1]), name: m[3]!, path: m[4]! || null, started: Date.parse(m[2]!) || null }] : [];
-  });
-}
+// Asking Windows is in @amo-studio/locate/processes since R4-11 (2026-12-08), for Studio too.
+export { killProcess, parseProcesses, powershell, runningProcesses, waitForExit, type ProcessInfo };
 
 export const exePaths = (processes: readonly ProcessInfo[]): string[] => [...new Set(processes.flatMap((p) => (p.path ? [p.path] : [])))];
 
@@ -183,33 +144,6 @@ export async function stopStudio(dataDir: string, fetchImpl: typeof fetch = fetc
     return { ok: false, reason: "failed", message: typeof body?.error?.message === "string" ? body.error.message : `后台回了 HTTP ${res.status}` };
   } catch (err) {
     return { ok: false, reason: "not-running", message: `Studio 的后台没有回应：${err instanceof Error ? err.message : String(err)}` };
-  }
-}
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** Ends a process (TerminateProcess on Windows); one already gone is fine. */
-export function killProcess(pid: number): void {
-  try {
-    process.kill(pid);
-  } catch {
-    // gone already, or not ours to end: the wait after it says which
-  }
-}
-
-/** Waits for these processes to end; returns the ones still running after `timeoutMs`. */
-export async function waitForExit(pids: readonly number[], timeoutMs: number, alive: (pid: number) => boolean = pidAlive): Promise<number[]> {
-  for (const until = Date.now() + timeoutMs; ; ) {
-    const left = pids.filter(alive);
-    if (!left.length || Date.now() >= until) return left;
-    await new Promise((r) => setTimeout(r, 200));
   }
 }
 
