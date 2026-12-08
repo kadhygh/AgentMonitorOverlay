@@ -6,6 +6,7 @@ import type { ModelProfile, Session, SessionItem, Task, Workspace } from "@amo-s
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { withDelivery } from "../../runtime/items.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
@@ -704,6 +705,33 @@ describe("小队 第二批", () => {
     await idle(lead.id);
     await service.sessions.archive(lead.id);
     expect((await tool(member.id, "decision_request", { question: "领队不在了", options: [] })).error).toBe(false);
+  }, 30_000);
+
+  it("小队动态 (R4-14): what the 领队 told a 队员 is there whole, without Studio's card; what had to wait says when it was read", async () => {
+    const { dispatch } = await ready();
+    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const first = "修列表。@@先看代码：@@---@@- 不改接口@@- 截图".replaceAll("@@", String.fromCharCode(10, 10));
+    const member = await service.desk.startSession(lead.id, { text: first, mode: "semi", item: "R4-2 · 列表" });
+    await idle(member.id);
+    expect(userTexts(member.id)[0]).toContain("你是队员");
+    await service.sessions.sendMessage(member.id, "人自己说的");
+    await answered(member.id);
+    await service.desk.message(lead.id, { sessionId: member.id, text: "接口先别动" });
+    await answered(member.id);
+    await tool(lead.id, "mailbox_send", { toSessionId: member.id, text: "排序按时间" });
+    await until(() => userTexts(member.id).some((t) => t.includes("排序按时间")));
+    await answered(member.id);
+    const given = service.desk.given(member.id);
+    expect(given[0]!.text).toBe(first);
+    expect(given).toHaveLength(3);
+    expect(given[1]!.text).toContain("接口先别动");
+    expect(given[2]!.text).toContain("排序按时间");
+    expect(() => service.desk.given("nobody")).toThrow();
+
+    const held = { id: "u", sessionId: lead.id, seq: 1, createdAt: "2026-12-08T00:00:00.000Z", type: "user" as const, text: "x", delivery: "held" as const };
+    expect(withDelivery(held, "waiting").readAt).toBeUndefined();
+    expect(withDelivery(held, undefined)).toMatchObject({ text: "x", readAt: expect.any(String) });
   }, 30_000);
 
   it("a question of the model's own is in the reports as a card's is; 卡住 says where (R4-14)", async () => {

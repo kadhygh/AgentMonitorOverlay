@@ -469,7 +469,7 @@ export type SessionItem =
    * person's own turn; the user: 「留言的立即发送 触发了 打断重发」). `origin` (2026-11-15): not the person's — who put it
    * there (see MessageOrigin).
    */
-  | (ItemBase & { type: "user"; text: string; images?: MessageImage[]; delivery?: UserDelivery; withPerson?: true; origin?: MessageOrigin })
+  | (ItemBase & { type: "user"; text: string; images?: MessageImage[]; delivery?: UserDelivery; withPerson?: true; origin?: MessageOrigin; /** When the model got it, of one that had to wait (R4-14): which turn read it. */ readAt?: Timestamp })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })

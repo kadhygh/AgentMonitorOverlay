@@ -56,6 +56,8 @@ test("全景: off by default, turned on in 测试功能, opened from the left co
   const topic2 = await studio.api<Topic>("POST", "/api/topics", { title: "第二个专题", workspaceIds: [ws2.id], description: "另一块地" });
   // Two tasks with a session waiting for approval (the mock Codex asks before a shell command), one that just talked.
   const a = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "掉落表校验", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo pn-a]]" } });
+  // The oldest wait comes first below: c may not begin to wait before it does.
+  await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === a.session.id)?.status, { timeout: 30_000 }).toBe("awaiting-approval");
   const b = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "整理关卡数据", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "你好" } });
   const c = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "第三个任务", workspaceId: ws.id, topicId: topic.id, firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo pn-c]]" } });
   // A second session on one task: its lane has two nodes, in the order they started.

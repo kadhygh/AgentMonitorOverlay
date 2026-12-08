@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import type { CanvasCallout, CanvasDoc, CanvasItem, Session, SessionItem, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { CanvasCallout, CanvasDoc, CanvasItem, Session, SessionItem, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 画布审阅 (2026-10-27, plans/done/review-canvas.md): an agent lays a review out on its topic's canvas and asks on a card;
@@ -39,6 +39,8 @@ test("an agent's review on the canvas: items, a question answered in its window,
   const canvas = () => s.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`);
   await expect.poll(async () => items(await canvas()).length, { timeout: 60_000 }).toBe(3);
   const say = async (text: string) => {
+    // Not into a turn that still runs: its last reply would be taken for the answer, and the next message go in with this one.
+    await expect.poll(async () => (await s.api<StateSnapshot>("GET", "/api/state")).sessions.find((x) => x.id === session.id)?.status, { timeout: 60_000 }).toBe("idle");
     const before = (await s.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length;
     await s.api("POST", `/api/sessions/${session.id}/messages`, { text });
     await expect.poll(async () => (await s.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length, { timeout: 60_000 }).toBeGreaterThan(before);

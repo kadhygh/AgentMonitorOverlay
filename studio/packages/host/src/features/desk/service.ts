@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadMode, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
@@ -38,6 +38,16 @@ const HIDDEN = /^\.git(\/|$)/;
 const WRITING = /\.tmp(dir)?(\.[\w.-]*)?(\/|$)/;
 
 const posix = (p: string) => p.split(sep).join("/");
+
+/** What the opener wrote in a 队员's first message: without the role card before it and Studio's note on who opened it after it. */
+function givenFirst(text: string): string {
+  const rule = "\n\n---\n\n";
+  const card = /^## 小队「/m.exec(text);
+  const from = card ? text.indexOf(rule, card.index) : -1;
+  const body = from >= 0 ? text.slice(from + rule.length) : text;
+  const note = body.lastIndexOf("\n\n（这个会话是");
+  return (note >= 0 ? body.slice(0, note) : body).trim();
+}
 
 /**
  * 工作台 (2026-12-02, protocol/src/desk.ts, plans/desk.md): one for the whole of AMO, a folder on this computer. This
@@ -724,6 +734,24 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (change.name) this.renamed(next);
     if (change.name || change.mode) this.squads.event(squad.id, "squad", { event: "changed", by: who, ...(change.name ? { name: next.name } : {}), ...(change.mode ? { mode: next.mode, label: SQUAD_MODE_LABEL[next.mode] } : {}) });
     return next;
+  }
+
+  /** GET /api/desk/members/:sessionId/given (R4-14): what the 领队 told a 队员 — its first message without the role card Studio put in front, then every message another session sent it. */
+  given(sessionId: Id): SquadGiven[] {
+    this.requireEnabled();
+    const s = this.store.getSession(sessionId);
+    if (!s) throw new HostError("not_found", `session ${sessionId} not found`);
+    const lead = squadPlace(this.store, sessionId)?.squad?.leadSessionId ?? s.startedBy;
+    const users = this.store.findItems(sessionId, "user", {});
+    return users.flatMap((u, n) => {
+      if (u.type !== "user" || u.delivery === "withdrawn") return [];
+      const { text } = splitRoleUpdate(u.text);
+      const from = messageOrigin({ text, ...(u.origin ? { origin: u.origin } : {}) });
+      const first = n === 0 && !!s.startedBy;
+      // 传话 (desk_message) has no origin, only its head.
+      if (!first && !(from?.origin.sessionId && from.origin.sessionId === lead) && !/^【[^】\n]*传话/.test(text)) return [];
+      return [{ id: u.id, at: u.createdAt, text: first ? givenFirst(from?.body ?? text) : (from?.body ?? text) }];
+    });
   }
 
   /** PATCH /api/desk/members/:sessionId: the person changes a 队员's 档 (R4-14); every window has it now. */

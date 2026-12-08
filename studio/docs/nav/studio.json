@@ -589,6 +589,16 @@
           "anchor": "export function LeadDock"
         },
         {
+          "label": "领队对话分流：哪一轮放聊天、哪一轮放小队动态（R4-14）",
+          "path": "studio/packages/ui/src/squads/leadTalk.ts",
+          "anchor": "export function splitLeadTalk"
+        },
+        {
+          "label": "小队动态那一条和「全部按时间看」",
+          "path": "studio/packages/ui/src/squads/LeadFeed.tsx",
+          "anchor": "export function LeadFeed"
+        },
+        {
           "label": "自动档的队员问人被挡",
           "path": "studio/packages/host/src/core/squads.ts",
           "anchor": "export function asksLeadFirst"

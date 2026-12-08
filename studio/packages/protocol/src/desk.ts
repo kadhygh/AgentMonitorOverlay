@@ -1,4 +1,4 @@
-import type { Id } from "./entities.js";
+import type { Id, Timestamp } from "./entities.js";
 
 // 工作台 (desk, 2026-12-02, plans/desk.md; the user: 我们加一个工作台的功能……工作台本体是个 html。允许 ai 随便修改显示、增加各种
 // 功能和绑定……同时这也可以让 amo 提供了一套数据中间层): one for the whole of AMO, behind 设置 → 测试功能 「工作台」. It is a
@@ -181,6 +181,13 @@ export interface SquadStartInput {
   text?: string;
   workspaceId?: Id;
   session?: import("./api.js").NewSessionInput;
+}
+
+/** What a 队员's opener or 领队 told it, whole, from that session's own rows (小队动态, R4-14). */
+export interface SquadGiven {
+  id: Id;
+  at: Timestamp;
+  text: string;
 }
 
 /** Which 小队 a question came from (DecisionRequest.squad, A4): copied when asked, so the card stays right afterwards; an open one follows a 改名 (R4-6). */

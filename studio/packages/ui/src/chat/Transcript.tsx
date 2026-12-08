@@ -75,9 +75,14 @@ interface TranscriptProps {
   sendNowOff?: string;
   /** 审阅进度 (测试功能; 第二版 2026-11-16): each reply's line at its right. Absent: nothing of it is drawn. */
   review?: ReviewView;
+  /** The turn that runs is not among `items` (a 领队 dealing with its 队员, R4-14): what the running line says instead. */
+  elsewhere?: string;
 }
 
 export type DeliveryAction = "now" | "resend" | "withdraw";
+
+/** A message of the person's → how many of a 领队's 队员's the model read with it (R4-14, squads/leadTalk): shown as a number, whole in 小队动态. */
+export const AlsoReadContext = createContext<ReadonlyMap<string, number> | null>(null);
 
 /** onDelivery for the person's messages, however deep in the turns they are drawn. */
 const DeliveryContext = createContext<{ onDelivery: TranscriptProps["onDelivery"]; givingWay: boolean; waitsForSubagents: boolean; sendNowOff?: string; idle?: boolean; canWithdraw?: boolean; withdrawOff?: string }>({ onDelivery: undefined, givingWay: false, waitsForSubagents: false });
@@ -100,7 +105,7 @@ function TranscriptBody(props: TranscriptProps) {
   );
 }
 
-function TranscriptInner({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, onDelivery, givingWay = false, waitsForSubagents = false, sendNowOff, canWithdraw = false, withdrawOff, review }: TranscriptProps) {
+function TranscriptInner({ session, items, annotations, model, busy, view, onApprove, onJump, keepTurn, onDelivery, givingWay = false, waitsForSubagents = false, sendNowOff, canWithdraw = false, withdrawOff, review, elsewhere }: TranscriptProps) {
   // No turn runs (2026-11-15): a held message then waits for the person — they stopped the session or are writing in it.
   const idle = !!session && !inTurn(session.status);
   const delivery = useMemo(() => ({ onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, ...(sendNowOff ? { sendNowOff } : {}), ...(withdrawOff ? { withdrawOff } : {}) }), [onDelivery, givingWay, waitsForSubagents, idle, canWithdraw, sendNowOff, withdrawOff]);
@@ -119,14 +124,16 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
   // The drawn window: from the turn keyed `key` on (null: all of them), worked out once per session and view; new
   // turns come after it. 完全展开 draws every turn's work, so it holds fewer turns.
   const unfoldedWork = view === "verbose" || view === "detailed";
-  const [from, setFrom] = useState<{ session: string | undefined; view: TranscriptView; key: string | null } | null>(null);
-  const settled = !!from && from.session === session?.id && from.view === view;
+  // A 领队's chat and 全部按时间看 (R4-14) each have their own: one that begins at a turn the other does not have would draw all.
+  const chatOnly = elsewhere !== undefined;
+  const [from, setFrom] = useState<{ session: string | undefined; view: TranscriptView; chatOnly: boolean; key: string | null } | null>(null);
+  const settled = !!from && from.session === session?.id && from.view === view && from.chatOnly === chatOnly && (from.key === null || !chatOnly || segments.some((s) => s.key === from.key));
   const startAt = (index: number) => segments[index]?.key ?? null;
   const fromKey = settled ? from.key : startAt(windowStart(segments, unfoldedWork, segments.length, undefined, keepTurn));
   const start = fromKey === null ? 0 : Math.max(0, segments.findIndex((s) => s.key === fromKey));
   useEffect(() => {
-    if (!settled && segments.length) setFrom({ session: session?.id, view, key: fromKey });
-  }, [settled, segments.length, session?.id, view, fromKey]);
+    if (!settled && segments.length) setFrom({ session: session?.id, view, chatOnly, key: fromKey });
+  }, [settled, segments.length, session?.id, view, chatOnly, fromKey]);
 
   // 显示更早的: the turn that was first stays where it was on screen (the browser does not anchor at the very top).
   const earlierRef = useRef<HTMLButtonElement>(null);
@@ -140,7 +147,7 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
   const showEarlier = () => {
     const first = earlierRef.current?.nextElementSibling;
     if (first instanceof HTMLElement) keepInPlace.current = { el: first, top: first.getBoundingClientRect().top };
-    setFrom({ session: session?.id, view, key: startAt(windowStart(segments, unfoldedWork, start)) });
+    setFrom({ session: session?.id, view, chatOnly, key: startAt(windowStart(segments, unfoldedWork, start)) });
   };
 
   const segmentsRef = useRef(segments);
@@ -215,6 +222,7 @@ function TranscriptInner({ session, items, annotations, model, busy, view, onApp
       {sessionRunning && (
         <RunningStatus
           turn={runningTurn}
+          {...(elsewhere && !runningTurn ? { elsewhere } : {})}
           compacting={!!last?.running && [...segmentMembers(last), ...last.tail].some((i) => i.type === "compaction" && i.state === "running")}
           background={!!last?.running && waitsForBackground([...segmentMembers(last), ...last.tail])}
           awaiting={session?.status === "awaiting-answer" ? "等你回答" : session?.status === "awaiting-approval" ? "等待你的确认" : null}
@@ -390,6 +398,7 @@ function StandaloneItem({ item, busy, highlights, onApprove }: { item: SessionIt
  */
 function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) {
   const { text: sent, update } = splitRoleUpdate(item.text);
+  const also = useContext(AlsoReadContext)?.get(item.id);
   // From an agent or from Studio, not the person (2026-11-15, 交流框架): a folded row instead of their bubble.
   const from = messageOrigin({ text: sent, origin: item.origin });
   if (from)
@@ -444,6 +453,11 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
         )}
       </div>
       {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} own />}
+      {also && (
+        <span className="msg-also" title="这一轮领队同时读了队员发来的这些，全文在上面的「小队动态」" data-testid="msg-also">
+          同时送进去 {also} 条队员的消息
+        </span>
+      )}
     </div>
   );
 }
@@ -716,7 +730,7 @@ function UsageButton({ usage, speed, basis, subs = null, model }: { usage: TurnU
  * `awaiting`: what the session waits for from the person ("等待你的确认", "等你回答"), or null while it works. While the
  * CLI retries a model request or compacts the context, the line says so instead (stage 12, S12-E).
  */
-function RunningStatus({ turn, awaiting, compacting, background = false }: { turn: TurnItem | null; awaiting: string | null; compacting: boolean; background?: boolean }) {
+function RunningStatus({ turn, awaiting, compacting, background = false, elsewhere }: { turn: TurnItem | null; awaiting: string | null; compacting: boolean; background?: boolean; elsewhere?: string }) {
   const startedAt = turn?.startedAt;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -728,6 +742,8 @@ function RunningStatus({ turn, awaiting, compacting, background = false }: { tur
   const retry = turn?.retry;
   const label = awaiting
     ? awaiting
+    : elsewhere
+    ? elsewhere
     : retry
       ? `正在重试 ${retry.attempt}${retry.max ? `/${retry.max}` : ""} · ${retry.reason}`
       : compacting

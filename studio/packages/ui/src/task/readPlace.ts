@@ -34,6 +34,26 @@ export function readPlaceOf(scroller: HTMLElement): ReadPlace {
   return { block: lo, ...(key ? { key } : {}), offset: Math.round(viewTop - blocks[lo]!.getBoundingClientRect().top), top };
 }
 
+/** The turns from the top of the view on that will still be there, the first of them (where it is in the view): a 领队's conversation changes between its chat and 全部按时间看 (R4-14). */
+export function staysInView(scroller: HTMLElement, gone: ReadonlySet<string> | null): { key: string; top: number } | null {
+  const viewTop = scroller.getBoundingClientRect().top;
+  const blocks = blocksOf(scroller);
+  for (let i = Math.max(0, readPlaceOf(scroller).block); blocks && i < blocks.length; i++) {
+    const key = (blocks[i] as HTMLElement).dataset.key;
+    if (key && !gone?.has(key)) return { key, top: blocks[i]!.getBoundingClientRect().top - viewTop };
+  }
+  return null;
+}
+
+/** That turn where it was; one that was further down comes up to the top. False: it is not there. */
+export function keepInView(scroller: HTMLElement, at: { key: string; top: number }): boolean {
+  const block = scroller.querySelector(`:scope > .thread-inner > [data-key="${CSS.escape(at.key)}"]`);
+  if (!block) return false;
+  const top = at.top > scroller.clientHeight / 2 ? 24 : at.top;
+  pinScroll(scroller, () => block.getBoundingClientRect().top - scroller.getBoundingClientRect().top - top);
+  return true;
+}
+
 export const samePlace = (a: ReadPlace | undefined, b: ReadPlace) => !!a && a.block === b.block && a.offset === b.offset && a.top === b.top;
 
 /** Back to `place`, once the conversation's messages are in. */

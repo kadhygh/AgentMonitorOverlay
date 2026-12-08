@@ -15,6 +15,7 @@ import type { DeliveryAction } from "../chat/Transcript.js";
 import type { CopyStatus } from "../remote/remote.js";
 import { mainSessionId } from "../viewer/owner.js";
 import { LeadDock } from "../squads/LeadDock.js";
+import { useLeadTalk } from "../squads/LeadFeed.js";
 import { Thread } from "./Thread.js";
 import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
@@ -167,6 +168,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
   };
 
   const led = session && !copy ? squads?.find((q) => q.lead.sessionId === session.id) : undefined;
+  const leadTalk = useLeadTalk(led, session, sessions, items);
+  const squadJump = (id: string) => (led && onSquadJump ? onSquadJump(led.id, id) : onJump(id));
   return (
     <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} windowSession={session ? mainSessionId(sessions, session.id) : null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
       <Thread
@@ -210,7 +213,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotations={annotations}
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
-        {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={(id) => (onSquadJump ? onSquadJump(led.id, id) : onJump(id))} /> } : {})}
+        {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={squadJump} />, leadTalk, onSquadJump: squadJump } : {})}
       />
       {startOverDialog}
     </FileLinks>

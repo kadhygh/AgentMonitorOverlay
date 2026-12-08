@@ -121,3 +121,28 @@ button.lead-ask-line:hover { background: var(--panel-raised); }
 .lead-ask-pages > .qc { max-height: none; }
 .lead-more { align-self: flex-start; padding: 0 10px; border: none; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
 .lead-more:hover { color: var(--text); }
+
+/* 小队动态 (R4-14 第 2 步): a line over the 领队's conversation, the rows drop over it. */
+.lead-feed { flex: none; position: relative; z-index: 6; font-size: var(--fs-sm); }
+.lead-feed-bar { display: flex; align-items: center; gap: 6px; min-height: 34px; box-sizing: border-box; padding: 2px 10px 2px 6px; border-bottom: 1px solid var(--border); background: var(--bg); }
+.lead-feed-bar > .btn-ghost { flex: none; }
+.lead-feed-line, .lead-feed-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; border: none; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.lead-feed-line { flex: 1; padding: 4px 8px; border-radius: var(--r-m); }
+.lead-feed-line:hover, .lead-feed-head:hover { background: var(--panel-raised); }
+.lead-feed-line > b { flex: none; }
+.lead-feed-name { flex: 0 1 auto; min-width: 60px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lead-feed-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.lead-feed-new { flex: none; padding: 0 6px; border-radius: var(--r-m); background: var(--primary); color: var(--on-primary); font-size: 11.5px; line-height: 18px; white-space: nowrap; }
+.lead-feed-drop { position: absolute; left: 0; right: 0; top: 100%; max-height: min(62vh, 640px); overflow-y: auto; scrollbar-width: thin; border-bottom: 1px solid var(--border-strong); background: var(--panel); box-shadow: 0 10px 24px var(--shadow); }
+.lead-feed-item { border-bottom: 1px solid var(--border); }
+.lead-feed-head { width: 100%; padding: 7px 14px 7px 10px; }
+.lead-feed-item[data-open] > .lead-feed-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.lead-feed-body { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding: 2px 16px 14px 36px; }
+.lead-feed-event { width: 100%; min-width: 0; box-sizing: border-box; padding-left: 10px; border-left: 2px solid var(--border); overflow-wrap: anywhere; }
+.lead-feed-event.reply { border-left-color: var(--primary); }
+.lead-feed-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 2px; color: var(--text-dim); font-size: var(--fs-cap); }
+.lead-feed-note { margin: 0; color: var(--text-dim); font-size: var(--fs-cap); }
+.lead-feed-drop > .lead-more { padding: 8px 14px; }
+.thread-wrap:has(> .lead-feed) > .reply-nav { top: 42px; }
+.thread-wrap:has(> .lead-feed) > .find-bar { top: 78px; }
+.msg-also { align-self: flex-end; color: var(--text-dim); font-size: var(--fs-cap); }

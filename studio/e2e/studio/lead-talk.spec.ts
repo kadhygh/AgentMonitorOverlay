@@ -182,3 +182,100 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   await expect(asks).toHaveCount(1, { timeout: 30_000 });
   await screenshot(app, "studio", "lead-talk-narrow", page);
 });
+
+test("小队动态: what a 队员 sends and the 领队's reply to it leave the chat for one line over it, whole when opened; 全部按时间看 has every turn", async () => {
+  test.setTimeout(300_000);
+  const { s, squad, lead, idle, send, texts, tool, member } = await withSquad();
+  const { page, app } = s;
+  const squadPage = page.getByTestId("squad-page");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const thread = squadPage.getByTestId("thread");
+  const feed = squadPage.getByTestId("lead-feed");
+  await expect(feed).toHaveCount(0);
+
+  // Its handoff wakes the 领队: that turn is not in the chat.
+  const r1 = await member("R1 · 列表的筛选", "先看看列表的代码，再改筛选");
+  await idle(lead.id);
+  const told = (await texts(lead.id)).length;
+  await tool(r1, "handoff_submit", { summary: "筛选做完了，测试都过。\n\n- 改了 3 个文件\n- 还差截图" });
+  await expect.poll(async () => (await texts(lead.id)).length, { timeout: 30_000 }).toBe(told + 1);
+  await idle(lead.id);
+  // Its reply: before that the person's message would be read in the same turn.
+  await expect(feed).toContainText("列表的筛选领队：MOCK", { timeout: 30_000 });
+  await idle(lead.id);
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(0);
+  await expect(thread.getByText("筛选做完了")).toHaveCount(0);
+  const turns = await thread.getByTestId("turn").count();
+  await send(lead.id, "现在怎么样了");
+  await expect(thread.getByText("MOCK: 现在怎么样了").first()).toBeVisible({ timeout: 30_000 });
+  await expect(thread.getByTestId("turn")).toHaveCount(turns + 1);
+  await screenshot(app, "studio", "lead-talk-feed", page);
+
+  // Opened: what it was told, what it sent, what the 领队 wrote, in full.
+  await feed.getByTestId("lead-feed-toggle").click();
+  await feed.getByTestId("lead-feed-row").getByText("R1 · 列表的筛选").click();
+  const events = feed.getByTestId("lead-feed-event");
+  await expect(events).toHaveCount(3, { timeout: 15_000 });
+  expect(await events.evaluateAll((l) => l.map((e) => e.getAttribute("data-kind")))).toEqual(["given", "wrote", "reply"]);
+  await expect(events.nth(0)).toContainText("先看看列表的代码，再改筛选");
+  await expect(events.nth(0)).not.toContainText("你是队员");
+  await expect(events.nth(1)).toContainText("还差截图");
+  await screenshot(app, "studio", "lead-talk-feed-open", page);
+  await dark(page, () => screenshot(app, "studio", "lead-talk-feed-open-dark", page));
+
+  // Its turn in full: 全部按时间看, on that turn. Back: the chat alone, also after leaving.
+  await feed.getByTestId("lead-feed-turn").click();
+  await expect(feed.getByTestId("lead-feed-all")).toHaveAttribute("aria-pressed", "true");
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(1);
+  await expect(thread.getByTestId("turn")).toHaveCount(turns + 2);
+  await screenshot(app, "studio", "lead-talk-all", page);
+  // Back to the chat alone: what is read stays in view, not the top of the conversation.
+  await feed.getByTestId("lead-feed-all").click();
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(0);
+  await expect(thread.getByText("MOCK: 现在怎么样了").first()).toBeInViewport();
+
+  // It works for the person when a report comes: held, not in the chat. Stopped: it waits for the person, so it is. Their next
+  // message takes it along, and says so.
+  await send(lead.id, "[[wait]]");
+  await expect(squadPage.getByTestId("run-status")).toBeVisible({ timeout: 15_000 });
+  await tool(r1, "handoff_submit", { summary: "截图也补了" });
+  await expect.poll(async () => (await texts(lead.id)).some((t) => t.includes("截图也补了")), { timeout: 30_000 }).toBe(true);
+  await expect(feed).toContainText("截图也补了");
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(0);
+  await s.api("POST", `/api/sessions/${lead.id}/interrupt`);
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(1, { timeout: 15_000 });
+  await send(lead.id, "继续");
+  await expect(thread.getByTestId("msg-also")).toHaveText("同时送进去 1 条队员的消息", { timeout: 30_000 });
+  await idle(lead.id);
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(0);
+  await screenshot(app, "studio", "lead-talk-mixed", page);
+
+  // While it deals with one, the chat says so and where; its own window has the same line and the same chat.
+  // (A long one: the report quotes what the person sent, cut short, or the mock would take the tool call in it for its own.)
+  await tool(r1, "handoff_submit", { summary: `[[wait]] 又改了一处。${"这一段写得长一点，看看全文怎么排。".repeat(60)}` });
+  await expect(squadPage.getByTestId("run-status")).toContainText("领队正在处理队员的消息", { timeout: 30_000 });
+  await expect(feed).toContainText("领队正在处理…");
+  await expect(thread.getByTestId("msg-origin")).toHaveCount(0);
+  await screenshot(app, "studio", "lead-talk-feed-running", page);
+  await idle(lead.id);
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
+  await squadPage.getByTestId("squad-window").click();
+  const win = await opening;
+  await win.getByTestId("lead-feed-toggle").click({ timeout: 30_000 });
+  await win.getByTestId("lead-feed-row").first().click();
+  await expect(win.getByTestId("lead-feed-event").filter({ hasText: "又改了一处" }).first()).toBeInViewport();
+  await expect(win.getByTestId("msg-origin")).toHaveCount(0);
+  await screenshot(app, "studio", "lead-talk-feed-window", win, "desk-win");
+  await clickClosing(win, win.getByTestId("desk-win-close"));
+
+  // Narrow, opened.
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().includes("#"))!;
+    w.setMinimumSize(400, 400);
+    w.setSize(700, 720);
+  });
+  if (await squadPage.getByTestId("squad-list").isVisible()) await squadPage.getByTestId("squad-row").first().click();
+  await feed.getByTestId("lead-feed-toggle").click();
+  await screenshot(app, "studio", "lead-talk-feed-narrow", page);
+});
