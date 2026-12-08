@@ -184,13 +184,25 @@ describe("syncPublish", () => {
     expect(readStatus().build.state).toBe("running");
     now += MIN;
     await report({ end: { ok: false, message: "npx vitest run: exit 1\n失败的用例（1）：\nx" } });
-    expect(readStatus().build).toEqual({ ...build, state: "failed", step: "单测", endedAt: iso(now), error: "npx vitest run: exit 1" });
+    expect(readStatus().build).toEqual({ ...build, state: "failed", step: "单测", endedAt: iso(now), error: "单测：npx vitest run: exit 1" });
 
     await report({ start: { label: "AMO Studio 0.9.127", steps: ["类型检查"] } });
     const cut = readStatus();
     writeFileSync(at("状态.json"), JSON.stringify({ ...cut, build: { ...cut.build, pid: 2 ** 30 } }));
     await minute();
     expect(readStatus().build).toMatchObject({ state: "failed", endedAt: cut.at, error: "没有报结束（被打断了？）" });
+  });
+
+  it("a long step keeps `at` fresh until the build ends", async () => {
+    const report = publishReporter(files(), { beat: 20 });
+    await report({ start: { label: "AMO Studio 0.9.127", steps: ["单测"] } });
+    now += 10 * MIN;
+    await expect.poll(() => readStatus().at).toBe(iso(now));
+    await report({ end: { ok: true } });
+    const ended = readFileSync(at("状态.json"), "utf8");
+    now += 10 * MIN;
+    await new Promise((r) => setTimeout(r, 100));
+    expect(readFileSync(at("状态.json"), "utf8")).toBe(ended);
   });
 
   it.runIf(process.platform === "win32")("a pid that is another program's by now is not the build", async () => {
@@ -235,6 +247,9 @@ describe("release.mjs auto --if-due", () => {
       const send = (code, v) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(v));
       if (req.url === "/api/desk") return send(200, { folder: desk });
       if (team.down) return send(503, {});
+      if (req.url === "/api/platform/channels") return send(200, { test: shop().test, stable: {} });
+      const m = /^\/api\/platform\/tools\/(\w+)\/([\d.]+)\/summary$/.exec(req.url);
+      if (m) return send(shop().out.some((o) => o.id === m[1] && o.version === m[2]) ? 200 : 404, {});
       if (req.method === "POST") {
         const body = JSON.parse(text);
         if (req.url === "/api/issues/release") team.requestedAt = body.on ? Date.now() : null;
@@ -249,14 +264,28 @@ describe("release.mjs auto --if-due", () => {
   afterEach(() => new Promise((r) => (server.closeAllConnections(), server.close(r))));
 
   const repo = () => join(dir, "repo");
-  const git = (...a) => execFileSync("git", ["-c", "user.name=AMO Test", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a], { cwd: repo(), encoding: "utf8", windowsHide: true }).trim();
+  /** The commits' time. */
+  let when;
+  const git = (...a) => execFileSync("git", ["-c", "user.name=AMO Test", "-c", "user.email=amo@test.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...a], { cwd: repo(), encoding: "utf8", windowsHide: true, env: { ...process.env, ...(when ? { GIT_COMMITTER_DATE: when } : {}) } }).trim();
   const put = (file, text) => {
     mkdirSync(dirname(join(repo(), file)), { recursive: true });
     writeFileSync(join(repo(), file), text);
   };
 
+  /** What the made-up packaging and publishing do (fail: "package" or tool ids) and did (out), and the test channel. */
+  const shop = () => JSON.parse(readFileSync(join(dir, "shop.json"), "utf8"));
+  const setShop = (more) => writeFileSync(join(dir, "shop.json"), JSON.stringify({ ...shop(), ...more }));
+  const PKG = { studio: "app", notes: "notes", platform: "platform" };
+  const changelog = (pkg) => readFileSync(join(repo(), "studio", "packages", pkg, "CHANGELOG.md"), "utf8");
+  /** An entry written into 「下一版」 and committed with the change. */
+  function change(pkg, entry) {
+    put(`studio/packages/${pkg}/CHANGELOG.md`, changelog(pkg).replace("## 下一版\n", `## 下一版\n\n- ${entry}`));
+    git("commit", "-q", "-am", `fix: ${entry}`);
+  }
+
   /** A repository with release.mjs, whose builds and publishing are made up; Studio 0.1.0 is out, one change waits. */
-  function setup({ signedIn = true, packageFails = false, change = true } = {}) {
+  function setup({ signedIn = true, fail = [], hoursAgo = 0 } = {}) {
+    when = hoursAgo ? new Date(Date.now() - hoursAgo * 3600_000).toISOString() : undefined;
     const url = `http://127.0.0.1:${server.address().port}`;
     mkdirSync(repo(), { recursive: true });
     git("init", "-q", "-b", "master");
@@ -264,24 +293,37 @@ describe("release.mjs auto --if-due", () => {
     git("config", "user.email", "amo@test.invalid");
     git("config", "commit.gpgsign", "false");
     git("config", "core.autocrlf", "false");
-    for (const f of ["release.mjs", "amo-tools.mjs", "ios-release.mjs", "desk-release.mjs", "desk-publish.mjs"]) {
+    for (const f of ["release.mjs", "amo-tools.mjs", "ios-release.mjs", "desk-release.mjs", "desk-publish.mjs", "platform-publish.mjs"]) {
       mkdirSync(join(repo(), "studio", "scripts"), { recursive: true });
       copyFileSync(join(SCRIPTS, f), join(repo(), "studio", "scripts", f));
     }
-    put("studio/scripts/relay-mac.mjs", "");
+    const file = JSON.stringify(join(dir, "shop.json"));
+    writeFileSync(join(dir, "shop.json"), JSON.stringify({ fail, out: [], test: { studio: "0.1.0", notes: "0.1.0", platform: "0.1.0" } }));
+    put("studio/scripts/relay-mac.mjs", `import { readFileSync, writeFileSync } from "node:fs";
+import { changelogSection, toolVersion } from "./amo-tools.mjs";
+const [, , , id] = process.argv;
+const shop = JSON.parse(readFileSync(${file}, "utf8"));
+if (shop.fail.includes(id)) process.exit(4);
+const version = toolVersion(id);
+shop.out.push({ id, version, notes: changelogSection(id, version) });
+shop.test[id] = version;
+writeFileSync(${file}, JSON.stringify(shop));
+`);
     put("studio/package.json", JSON.stringify({ name: "x", version: "0.0.0", scripts: { "package:platform": "node scripts/pack.mjs" } }));
-    put("studio/scripts/pack.mjs", `process.exit(${packageFails ? 3 : 0});`);
+    put("studio/scripts/pack.mjs", `import { readFileSync } from "node:fs";
+process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") ? 3 : 0);
+`);
     put("studio/package-lock.json", "{}");
-    put("studio/packages/app/package.json", '{ "name": "app", "version": "0.1.0" }');
-    put("studio/packages/app/CHANGELOG.md", "# x\n\n## 下一版\n\n## 0.1.0（2026-12-01）\n\n- 一\n");
+    for (const pkg of Object.values(PKG)) {
+      put(`studio/packages/${pkg}/package.json`, `{ "name": "${pkg}", "version": "0.1.0" }`);
+      put(`studio/packages/${pkg}/CHANGELOG.md`, "# x\n\n## 下一版\n\n## 0.1.0（2026-12-01）\n\n- 一\n");
+    }
     put(".gitignore", "node_modules\n");
     git("add", ".");
     git("commit", "-q", "-m", "base");
-    git("tag", "studio-v0.1.0");
-    if (change) {
-      put("studio/packages/app/CHANGELOG.md", "# x\n\n## 下一版\n\n- 二\n\n## 0.1.0（2026-12-01）\n\n- 一\n");
-      git("commit", "-q", "-am", "fix(studio): 二");
-    }
+    for (const id of Object.keys(PKG)) git("tag", `${id}-v0.1.0`);
+    change("app", "二");
+    when = undefined;
     put("studio/node_modules/.amo-lock-sha", createHash("sha256").update("{}").digest("hex"));
     put("studio/node_modules/@amo-studio/account/package.json", '{ "type": "module", "main": "index.js" }');
     put("studio/node_modules/@amo-studio/account/index.js", `export const readAccount = async () => (${signedIn ? JSON.stringify({ server: url, key: "k" }) : "null"});`);
@@ -291,9 +333,9 @@ describe("release.mjs auto --if-due", () => {
   }
 
   /** As 自动打包 runs it, with no tests; nothing of this machine's Studio, platform or AMO. */
-  async function auto({ studio = true } = {}) {
+  async function auto({ studio = true, args = [] } = {}) {
     const env = { ...process.env, APPDATA: join(dir, "appdata"), AMO_HOME: join(dir, "amo"), AMO_STUDIO_HOME: join(dir, "studio-home"), AMO_STUDIO_DATA_DIR: studio ? join(dir, "data") : join(dir, "none") };
-    const child = spawn(process.execPath, [join(repo(), "studio", "scripts", "release.mjs"), "auto", "--if-due", "--skip-tests"], { cwd: repo(), env, windowsHide: true });
+    const child = spawn(process.execPath, [join(repo(), "studio", "scripts", "release.mjs"), "auto", "--if-due", "--skip-tests", ...args], { cwd: repo(), env, windowsHide: true });
     let out = "";
     child.stdout.on("data", (b) => (out += b));
     child.stderr.on("data", (b) => (out += b));
@@ -324,10 +366,10 @@ describe("release.mjs auto --if-due", () => {
   }, 60_000);
 
   it("a build that fails is in the file, with the step it stopped at", async () => {
-    setup({ packageFails: true });
+    setup({ fail: ["package"] });
     click({ id: "a", on: true, at: now() });
     expect((await auto()).code).toBe(1);
-    expect(readStatus().build).toMatchObject({ state: "failed", step: "打包", tools: ["AMO Studio 0.1.1"], error: expect.stringContaining("exit 3") });
+    expect(readStatus().build).toMatchObject({ state: "failed", step: "打包", tools: ["AMO Studio 0.1.1"], error: expect.stringMatching(/^打包：.*exit 3/) });
     expect(team.steps.at(-1).end.ok).toBe(false);
   }, 60_000);
 
@@ -371,4 +413,104 @@ describe("release.mjs auto --if-due", () => {
     expect(await auto()).toEqual({ code: 0, out: "" });
     expect(readStatus()).toMatchObject({ handled: null, error: expect.stringContaining("团队服务器没有回应") });
   }, 60_000);
+
+  // R4-25: the version's commit is on master, packaging or uploading it failed.
+  const again = async (id) => {
+    click({ id, on: true, at: now() });
+    return auto();
+  };
+  const head = () => git("rev-parse", "master");
+  /** No waiting for quiet. */
+  const AT_ONCE = ["--wait", "0", "--retry-quiet", "0"];
+  const silent = { code: 0, out: "" };
+
+  for (const [what, fail] of [["packaging", ["package"]], ["uploading", ["studio"]]])
+    it(`${what} failed after the version's commit: a click sends that version, not by itself on the same master`, async () => {
+      setup({ fail });
+      expect((await again("a")).code).toBe(1);
+      const committed = head();
+      const log = changelog("app");
+      expect(log).toContain("## 0.1.1（");
+      // The same failure is not tried again, though its own commit moved master.
+      expect(await auto({ args: AT_ONCE })).toEqual(silent);
+      expect(readStatus()).toMatchObject({ waiting: [{ id: "studio", changes: 1, readyAt: null }], build: { state: "failed", error: expect.stringMatching(fail[0] === "package" ? /^打包：/ : /^发布：没发出去：AMO Studio 0\.1\.1/) } });
+      // Failed again: the same.
+      expect((await again("b")).code).toBe(1);
+      expect(await auto({ args: AT_ONCE })).toEqual(silent);
+      setShop({ fail: [] });
+      expect((await again("c")).out).toContain("已发布到测试通道：AMO Studio 0.1.1");
+      expect(shop().out).toEqual([{ id: "studio", version: "0.1.1", notes: "- 二" }]);
+      // No other commit, the CHANGELOG as it was; out now, so never again.
+      expect(head()).toBe(committed);
+      expect(changelog("app")).toBe(log);
+      expect(git("rev-parse", "studio-v0.1.1")).toBe(committed);
+      expect(readStatus()).toMatchObject({ handled: "c", waiting: [], error: null, build: { state: "done" } });
+      expect(await auto({ args: AT_ONCE })).toEqual(silent);
+      await again("d");
+      expect(readStatus().error).toBe("没有要发的改动");
+      expect(shop().out).toHaveLength(1);
+    }, 90_000);
+
+  it("one of three failed: only that one goes again, by itself once master moved", async () => {
+    setup({ fail: ["notes"] });
+    change("notes", "便签二");
+    change("platform", "平台二");
+    expect((await again("a")).code).toBe(1);
+    expect(shop().out.map((o) => o.id).sort()).toEqual(["platform", "studio"]);
+    setShop({ fail: [], out: [] });
+    expect(await auto({ args: AT_ONCE })).toEqual(silent);
+    put("fix.txt", "x");
+    git("add", "fix.txt");
+    git("commit", "-q", "-m", "fix: the server");
+    // Quiet first, as after any failure.
+    expect(await auto()).toEqual(silent);
+    expect(Date.parse(readStatus().waiting[0].readyAt)).toBeGreaterThan(Date.now());
+    expect((await auto({ args: AT_ONCE })).out).toContain("已发布到测试通道：AMO 便签 0.1.1");
+    expect(shop().out).toEqual([{ id: "notes", version: "0.1.1", notes: "- 便签二" }]);
+  }, 90_000);
+
+  it("new entries before it went again: the next version has both, the unsent one's section goes into it", async () => {
+    setup({ fail: ["studio"], hoursAgo: 3 });
+    expect((await auto()).code).toBe(1);
+    setShop({ fail: [] });
+    change("app", "三");
+    // Not the two-hour rule counted from 0.1.1's entries.
+    expect(await auto({ args: ["--retry-quiet", "0"] })).toEqual(silent);
+    expect(readStatus().waiting).toMatchObject([{ id: "studio", changes: 2 }]);
+    expect((await again("b")).out).toContain("AMO Studio 0.1.1 提交了没发出去：它的改动说明并进 0.1.2");
+    expect(shop().out).toEqual([{ id: "studio", version: "0.1.2", notes: "- 三\n- 二" }]);
+    expect(changelog("app").split("\n").filter(Boolean).map((l) => l.split("（")[0])).toEqual(["# x", "## 下一版", "## 0.1.2", "- 三", "- 二", "## 0.1.0", "- 一"]);
+  }, 90_000);
+
+  it("published without its tag, half published, no answer, or being built elsewhere: not sent again", async () => {
+    setup({ fail: ["studio"] });
+    expect((await again("a")).code).toBe(1);
+    setShop({ fail: [] });
+    const nothing = async (id) => {
+      await again(id);
+      expect(shop().out.filter((o) => o.notes)).toEqual([]);
+    };
+    // On the channel, or a later one is.
+    for (const v of ["0.1.1", "0.2.0"]) {
+      setShop({ test: { studio: v } });
+      await nothing(`on ${v}`);
+      expect(readStatus().error).toBe("没有要发的改动");
+    }
+    // Its manifest is there, the channel not on it.
+    setShop({ test: { studio: "0.1.0" }, out: [{ id: "studio", version: "0.1.1" }] });
+    await nothing("half");
+    setShop({ out: [], test: {} });
+    await nothing("unknown");
+    setShop({ test: { studio: "0.1.0" } });
+    team.down = true;
+    await nothing("down");
+    expect(readStatus().error).toContain("团队服务器没有回应");
+    team.down = false;
+    rmSync(at("请求.json"));
+    // This test's process is the other build.
+    writeFileSync(join(repo(), ".git", "amo-release-going.json"), JSON.stringify({ pid: process.pid, startedAt: now() }));
+    await nothing("going");
+    rmSync(join(repo(), ".git", "amo-release-going.json"));
+    expect((await again("now")).out).toContain("已发布到测试通道：AMO Studio 0.1.1");
+  }, 120_000);
 });

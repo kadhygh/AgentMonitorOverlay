@@ -39,8 +39,8 @@ function startOf(pid) {
   }
 }
 
-/** The build's own process is there: Windows gives a pid to another program later, which then started after the build did. */
-function building(b) {
+/** The process of a build ({ pid, startedAt }) is there: Windows gives a pid to another program later, which then started after the build did. */
+export function building(b) {
   if (b.pid === process.pid) return true;
   try {
     process.kill(b.pid, 0);
@@ -63,12 +63,12 @@ export function publishFiles(folder, { now = Date.now } = {}) {
     request: () => readJson(join(dir, "请求.json")),
     /**
      * Changes these fields; whether they are in the file now. Nothing new: not written (each write has the page
-     * drawn again). Beside it and renamed; someone may be reading it just then, so a few tries.
+     * drawn again), unless `touch`: `at` is new then. Beside it and renamed; someone may be reading it just then, so a few tries.
      */
-    async write(patch) {
+    async write(patch, { touch = false } = {}) {
       const was = status();
       const next = { ...was, ...patch, at: was.at };
-      if (existsSync(file) && JSON.stringify(next) === JSON.stringify(was)) return true;
+      if (!touch && existsSync(file) && JSON.stringify(next) === JSON.stringify(was)) return true;
       const tmp = `${file}.${process.pid}.tmp`;
       for (let attempt = 1; ; attempt++) {
         try {
@@ -140,12 +140,13 @@ export async function syncPublish(files, { waiting, server, ask }) {
     const done = (error) => files.write({ ...base, handled: r.id, error });
     if (typeof r.on !== "boolean" || !Number.isFinite(at)) await done("请求的内容不对，没处理");
     else if (now - countsFrom(at, build) > EXPIRES) await done(`${r.on ? "发布请求" : "取消"}过期了：10 分钟内没能执行`);
-    // Not asked for at all; one asked for on 问题页 stays as it is.
-    else if (r.on && !waiting.length) await done("没有要发的改动");
     // Taken back with nothing asked for (the click was never passed on: the page keeps only the newest request).
     else if (!r.on && !base.requestedAt) await done(null);
     else if (!server.signedIn) await files.write({ ...base, error: "没登录 AMO 平台" });
     else if (server.why) await files.write({ ...base, error: `团队服务器没有回应：${oneLine(server.why)}` });
+    // Only the server knows of a version that did not go out (release.mjs unsent), so not before it answered. Not asked
+    // for at all; one asked for on 问题页 stays as it is.
+    else if (r.on && !waiting.length) await done("没有要发的改动");
     // Marked before it is passed on: when the file cannot be written, one click would count again each minute.
     else if (await files.write({ ...base, handled: r.id, error: null, requestedAt: r.on ? iso(now) : null })) {
       try {
@@ -163,11 +164,13 @@ export async function syncPublish(files, { waiting, server, ask }) {
 
 /**
  * The build's reports ({ start: { label, steps } }, { step }, { end: { ok, message } }, as 问题页 gets them) written to the
- * file as well. Never throws.
+ * file as well. Every `beat` ms of a long step the file's `at` is new: the page takes one 30 minutes old for a build cut
+ * off. Never throws.
  */
-export function publishReporter(files) {
+export function publishReporter(files, { beat = 10 * 60_000 } = {}) {
   let build = null;
   let steps = [];
+  let timer;
   return async (report) => {
     if (!files) return;
     try {
@@ -175,10 +178,16 @@ export function publishReporter(files) {
       if (report.start) {
         steps = report.start.steps;
         build = { state: "running", step: steps[0], startedAt: at, endedAt: null, tools: report.start.label.split("、"), error: null, pid: process.pid };
+        clearInterval(timer);
+        timer = setInterval(() => files.write({ build }, { touch: true }).catch(() => undefined), beat);
+        timer.unref();
       }
       if (!build) return;
       if (report.step !== undefined) build = { ...build, step: steps[report.step] };
-      if (report.end) build = { ...build, state: report.end.ok ? "done" : "failed", endedAt: at, error: report.end.ok ? null : oneLine(report.end.message) };
+      if (report.end) {
+        clearInterval(timer);
+        build = { ...build, state: report.end.ok ? "done" : "failed", endedAt: at, error: report.end.ok ? null : `${build.step}：${oneLine(report.end.message)}` };
+      }
       await files.write({ build });
     } catch {
       // not shown, then

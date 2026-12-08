@@ -40,16 +40,19 @@
 // dependencies when package-lock.json changed, and the release commit is landed on master by a fast-forward of the main
 // checkout. The package is always a commit of master, never what is on the disk of a checkout someone works in.
 // Runs below normal priority (its builds and tests inherit it). A run that published some tools and then failed is
-// picked up by the next one: a version committed but not tagged is published without another bump.
-import { execFileSync, spawnSync } from "node:child_process";
+// picked up by the next one: a version committed but not tagged is published without another bump — by auto too
+// (R4-25), when the team server says it has neither that version nor a later one. New 「下一版」 entries by then: the next
+// version takes them and the unsent one's, whose section goes into its own.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, setPriority, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { TOOLS, studio } from "./amo-tools.mjs";
 import { marketingVersion, releaseIos, withMarketingVersion } from "./ios-release.mjs";
-import { openPublish, publishReporter, syncPublish } from "./desk-publish.mjs";
+import { building, openPublish, publishReporter, syncPublish } from "./desk-publish.mjs";
 import { noteDesk } from "./desk-release.mjs";
+import { compareVersions } from "./platform-publish.mjs";
 
 const repo = resolve(studio, "..");
 const args = process.argv.slice(2);
@@ -87,6 +90,12 @@ function run(command, argv, opts = {}) {
   const res = spawnSync(command, argv, { cwd: studio, stdio: "inherit", shell: process.platform === "win32", ...opts });
   if (res.status !== 0) throw new Error(`${command} ${argv.join(" ")}: exit ${res.status}`);
 }
+/** run, for a build's long steps: this process goes on meanwhile (the 工作台's file is kept fresh, desk-publish.mjs). */
+async function runLong(command, argv, opts = {}) {
+  console.log(`\n> ${command} ${argv.join(" ")}`);
+  const code = await new Promise((done, fail) => spawn(command, argv, { cwd: studio, stdio: "inherit", shell: process.platform === "win32", ...opts }).on("error", fail).on("close", done));
+  if (code !== 0) throw new Error(`${command} ${argv.join(" ")}: exit ${code}`);
+}
 
 // The service's version lives in RELAY_VERSION, not in packages/relay/package.json: the workspace's packages depend on
 // each other at "0.0.0", and a different version there sends npm ci to the registry (404).
@@ -123,8 +132,61 @@ const ago = (ms) => {
   return min < 60 ? `${min} 分钟前` : min < 48 * 60 ? `${Math.round(min / 60)} 小时前` : `${Math.round(min / 1440)} 天前`;
 };
 
-/** What is waiting to go out on master: tools (not the service: deploying it restarts 中转) changed since their tag with entries. */
-function due() {
+/**
+ * The tool's version on master when it has no tag: { version, sha (the release commit) }, else null. Being built right
+ * now, published without its tag, or not published at all.
+ */
+function untagged(t) {
+  const last = lastTag(t);
+  if (t.service || t.ios || !last) return null;
+  const version = versionOf(t, show("master", rel(pkgFile(t))));
+  if (compareVersions(version, last.slice(t.id.length + 2)) <= 0) return null;
+  const file = rel(changelogFile(t));
+  const sha = git("log", "--reverse", "--format=%H", `${last}..master`, "--", file).split("\n").find((c) => c && show(c, file).includes(`\n## ${version}（`));
+  return sha ? { version, sha } : null;
+}
+
+/**
+ * Its version was committed, but packaging or uploading it failed (R4-25, 2026-12-08: it never went out then; its
+ * 「下一版」 is empty, so nothing was due, and a click on 发布打包 did nothing). Only when the team server says so: both
+ * channels are at earlier versions and it has no manifest of this one. No login, no answer, a build going on, anything
+ * else: null, as nothing may go out twice.
+ */
+async function unsent(t, v = untagged(t)) {
+  if (!v || buildGoing()) return null;
+  try {
+    const a = await account();
+    if (!a) return null;
+    const get = (path) => fetch(`${a.server}${path}`, { headers: { authorization: `Bearer ${a.key}` }, signal: AbortSignal.timeout(10_000) });
+    const res = await get("/api/platform/channels");
+    if (!res.ok) return null;
+    const { test, stable } = await res.json();
+    if (!test?.[t.id] || [test[t.id], stable?.[t.id]].some((x) => x && compareVersions(x, v.version) >= 0)) return null;
+    return (await get(`/api/platform/tools/${t.id}/${v.version}/summary`)).status === 404 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The build going on on this computer, in whichever checkout: between its version's commit and its tag that version looks
+ * unsent. In the git folder the checkouts share.
+ */
+const goingFile = () => join(resolve(repo, git("rev-parse", "--git-common-dir")), "amo-release-going.json");
+function buildGoing() {
+  try {
+    const b = JSON.parse(readFileSync(goingFile(), "utf8"));
+    return b.pid !== process.pid && building(b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What is waiting to go out on master: tools (not the service: deploying it restarts 中转) changed since their tag with
+ * entries, and those whose last version did not go out (`unsent`).
+ */
+async function due() {
   const out = [];
   for (const t of Object.values(TARGETS)) {
     if (t.service) continue;
@@ -132,16 +194,19 @@ function due() {
     // Not released yet (no tag: iOS until its first release by hand) or unchanged: its CHANGELOG need not exist.
     if (!ch?.length) continue;
     const entries = nextEntries(show("master", rel(changelogFile(t))));
-    if (!entries.length) continue;
-    out.push({ t, changes: ch, entries, oldest: Math.min(...ch.map((c) => c.at)), latest: Math.max(...ch.map((c) => c.at)), firstEntry: firstEntryAt(t) });
+    const v = untagged(t);
+    const left = await unsent(t, v);
+    if (!entries.length && !left) continue;
+    // The release commit is not a change; the entries in 「下一版」 now came after it.
+    out.push({ t, changes: ch.filter((c) => c.sha !== v?.sha), entries, unsent: left, latest: Math.max(...ch.map((c) => c.at)), firstEntry: entries.length ? firstEntryAt(t, v?.sha ?? lastTag(t)) : Infinity });
   }
   return out;
 }
 
-/** When 「下一版」 got its first entry since the target's last tag (ms): the oldest commit after which the section has one. */
-function firstEntryAt(t) {
+/** When 「下一版」 got its first entry since `from`, the target's last release (ms): the oldest commit after which the section has one. */
+function firstEntryAt(t, from) {
   const file = rel(changelogFile(t));
-  const out = git("log", "--reverse", "--format=%H%x09%ct", `${lastTag(t)}..master`, "--", file);
+  const out = git("log", "--reverse", "--format=%H%x09%ct", `${from}..master`, "--", file);
   for (const [sha, ct] of out ? out.split("\n").map((l) => l.split("\t")) : []) {
     if (nextEntries(show(sha, file)).length) return Number(ct) * 1000;
   }
@@ -191,7 +256,7 @@ function ensureDeps() {
 }
 
 /** Checks before anything changes: a commit of master, clean, entries written. Moves the 值守 directory to master's tip. */
-function preflight(targets) {
+async function preflight(targets) {
   const w = where();
   if (!w.detached && w.branch !== "master") throw new Error(`在分支 ${w.branch} 上：只从 master 发布（主工作区的 master，或值守目录）`);
   const d = dirty(targets.some((t) => t.ios) ? ["studio/mobile"] : []);
@@ -209,7 +274,7 @@ function preflight(targets) {
     // A run that committed this version and failed before publishing it: publish it now, no new version.
     const resume = !gitOk("rev-parse", "-q", "--verify", `refs/tags/${tagOf(t, version)}`) && text.includes(`\n## ${version}（`) && !entries.length;
     if (!resume && !entries.length) throw new Error(`${t.label}：CHANGELOG.md 的「${NEXT.slice(3)}」里还没写改动说明（${rel(changelogFile(t)).replace(/^studio\//, "")}）`);
-    plan.push({ t, from: version, resume, entries });
+    plan.push({ t, from: version, resume, entries, fold: resume || !entries.length ? null : ((await unsent(t))?.version ?? null) });
   }
   return { w, plan };
 }
@@ -224,8 +289,11 @@ function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** Writes the new version: package.json (the service: RELAY_VERSION) and the CHANGELOG heading. */
-function writeVersion(t, version) {
+/**
+ * Writes the new version: package.json (the service: RELAY_VERSION) and the CHANGELOG heading. `fold`: the version before
+ * it that never went out — its heading goes, so its entries are this version's, which is the first to have them.
+ */
+function writeVersion(t, version, fold = null) {
   const cl = changelogFile(t);
   const log = readFileSync(cl, "utf8");
   // CRLF in a checkout with core.autocrlf (the 值守 directory): 0.7.1 went out with its entries still under 「下一版」.
@@ -236,7 +304,8 @@ function writeVersion(t, version) {
   const text = readFileSync(pj, "utf8");
   writeFileSync(pj, t.ios ? withMarketingVersion(text, version) : t.service ? text.replace(VERSION_RE, `export const RELAY_VERSION = "${version}";`) : text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
   // An empty 「下一版」 stays on top for the next change.
-  writeFileSync(cl, log.replace(next, `${eol}${NEXT}${eol}${eol}## ${version}（${today()}）${eol}`));
+  const named = log.replace(next, `${eol}${NEXT}${eol}${eol}## ${version}（${today()}）${eol}`);
+  writeFileSync(cl, fold ? named.replace(new RegExp(`(?:\\r?\\n)+## ${fold.replaceAll(".", "\\.")}（[^\\r\\n]*(?:\\r?\\n)+`), eol) : named);
   return [pj, cl, ...writeLockVersion(t, version)];
 }
 
@@ -277,11 +346,11 @@ async function tests(at = async () => undefined, targets = []) {
     await at("移动端测试");
     // The iOS app's code is the shared Kotlin: its tests and the Android build here; the iOS build itself is checked
     // on the build Mac, where it is made.
-    run("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `& '${join(studio, "mobile", "build.ps1")}' -Tasks ':shared:testAndroidHostTest',':app:assembleDebug'; exit $LASTEXITCODE`], { shell: false });
+    await runLong("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `& '${join(studio, "mobile", "build.ps1")}' -Tasks ':shared:testAndroidHostTest',':app:assembleDebug'; exit $LASTEXITCODE`], { shell: false });
     if (targets.every((t) => t.ios)) return;
   }
   await at("类型检查");
-  run("npm", ["run", "typecheck"]);
+  await runLong("npm", ["run", "typecheck"]);
   await at("单测");
   // One retry: a few tests are slow under below-normal priority with the desktop busy. Left out, by name: tests that
   // fail on the development machine for reasons of the machine, not of the change (run them on their own when touching
@@ -292,7 +361,7 @@ async function tests(at = async () => undefined, targets = []) {
   // 问题页's bar says which.
   const json = join(tmpdir(), `amo-release-vitest-${process.pid}.json`);
   try {
-    run("npx", ["vitest", "run", "--maxWorkers=6", "--retry=1", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...KNOWN_FLAKY.flatMap((k) => ["--exclude", k.file])]);
+    await runLong("npx", ["vitest", "run", "--maxWorkers=6", "--retry=1", "--reporter=default", "--reporter=json", `--outputFile.json=${json}`, ...KNOWN_FLAKY.flatMap((k) => ["--exclude", k.file])]);
   } catch (err) {
     const failed = failedTests(json);
     if (failed.length) err.message += `\n失败的用例（${failed.length}）：\n${failed.slice(0, 8).join("\n")}${failed.length > 8 ? "\n……" : ""}`;
@@ -405,6 +474,9 @@ function lastFailed() {
   }
 }
 
+/** The release commit this run put on master, if it got that far. */
+let landed = null;
+
 /** This run's build is on 问题页 (its start reported): a failure before that is reported by auto --if-due itself. */
 let buildShown = false;
 
@@ -486,12 +558,16 @@ function status() {
   run(process.execPath, [join(studio, "scripts", "relay-mac.mjs"), "platform-status"], { shell: false });
 }
 
+/** Whether all of it went out (a tool that could not be published does not stop the others). */
 async function release(ids) {
   const targets = ids.map((id) => TARGETS[id] ?? (() => { throw new Error(`没有这个工具：${id}（${Object.keys(TARGETS).join("、")}）`); })());
-  if (!targets.length) return console.log("没有要发布的。");
+  if (!targets.length) {
+    console.log("没有要发布的。");
+    return true;
+  }
   const service = targets.filter((t) => t.service);
   if (service.length && targets.length > 1) throw new Error("中转服务单独发：npm run release -- relay-service");
-  const { w, plan } = preflight(targets);
+  const { w, plan } = await preflight(targets);
   // 2026-10-31: 0.7.1, deployed from the 值守 directory, dropped a feature another session had deployed straight from
   // the main checkout without committing. The server holds one build: relay changes left uncommitted there would go.
   if (service.length && w.main && !has("--main-dirty-ok")) {
@@ -501,9 +577,16 @@ async function release(ids) {
   for (const p of plan) p.to = p.resume ? p.from : bump(p.from, has("--minor"));
   console.log(`\n要发布：${plan.map((p) => `${p.t.label} ${p.to}${p.resume ? "（上次提交了没发出去，这次补发）" : ""}`).join("、")}`);
   for (const p of plan) for (const e of p.entries) console.log(`  ${p.t.label} ${e}`);
-  if (has("--dry-run")) return console.log("\n--dry-run：到这里为止，什么都没改。");
+  for (const p of plan.filter((x) => x.fold)) console.log(`  ${p.t.label} ${p.fold} 提交了没发出去：它的改动说明并进 ${p.to}`);
+  if (has("--dry-run")) {
+    console.log("\n--dry-run：到这里为止，什么都没改。");
+    return true;
+  }
   // The service restarts 中转 while it deploys: its builds are not shown on 问题页.
-  if (service.length) return publishService(w, plan, service[0]);
+  if (service.length) {
+    await publishService(w, plan, service[0]);
+    return true;
+  }
 
   const fresh = plan.filter((p) => !p.resume);
   // Each its own bar on 问题页, timed against the same step of the last builds (2026-10-31 晚).
@@ -514,18 +597,20 @@ async function release(ids) {
   await report({ start: { label: plan.map((p) => `${p.t.label} ${p.to}`).join("、"), steps } });
   buildShown = true;
   try {
+    writeFileSync(goingFile(), JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
     await tests(at, plan.map((p) => p.t));
     let sha = git("rev-parse", "HEAD");
     if (fresh.length) {
       await at("提交版本");
-      const files = fresh.flatMap((p) => writeVersion(p.t, p.to));
+      const files = fresh.flatMap((p) => writeVersion(p.t, p.to, p.fold));
       const names = fresh.map((p) => `${p.t.label} ${p.to}`).join("、");
       sha = commit(w, files, `chore(release): test channel — ${names}${has("--skip-tests") ? "（没跑测试）" : ""}`);
+      landed = sha;
       console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
     }
     if (tools.length) {
       await at("打包");
-      run("npm", ["run", "package:platform", "--", "--only", tools.map((p) => p.t.id).join(",")]);
+      await runLong("npm", ["run", "package:platform", "--", "--only", tools.map((p) => p.t.id).join(",")]);
     }
     await at("发布");
     const prev = new Map(plan.map((p) => [p, lastTag(p.t)]));
@@ -535,7 +620,7 @@ async function release(ids) {
       try {
         // iOS: built and uploaded on the build Mac from this commit (its build number is the commit's count).
         if (p.t.ios) await releaseIos(sha);
-        else run(process.execPath, [join(studio, "scripts", "relay-mac.mjs"), "publish", p.t.id], { shell: false });
+        else await runLong(process.execPath, [join(studio, "scripts", "relay-mac.mjs"), "publish", p.t.id], { shell: false });
         git("tag", tagOf(p.t, p.to), sha);
         done.push(p);
       } catch (err) {
@@ -552,10 +637,13 @@ async function release(ids) {
       process.exitCode = 1;
     }
     await report({ end: { ok: !failed.length, message: [done.length ? `已发到测试通道：${done.map((p) => `${p.t.label} ${p.to}`).join("、")}` : "", failed.length ? `没发出去：${failed.join("、")}` : ""].filter(Boolean).join("；") } });
+    return !failed.length;
   } catch (err) {
     // The step it was at stays as where it stopped.
     await report({ end: { ok: false, message: err.message } });
     throw err;
+  } finally {
+    if (!buildGoing()) rmSync(goingFile(), { force: true });
   }
 }
 
@@ -587,9 +675,9 @@ try {
       status();
       break;
     case "due": {
-      const list = has("--wait") ? ready(due(), minutes("--wait", 0), minutes("--max", 120)) : due();
+      const list = has("--wait") ? ready(await due(), minutes("--wait", 0), minutes("--max", 120)) : await due();
       // No times in the lines: the same state reads the same (值守 does not act twice on one finding).
-      for (const d of list) console.log(`该发布：${d.t.label}（${d.t.id}）上次发布后 ${d.changes.length} 个提交，「下一版」${d.entries.length} 条`);
+      for (const d of list) console.log(`该发布：${d.t.label}（${d.t.id}）上次发布后 ${d.changes.length} 个提交，「下一版」${d.entries.length} 条${d.unsent ? `；${d.unsent.version} 提交了没发出去` : ""}`);
       break;
     }
     case "sync": {
@@ -625,11 +713,11 @@ try {
       break;
     case "auto": {
       if (!has("--if-due")) {
-        await release(due().map((d) => d.t.id));
+        await release((await due()).map((d) => d.t.id));
         break;
       }
       // 值守 item 自动打包 (2026-11-01, the user: 打包真的有必要跑个agent么): runs every minute; says nothing unless it builds.
-      const all = due();
+      const all = await due();
       const requestedAt = await requestedRelease(all);
       if (!all.length) break;
       const list = requestedAt ? all : ready(all, minutes("--wait", 30), minutes("--max", 120));
@@ -647,17 +735,19 @@ try {
       // change there — a 维护迭代 session writes 「下一版」 before it commits. Wait for that commit (it moves master)
       // instead of running the tests, failing and calling 值守 in.
       const main = where().main;
-      const writes = [...new Set(list.flatMap((d) => [changelogFile(d.t), pkgFile(d.t), ...(d.t.ios || d.t.service ? [] : [join(studio, "package-lock.json")])]))].map(rel);
-      const held = main ? spawnSync("git", ["status", "--porcelain", "--", ...writes], { cwd: main, encoding: "utf8" }).stdout.split("\n").filter(Boolean) : [];
+      const writes = [...new Set(list.filter((d) => d.entries.length).flatMap((d) => [changelogFile(d.t), pkgFile(d.t), ...(d.t.ios || d.t.service ? [] : [join(studio, "package-lock.json")])]))].map(rel);
+      const held = main && writes.length ? spawnSync("git", ["status", "--porcelain", "--", ...writes], { cwd: main, encoding: "utf8" }).stdout.split("\n").filter(Boolean) : [];
       if (held.length) {
         console.log(`等主工作区提交：${held.map((l) => l.slice(3)).join("、")} 有没提交的改动，发布提交合不进 master`);
         break;
       }
+      // The master it failed on: after its version's commit, that commit (master moved by it is not a fix).
+      const noteFailed = () => writeFileSync(failedFile(), JSON.stringify({ sha: landed ?? tip, at: Date.now() }));
       try {
-        await release(list.map((d) => d.t.id));
-        rmSync(failedFile(), { force: true });
+        if (await release(list.map((d) => d.t.id))) rmSync(failedFile(), { force: true });
+        else noteFailed();
       } catch (err) {
-        writeFileSync(failedFile(), JSON.stringify({ sha: tip, at: Date.now() }));
+        noteFailed();
         // Stopped before its build showed on 问题页 (2026-11-01: one that did was not retried and nobody heard): shown
         // there now, so 值守's check sees it.
         if (!buildShown) {
@@ -669,7 +759,7 @@ try {
       }
       // What went out no longer waits: the 工作台 says so now, not a minute later.
       try {
-        await requestedRelease(due());
+        await requestedRelease(await due());
       } catch {
         // It is out; the next minute says it.
       }
