@@ -139,6 +139,20 @@ describe("syncPublish", () => {
     expect(asked).toEqual([true]);
   });
 
+  it("taken back before it was ever passed on: done, also without a login", async () => {
+    click({ id: "a", on: true, at: iso(T0) });
+    server = { signedIn: false };
+    await minute();
+    click({ id: "b", on: false, at: iso(T0) });
+    await minute();
+    expect(readStatus()).toMatchObject({ handled: "b", requestedAt: null, error: null });
+    server = { signedIn: true, requestedAt: null };
+    click({ id: "c", on: false, at: iso(T0) });
+    expect(await minute()).toBe(null);
+    expect(readStatus()).toMatchObject({ handled: "c", requestedAt: null, error: null });
+    expect(asked).toEqual([]);
+  });
+
   it("a click that cannot be marked handled is not passed on", async () => {
     click({ id: "a", on: true, at: iso(T0) });
     // A folder where the file goes: the rename fails each time.
@@ -178,6 +192,25 @@ describe("syncPublish", () => {
     await minute();
     expect(readStatus().build).toMatchObject({ state: "failed", endedAt: cut.at, error: "没有报结束（被打断了？）" });
   });
+
+  it.runIf(process.platform === "win32")("a pid that is another program's by now is not the build", async () => {
+    const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { windowsHide: true });
+    try {
+      await new Promise((r) => other.once("spawn", r));
+      await publishReporter(files())({ start: { label: "AMO Studio 0.9.127", steps: ["类型检查"] } });
+      const s = readStatus();
+      const begun = (startedAt) => writeFileSync(at("状态.json"), JSON.stringify({ ...s, build: { ...s.build, pid: other.pid, startedAt: iso(startedAt) } }));
+      // Began after that process did: its own.
+      begun(Date.now() + 1000);
+      await minute();
+      expect(readStatus().build.state).toBe("running");
+      begun(Date.now() - 60 * MIN);
+      await minute();
+      expect(readStatus().build).toMatchObject({ state: "failed", error: "没有报结束（被打断了？）" });
+    } finally {
+      other.kill();
+    }
+  }, 30_000);
 
   it("a 工作台 without AMO 维护: nothing, also when it goes while a build runs", async () => {
     const report = publishReporter(files());
