@@ -36,7 +36,7 @@
       "purpose": "托盘常驻的随手记，自己的进程和托盘、单实例，设置在 %APPDATA%，可以单独用，Studio 会顺带启动它；待办是便签里的另一个窗口，列表都存在团队服务器（中转服务的 todo）。不是 Studio 里的便签页（studio.files 的 scratchpad）。",
       "anchors": [
         { "label": "主进程", "path": "studio/packages/notes/src/main.ts" },
-        { "label": "本地服务", "path": "studio/packages/notes/src/server.ts", "anchor": "export function startNotesServer" },
+        { "label": "本地服务", "path": "studio/packages/notes/src/server.ts", "anchor": "export async function startNotesServer" },
         { "label": "存储", "path": "studio/packages/notes/src/store.ts", "anchor": "export class NotesStore" },
         { "label": "待办同步", "path": "studio/packages/notes/src/todo.ts", "anchor": "export class TodoSync" },
         { "label": "待办界面", "path": "studio/packages/ui/src/todo/TodoApp.tsx" },
