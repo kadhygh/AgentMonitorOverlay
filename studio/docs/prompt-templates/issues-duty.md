@@ -37,7 +37,7 @@
    - 改了界面就跑相关的 e2e 并截图，自己看一遍截图；
    - 能补测试就补一条，用来抓住这个问题。
 5. 在改动的工具包的 `CHANGELOG.md`「下一版」一节写一条，给用户看的写法要具体、直白（工具和包见 `studio/scripts/amo-tools.mjs`；中转服务是 `packages/relay/CHANGELOG.md`）。
-6. 提交（只 add 你改的文件），提交信息照最近几条的风格写，并写明 `问题 #<编号>`。然后 `npm run release -- land`，合进 master：
+6. 提交（只 add 你改的文件），提交信息照 `AGENTS.md`「提交信息」写（标题一行、不超过 100 字符，细节在正文），并写明 `问题 #<编号>`。然后 `npm run release -- land`，合进 master：
    - 它说 master 又有了提交：`git rebase master`，重跑第 4 步，再 land；
    - rebase 有冲突，或它说合不进（主工作区没提交的改动碰到了同样的文件）：**停下**。执行 `git branch issue/<编号>` 留住提交，再 `git checkout --detach master`；`issue_reply` 写清楚卡在哪、提交在分支 `issue/<编号>`，status 改成 `stuck`。
 7. `issue_reply` 写：修了什么、怎么验证的（哪些测试、截图），带上提交号（自动打包靠它判断这个问题在不在哪个包里）；有截图就附上；status 改成 `fixed`。再用 `issue_update` 把 worker 改成 ""。
