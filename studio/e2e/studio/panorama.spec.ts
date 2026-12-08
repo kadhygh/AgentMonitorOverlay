@@ -87,7 +87,7 @@ test("全景: off by default, turned on in 测试功能, opened from the left co
   // 设置 → 测试功能 → 全景.
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await dialog.getByRole("tab", { name: "测试功能" }).click();
+  await dialog.getByRole("tab", { name: "总览" }).click();
   const toggle = dialog.getByTestId("experimental-panorama");
   await expect(toggle).not.toBeChecked();
   // Both still being built (2026-11-09): 「开发中」 beside the name; 脉络 off and left alone here.
@@ -230,7 +230,7 @@ test("全景: off by default, turned on in 测试功能, opened from the left co
 
   // Off again: the entry goes, and the page in front falls back to the board.
   await page.getByRole("button", { name: "设置" }).click();
-  await dialog.getByRole("tab", { name: "测试功能" }).click();
+  await dialog.getByRole("tab", { name: "总览" }).click();
   await dialog.getByTestId("experimental-panorama").uncheck();
   await page.keyboard.press("Escape");
   await expect(entry).toHaveCount(0);

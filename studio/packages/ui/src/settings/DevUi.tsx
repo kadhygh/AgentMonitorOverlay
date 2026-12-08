@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 
-// 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: 全景's view will take many rounds, and a release for each is too
+// 设置 → 维护 → 开发界面目录 (2026-11-05, in 测试功能 until R4-10; the user: 全景's view will take many rounds, and a release for each is too
 // slow): the Host serves a UI build from a worktree instead of the installed one, so a change is a build there and a
 // reload here. Kept by the Host in memory only: restarting Studio goes back to the installed UI (also the way out when
 // the build in that folder does not even draw this window).

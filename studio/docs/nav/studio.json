@@ -388,7 +388,7 @@
       "label": "交流框架：消息的来源、事项清单、打字时不插队",
       "aliases": ["交流框架", "事项", "事项清单", "MessageOrigin", "origin", "agent 交互", "折叠卡", "OriginMessage", "matters", "MattersPanel", "还开着的事", "打字时不插队", "typing", "脉络", "tracks"],
       "category": "host",
-      "purpose": "agent 和 Studio 送进会话的消息（子会话回报、session_send、中转回复、主控传话、留言、值守）在行上带 origin（谁发的、哪一类），对话里显示成折叠的一行而不是人的气泡；旧消息按给模型看的那行【…】认。「脉络」开关（测试功能）后任务页侧栏有事项清单，由界面从中转会话、会话列表、会话的行里算出来（和 Host 2026-11-25 起的事项表 studio.localMatters 是两回事）。脉络在 设置 → 测试功能 里有自己的一页（详细设置）：开发中的选项是 EXPERIMENTAL_FEATURES 里 parent 为 tracks 的行，默认关，只在脉络开着时生效。其中「打字时不插队」（typing-hold，用户 11-15：先去掉）开着时，输入框有按键界面就告诉 Host，收件箱压住来信 5 分钟，随人的下一条消息一起送。",
+      "purpose": "agent 和 Studio 送进会话的消息（子会话回报、session_send、中转回复、主控传话、留言、值守）在行上带 origin（谁发的、哪一类），对话里显示成折叠的一行而不是人的气泡；旧消息按给模型看的那行【…】认。「脉络」开关（测试功能）后任务页侧栏有事项清单，由界面从中转会话、会话列表、会话的行里算出来（和 Host 2026-11-25 起的事项表 studio.localMatters 是两回事）。脉络在 设置 → 测试功能 里有自己的一页：开发中的选项是 EXPERIMENTAL_FEATURES 里 parent 为 tracks 的行，默认关，只在脉络开着时生效。其中「打字时不插队」（typing-hold，用户 11-15：先去掉）开着时，输入框有按键界面就告诉 Host，收件箱压住来信 5 分钟，随人的下一条消息一起送。",
       "steps": [
         "新的「往会话里送一句话」的来源：inbox.put 的第三个参数给 origin；要新的一类就在 MessageOriginKind 加一个，origin.ts 的 originLabel 写它的标题，给模型看的首行有变化时改 HEADS 和 origin.test.ts。",
         "事项清单多一种事项：ui/src/tracks/matters.ts 的 sessionMatters 里加，matters.test.ts 里写上顺序；点它要跳到对话里的行，那一行的元素要带 data-row-id。",
@@ -404,7 +404,7 @@
         { "label": "事项清单面板", "path": "studio/packages/ui/src/tracks/MattersPanel.tsx", "anchor": "export function MattersPanel" },
         { "label": "输入框告诉 Host", "path": "studio/packages/ui/src/task/Thread.tsx", "anchor": "const sayTyping" },
         { "label": "测试功能的清单和选项", "path": "studio/packages/protocol/src/api.ts", "anchor": "export function experimentalEnabled" },
-        { "label": "测试功能页和脉络的详细设置", "path": "studio/packages/ui/src/settings/ExperimentalSection.tsx", "anchor": "export function ExperimentalSection" }
+        { "label": "测试功能的总览和各自的一页", "path": "studio/packages/ui/src/settings/ExperimentalSection.tsx", "anchor": "export function ExperimentalSection" }
       ],
       "related": ["studio.sessions", "studio.teamRelay", "studio.relays", "ui.chat"],
       "next": ["studio/plans/collab-framework.md", "studio/plans/tracks.md", "studio/plans/review-progress.md"]
@@ -887,14 +887,15 @@
     {
       "id": "studio.settingsMisc",
       "label": "设置里的维护、统计、数据管理",
-      "aliases": ["维护终端", "MaintenanceFeature", "统计", "StatsFeature", "数据管理", "DataFeature", "彻底删除"],
+      "aliases": ["维护终端", "MaintenanceFeature", "统计", "StatsFeature", "数据管理", "DataFeature", "彻底删除", "设置窗口", "设置分组", "SettingsDialog"],
       "category": "host",
       "purpose": "设置 → 维护（在源码目录开用户自己的 claude / codex 终端，不带 Studio 的模型和环境）、统计（每次打开从会话的轮次现算 token，不存）、数据管理（只删已归档的，连同只属于它的数据）。",
       "anchors": [
         { "label": "维护", "path": "studio/packages/host/src/features/maintenance/service.ts", "anchor": "export class MaintenanceFeature" },
         { "label": "统计", "path": "studio/packages/host/src/features/stats/service.ts", "anchor": "export class StatsFeature" },
         { "label": "数据管理", "path": "studio/packages/host/src/features/datamgmt/service.ts", "anchor": "export class DataFeature" },
-        { "label": "统计页", "path": "studio/packages/ui/src/settings/StatsPage.tsx" }
+        { "label": "统计页", "path": "studio/packages/ui/src/settings/StatsPage.tsx" },
+        { "label": "设置窗口：左边的分组和页", "path": "studio/packages/ui/src/settings/SettingsDialog.tsx", "anchor": "const GROUPS" }
       ],
       "related": ["studio.config", "host.store"],
       "next": ["studio/docs/history/handoff-2026-10.md"]

@@ -282,3 +282,78 @@ test("Claude 多账号: a second account in 设置, the quota per account at the
   await expect(page.getByTestId("usage-account")).toHaveCount(2);
   await page.getByTestId("host-status").click();
 });
+
+test("设置 in groups (R4-10): the arrows go through them all; 测试功能 lists the ones that are on, and one turned off on its own page stays in front", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  await page.getByRole("button", { name: "设置" }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  const tabs = (group: string) => dialog.getByRole("tablist", { name: group, exact: true }).getByRole("tab");
+  await expect(dialog.getByRole("tablist")).toHaveCount(4);
+  await expect(tabs("常用")).toHaveText(["界面", "任务", "项目与目录", "便签"]);
+  await expect(tabs("模型")).toHaveText(["模型", "子会话", "额度", "统计"]);
+  await expect(tabs("扩展与维护")).toHaveText(["功能", "MCP", "值守", "数据管理", "维护"]);
+  await expect(tabs("测试功能")).toHaveText(["总览"]);
+
+  // From one group into the next, and round from the first to the last.
+  await tabs("常用").filter({ hasText: "便签" }).click();
+  await page.keyboard.press("ArrowDown");
+  await expect(tabs("模型").first()).toBeFocused();
+  await expect(tabs("模型").first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowUp");
+  await expect(tabs("常用").last()).toBeFocused();
+  await tabs("常用").first().click();
+  await page.keyboard.press("ArrowUp");
+  await expect(tabs("测试功能").first()).toBeFocused();
+  await expect(dialog.getByRole("region", { name: "测试功能" })).toBeVisible();
+
+  // One that is off is read about from 总览, without a tab of its own; turned on there it gets one, turned off it stays in front.
+  const detail = dialog.getByTestId("experimental-detail");
+  const kept = async () => (await studio!.api<{ experimentalFeatures: string[] }>("GET", "/api/settings")).experimentalFeatures;
+  await dialog.getByTestId("experimental-whiteboard-open").click();
+  await expect(detail).toContainText("只在上面写批注");
+  await expect(tabs("测试功能")).toHaveText(["总览"]);
+  await expect(tabs("测试功能").first()).toHaveAttribute("aria-selected", "true");
+  await detail.getByTestId("experimental-whiteboard").check();
+  await expect(tabs("测试功能")).toHaveText(["总览", "白板"]);
+  await expect(tabs("测试功能").last()).toHaveAttribute("aria-selected", "true");
+  await expect.poll(kept).toEqual(["whiteboard"]);
+  await detail.getByTestId("experimental-whiteboard").uncheck();
+  await expect(tabs("测试功能")).toHaveText(["总览"]);
+  await expect.poll(kept).toEqual([]);
+  await expect(detail).toContainText("只在上面写批注");
+  await detail.getByTestId("experimental-back").click();
+  await expect(detail).toHaveCount(0);
+
+  // All on: the order agreed, whatever the order they were turned on in; light, dark, and the smallest window.
+  for (const id of ["panorama", "desk", "agy", "tracks", "review-progress", "whiteboard"]) {
+    await dialog.getByTestId(`experimental-${id}`).check();
+    await expect(dialog.getByTestId(`experimental-${id}`)).toBeEnabled();
+  }
+  await expect(tabs("测试功能")).toHaveText(["总览", "脉络", "白板", "审阅进度", "Gemini", "工作台", "全景"]);
+  const shot = async (name: string) => {
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+      await page.waitForTimeout(200);
+      await screenshot(app, "settings", `groups-${name}${theme === "dark" ? "-dark" : ""}`, page);
+    }
+  };
+  await shot("overview");
+  await tabs("测试功能").filter({ hasText: "工作台" }).click();
+  await expect(detail.getByTestId("desk-folder-path")).toBeVisible();
+  await shot("desk");
+  await tabs("测试功能").filter({ hasText: "脉络" }).click();
+  await shot("tracks");
+  await page.evaluate(() => localStorage.setItem("amo.settings.size", JSON.stringify({ w: 640, h: 420 })));
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "设置" }).click();
+  // Opened on the page it was on: its tab is scrolled to; the first one is reached with the arrows.
+  await expect(tabs("测试功能").filter({ hasText: "脉络" })).toBeInViewport({ ratio: 1 });
+  await expect(tabs("常用").first()).not.toBeInViewport();
+  await shot("small");
+  await tabs("测试功能").last().click();
+  await page.keyboard.press("ArrowDown");
+  await expect(tabs("常用").first()).toBeFocused();
+  await expect(tabs("常用").first()).toBeInViewport({ ratio: 1 });
+  await shot("small-top");
+});

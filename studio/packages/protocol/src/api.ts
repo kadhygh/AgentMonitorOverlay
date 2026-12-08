@@ -306,11 +306,14 @@ export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "white
 export const EXPERIMENTAL_FEATURES: readonly {
   id: ExperimentalFeature;
   label: string;
+  /** All it does, on its own page. */
   hint: string;
+  /** One line of it, in 总览 (R4-10, 2026-12-08); an option has none. */
+  brief?: string;
   stage?: "dev";
   /**
    * An option of that feature (2026-11-15, the user: 给脉络单独加一个弹窗或者选项卡…我们开发中的有些东西可以先放在里面): listed
-   * on the feature's own page in 设置 → 测试功能 → 详细设置, not in the list; it counts only while the feature is on too
+   * on the feature's own page in 设置 → 测试功能, not in 总览; it counts only while the feature is on too
    * (experimentalEnabled).
    */
   parent?: ExperimentalFeature;
@@ -320,6 +323,7 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "panorama",
     label: "全景",
+    brief: "把所有专题和任务画成一张地图，等你处理的会话立着牌子。",
     hint: "左边栏「全部任务」下面多一个「全景」：把所有专题画成一张地图，每个专题一块区域，每个任务一条路，会话是路上的节点，等你处理的会话立着牌子，点「N 件等你」依次飞过去。还在测试，只读不改数据，样子和内容以后会变。",
     stage: "dev",
   },
@@ -329,7 +333,8 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "tracks",
     label: "脉络",
-    hint: "一个会话里同时推进几件事时，把每条线做到哪、还欠什么、在等谁记在会话外面，上下文压缩了也不丢；现在做了两块（事项清单、脉络会话）。里面有什么、还有哪些开发中的选项可以单独打开，点「详细设置」看。",
+    brief: "把一个会话里同时推进的几件事记在会话外面，压缩了也不丢。",
+    hint: "一个会话里同时推进几件事时，把每条线做到哪、还欠什么、在等谁记在会话外面，上下文压缩了也不丢；现在做了两块（事项清单、脉络会话），在下面；再下面是还在开发、可以单独打开的选项。",
     stage: "dev",
     has: [
       {
@@ -346,6 +351,7 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "whiteboard",
     label: "白板",
+    brief: "AI 把计划、结论和进展写成一块白板，你只看和写批注。",
     hint: "每个会话的对话上方多一项「白板」：AI 把确认下来的任务内容、推进计划、它给的每条建议、子会话查到的结论、定下来的事写成一块白板，有进展就改上面的节点；你不用翻对话，看白板就知道推进到哪了。你不改白板，只在上面写批注：点一个节点写，或者在任意位置右键写；批注攒着，随你的下一条消息一起带给 AI，它逐条回应。上下文压缩之后 AI 也靠它找回前面的事。在一个会话里点「开白板」才开始，开了之后 AI 多花一些 token 来写它。现在只有会话自己的白板，远程任务和手机上还没有。",
     stage: "dev",
   },
@@ -364,6 +370,7 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "review-progress",
     label: "审阅进度",
+    brief: "在 AI 回复右边的竖线上标你读到哪了、哪里有问题。",
     hint: "对话里每一条 AI 回复的右边多一条竖线，用来标你读到哪了。在竖线上某一段的高度左键点一下：这条回复从头读到这一段（下面画一道线，写「读到这里」）；再点别处位置跟着走，在同一处再点一次是取消。右键点一下：这一段标一个「!」，表示有问题；再右键一次取消。什么都不会自动标，滚过去不算读过。对话右上角的「复盘」：打开后没读到的段落带底色，顶上写还有几条回复没读完、几处有问题，可以跳到下一处没读的，或者在某一条回复末尾点「到这里为止都读过」一次标完。你发下一条消息时，新标的「!」和最后一条回复读到哪（只读了一部分时）会随消息告诉 AI。进度记在这台电脑的 Studio 里，换会话、重启都在；脉络的会话弹窗里也一样。现在只做了对话，文档、查看包、Git 改动还不记。",
     stage: "dev",
   },
@@ -372,6 +379,7 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "agy",
     label: "Gemini（Antigravity）",
+    brief: "用 Google 的 Antigravity CLI 跑 Gemini 会话。",
     hint: "模型里多一个「Antigravity · Gemini」：用 Google 的 Antigravity CLI（agy）跑会话，登录用你在 agy 里登录的 Google 账号（设置 → 模型 → Antigravity 里看状态、登录）。agy 要先装好：AMO 平台的环境页，或者 winget install Google.AntigravityCLI。还在接入，真模型还没完整测过；免费账号的额度按周给、很紧。",
     stage: "dev",
   },
@@ -379,7 +387,8 @@ export const EXPERIMENTAL_FEATURES: readonly {
   {
     id: "desk",
     label: "工作台",
-    hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认在 Studio 的数据文件夹里的 desk，带本机 git 历史，开着时下面能换位置），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
+    brief: "一页 AI 写的总览网页，加一个能替你跨任务派活的主控；小队也在这里。",
+    hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认在 Studio 的数据文件夹里的 desk，带本机 git 历史，开着时在这一页换位置），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
     stage: "dev",
   },
 ];
@@ -406,7 +415,7 @@ export interface StudioSettings {
   /** Features still being tried out that the person turned on (设置 → 测试功能); off by default. */
   experimentalFeatures: ExperimentalFeature[];
   /**
-   * 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: iterate 全景's view without a release each time): a folder holding
+   * 设置 → 维护 → 开发界面目录 (2026-11-05, the user: iterate 全景's view without a release each time): a folder holding
    * a UI build (its index.html) the Host serves instead of the installed one; null when off. Kept in memory only, so
    * restarting Studio (the Host) goes back to the installed UI.
    */

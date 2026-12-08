@@ -43,7 +43,10 @@ export function FolderAccessDialog({ link, focus, onClose }: { link: HostLink; f
   useEffect(() => {
     void load();
   }, [link]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => focused.current?.scrollIntoView({ block: "nearest" }), [list !== null]); // eslint-disable-line react-hooks/exhaustive-deps
+  // In braces: Chromium's scrollIntoView answers a promise, which React would call as the cleanup when this closes (R4-10).
+  useEffect(() => {
+    focused.current?.scrollIntoView({ block: "nearest" });
+  }, [list !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A setup or scan runs on in the Host: read again until it is over.
   const running = list?.folders.some((f) => f.state === "running") ?? false;

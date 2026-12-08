@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
-// 设置 → 测试功能 → 开发界面目录 (2026-11-05, the user: 全景's view will take many rounds, a release for each is too slow):
+// 设置 → 维护 → 开发界面目录 (2026-11-05, the user: 全景's view will take many rounds, a release for each is too slow):
 // the Host serves the UI from a worktree's build instead of the installed one; the window says so in a strip with
 // 重新载入 and 恢复安装版. Here the "worktree" is a copy of the build the test runs on, so the window still works.
 
@@ -24,7 +24,7 @@ test("开发界面目录: a folder without index.html is refused, a UI build is 
 
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await dialog.getByRole("tab", { name: "测试功能" }).click();
+  await dialog.getByRole("tab", { name: "维护" }).click();
   const field = dialog.getByTestId("dev-ui-dir");
   await field.fill(empty);
   await dialog.getByTestId("dev-ui-use").click();

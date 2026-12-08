@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import type { StateSnapshot, StudioSettings } from "@amo-studio/protocol";
+import type { ExperimentalFeature, StateSnapshot, StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { setThemePref, THEME_LABELS, themePref, type ThemePref } from "../lib/theme.js";
-import { ModelsPage } from "./ModelsPage.js";
+import { ModelsPage, showChannelNext } from "./ModelsPage.js";
 import { SubsessionPage } from "./SubsessionPage.js";
 import { FeaturesSection } from "./FeaturesSection.js";
 import { DevUiSection } from "./DevUi.js";
-import { ExperimentalSection } from "./ExperimentalSection.js";
+import { EXPERIMENTAL_PAGES, ExperimentalPage, ExperimentalSection, shortLabel, useExperimental } from "./ExperimentalSection.js";
 import { ScratchpadSettings } from "../scratchpad/ScratchpadSettings.js";
 import { DataPage } from "./DataPage.js";
 import { TasksPage } from "./TasksPage.js";
@@ -24,25 +24,46 @@ import { BotArt, MascotArt, ReaderArt } from "../focus/PixelBot.js";
 import { PET_SKINS, usePetSkin, writePetSkin, type PetSkin } from "../focus/petSkin.js";
 import { pickDirectory } from "../folders/FolderPicker.js";
 
-/** The pages of 设置, one per area, in the left column. */
-const PAGES = [
-  { id: "ui", label: "界面" },
-  // 2026-12-01: 显示看板 and 自动命名 (plans/done/task-list.md).
-  { id: "tasks", label: "任务" },
-  { id: "models", label: "模型" },
-  { id: "subsession", label: "子会话" },
-  { id: "quota", label: "额度" },
-  { id: "stats", label: "统计" },
-  { id: "common", label: "项目与目录" },
-  { id: "features", label: "功能" },
-  { id: "mcp", label: "MCP" },
-  { id: "experimental", label: "测试功能" },
-  { id: "duty", label: "值守" },
-  { id: "scratchpad", label: "便签" },
-  { id: "data", label: "数据管理" },
-  { id: "maintenance", label: "维护" },
+/**
+ * The pages of 设置 in the left column, in groups (R4-10, 2026-12-08, the user: 设置界面有点乱了，稍微分几组，然后测试功能单独分一组;
+ * the grouping is the one agreed with them). 测试功能 goes on with a page for each feature that is on.
+ */
+const GROUPS = [
+  {
+    label: "常用",
+    pages: [
+      { id: "ui", label: "界面" },
+      // 2026-12-01: 显示看板 and 自动命名 (plans/done/task-list.md).
+      { id: "tasks", label: "任务" },
+      { id: "common", label: "项目与目录" },
+      { id: "scratchpad", label: "便签" },
+    ],
+  },
+  {
+    label: "模型",
+    pages: [
+      { id: "models", label: "模型" },
+      { id: "subsession", label: "子会话" },
+      { id: "quota", label: "额度" },
+      { id: "stats", label: "统计" },
+    ],
+  },
+  {
+    label: "扩展与维护",
+    pages: [
+      { id: "features", label: "功能" },
+      { id: "mcp", label: "MCP" },
+      { id: "duty", label: "值守" },
+      { id: "data", label: "数据管理" },
+      { id: "maintenance", label: "维护" },
+    ],
+  },
+  { label: "测试功能", pages: [{ id: "experimental", label: "总览" }] },
 ] as const;
-export type SettingsPage = (typeof PAGES)[number]["id"];
+/** A feature being tried out has a page of its own, shown on or off; the left column lists it while it is on. */
+type FeaturePage = `experimental-${ExperimentalFeature}`;
+export type SettingsPage = (typeof GROUPS)[number]["pages"][number]["id"] | FeaturePage;
+const featureOf = (page: SettingsPage): ExperimentalFeature | null => EXPERIMENTAL_PAGES.find((f) => page === `experimental-${f.id}`)?.id ?? null;
 
 // The page last open, for the next time 设置 opens in this window.
 let lastPage: SettingsPage = "ui";
@@ -50,7 +71,7 @@ let lastPage: SettingsPage = "ui";
 /**
  * 设置, in pages: 界面 (the look, per install), 模型 (how Claude signs in, keys, 常用预设), 项目与目录 (the default project of
  * new tasks, and the common folder for sessions that belong to no single project: the scheduler's rounds, and the default
- * for cross-workspace sessions), 功能 and 便签.
+ * for cross-workspace sessions), 功能, 便签 and the others of GROUPS.
  */
 export function SettingsDialog({ link, state, settings, page: startPage, onClose, onOpenRemote }: { link: HostLink; /** The window's live snapshot (值守's forms offer its tasks, projects and models). */ state: StateSnapshot; settings: StudioSettings | null; /** Opens on this page. */ page?: SettingsPage; onClose(): void; /** 远程 left 设置 for a page of its own (2026-10-29): the line on 界面 opens it. */ onOpenRemote?: () => void }) {
   const [page, setPage] = useState<SettingsPage>(startPage ?? lastPage);
@@ -62,6 +83,20 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
   const size = useDialogSize();
+  const switches = useExperimental(link, settings?.experimentalFeatures ?? []);
+  const groups = GROUPS.map((g) => ({
+    label: g.label,
+    pages: [...g.pages, ...(g.label === "测试功能" ? EXPERIMENTAL_PAGES.filter((f) => switches.shown.includes(f.id)).map((f) => ({ id: `experimental-${f.id}` as const, label: shortLabel(f) })) : [])] as Array<{ id: SettingsPage; label: string }>,
+  }));
+  const tabs = groups.flatMap((g) => g.pages);
+  const feature = featureOf(page);
+  // The page of a feature that is off has no tab: it was opened from 总览.
+  const tab: SettingsPage = tabs.some((p) => p.id === page) ? page : "experimental";
+  // Opened on a page whose tab is out of sight in a small window.
+  // (In braces: Chromium's scrollIntoView answers a promise, which React would call as the cleanup.)
+  useEffect(() => {
+    document.getElementById(`settings-tab-${tab}`)?.scrollIntoView({ block: "nearest" });
+  }, [tab]);
 
   useEffect(() => setDir(settings?.commonWorkspace?.path ?? ""), [settings?.commonWorkspace?.path]);
   useEffect(() => {
@@ -92,6 +127,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
     lastPage = next;
     setPage(next);
     setMessage(null);
+    switches.clearError();
   }
 
   return (
@@ -105,31 +141,42 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
           </button>
         </div>
         <div className="settings-body">
-          <div className="settings-nav" role="tablist" aria-label="设置分类" aria-orientation="vertical">
-            {PAGES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                role="tab"
-                id={`settings-tab-${p.id}`}
-                aria-selected={page === p.id}
-                aria-controls="settings-page"
-                className="settings-tab"
-                onClick={() => open(p.id)}
-                onKeyDown={(e) => {
-                  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-                  e.preventDefault();
-                  const i = PAGES.findIndex((x) => x.id === page);
-                  const next = PAGES[(i + (e.key === "ArrowDown" ? 1 : PAGES.length - 1)) % PAGES.length]!.id;
-                  open(next);
-                  document.getElementById(`settings-tab-${next}`)?.focus();
-                }}
-              >
-                {p.label}
-              </button>
+          <nav className="settings-nav" aria-label="设置分类">
+            {groups.map((g, n) => (
+              <div key={g.label} className="settings-nav-group">
+                <div className="settings-nav-head">
+                  <span id={`settings-group-${n}`}>{g.label}</span>
+                  <span className="nav-rule" aria-hidden="true" />
+                </div>
+                {/* A tablist each, named by its group: the only way a screen reader says a group of tabs. The arrows go through them all. */}
+                <div className="settings-tabs" role="tablist" aria-labelledby={`settings-group-${n}`} aria-orientation="vertical">
+                  {g.pages.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="tab"
+                      id={`settings-tab-${p.id}`}
+                      aria-selected={tab === p.id}
+                      aria-controls="settings-page"
+                      className="settings-tab"
+                      onClick={() => open(p.id)}
+                      onKeyDown={(e) => {
+                        if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+                        e.preventDefault();
+                        const i = tabs.findIndex((x) => x.id === tab);
+                        const next = tabs[(i + (e.key === "ArrowDown" ? 1 : tabs.length - 1)) % tabs.length]!.id;
+                        open(next);
+                        document.getElementById(`settings-tab-${next}`)?.focus();
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
             ))}
-          </div>
-          <div className="settings-page" id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`} key={page}>
+          </nav>
+          <div className="settings-page" id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${tab}`} key={page}>
             {page === "ui" && (
               <section className="settings-section" aria-label="界面">
                 <span className="settings-heading">界面</span>
@@ -266,18 +313,31 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
             )}
             {page === "common" && <FolderAccessSection link={link} />}
             {page === "features" && <FeaturesSection link={link} disabled={settings?.disabledFeatures ?? []} teamAutoSend={settings?.teamAutoSend ?? false} shellHelp={settings?.shellHelp ?? true} />}
-            {page === "experimental" && (
-              <>
-                <ExperimentalSection link={link} state={state} on={settings?.experimentalFeatures ?? []} />
-                <DevUiSection link={link} dir={settings?.devUiDir ?? null} />
-              </>
+            {page === "experimental" && <ExperimentalSection switches={switches} onOpen={(id) => open(`experimental-${id}`)} />}
+            {feature && (
+              <ExperimentalPage
+                link={link}
+                state={state}
+                id={feature}
+                switches={switches}
+                onBack={() => open("experimental")}
+                onModels={() => {
+                  showChannelNext("agy-gemini");
+                  open("models");
+                }}
+              />
             )}
             {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
             {page === "tasks" && <TasksPage link={link} settings={settings} />}
             {page === "data" && <DataPage link={link} state={state} settings={settings} />}
             {page === "duty" && <DutyPage link={link} state={state} />}
             {page === "mcp" && <McpPage link={link} />}
-            {page === "maintenance" && <MaintenancePage link={link} />}
+            {page === "maintenance" && (
+              <>
+                <MaintenancePage link={link} />
+                <DevUiSection link={link} dir={settings?.devUiDir ?? null} />
+              </>
+            )}
           </div>
         </div>
         <span className="settings-grip" role="separator" aria-label="拖动改变设置窗口大小，双击恢复默认" title="拖动改变大小，双击恢复默认" data-testid="settings-grip" {...size.grip} />

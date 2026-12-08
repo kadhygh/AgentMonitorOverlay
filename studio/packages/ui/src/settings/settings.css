@@ -18,9 +18,10 @@
 .feature-row input { margin-top: 3px; }
 .feature-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .feature-stage { margin-left: 6px; }
-/* 测试功能 → 详细设置 (2026-11-15): a feature's own page — what it has, and its options in development. */
-.feature-with-detail { display: flex; flex-direction: column; gap: 4px; }
-.feature-detail-open { align-self: flex-start; margin-left: 22px; }
+/* 测试功能 (R4-10, 2026-12-08): 总览's lines, and a feature's own page — what it has, and its options in development. */
+.feature-line { display: flex; align-items: center; gap: 12px; }
+.feature-line > .feature-row { flex: 1; min-width: 0; }
+.feature-line > button { flex: none; }
 .feature-detail-head { gap: 10px; }
 .feature-group { margin-top: 6px; font-weight: 600; color: var(--text); }
 .feature-has { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
@@ -35,8 +36,12 @@
   background: linear-gradient(135deg, transparent 0 55%, var(--text-faint) 55% 61%, transparent 61% 72%, var(--text-faint) 72% 78%, transparent 78%); }
 .settings-grip:hover { opacity: 1; }
 .settings-body { flex: 1; min-height: 0; display: flex; gap: 16px; }
-.settings-nav { flex: none; width: 128px; display: flex; flex-direction: column; gap: 2px; padding-right: 12px; border-right: 1px solid var(--border); }
-.settings-tab { height: var(--ctl); padding: 0 10px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.settings-nav { flex: none; width: 134px; display: flex; flex-direction: column; gap: 10px; padding: 2px 10px 4px 4px; border-right: 1px solid var(--border); overflow-y: auto; scrollbar-width: thin; }
+.settings-nav-group { flex: none; }
+/* As 专题 and 项目 in the workbench's left column (nav.css): a label, not to be folded. */
+.settings-nav-head { display: flex; align-items: center; gap: 8px; padding: 0 0 3px 10px; font-size: 11px; line-height: 16px; color: var(--text-faint); letter-spacing: 0.18em; white-space: nowrap; }
+.settings-tabs { display: flex; flex-direction: column; gap: 1px; }
+.settings-tab { flex: none; height: 27px; scroll-margin: 24px 0 6px; padding: 0 10px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
 .settings-tab:hover { background: var(--panel-raised); color: var(--text); }
 .settings-tab[aria-selected="true"] { background: var(--selected); color: var(--text); font-weight: 600; }
 .settings-page { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding-right: 4px; }
@@ -278,7 +283,7 @@
 .claude-account-code .field, .claude-account-add .field { flex: 1 1 220px; min-width: 0; }
 .claude-account-rename .field { width: 200px; }
 
-/* 设置 → 测试功能 → 开发界面目录 (2026-11-05): the field, and the strip over the window while it is in use. */
+/* 设置 → 维护 → 开发界面目录 (2026-11-05): the field, and the strip over the window while it is in use. */
 .dev-ui-input { flex: 1; min-width: 0; }
 .dev-ui-bar { display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--attention-bg); border-bottom: 1px solid var(--attention-border); color: var(--text); font-size: var(--fs-sm); flex: none; }
 .dev-ui-bar-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -264,11 +264,11 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
   await expect(page.getByTestId("draft-desk-exists")).toContainText("工作台主控");
   await expect(page.getByTestId("draft-start")).toBeDisabled();
 
-  // 设置 → 测试功能: the folder under 「工作台」; 换位置… moves it whole (R3-1). The 主控's session ran in the old folder:
+  // 设置 → 测试功能 → 工作台: its folder; 换位置… moves it whole (R3-1). The 主控's session ran in the old folder:
   // archived, and the 主控 goes on in a new one, told where it is now.
   await page.getByRole("button", { name: "设置" }).click();
   const settings = page.getByRole("dialog", { name: "设置" });
-  await settings.getByRole("tab", { name: "测试功能" }).click();
+  await settings.getByRole("tab", { name: "工作台" }).click();
   await expect(settings.getByTestId("desk-folder-path")).toHaveText(folder);
   await settings.getByTestId("desk-folder-row").scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "desk-folder-settings", page);

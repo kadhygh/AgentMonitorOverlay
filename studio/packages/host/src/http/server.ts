@@ -196,7 +196,7 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
   };
 
   const serveUi = (req: IncomingMessage, res: ServerResponse, path: string) => {
-    // 设置 → 测试功能 → 开发界面目录 (2026-11-05): a UI build from a worktree instead of the installed one, while it is set.
+    // 设置 → 维护 → 开发界面目录 (2026-11-05): a UI build from a worktree instead of the installed one, while it is set.
     const dev = options.service.config.devUiDir();
     const dir = dev ?? options.uiDir;
     if (!dir || (req.method !== "GET" && req.method !== "HEAD")) return false;

@@ -31,6 +31,8 @@ type View = { kind: "channel"; id: string } | { kind: "quick" } | { kind: "prese
 
 /** What was open last: 设置 opens on it again (for this window). */
 let lastView: View | null = null;
+/** The channel the page opens on next (a link to it from another page of 设置). */
+export const showChannelNext = (id: string): void => void (lastView = { kind: "channel", id });
 
 export function ModelsPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const [list] = useCredentials(link);

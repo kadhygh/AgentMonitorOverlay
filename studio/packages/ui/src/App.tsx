@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
 import type { Session } from "@amo-studio/protocol";
 import type { Scope } from "./board/Board.js";
@@ -65,8 +65,9 @@ export function App() {
   const [view, setShownView] = useState<View>(() => readPlace().view);
   useEffect(() => savePlace(view, scope), [view, scope]);
   // 后退 / 前进 (2026-10-19): every place shown is a step, except the one a step back or forward just restored.
+  // Noted as it is drawn, not after: an Alt+← in between went back from the place before, so two steps (R4-10, 2026-12-08).
   const restoring = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (restoring.current) {
       restoring.current = false;
       return;

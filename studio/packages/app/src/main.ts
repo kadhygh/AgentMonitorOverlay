@@ -290,7 +290,7 @@ function trayItems(devUi = false): Array<{ label: string; click: () => void } | 
 }
 
 /**
- * 设置 → 测试功能 → 开发界面目录 (2026-11-05): the windows' UI comes from a worktree's build; when that build does not
+ * 设置 → 维护 → 开发界面目录 (2026-11-05): the windows' UI comes from a worktree's build; when that build does not
  * even draw the window (so its own 恢复安装版 cannot be clicked), the tray puts the installed one back and reloads.
  */
 async function devUiOn(): Promise<boolean> {

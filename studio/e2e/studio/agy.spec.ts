@@ -24,12 +24,14 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
 
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  await dialog.getByRole("tab", { name: "测试功能" }).click();
+  await dialog.getByRole("tab", { name: "总览" }).click();
   await dialog.getByTestId("experimental-agy").check();
   await expect.poll(profiles).toContain("agy-gemini");
 
-  await dialog.getByRole("tab", { name: "模型" }).click();
-  await dialog.locator('[data-testid="channel-nav"][data-id="agy-gemini"]').click();
+  // Its page links to its channel in 模型.
+  await dialog.getByRole("tab", { name: "Gemini" }).click();
+  await dialog.getByTestId("experimental-agy-models").click();
+  await expect(dialog.getByRole("tab", { name: "模型" })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByTestId("auto-compact-agy")).toBeVisible();
   const section = dialog.getByTestId("agy-section");
   await expect(section.getByTestId("agy-exe")).toContainText("test");

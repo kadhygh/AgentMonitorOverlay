@@ -6,7 +6,7 @@ import { showToast } from "../lib/toast.js";
 import { pickDirectory } from "../folders/FolderPicker.js";
 
 // 工作台文件夹 (R3-1, 2026-12-02; the user: 默认用 amo 的 data 文件夹，但是可以设置成别的): where it is, and 换位置… — in
-// 设置 → 测试功能 under 「工作台」, and on the new-task page's 「工作台」 tab before the 主控 is made. Not set up yet, the
+// 设置 → 测试功能 → 工作台, and on the new-task page's 「工作台」 tab before the 主控 is made. Not set up yet, the
 // place is only remembered; set up, the Host moves it there whole (host/src/features/desk/move.ts), or takes up a
 // 工作台 already there, and the 主控 goes on in a new session (DeskMove).
 

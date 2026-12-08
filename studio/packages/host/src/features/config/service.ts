@@ -116,7 +116,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
   }
 
   /**
-   * 设置 → 测试功能 → 开发界面目录 (2026-11-05): the UI build the Host serves instead of the installed one, so 全景's view
+   * 设置 → 维护 → 开发界面目录 (2026-11-05): the UI build the Host serves instead of the installed one, so 全景's view
    * can be tried from a worktree with a reload and no release. In memory only: a broken build is undone by restarting
    * Studio. null when off, or when the folder lost its index.html (a build halfway, the worktree removed).
    */
