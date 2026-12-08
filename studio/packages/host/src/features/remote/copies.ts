@@ -386,7 +386,7 @@ export class RemoteCopies {
         const t = this.store.getTask(p.taskId);
         if (!t?.remote || !same(t.remote, peer) || t.remote.state !== "active" || t.archivedAt) return;
         const at = new Date().toISOString();
-        if (typeof p.packId === "string") this.publish({ type: "viewpack.open", packId: p.packId, at, ...(typeof p.itemId === "string" ? { itemId: p.itemId } : {}), remote: t.id });
+        if (typeof p.packId === "string") this.publish({ type: "viewpack.open", packId: p.packId, at, ...(typeof p.itemId === "string" ? { itemId: p.itemId } : {}), ...(typeof p.sessionId === "string" ? { sessionId: p.sessionId } : {}), remote: t.id });
         else if (p.review && typeof p.review.workspaceId === "string") this.publish({ type: "review.open", target: { ...p.review, remote: t.id }, at });
         return;
       }

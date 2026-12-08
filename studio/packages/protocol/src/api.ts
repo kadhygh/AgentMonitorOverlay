@@ -1502,6 +1502,8 @@ export type HostEvent = { seq: number } & (
       at: Timestamp;
       /** The item this open added (or joined): shown first. */
       itemId?: Id;
+      /** R4-20 (2026-12-08): the session that opened it, whose viewer window shows it. */
+      sessionId?: Id;
       /** 远程 Reviewer (2026-11-02), on B: the pack is this remote task's, read from the computer it runs on. */
       remote?: Id;
       /** 远程 Reviewer: shown only when 「我也关心」 is ticked here for this task (as review.open). */

@@ -12,7 +12,7 @@ import { highlightsSupported } from "../review/highlights.js";
 import { FloatBox } from "../review/FloatBox.js";
 import { CommentDraft } from "../gitreview/DiffView.js";
 import { commentsChanged, SendBar, useReviewComments } from "../gitreview/comments.js";
-import { dropDraft, editDraftKey, newDraftKey, setDraftText, useEditing } from "../gitreview/drafts.js";
+import { dropDraft, editDraftKey, newDraftKey, setDraftText, useDraftPlace, useEditing, useWriting } from "../gitreview/drafts.js";
 import { FindBar } from "../gitreview/FindBar.js";
 import { FrameFind } from "./FrameFind.js";
 import { isSelectAllKey, typingIn, useSelectAll } from "../gitreview/selectAll.js";
@@ -111,7 +111,9 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
   /** 位置批注 (2026-10-28): the menu of a right click on an HTML page. */
   const [menu, setMenu] = useState<{ x: number; y: number; line: number; point: GitCommentPoint; near: PassageAnchor; selection: PassageAnchor | null } | null>(null);
   /** Words, or a place (with its element's line) and the words nearest it; `at`: where its box opens in the pane. */
-  const [draft, setDraft] = useState<(PassageAnchor & { point?: GitCommentPoint; line?: number; at: PanePoint }) | null>(null);
+  const draftKey = newDraftKey(ws?.id ?? "", rel ?? "", "passage");
+  const [draft, setDraft] = useDraftPlace<PassageAnchor & { point?: GitCommentPoint; line?: number; at: PanePoint }>(draftKey, () => draftKey);
+  useWriting(!!draft && !!ws, mine.map((c) => c.id));
   const [busy, setBusy] = useState(false);
   const pane = useRef<HTMLDivElement>(null);
   /** Rendered Markdown, which scrolls itself. */
@@ -387,7 +389,6 @@ export function RenderedReview({ link, workspace, file, kind, active, remote, se
     el.scrollTop += top - el.clientHeight / 3;
   }
 
-  const draftKey = newDraftKey(ws?.id ?? "", rel ?? "", "passage");
   const save = (note: string) =>
     ws &&
     rel !== null &&

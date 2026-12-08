@@ -135,19 +135,22 @@ electron.contextBridge.exposeInMainWorld("amo", {
     bindTodo: (id: string, link: unknown): Promise<unknown> => electron.ipcRenderer.invoke("amo:notes-todo-link", { id, link }),
   },
   /**
-   * The project's Git Review window (one per project), at a file when `file` is given (stage 13: 用 git diff 看), or a
-   * commit's (one per commit, S13-B).
+   * The project's Git Review window (one per session and project), at a file when `file` is given (stage 13: 用 git diff 看), or a
+   * commit's (one per commit, S13-B). `background` (R4-20): an AI opened it, so it does not come to the front.
    */
-  openReview: (target: { workspaceId: string; sessionId?: string; file?: string; commit?: string }): Promise<void> =>
+  openReview: (target: { workspaceId: string; sessionId?: string; file?: string; commit?: string; background?: boolean }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-review", target),
   /** A commit's review window only: show another commit of the same project here. */
   switchReview: (target: { workspaceId: string; commit: string }): Promise<void> => electron.ipcRenderer.invoke("amo:switch-review", target),
-  /** The viewer (查看器, stage 13): a file in the preview window (reused until 固定), at a line or range; or a 查看包. */
-  openViewer: (target: { path: string; pack?: string; item?: string; workspaceId?: string; line?: number; endLine?: number; mode?: "file" | "changes"; sessionId?: string; remote?: string; cwd?: string }): Promise<void> =>
+  /** The viewer (查看器, stage 13): a file in its session's preview window (reused until 固定), at a line or range; or a 查看包. */
+  openViewer: (target: { path: string; pack?: string; item?: string; workspaceId?: string; line?: number; endLine?: number; mode?: "file" | "changes"; sessionId?: string; remote?: string; cwd?: string; background?: boolean }): Promise<void> =>
     electron.ipcRenderer.invoke("amo:open-viewer", target),
   /** Viewer windows only: 固定 this window (the next file opens another), and whether it is. */
   pinViewer: (): Promise<boolean> => electron.ipcRenderer.invoke("amo:viewer-pin"),
-  viewerState: (): Promise<{ pinned: boolean }> => electron.ipcRenderer.invoke("amo:viewer-state"),
+  viewerState: (): Promise<{ pinned: boolean; others: number }> => electron.ipcRenderer.invoke("amo:viewer-state"),
+  /** Viewer windows only (R4-20): 关掉其他查看器, and whether this one has comments that would be lost with it. */
+  closeOtherViewers: (): Promise<{ closed: number; kept: number }> => electron.ipcRenderer.invoke("amo:viewers-close-others"),
+  viewerNotes: (on: boolean): void => electron.ipcRenderer.send("amo:viewer-notes", on),
   /** 画布小窗 (2026-10-27): a topic's canvas in the small window on top; and, there, whether it stays on top. */
   openCanvasMini: (target: { topicId?: string }): Promise<void> => electron.ipcRenderer.invoke("amo:open-canvas-mini", target),
   canvasMiniTop: (on?: boolean): Promise<boolean> => electron.ipcRenderer.invoke("amo:canvas-mini-top", on),

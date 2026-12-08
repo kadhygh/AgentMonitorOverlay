@@ -6,6 +6,7 @@ import { useOpenDecisions } from "../collab/DecisionPanel.js";
 import { copyStatus, useRemote } from "../remote/remote.js";
 import { showToast } from "../lib/toast.js";
 import { openViewer } from "../viewer/open.js";
+import { mainSessionId } from "../viewer/owner.js";
 import type { PreviewTarget } from "../files/FileLinks.js";
 import { SessionThread, sessionRuntime, useSessionData } from "./SessionThread.js";
 import { ForkDialog } from "./ForkDialog.js";
@@ -79,7 +80,7 @@ export function PopThread({
         onError={showError}
         onJump={onJump}
         onForkTurn={(_sessionId, turnId) => setForking(turnId)}
-        onPreview={(t) => previewInViewer(t, session.workspaceId, session.id)}
+        onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}
         shortView
         atPassage={!!atPassage}
       />

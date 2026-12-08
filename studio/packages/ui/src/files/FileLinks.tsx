@@ -34,6 +34,7 @@ export interface PreviewTarget {
 interface FileLinksValue {
   link: HostLink;
   workspaceId: string | null;
+  /** Whose windows its files open in. */
   sessionId: string | null;
   vscode: boolean;
   /** A click: the viewer window, or the quick look for a change of this turn. */
@@ -147,7 +148,8 @@ export function useVsCode(link: HostLink): boolean {
 export function FileLinks({
   link,
   workspaceId,
-  sessionId = null,
+  sessionId: shown = null,
+  windowSession,
   onPreview: preview,
   onError,
   remoteTask,
@@ -158,6 +160,8 @@ export function FileLinks({
   workspaceId: string | null;
   /** The conversation's session (Review opened from a turn's changes sends comments back to it). */
   sessionId?: string | null;
+  /** Whose windows its files open in (R4-20), when not its own: a subagent's main session. */
+  windowSession?: string | null;
   onPreview(target: PreviewTarget): void;
   onError?(text: string): void;
   /**
@@ -167,6 +171,7 @@ export function FileLinks({
   remoteTask?: string;
   children: ReactNode;
 }) {
+  const sessionId = windowSession ?? shown;
   const vscode = useVsCode(link);
   const [menu, setMenu] = useState<Menu>(null);
   const remote = useMemo<FileLinksValue | null>(() => {
@@ -266,7 +271,7 @@ export function FileLinks({
             [{ label: "在资源管理器中显示", key: "E", run: () => void revealInExplorer(link, t.file).catch(fail) }],
             [
               { label: "复制路径", key: "C", run: () => void copyText(t.file.path) },
-              !attachment && { label: "加书签", key: "B", run: () => void markOrShow(link, t.file, t.line, sessionId ?? undefined).catch(fail) },
+              !attachment && { label: "加书签", key: "B", run: () => void markOrShow(link, t.file, t.line, shown ?? undefined).catch(fail) },
             ],
           ]}
         />

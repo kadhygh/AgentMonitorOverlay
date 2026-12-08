@@ -9,6 +9,7 @@ import { useFitWidth } from "../lib/fitWidth.js";
 import { THEME_LABELS, type ThemePref } from "../lib/theme.js";
 import { inAmo } from "../lib/where.js";
 import { TitleMark, WindowControls } from "../shell/WindowControls.js";
+import { SessionTag } from "../viewer/ViewerParts.js";
 import { countLabel, STATUS_NAME, type DiffMode } from "./logic.js";
 
 // The Review window's bars (stage 16 split out of ReviewApp.tsx): the head (what is compared, and how it shows) and
@@ -49,6 +50,7 @@ function ThemeButton() {
 /** The window's head: the commit or the branch, 历史, the range, 只看改动 / 完整文件, 单栏 / 左右对照, 刷新. */
 export function ReviewHead({
   workspaceName,
+  session,
   commit,
   shownCommit,
   status,
@@ -66,6 +68,8 @@ export function ReviewHead({
    * inside the viewer, whose own head is. */
   titleBar?: boolean;
   workspaceName: string;
+  /** Whose window it is (R4-20). */
+  session: string | null;
   /** A commit's window. */
   commit: string | null;
   shownCommit: GitCommitChanges | null;
@@ -87,6 +91,7 @@ export function ReviewHead({
       {titleBar && <TitleMark />}
       <span className="gr-title">{commit ? "提交" : "Git Review"}</span>
       <span className="gr-project">{workspaceName}</span>
+      <SessionTag name={session} />
       {commit && (
         <span className="gr-commit" data-testid="review-commit" title={shownCommit ? `${shownCommit.commit.sha}\n${shownCommit.commit.author} <${shownCommit.commit.email}>` : commit}>
           <code>{short(shownCommit?.commit.sha ?? commit)}</code>

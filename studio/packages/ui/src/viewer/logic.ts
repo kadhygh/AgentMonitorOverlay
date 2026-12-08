@@ -18,8 +18,10 @@ export interface ViewerTarget {
   line?: number;
   endLine?: number;
   mode?: ViewerMode;
-  /** The session whose conversation opened it (S14-A): where comments written here go by default. */
+  /** The session whose conversation opened it: where comments written here go by default (S14-A), and whose window it is (R4-20). */
   sessionId?: string;
+  /** An AI opened it (R4-20): the window does not come to the front. Only for the shell; the page's address does not keep it. */
+  background?: boolean;
   /** Changes on every open (the shell sets it), so the same file opened again scrolls back to its line. */
   nonce?: string;
   /**
@@ -38,7 +40,7 @@ const int = (s: string | null): number | undefined => {
 
 /** The window's address: `#viewer?path=…&workspace=…&line=…&end=…&mode=…&session=…&n=…` (as the shell builds it). */
 export function viewerHash(t: ViewerTarget): string {
-  if (t.pack) return `#viewer?${new URLSearchParams({ pack: t.pack, ...(t.item ? { item: t.item } : {}), ...(t.remote ? { remote: t.remote } : {}), ...(t.nonce ? { n: t.nonce } : {}) }).toString()}`;
+  if (t.pack) return `#viewer?${new URLSearchParams({ pack: t.pack, ...(t.item ? { item: t.item } : {}), ...(t.remote ? { remote: t.remote } : {}), ...(t.sessionId ? { session: t.sessionId } : {}), ...(t.nonce ? { n: t.nonce } : {}) }).toString()}`;
   const q = new URLSearchParams({ path: t.path });
   if (t.workspaceId) q.set("workspace", t.workspaceId);
   if (t.line) {
@@ -60,7 +62,7 @@ export function parseViewerHash(hash: string): ViewerTarget | null {
   const q = new URLSearchParams(hash.slice("#viewer".length).replace(/^\?/, ""));
   const pack = q.get("pack");
   // 远程 Reviewer (2026-11-02): a remote task's pack (`remote` its task), read from the computer the task runs on.
-  if (pack) return { path: "", pack, ...(q.get("item") ? { item: q.get("item")! } : {}), ...(q.get("remote") ? { remote: q.get("remote")! } : {}), ...(q.get("n") ? { nonce: q.get("n")! } : {}) };
+  if (pack) return { path: "", pack, ...(q.get("item") ? { item: q.get("item")! } : {}), ...(q.get("remote") ? { remote: q.get("remote")! } : {}), ...(q.get("session") ? { sessionId: q.get("session")! } : {}), ...(q.get("n") ? { nonce: q.get("n")! } : {}) };
   const path = q.get("path");
   if (!path) return null;
   const workspaceId = q.get("workspace");

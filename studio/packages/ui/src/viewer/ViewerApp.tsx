@@ -10,6 +10,7 @@ import { FileContent, isHtmlText, isImage, isMarkdownText, RenderedToggle, useTe
 import { useVsCode } from "../files/FileLinks.js";
 import { fileName, folderOf } from "../files/paths.js";
 import { ReviewPage } from "../gitreview/ReviewApp.js";
+import { isWriting, useNotesReport } from "../gitreview/drafts.js";
 import { useIsGitRepo } from "../gitreview/open.js";
 import { typingIn, useSelectAll } from "../gitreview/selectAll.js";
 import { goBack, hashArrived, isBackKey, startHistory, useCanGoBack } from "./history.js";
@@ -18,7 +19,9 @@ import { sessionChoices } from "../gitreview/logic.js";
 import { FileReview } from "./FileReview.js";
 import { RenderedReview } from "./RenderedReview.js";
 import { linesLabel, parseViewerHash, projectOf, type ViewerMode, type ViewerTarget } from "./logic.js";
-import { pinViewer, viewerPinned } from "./open.js";
+import { fromAi, offer } from "./offer.js";
+import { sessionLabel, windowTitle } from "./owner.js";
+import { OfferBar, PinButtons, SessionTag } from "./ViewerParts.js";
 import { PackViewer } from "../viewpacks/PackViewer.js";
 import { RemoteViewer, type RemoteShown } from "./RemoteViewer.js";
 import { RemoteReviewProvider, RemoteReviewScope, remoteViewLink, remoteWorkspace, type RemoteReview } from "../remote/reviewer.js";
@@ -29,18 +32,37 @@ import { TitleMark, WindowControls, WindowPlaceholder } from "../shell/WindowCon
 // rendered or as source; images). 改动: the project's Git Review at that file. The window is the preview one, reused
 // for the next file, until 固定 keeps it. Stage 14 (S14-A): code in 文件 mode takes line comments like Review
 // (FileReview), Ctrl+G goes to a line, Ctrl+F finds; the two modes stay laid out while hidden, so each keeps its place.
+// R4-20 (2026-12-08): the window is one session's, whose name it carries. What an AI opens while a comment is being
+// written here waits for the person's click.
 
 export function ViewerApp() {
+  return (
+    <>
+      <ViewerShown />
+      <OfferBar />
+    </>
+  );
+}
+
+function ViewerShown() {
   const host = useHostState();
   const [target, setTarget] = useState<ViewerTarget | null>(() => {
-    startHistory(location.hash);
-    return parseViewerHash(location.hash);
+    const { hash } = fromAi(location.hash);
+    startHistory(hash);
+    return parseViewerHash(hash);
   });
+  useNotesReport();
   // The preview window is reused: another file arrives as a new hash; the one it replaces is kept for ← (2026-11-06).
   useEffect(() => {
     const on = () => {
-      hashArrived(location.hash);
-      setTarget(parseViewerHash(location.hash));
+      const { ai, hash } = fromAi(location.hash);
+      const next = parseViewerHash(hash);
+      const show = () => {
+        hashArrived(hash);
+        setTarget(next);
+      };
+      if (ai && next && isWriting()) return offer({ text: `AI 打开了${next.pack ? "新的查看包" : ` ${fileName(next.path)}`}。这里有没写完的批注，先没换过去`, open: show });
+      show();
     };
     const onKey = (e: KeyboardEvent) => {
       if (isBackKey(e) && !typingIn(e.target) && goBack()) e.preventDefault();
@@ -66,7 +88,7 @@ export function ViewerApp() {
   if (target.pack)
     return (
       <RemoteReviewScope link={host.link} state={host.state} taskId={target.remote} gone={<WindowPlaceholder title="查看包">这个远程任务已经不在这台电脑上了。</WindowPlaceholder>}>
-        {(link, remote) => <PackViewer link={link} state={host.state} packId={target.pack!} focus={target.item ?? null} nonce={target.nonce ?? ""} remote={remote} />}
+        {(link, remote) => <PackViewer link={link} state={host.state} packId={target.pack!} focus={target.item ?? null} nonce={target.nonce ?? ""} sessionId={target.sessionId ?? null} remote={remote} />}
       </RemoteReviewScope>
     );
   // 远程 step 3 (2026-10-29): a remote task's file is fetched from its computer first, then shown as any other.
@@ -107,7 +129,6 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, remote]);
-  const [pinned, setPinned] = useState(false);
   // Every open is a fresh read, including the same path after the agent saved another edit.
   const readVersion = `${reload}:${target.nonce ?? ""}`;
   const loaded = useTextFile(link, file, !isImage(file.path), readVersion);
@@ -135,12 +156,10 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
     setRendered(!target.line);
   }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const session = sessionLabel(state, target.sessionId);
   useEffect(() => {
-    void viewerPinned().then(setPinned).catch(() => undefined);
-  }, []);
-  useEffect(() => {
-    document.title = `${fileName(remote?.rel ?? target.path)} · 查看器`;
-  }, [target.path, remote?.rel]);
+    document.title = windowTitle(session, `${fileName(remote?.rel ?? target.path)} · 查看器`);
+  }, [target.path, remote?.rel, session]);
 
   const fail = (err: unknown) => showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });
   const pick = (m: ViewerMode) => {
@@ -199,6 +218,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
               {where}
             </span>
           )}
+          <SessionTag name={session} />
           {remote ? (
             <span className="vw-dir vw-dir-remote" title={`从 ${remote.device} 取来的，存在这台电脑上：${absolute}`} data-testid="viewer-remote-where">
               <MarkTag id="remote" label="远程" /> {remote.device} · {folderOf(remotePath)}
@@ -228,13 +248,13 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
               )}
               {/* A remote task's file: no VS Code, Explorer or 书签 here (they would be this computer's copy). */}
               {vscode && !remote && (
-                <button type="button" className="btn-ghost small" onClick={() => openInEditor(link, file, target.line).catch(fail)} data-testid="viewer-vscode">
-                  VS Code 打开
+                <button type="button" className="btn-ghost small" onClick={() => openInEditor(link, file, target.line).catch(fail)} aria-label="VS Code 打开" data-testid="viewer-vscode">
+                  <span>VS Code<span className="vw-long"> 打开</span></span>
                 </button>
               )}
               {!remote && (
-                <button type="button" className="btn-ghost small" onClick={() => revealInExplorer(link, file).catch(fail)} data-testid="viewer-reveal">
-                  在资源管理器中显示
+                <button type="button" className="btn-ghost small" onClick={() => revealInExplorer(link, file).catch(fail)} aria-label="在资源管理器中显示" data-testid="viewer-reveal">
+                  <span><span className="vw-long">在</span>资源管理器<span className="vw-long">中显示</span></span>
                 </button>
               )}
               <button
@@ -257,21 +277,7 @@ function ViewerPage({ link, state, target, remote }: { link: HostLink; state: St
               </button>
             </>
           )}
-          <button
-          type="button"
-          className="btn-ghost small vw-pin"
-          aria-pressed={pinned}
-          disabled={pinned}
-          title={pinned ? "已锁定：这个窗口会保留，之后点开的文件在新窗口里" : "锁定这个窗口：之后点开的文件会在新窗口里打开，这个窗口保留"}
-          onClick={() =>
-            void pinViewer()
-              .then(setPinned)
-              .catch(fail)
-          }
-          data-testid="viewer-pin"
-        >
-          {pinned ? "已锁定" : "锁定"}
-          </button>
+          <PinButtons what="点开的文件" />
         </div>
         {/* 2026-10-31, 问题 #3: 固定 is called 锁定 now, and 置顶 sits left of 最小化. */}
         <WindowControls pin />

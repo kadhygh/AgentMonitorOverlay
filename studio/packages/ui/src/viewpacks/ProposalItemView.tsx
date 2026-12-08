@@ -3,7 +3,7 @@ import type { GitFileDiff, GitReviewComment, ProposalViewItem, StateSnapshot, Vi
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { DiffView } from "../gitreview/DiffView.js";
-import { dropDraft, newDraftKey } from "../gitreview/drafts.js";
+import { dropDraft, newDraftKey, useDraftPlace, useLooseNotes, useWriting } from "../gitreview/drafts.js";
 import { changeStarts, cycle, diffRows, step, type DiffMode } from "../gitreview/logic.js";
 import { revealRow } from "../gitreview/reveal.js";
 import { diffText, useSelectAll } from "../gitreview/selectAll.js";
@@ -19,8 +19,11 @@ export function ProposalItemView({ link, state, pack, workspace, item, active }:
   const [error, setError] = useState<string | null>(null);
   const [split, setSplit] = useState(false);
   const [mode, setMode] = useState<DiffMode>(item.isNew ? "full" : "changes");
-  const [comments, setComments] = useState<ProposalComment[]>([]);
-  const [draftAt, setDraftAt] = useState<string | null>(null);
+  const draftKey = (rowKey: string) => newDraftKey(`viewpack:${pack.id}`, item.id, rowKey);
+  const [comments, setComments] = useLooseNotes<ProposalComment>(`${pack.id}/${item.id}`);
+  const [draftAt, setDraftAt] = useDraftPlace<string>(`proposal\u0000${pack.id}\u0000${item.id}`, draftKey);
+  // Not copied yet counts too: these are nowhere but in this window.
+  useWriting(draftAt !== null || comments.length > 0);
   const [activeRow, setActiveRow] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -62,7 +65,6 @@ export function ProposalItemView({ link, state, pack, workspace, item, active }:
     return map;
   }, [comments, rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const elsewhere = useMemo(() => comments.filter((c) => !placed.has(`${c.side}:${c.line}`)).map(asComment), [comments, placed]); // eslint-disable-line react-hooks/exhaustive-deps
-  const draftKey = (rowKey: string) => newDraftKey(`viewpack:${pack.id}`, item.id, rowKey);
 
   // Git Review's keys (2026-10-23): e 单栏 ⇄ 左右对照, a / d 只看改动 / 完整文件, n / p (l / ;) between changes,
   // Tab / Shift+Tab between the commented lines, w / s a page; not while typing.
@@ -117,7 +119,7 @@ export function ProposalItemView({ link, state, pack, workspace, item, active }:
     try {
       await copyText(proposalMessage(pack, item, comments));
       showToast({ text: `已复制 ${comments.length} 条批注，可以粘贴给需要的对话或工具。` });
-      setComments([]);
+      setComments(() => []);
       if (close) window.close();
     } finally {
       setBusy(false);

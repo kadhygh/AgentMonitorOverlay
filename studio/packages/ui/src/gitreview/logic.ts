@@ -9,7 +9,10 @@ import { isCommitRef, nameLine, isObjectId, type GitChangedFile, type GitComment
  */
 export interface ReviewTarget {
   workspaceId: string;
+  /** Where comments go by default, and whose window it is (R4-20). */
   sessionId?: string;
+  /** An AI opened it (R4-20): the window does not come to the front. Only for the shell; the page's address does not keep it. */
+  background?: boolean;
   /** A commit's window: read-only. */
   commit?: string;
   /** Stage 13 (用 git diff 看): the file to select, absolute or relative to the project. */
@@ -28,7 +31,7 @@ export interface ReviewTarget {
 
 /** The window's address: `#review?workspace=…&session=…&file=…&n=…`, or `#review?workspace=…&commit=…`. */
 export function reviewHash(t: ReviewTarget): string {
-  if (t.commit) return `#review?${new URLSearchParams({ workspace: t.workspaceId, commit: t.commit, ...(t.base ? { base: t.base } : {}), ...(t.file ? { file: t.file, ...(t.nonce ? { n: t.nonce } : {}) } : {}), ...(t.remote ? { remote: t.remote } : {}) }).toString()}`;
+  if (t.commit) return `#review?${new URLSearchParams({ workspace: t.workspaceId, commit: t.commit, ...(t.base ? { base: t.base } : {}), ...(t.file ? { file: t.file, ...(t.nonce ? { n: t.nonce } : {}) } : {}), ...(t.remote ? { remote: t.remote } : {}), ...(t.sessionId ? { session: t.sessionId } : {}) }).toString()}`;
   const q = new URLSearchParams({ workspace: t.workspaceId, ...(t.sessionId ? { session: t.sessionId } : {}) });
   if (t.remote) q.set("remote", t.remote);
   if (t.base) q.set("base", t.base);
@@ -51,7 +54,7 @@ export function parseReviewHash(hash: string): ReviewTarget | null {
   const nonce = q.get("n");
   const remote = q.get("remote");
   const r = remote && /^[\w-]{1,80}$/.test(remote) ? { remote } : {};
-  if (commit !== null) return isCommitRef(commit) ? { workspaceId, commit, ...(base ? { base } : {}), ...(file ? { file, ...(nonce ? { nonce } : {}) } : {}), ...r } : null;
+  if (commit !== null) return isCommitRef(commit) ? { workspaceId, commit, ...(base ? { base } : {}), ...(file ? { file, ...(nonce ? { nonce } : {}) } : {}), ...(sessionId ? { sessionId } : {}), ...r } : null;
   const label = q.get("label");
   return { workspaceId, ...(sessionId ? { sessionId } : {}), ...(file ? { file } : {}), ...(nonce ? { nonce } : {}), ...(base ? { base, ...(label ? { baseLabel: label } : {}) } : {}), ...r };
 }

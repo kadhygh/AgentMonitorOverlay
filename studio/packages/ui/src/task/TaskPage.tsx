@@ -27,6 +27,7 @@ import { NotesPanel, useTaskNotes } from "../collab/NotesPanel.js";
 import { ChecklistPanel } from "../collab/ChecklistPanel.js";
 import { EditableName } from "./EditableName.js";
 import { openReview, useIsGitRepo } from "../gitreview/open.js";
+import { mainSessionId } from "../viewer/owner.js";
 import { latestMainSession } from "../gitreview/logic.js";
 import { OnCanvasToggle } from "../canvas/OnCanvasToggle.js";
 import { openMarks } from "../marks/open.js";
@@ -463,7 +464,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               title="Git Review：查看项目的改动并逐行批注，批注发回当前会话"
               onClick={() => {
                 const target = session && !session.archivedAt ? session : latestMainSession(sessions, task.id);
-                openReview({ workspaceId: task.workspaceId, ...(target ? { sessionId: target.id } : {}) });
+                openReview({ workspaceId: task.workspaceId, ...(target ? { sessionId: mainSessionId(sessions, target.id) } : {}) });
               }}
               data-testid="task-review"
             >
@@ -831,6 +832,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             endLine={preview.endLine}
             column={preview.column}
             diff={preview.diff}
+            sessionId={session ? mainSessionId(sessions, session.id) : null}
             onClose={() => setPreview(null)}
             extraActions={<MarkButton link={link} file={preview.file} line={preview.line} sessionId={session?.id ?? null} className="btn-ghost small" />}
           />

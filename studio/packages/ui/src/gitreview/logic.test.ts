@@ -50,7 +50,8 @@ describe("Git Review window logic", () => {
     // A commit's window: read-only, can select a file; a name that is not a commit id opens nothing.
     expect(reviewHash({ workspaceId: "ws-1", commit: "abc1234" })).toBe("#review?workspace=ws-1&commit=abc1234");
     const atCommitFile = { workspaceId: "ws-1", commit: "abc1234", file: "a.cs", nonce: "5" };
-    expect(parseReviewHash(reviewHash({ ...atCommitFile, sessionId: "s" }))).toEqual(atCommitFile);
+    expect(parseReviewHash(reviewHash(atCommitFile))).toEqual(atCommitFile);
+    expect(parseReviewHash(reviewHash({ ...atCommitFile, sessionId: "s" }))).toEqual({ ...atCommitFile, sessionId: "s" });
     expect(parseReviewHash("#review?workspace=ws-1&commit=abc1234")).toEqual({ workspaceId: "ws-1", commit: "abc1234" });
     expect(parseReviewHash("#review?workspace=ws-1&commit=HEAD")).toBeNull();
   });

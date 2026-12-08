@@ -4,7 +4,7 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import { DiffView, type ViewMark } from "../gitreview/DiffView.js";
 import { commentsChanged, SendBar, useReviewComments } from "../gitreview/comments.js";
-import { dropDraft, editDraftKey, newDraftKey } from "../gitreview/drafts.js";
+import { dropDraft, editDraftKey, newDraftKey, useDraftPlace, useWriting } from "../gitreview/drafts.js";
 import { FindBar } from "../gitreview/FindBar.js";
 import { cycle, diffRows, placeComments } from "../gitreview/logic.js";
 import { revealRow } from "../gitreview/reveal.js";
@@ -71,7 +71,8 @@ export function FileReview({
   const tokens = useDiffTokens(diff);
   const comments = useReviewComments(link, workspace?.id ?? "", !!workspace && rel !== null);
   const { placed, elsewhere } = useMemo(() => placeComments(rel ? comments : [], rel ?? "", "file", rows), [comments, rel, rows]);
-  const [draftAt, setDraftAt] = useState<string | null>(null);
+  const [draftAt, setDraftAt] = useDraftPlace<string>(`file\u0000${workspace?.id ?? ""}\u0000${rel ?? ""}`, (row) => newDraftKey(workspace?.id ?? "", rel ?? "", row));
+  useWriting(draftAt !== null && rows.some((r) => r.key === draftAt), [...placed.values()].flat().map((c) => c.id));
   const [active_, setActive] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [goto, setGoto] = useState(false);

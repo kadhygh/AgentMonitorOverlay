@@ -47,6 +47,9 @@ declare global {
       /** The 便签 program (2026-10-30): text and pictures together. */
       copyRich?(input: { text: string; images: Uint8Array[] }): Promise<void>;
       setMinWidth?(px: number): void;
+      /** Viewer windows in Studio (R4-20): 关掉其他查看器; whether this one has comments that would be lost with it. */
+      closeOtherViewers?(): Promise<{ closed: number; kept: number }>;
+      viewerNotes?(on: boolean): void;
       /** The AMO Reviewer program alone (2026-10-29): its 主题, which its main process sets for all its windows. */
       theme?(): Promise<"light" | "dark" | "system">;
       setTheme?(theme: "light" | "dark" | "system"): Promise<void>;

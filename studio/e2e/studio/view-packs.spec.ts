@@ -170,9 +170,10 @@ test("an agent's view_open opens the pack; its tool row opens it again", async (
   const { app, page } = studio;
   const { ws } = await project(studio);
   const args = { title: "给你看", items: [{ kind: "file", path: "drop.lua", highlights: [{ line: 1, note: "这里" }] }, { kind: "file", path: "shop.lua" }] };
-  const win = await nextWindow(app, () =>
-    studio!.api("POST", "/api/tasks", { title: "看文件", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: `[[mcp: view_open ${JSON.stringify(args)}]]` } }),
-  );
+  let session: Session | undefined;
+  const win = await nextWindow(app, async () => {
+    ({ session } = await studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "看文件", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: `[[mcp: view_open ${JSON.stringify(args)}]]` } }));
+  });
   await expect(win.getByTestId("viewpack-title")).toHaveText("给你看");
   await expect(win.getByTestId("viewpack-entry")).toHaveCount(2);
 
@@ -180,9 +181,9 @@ test("an agent's view_open opens the pack; its tool row opens it again", async (
   const reopen = page.getByTestId("tool-open-pack");
   await expect(reopen).toBeVisible({ timeout: 30_000 });
   await screenshot(app, "stage-18", "S23-viewpack-reopen", page);
-  // The preview window shows another pack meanwhile; the tool row brings this one back into it.
-  await studio.api("POST", "/api/viewpacks", { workspaceId: ws.id, title: "别的", items: [{ kind: "file", path: "notes.md" }] });
-  await expect(win.getByTestId("viewpack-title")).toHaveText("别的");
+  // The session's viewer shows something else meanwhile; the tool row brings the pack back into it.
+  await page.evaluate((t) => (window as unknown as { amo: { openViewer(t: unknown): Promise<void> } }).amo.openViewer(t), { path: "notes.md", workspaceId: ws.id, sessionId: session!.id });
+  await expect(win.getByTestId("viewer-name")).toHaveText("notes.md");
   await reopen.click();
   await expect(win.getByTestId("viewpack-title")).toHaveText("给你看");
   await expect(win.getByTestId("viewpack-entry")).toHaveCount(2);

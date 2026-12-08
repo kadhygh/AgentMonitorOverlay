@@ -106,7 +106,7 @@ export class ViewPacksFeature extends Feature<"remote"> {
     this.store.putViewPack(pack);
     this.publish({ type: "viewpack.upserted", pack });
     // A turn a paired device started: here only where 「我也关心」 is ticked (the window decides).
-    this.publish({ type: "viewpack.open", packId: pack.id, at: pack.updatedAt, ...(itemId ? { itemId } : {}), ...(route.here === "alsoMine" && route.taskId ? { onlyIfAlsoMine: route.taskId } : {}) });
+    this.publish({ type: "viewpack.open", packId: pack.id, at: pack.updatedAt, ...(itemId ? { itemId } : {}), ...(pack.sessionId ? { sessionId: pack.sessionId } : {}), ...(route.here === "alsoMine" && route.taskId ? { onlyIfAlsoMine: route.taskId } : {}) });
     if (pack.sessionId) this.f.remote.grants.pushOpen(route, pack.sessionId, { packId: pack.id, ...(itemId ? { itemId } : {}) });
     return pack;
   }

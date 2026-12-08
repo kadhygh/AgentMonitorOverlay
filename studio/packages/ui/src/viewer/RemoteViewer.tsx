@@ -5,6 +5,7 @@ import { onHostEvent } from "../host/events.js";
 import { formatBytes } from "../lib/bytes.js";
 import { fileName } from "../files/paths.js";
 import type { ViewerTarget } from "./logic.js";
+import { sessionLabel, windowTitle } from "./owner.js";
 import { TitleBar } from "../shell/WindowControls.js";
 
 // 远程 step 3 (2026-10-29, plans/done/remote-session.md): a remote task's file in the viewer. It is on the computer the task
@@ -52,9 +53,10 @@ export function RemoteViewer({ link, state, target, render }: { link: HostLink; 
     };
   }, [link, taskId, target.path, target.cwd, target.nonce, again]);
 
+  const title = windowTitle(sessionLabel(state, target.sessionId), `${fileName(target.path)} · 查看器`);
   useEffect(() => {
-    if (st.kind !== "ok") document.title = `${fileName(target.path)} · 查看器`;
-  }, [st.kind, target.path]);
+    if (st.kind !== "ok") document.title = title;
+  }, [st.kind, title]);
 
   const shown = useMemo<RemoteShown | null>(
     () => (st.kind === "ok" ? { taskId, rel: st.file.rel, key: st.file.key, device: st.file.device, ...(st.file.stale ? { stale: st.file.stale } : {}), reload: () => setAgain((n) => n + 1) } : null),
@@ -69,7 +71,7 @@ export function RemoteViewer({ link, state, target, render }: { link: HostLink; 
   const pct = st.kind === "loading" && st.total > 0 ? Math.min(100, Math.round((st.received / st.total) * 100)) : null;
   return (
     <div className="win-placeholder">
-      <TitleBar title={`${fileName(target.path)} · 查看器`} />
+      <TitleBar title={title} />
       <div className="vw-app vw-remote" data-testid="viewer" data-remote-state={st.kind}>
         <div className="vw-remote-box" role={st.kind === "error" ? "alert" : "status"} aria-live="polite" data-testid="viewer-remote">
           <span className="vw-remote-name">{fileName(target.path)}</span>

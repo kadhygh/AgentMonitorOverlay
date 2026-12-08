@@ -8,9 +8,29 @@
 /* One line (2026-10-23): the actions never wrap; the window is kept wide enough for them (lib/fitWidth.ts). */
 .vw-actions { flex: none; display: flex; flex-wrap: nowrap; justify-content: flex-end; align-items: center; gap: 6px; }
 .vw-actions > button { white-space: nowrap; }
-.vw-name { font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); white-space: nowrap; }
+.vw-name { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-display); font-weight: 600; font-size: var(--fs-title); white-space: nowrap; }
+/* Whose window it is (R4-20): the folder gives way first, then this down to its first words, then the file's name. A
+   window that says it has room for both: below 1340 px the two longest buttons and 重新载入's key are shorter. */
+.vw-head:has(.win-session) > .vw-title { min-width: 180px; }
+@media (max-width: 1340px) {
+  .vw-head:has(.win-session) .vw-long, .vw-head:has(.win-session) .vw-actions .gr-key { display: none; }
+}
+/* Git Review's keys are on its buttons' titles and over the file list as well. */
+@media (max-width: 1370px) {
+  .gr-head:has(.win-session) .gr-key { display: none; }
+}
+/* The factors are far apart: a name a hundredth of a pixel short already ends in an ellipsis. */
+.win-session { flex: 0 100000 auto; min-width: 72px; max-width: 22em; padding: 1px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: var(--r-btn); background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--text); font-size: var(--fs-cap); }
+.vw-pins { display: inline-flex; flex: none; }
+.vw-pins > button { white-space: nowrap; }
+.vw-pins > .vw-pin:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.vw-pins > .vw-more { padding-inline: 5px; margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; color: var(--text-dim); }
+/* What an AI opened while a comment is being written: over the page, so nothing moves under the person's hands. */
+.vw-offer { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 32px); padding: 7px 8px 7px 14px; border-radius: var(--r-l); background: var(--panel-raised); border: 1px solid var(--primary); box-shadow: 0 8px 24px var(--shadow); font-size: var(--fs-sm); }
+.vw-offer > button { flex: none; white-space: nowrap; }
+.vw-offer-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vw-lines { flex: none; padding: 0 6px; border-radius: var(--r-btn); background: var(--attention-bg); color: var(--attention); font-size: var(--fs-cap); font-variant-numeric: tabular-nums; }
-.vw-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); }
+.vw-dir { flex: 0 10000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-family: var(--font-code); font-size: var(--fs-cap); color: var(--text-dim); }
 .vw-pin[aria-pressed="true"] { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 45%, transparent); background: color-mix(in srgb, var(--primary) 10%, transparent); opacity: 1; }
 .vw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .vw-file { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; background: var(--chat-code-bg, var(--code-bg)); }

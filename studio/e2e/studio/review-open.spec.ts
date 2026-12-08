@@ -76,8 +76,12 @@ test("another tool opens Review on a folder: the working tree against a base, an
   await expect(review.getByTestId("review-file-head")).toContainText("drop.lua");
   await expect(review.locator(".gr-line.add")).toContainText("updated after review opened");
   writeFileSync(join(dir, "drop.lua"), "return 0.9 -- reopened whole project\n");
-  await amoReview(dataDir, dir, "--base", "main");
+  await amoReview(dataDir, dir, "--base", "main", "--session", session.id);
   await expect(review.locator(".gr-line.add")).toContainText("reopened whole project");
+  // Without the session (R4-20): the project's own window, not that session's.
+  const plain = await nextWindow(app, () => amoReview(dataDir, dir, "--base", "main"));
+  await expect(plain.getByTestId("review-file")).toHaveCount(3);
+  await expect(plain.getByTestId("window-session")).toHaveCount(0);
 
   // A ref that is not there: refused, exit 1, nothing opened.
   const bad = await amoReview(dataDir, dir, "--commit", "nope").catch((e: { code: number; stderr: string }) => e);

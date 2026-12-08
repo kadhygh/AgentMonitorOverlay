@@ -99,7 +99,7 @@ const prefs = new ShellPrefs(dataDir);
 // 崩溃转储 (2026-11-10): Crashpad minidumps in <data>\electron\Crashpad, on by default on the platform's test channel;
 // 设置 → 维护 turns it on or off (from the next start). Tests leave it off unless AMO_CRASH_DUMPS says otherwise.
 const crashDumps = dataChoice.firstRun ? null : startCrashDumps({ app, crashReporter }, "AMO Studio", crashDumpsChoice(prefs.crashDumps()), testMode);
-const reviews = setupReviewWindows({ url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode });
+const reviews = setupReviewWindows({ url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, bySession: true });
 // The angry robot that flies about the screen when something waited too long (2026-10-15 evening).
 const bot = setupBotFlight({
   url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null),
@@ -109,7 +109,7 @@ const bot = setupBotFlight({
   onCaught: () => focusWindow?.webContents.send("amo:bot-caught"),
   note: (what) => trace?.note("bot", what),
 });
-const viewers = setupViewerWindows({ url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode });
+const viewers = setupViewerWindows({ url: () => (host ? (process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`) : null), preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, bySession: true });
 
 /** Focus is on by default for people and off in tests unless a test turns it on. */
 function setFocusVisible(on: boolean): void {

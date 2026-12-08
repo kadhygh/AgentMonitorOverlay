@@ -13,6 +13,7 @@ import { BookmarkCancelled } from "../marks/NotePrompt.js";
 import { FileLinks, type PreviewTarget } from "../files/FileLinks.js";
 import type { DeliveryAction } from "../chat/Transcript.js";
 import type { CopyStatus } from "../remote/remote.js";
+import { mainSessionId } from "../viewer/owner.js";
 import { Thread } from "./Thread.js";
 import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
@@ -161,7 +162,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
   };
 
   return (
-    <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
+    <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} windowSession={session ? mainSessionId(sessions, session.id) : null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
       <Thread
         link={link}
         {...(copy ? { remote: { blocked: copy.blocked, revoked: copy.state === "revoked" } } : {})}

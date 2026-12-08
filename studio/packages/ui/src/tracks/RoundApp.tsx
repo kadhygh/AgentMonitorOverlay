@@ -7,6 +7,7 @@ import { useOpenDecisions } from "../collab/DecisionPanel.js";
 import { copyStatus, useRemote } from "../remote/remote.js";
 import { showToast } from "../lib/toast.js";
 import { openViewer } from "../viewer/open.js";
+import { mainSessionId } from "../viewer/owner.js";
 import { WindowPlaceholder } from "../shell/WindowControls.js";
 import { IconX } from "../chat/icons.js";
 import { SessionThread, sessionRuntime, useSessionData } from "../task/SessionThread.js";
@@ -168,7 +169,7 @@ function RoundWindow({ link, state, ask, task, session }: { link: HostLink; stat
             else if (to?.taskId) void window.amo?.openInWorkbench?.({ taskId: to.taskId, sessionId: id });
           }}
           onForkTurn={(_sessionId, turnId) => setForking(turnId)}
-          onPreview={(t) => previewInViewer(t, session.workspaceId, session.id)}
+          onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}
           shortView
           atPassage={!!ask.itemId}
         />

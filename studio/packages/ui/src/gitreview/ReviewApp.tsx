@@ -23,7 +23,10 @@ import { captureAnchor, restoreAnchor, type ViewAnchor } from "./anchor.js";
 import { revealRow } from "./reveal.js";
 import { diffText, useSelectAll } from "./selectAll.js";
 import { commentsChanged, SendBar, useReviewComments } from "./comments.js";
-import { dropDraft, editDraftKey, newDraftKey } from "./drafts.js";
+import { dropDraft, editDraftKey, isWriting, newDraftKey, useWriting } from "./drafts.js";
+import { fromAi, offer } from "../viewer/offer.js";
+import { sessionLabel, windowTitle } from "../viewer/owner.js";
+import { OfferBar } from "../viewer/ViewerParts.js";
 import { FindBar } from "./FindBar.js";
 import { editorLine } from "./splitview.js";
 import { DiffCache, type DiffRequest } from "./diffcache.js";
@@ -43,11 +46,25 @@ import { RemoteReviewScope, RemoteStaleBar, remoteProjectPath, remoteWorkspace, 
 // (S13-B, from 历史) it shows one commit's changes against its first parent instead, read-only.
 
 export function ReviewApp() {
+  return (
+    <>
+      <ReviewShown />
+      <OfferBar />
+    </>
+  );
+}
+
+function ReviewShown() {
   const host = useHostState();
   const [target, setTarget] = useState<ReviewTarget | null>(() => parseReviewHash(location.hash));
-  // Opened again for another session: the window stays, the hash changes.
+  // Opened again: the window stays, the hash changes. By an AI while a comment is being written here (R4-20): not until
+  // the person says so.
   useEffect(() => {
-    const on = () => setTarget(parseReviewHash(location.hash));
+    const on = () => {
+      const next = parseReviewHash(location.hash);
+      if (fromAi(location.hash).ai && isWriting()) return offer({ text: "AI 又打开了这个项目的改动。这里有没写完的批注，先没换过去", open: () => setTarget(next) });
+      setTarget(next);
+    };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
@@ -221,11 +238,13 @@ export function ReviewPage({
     [link, workspace.id],
   );
 
+  /** Whose window it is (R4-20); inside the viewer, the viewer says it. */
+  const session = embedded ? null : sessionLabel(state, sessionId);
   useEffect(() => {
     if (embedded) return;
     const c = shownCommit?.commit;
-    document.title = commit ? `提交 ${short(c?.sha ?? commit)}${c ? ` · ${c.subject}` : ""} · ${workspace.name}` : `Git Review · ${workspace.name}`;
-  }, [workspace.name, commit, shownCommit, embedded]);
+    document.title = windowTitle(session, commit ? `提交 ${short(c?.sha ?? commit)}${c ? ` · ${c.subject}` : ""} · ${workspace.name}` : `Git Review · ${workspace.name}`);
+  }, [workspace.name, commit, shownCommit, embedded, session]);
 
   const fail = (err: unknown, prefix = "") => setToast({ text: prefix + (err instanceof HostApiError ? err.message : String(err)), error: true });
 
@@ -422,6 +441,7 @@ export function ReviewPage({
     if (anchor && scroller.current) void restoreAnchor(scroller.current, rows, anchor);
   }, [rows, prefs.split]);
   const { placed, elsewhere } = useMemo(() => placeComments(comments, selected ?? "", range, rows), [comments, selected, range, rows]);
+  useWriting(draftAt !== null && (!rows.length || rows.some((r) => r.key === draftAt)), [...placed.values()].flat().map((c) => c.id));
   const order = useMemo(() => orderOf(listed?.files ?? [], prefs.layout), [listed, prefs.layout, orderOf]);
   // Syntax colours of both versions, from the highlight worker; plain text until they arrive.
   const tokens = useDiffTokens(shown);
@@ -571,6 +591,7 @@ export function ReviewPage({
     <div className="gr-app">
       <ReviewHead
         workspaceName={workspace.name}
+        session={session}
         commit={commit}
         shownCommit={shownCommit}
         status={status}

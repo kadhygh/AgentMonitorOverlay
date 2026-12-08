@@ -33,6 +33,7 @@ import { navHistory, useNavHistory } from "./shell/navHistory.js";
 import type { MarksTarget } from "./marks/logic.js";
 import { openReview } from "./gitreview/open.js";
 import { openViewer } from "./viewer/open.js";
+import { mainSessionId } from "./viewer/owner.js";
 import { readIds } from "./lib/storedIds.js";
 import { remoteProjectPath } from "./remote/reviewer.js";
 import { ALSO_MINE_KEY } from "./focus/pins.js";
@@ -195,15 +196,18 @@ export function App() {
         // 远程 Reviewer (2026-11-02): a turn the device a task is granted to started shows here only with 「我也关心」 ticked.
         if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
         const remote = e.target.remote;
+        // A session's AI asked (R4-20): its own window, not brought to the front. Another program, or amo-review without
+        // a session: as before, one per project, in front.
+        const own = e.target.sessionId ? { sessionId: mainSessionId(sessionsNow.current, e.target.sessionId), background: true } : {};
         if (remote && e.target.mode === "file" && e.target.file) {
-          openViewer({ path: remoteProjectPath(e.target.file), remote, ...(e.target.line ? { line: e.target.line, ...(e.target.endLine ? { endLine: e.target.endLine } : {}) } : {}) });
+          openViewer({ path: remoteProjectPath(e.target.file), remote, ...own, ...(e.target.line ? { line: e.target.line, ...(e.target.endLine ? { endLine: e.target.endLine } : {}) } : {}) });
           return;
         }
         if (e.target.mode === "file" && e.target.file) {
-          openViewer({ path: e.target.file, workspaceId: e.target.workspaceId, sessionId: e.target.sessionId, line: e.target.line, endLine: e.target.endLine });
+          openViewer({ path: e.target.file, workspaceId: e.target.workspaceId, line: e.target.line, endLine: e.target.endLine, ...own });
           return;
         }
-        openReview({ ...e.target, nonce: `ext-${e.seq}` });
+        openReview({ ...e.target, ...own, nonce: `ext-${e.seq}` });
       }),
     [],
   );
@@ -217,13 +221,14 @@ export function App() {
       }),
     [],
   );
-  // 查看包 (2026-10-23): an agent handed the person something to look at (view_open); the viewer window shows it.
+  // 查看包 (2026-10-23): an agent handed the person something to look at (view_open); its session's viewer window shows
+  // it, without coming to the front (R4-20).
   useEffect(
     () =>
       onHostEvent((e) => {
         if (e.type !== "viewpack.open" || Date.now() - Date.parse(e.at) > 60_000) return;
         if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
-        openViewer({ path: "", pack: e.packId, ...(e.itemId ? { item: e.itemId } : {}), ...(e.remote ? { remote: e.remote } : {}) });
+        openViewer({ path: "", pack: e.packId, background: true, ...(e.sessionId ? { sessionId: mainSessionId(sessionsNow.current, e.sessionId) } : {}), ...(e.itemId ? { item: e.itemId } : {}), ...(e.remote ? { remote: e.remote } : {}) });
       }),
     [],
   );

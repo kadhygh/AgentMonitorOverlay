@@ -14,7 +14,7 @@ describe("the viewer's address", () => {
   });
 
   it("carries a remote task's 查看包 (远程 Reviewer, 2026-11-02)", () => {
-    const t = { path: "", pack: "vp-1", item: "vi-2", remote: "task-9", nonce: "3" };
+    const t = { path: "", pack: "vp-1", item: "vi-2", remote: "task-9", sessionId: "s-1", nonce: "3" };
     expect(parseViewerHash(viewerHash(t))).toEqual(t);
     expect(parseViewerHash("#viewer?pack=vp-1")).toEqual({ path: "", pack: "vp-1" });
   });

@@ -10,6 +10,9 @@ describe("viewerHash", () => {
     // 远程 Reviewer (2026-11-02): a remote task's pack.
     expect(viewerHash({ pack: "vp-1", remote: "task-9" }, 6)).toBe("#viewer?pack=vp-1&remote=task-9&n=6");
     expect(viewerHash({ pack: "vp-1", remote: "bad id!" }, 6)).toBe("#viewer?pack=vp-1&n=6");
+    // R4-20: whose window it is, and that an AI asked.
+    expect(viewerHash({ pack: "vp-1", sessionId: "s-2", background: true }, 7)).toBe("#viewer?pack=vp-1&session=s-2&bg=1&n=7");
+    expect(viewerHash({ path: "a.md", background: "yes" }, 8)).toBe("#viewer?path=a.md&n=8");
   });
 
   it("carries the file, its project, the lines, the mode and a nonce", () => {
@@ -32,27 +35,68 @@ describe("viewerHash", () => {
 });
 
 describe("ViewerSet", () => {
-  it("reuses one preview window until it is pinned", () => {
+  /** Opens as the shell does: the window it ends in (a new one named `fresh`). */
+  const open = (set: ViewerSet<string>, owner: string, fresh: string, from: string | null = null): string => {
+    const t = set.target(owner, from);
+    if (!t.reuse) set.created(fresh, t.owner);
+    return t.reuse ?? fresh;
+  };
+
+  it("gives each session a window of its own, reused until it is pinned", () => {
     const set = new ViewerSet<string>();
-    expect(set.target()).toBeNull();
-    set.created("a");
-    expect(set.target()).toBe("a");
+    expect(open(set, "s-1", "a")).toBe("a");
+    expect(open(set, "s-2", "b")).toBe("b");
+    expect(open(set, "s-1", "x")).toBe("a");
+    expect(open(set, "s-2", "x")).toBe("b");
     expect(set.pin("a")).toBe(true);
     expect(set.isPinned("a")).toBe(true);
-    // The next open makes a new preview; the pinned one stays.
-    expect(set.target()).toBeNull();
-    set.created("b");
-    expect(set.target()).toBe("b");
-    expect(set.all()).toEqual(["b", "a"]);
+    expect(set.ownerOf("a")).toBe("s-1");
+    // That session's next open makes a new preview; the pinned one and the other session's stay.
+    expect(open(set, "s-1", "c")).toBe("c");
+    expect(open(set, "s-2", "x")).toBe("b");
+    expect(set.all().sort()).toEqual(["a", "b", "c"]);
+  });
+
+  it("shares one window between what no session opened", () => {
+    const set = new ViewerSet<string>();
+    expect(open(set, "", "marks")).toBe("marks");
+    expect(open(set, "s-1", "a")).toBe("a");
+    expect(open(set, "", "x")).toBe("marks");
+  });
+
+  it("keeps a link followed in a viewer there, or in its session's preview when that viewer is pinned", () => {
+    const set = new ViewerSet<string>();
+    open(set, "s-1", "a");
+    open(set, "", "marks");
+    // Whatever session the page names, the window's own counts.
+    expect(open(set, "s-9", "x", "a")).toBe("a");
+    expect(open(set, "s-9", "x", "marks")).toBe("marks");
+    set.pin("a");
+    expect(open(set, "", "b", "a")).toBe("b");
+    expect(set.ownerOf("b")).toBe("s-1");
+    expect(open(set, "", "x", "a")).toBe("b");
+    // From a window that is no viewer (the workbench): by the session.
+    expect(open(set, "s-1", "x", "workbench")).toBe("b");
+  });
+
+  it("closes the other viewers, not the pinned ones", () => {
+    const set = new ViewerSet<string>();
+    open(set, "s-1", "a");
+    set.pin("a");
+    open(set, "s-1", "b");
+    open(set, "s-2", "c");
+    open(set, "", "marks");
+    expect(set.others("b")).toEqual(["c", "marks"]);
+    expect(set.others("a")).toEqual(["b", "c", "marks"]);
   });
 
   it("forgets closed windows and refuses to pin a stranger", () => {
     const set = new ViewerSet<string>();
-    set.created("a");
+    open(set, "s-1", "a");
     set.closed("a");
-    expect(set.target()).toBeNull();
+    expect(set.target("s-1").reuse).toBeNull();
     expect(set.pin("z")).toBe(false);
-    set.created("b");
+    open(set, "s-1", "b");
     set.pin("b");
     expect(set.pin("b")).toBe(true); // pinning again is harmless
     set.closed("b");
