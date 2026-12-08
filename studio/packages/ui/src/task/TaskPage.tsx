@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, isCommon, remoteHeldTasks, taskLeadIn, taskRefText, type Annotation, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, isCommon, remoteHeldTasks, taskLeadIn, taskRefText, type Annotation, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { rememberSession } from "../shell/lastPlace.js";
 import { navHistory } from "../shell/navHistory.js";
@@ -89,14 +89,16 @@ interface TaskPageProps {
   /** What "←" says: where it returns (看板 or 画布). */
   backLabel?: string;
   onBack(): void;
-  /** 起小队… done (R4-2): its page. */
+  /** The 小队: one's 领队 can be a session of this task (R4-14). */
+  squads?: readonly SquadView[] | undefined;
+  /** 起小队… done (R4-2): its page; also a 队员 of one, from its 领队's conversation here. */
   onSquad?(squadId: string, sessionId: string): void;
 }
 
 type Toast = { text: string; command?: string; error?: boolean } | null;
 
 /** Task page: session tree | conversation with composer. Annotations and the scratchpad join in stage 2. */
-export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack, onSquad }: TaskPageProps) {
+export function TaskPage({ link, task, sessions, tasks = [task], workspaces, topics = [], profiles, checklist = [], initialSessionId, passage, restoreScroll, justCreated = false, backLabel = "看板", onBack, squads, onSquad }: TaskPageProps) {
   const own = sessions.filter((s) => s.taskId === task.id);
   // The first live session; in an archived task (or one whose sessions are all archived), the latest archived one.
   const firstSession = () => own.find((s) => !s.archivedAt) ?? [...own].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
@@ -809,6 +811,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             copy={copy}
             data={sessionData}
             decisions={decisions}
+            squads={squads}
+            {...(onSquad ? { onSquadJump: onSquad } : {})}
             busy={busy}
             run={run}
             onError={showError}

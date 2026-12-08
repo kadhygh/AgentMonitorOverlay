@@ -17,6 +17,7 @@ export const taskView: ViewDef<"task"> = {
         tasks={state.tasks}
         workspaces={state.workspaces}
         topics={state.topics}
+        squads={state.squads}
         profiles={state.profiles}
         checklist={data.checklist.filter((i) => i.taskId === task.id)}
         {...(view.sessionId ? { initialSessionId: view.sessionId } : {})}

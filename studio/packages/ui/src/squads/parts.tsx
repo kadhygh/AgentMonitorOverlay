@@ -68,6 +68,7 @@ export const askedBy = (decisions: readonly Pick<DecisionRequest, "sessionId" | 
 export function doingText(x: Person, latest: SessionLatest | undefined, now: number, asked: ReadonlyMap<string, string>): string {
   const question = x.stand === "asking" ? asked.get(x.p.sessionId) : undefined;
   if (question) return question;
+  if (x.stand === "stuck" && x.p.stuck) return x.p.stuck;
   const cmd = x.stand === "background" ? x.p.background.at(-1) : undefined;
   if (cmd) return `${cmd.description || cmd.command} · ${lasted(cmd.startedAt, now)}${x.p.background.length > 1 ? ` · 共 ${x.p.background.length} 个` : ""}`;
   return latest && latest.kind !== "none" && latest.text !== STAND_LABEL[x.stand] ? `${WHO[latest.kind] ?? ""}${latest.text}` : "";

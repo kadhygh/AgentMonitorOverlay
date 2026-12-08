@@ -86,4 +86,6 @@ export interface CodexCore extends RuntimeCore {
   profile(id: Id): ModelProfile;
   /** What an AMO tool call the person is asked to approve would change (AmoTool.approvalNote), for the card. */
   approvalNote?(sessionId: Id, toolName: string, args: Record<string, unknown>): string | undefined;
+  /** Why the session may not ask the person now, answered to the model instead (R4-14: core/squads.ts asksLeadFirst); null: it may. */
+  askGate?(sessionId: Id): string | null;
 }

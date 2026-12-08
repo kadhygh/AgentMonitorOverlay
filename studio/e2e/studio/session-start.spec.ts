@@ -28,6 +28,8 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
     const sessions = async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.filter((s) => s.taskId === task.id);
     // No approval asked: the second main session is there, named, on the model asked for, marked as the caller's.
     await expect.poll(async () => (await sessions()).find((s) => s.id !== caller.id)?.title, { timeout: 60_000 }).toBe("数表");
+    // Marked once it has started: its row is there, named, a moment before.
+    await expect.poll(async () => (await sessions()).find((s) => s.id !== caller.id)?.startedBy, { timeout: 15_000 }).toBe(caller.id);
     const started = (await sessions()).find((s) => s.id !== caller.id)!;
     expect(started).toMatchObject({ kind: "main", parentId: null, title: "数表", profileId: other, startedBy: caller.id, workspaceId: beta.id, taskId: task.id });
 

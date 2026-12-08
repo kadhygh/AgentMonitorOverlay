@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
+import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
 import type { FilterWorld } from "../shell/filter.js";
 import { filterSquads } from "./ListSquads.js";
-import { lasted, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
+import { lasted, leadAsks, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
 
@@ -56,6 +56,21 @@ describe("squadNow", () => {
     const n = squadNow(squad([p("a", "idle", { parentId: null }), p("b", "idle", { parentId: null })]), [s("a"), s("b", "idle", { archivedAt: ago(0) })]);
     expect([n.lead, ids(n.people), n.people[0]!.depth]).toEqual([null, ["a"], 1]);
     expect(squadWords(squadNow(squad([]), [])).map((w) => w.text)).toEqual(["还没有队员"]);
+  });
+});
+
+describe("leadAsks (R4-14)", () => {
+  const card = (id: string, sessionId: string, x: Partial<DecisionRequest> = {}) => ({ id, sessionId, question: id, options: [], state: "open", createdAt: ago(1), ...x }) as DecisionRequest;
+  it("the 小队's open cards, oldest first, whoever asked; then who stopped at a question; no approvals, plans, others' cards", () => {
+    const q = squad([lead, p("a", "asking", { item: "R1 · 列表" }), p("kid", "idle", { role: "sub", parentId: "a" }), p("ask", "asking"), p("ok", "approval"), p("plan", "approval")]);
+    const now = squadNow(q, [s("lead", "awaiting-answer"), s("a"), s("kid"), s("ask", "awaiting-answer"), s("ok", "awaiting-approval"), s("plan", "awaiting-review")]);
+    const got = leadAsks(now, [card("d2", "lead", { squad: { id: "q1", name: "x", item: "R9 · 发版", role: "领队" } }), card("d1", "a", { createdAt: ago(2) }), card("d3", "kid", { createdAt: ago(0) }), card("done", "a", { state: "answered" }), card("other", "elsewhere")]);
+    expect(got.map((x) => [x.key, x.about, x.own, !!x.card])).toEqual([
+      ["d1", "R1 · 列表", false, true],
+      ["d2", "R9 · 发版", true, true],
+      ["d3", "kid", false, true],
+      ["ask", "ask", false, false],
+    ]);
   });
 });
 

@@ -396,6 +396,12 @@ export class CodexEvents {
         const asked = item.delivery === "async" ? asyncPrompts(item.questions) : [];
         if (asked.length) {
           if (!st.items.has(item.id)) {
+            // 自动 asks its 领队 first (R4-14): not shown to the person; why goes back as their answer would (desk/service.ts).
+            const gate = this.core.askGate?.(s.id);
+            if (gate) {
+              st.items.set(item.id, this.core.appendItem(s.id, { type: "question", source: "codex-async", state: "dismissed", reason: gate, questions: asked }, raw).id);
+              return;
+            }
             st.items.set(item.id, this.core.appendItem(s.id, { type: "question", source: "codex-async", state: "pending", questions: asked }, raw).id);
             // The person is wanted now, not when the turn ends (stage 13: Focus and the board showed it seconds late).
             // A pending approval stays first: it blocks the turn.

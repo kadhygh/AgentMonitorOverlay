@@ -268,7 +268,7 @@ test("小队改名 (R4-6): in its page's head and from the left column's menu; e
   await page.keyboard.press("Escape");
 
   // The left column's menu, with the list in front.
-  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
   await expect(block).toContainText("维护第 5 轮");
   const rename = async () => {
     await nav(squad.id).click({ button: "right" });

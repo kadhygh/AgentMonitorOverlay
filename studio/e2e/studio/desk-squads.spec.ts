@@ -159,16 +159,16 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   // Its next message carries the card; it asks, and the card says from which 小队 (A4).
   await studio.api("POST", `/api/sessions/${first.id}/messages`, { text: '[[mcp: decision_request {"question":"先修列表还是筛选？","options":["列表","筛选"]}]]' });
   await expect.poll(async () => (await studio!.api<DecisionRequest[]>("GET", "/api/decisions?state=open")).map((d) => d.squad?.name), { timeout: 60_000 }).toEqual(["AMO 维护"]);
-  const ask = page.getByTestId("question-popup").getByTestId("question-card");
-  await expect(ask).toContainText("小队「AMO 维护」的领队 · alpha 的活");
-  await expect(ask).toContainText("记进小队的回报");
+  // Over the 领队's composer, not a popup (R4-14).
+  const ask = page.getByTestId("lead-ask");
+  await expect(ask).toContainText("alpha 的活");
+  await expect(page.getByTestId("question-popup")).toHaveCount(0);
   await screenshot(app, "studio", "desk-squad-decision", page);
   await darkShot(page, async () => {
     await page.waitForTimeout(200);
     await screenshot(app, "studio", "desk-squad-decision-dark", page);
   });
-  await ask.getByRole("radio", { name: /列表/ }).first().click();
-  await ask.getByRole("button", { name: "提交", exact: true }).click();
+  await ask.getByTestId("lead-opt").first().click();
   await expect(ask).toHaveCount(0);
   const squadId = (await squads()).squads[0]!.id;
   const reportDir = join(folder, "_amo", "reports", squadId);

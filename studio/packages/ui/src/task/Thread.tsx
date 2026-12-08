@@ -133,6 +133,8 @@ interface ThreadProps {
   onError?(text: string): void;
   /** Open decisions of this session (AMO decision_request), answered in the question popup. */
   decisions?: readonly DecisionRequest[];
+  /** Over the composer, with `decisions` among what it lists (a 领队's, squads/LeadDock): they do not pop up over the conversation then. */
+  askDock?: ReactNode;
   /**
    * 远程 (step 2): the session is a copy of one on another computer. `blocked`: why nothing can be sent or answered now
    * (that computer is away: the draft stays, the send button greys); `revoked`: the grant is gone, read only.
@@ -141,8 +143,11 @@ interface ThreadProps {
 }
 
 
+const NO_DECISIONS: readonly DecisionRequest[] = [];
+
 /** Conversation of one session plus its composer. */
-export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, remote }: ThreadProps) {
+  const decisions = askDock ? NO_DECISIONS : asksHere;
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -850,6 +855,7 @@ ${d}` : back));
               onCancelRevise={() => setRevising(null)}
             />
           )}
+          {!readOnly && askDock}
           <BackgroundTasks link={link} sessionId={session.id} items={items} readOnly={readOnly || isRemote} onError={(text) => onError?.(text)} />
           {!readOnly && !isRemote && <WakeBar link={link} session={session} />}
           {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}

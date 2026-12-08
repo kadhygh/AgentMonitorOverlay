@@ -75,6 +75,7 @@ export function PopThread({
         copy={copy}
         data={data}
         decisions={decisions}
+        squads={state.squads}
         busy={busy}
         run={run}
         onError={showError}

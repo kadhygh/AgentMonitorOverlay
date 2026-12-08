@@ -90,7 +90,10 @@ export function DecisionCard({
               <span className="decision-num" aria-hidden="true">
                 {i + 1}
               </span>
-              <span className="decision-option-text">{o}</span>
+              <span className="decision-option-text">
+                {o}
+                {o === decision.questions?.[0]?.recommend && "（建议）"}
+              </span>
             </button>
           ))}
         </div>

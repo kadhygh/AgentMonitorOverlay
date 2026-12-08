@@ -32,5 +32,9 @@ export function deskRoutes(service: HostService): Route[] {
       await service.desk.updateSquad(null, params.id, obj(body));
       return service.desk.squadsView();
     }),
+    route("PATCH /api/desk/members/:sessionId", ({ params, body }) => {
+      service.desk.updateMember(params.sessionId, obj(body));
+      return service.desk.squadsView();
+    }),
   ];
 }

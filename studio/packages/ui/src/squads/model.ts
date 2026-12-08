@@ -1,4 +1,4 @@
-import { nameLine, SQUAD_STATE_LABEL, type Session, type SquadSession, type SquadState, type SquadView, type StateSnapshot } from "@amo-studio/protocol";
+import { nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type StateSnapshot } from "@amo-studio/protocol";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): how a 小队 is drawn — on its page, in the left column, the task
 // list and Focus — out of StateSnapshot.squads (who, their 事项, how they stand) and the live sessions. Pure, so all of
@@ -105,6 +105,36 @@ export function squadOfSession(squads: readonly SquadView[] | undefined, session
 export function personName(p: Pick<SquadSession, "item" | "title">): { main: string; small: string } {
   const title = nameLine(p.title, "新会话");
   return p.item ? { main: nameLine(p.item), small: title === nameLine(p.item) ? "" : title } : { main: title, small: "" };
+}
+
+/** One thing the 小队 asks the person, over its 领队's composer (LeadDock.tsx). */
+export interface LeadAsk {
+  key: string;
+  x: Person;
+  /** What it is about: the 事项 named with it, else who asks. */
+  about: string;
+  /** The 领队's own; else a 队员's (or what one opened), answered without the 领队. */
+  own: boolean;
+  /** null: the session itself stopped to ask (AskUserQuestion and the like), answered in its conversation. */
+  card: DecisionRequest | null;
+}
+
+/**
+ * What waits for the person's answer in a 小队: its open cards, oldest first, then the sessions stopped at a question of
+ * their own — not the 领队's, whose popup is in this very conversation; nor approvals and plans (「要你做的」).
+ */
+export function leadAsks(now: Pick<SquadNow, "people">, decisions: readonly DecisionRequest[]): LeadAsk[] {
+  const byId = new Map(now.people.map((x) => [x.p.sessionId, x]));
+  const cards = decisions
+    .filter((d) => d.state === "open" && byId.has(d.sessionId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .map((card): LeadAsk => {
+      const x = byId.get(card.sessionId)!;
+      const own = x.p.role === "lead";
+      return { key: card.id, x, own, card, about: card.squad?.item ? nameLine(card.squad.item) : own ? "领队" : personName(x.p).main };
+    });
+  const stopped = now.people.filter((x) => x.p.role !== "lead" && x.s?.status === "awaiting-answer").map((x): LeadAsk => ({ key: x.p.sessionId, x, own: false, card: null, about: personName(x.p).main }));
+  return [...cards, ...stopped];
 }
 
 /** 「6 个队员 · 2 在跑 · 1 等后台 · 1 要你」; `brief` leaves out how many there are. */

@@ -44,6 +44,8 @@ export interface SquadRecord {
 export interface SquadMemberRecord {
   squad: Id;
   mode: SquadMode;
+  /** When the person last changed its 档 (R4-14). */
+  modeAt?: string;
   /** Which piece of work, as its 领队 named it (e.g. 「R3-4 · 小队方案」): the one it is on. */
   item: string | null;
   since: string;
@@ -61,6 +63,8 @@ export interface SquadHandoff {
   at: string;
   stuck: boolean;
   turn: Id | null;
+  /** Where it is stuck, its first words (R4-14). */
+  text?: string;
 }
 export const SQUAD_HANDOFF_KEY = "desk-handoff:";
 
@@ -121,6 +125,48 @@ export function personTyped(item: SessionItem): string | null {
   return text || null;
 }
 
+/**
+ * Whether the person's own words are in what the session is on now (R4-14): among the messages that came together with the
+ * newest one — since the last turn that had ended by then, so what they typed into a running turn counts, and a turn with
+ * no message (a command ended) goes with the one before. Its first message is its starter's.
+ */
+function personInTurn(store: Store, sessionId: Id): boolean {
+  const reached = store.findItems(sessionId, "user", {}, { newest: true, limit: 20 }).flatMap((u) => (u.type === "user" && !u.delivery ? [u] : []));
+  // `newest` gives the newest first; by time all the same, a held one keeps its place from when it was queued.
+  const at = reached.reduce((t, u) => (u.createdAt > t ? u.createdAt : t), "");
+  // Codex tells a turn's end in whole seconds: what came within that second was still of that turn.
+  const since = store
+    .findItems(sessionId, "turn", {}, { newest: true, limit: 10 })
+    .reduce((t, x) => (x.type === "turn" && x.endedAt && x.endedAt <= at && x.endedAt > t ? x.endedAt : t), "")
+    .replace(".000Z", ".999Z");
+  const first = store.findItems(sessionId, "user", {}, { limit: 1 })[0]?.id;
+  return reached.some((u) => (u.createdAt === at || u.createdAt >= since) && u.id !== first && personTyped(u) !== null);
+}
+
+/**
+ * 自动 asks its 领队 first (R4-14, 2026-12-08, the user: 队员的档位…直接切换它让它生效): what a 队员 on 自动 is told when it asks
+ * the person — by decision_request, AskUserQuestion, request_user_input — or null when it may: another 档, the person is
+ * talking to it themselves, or there is no 领队 to ask. Read as it asks, so a 档 changed during its turn counts at once.
+ * Approvals, plan reviews, MCP forms and a 协作's 闸门 are not questions of this kind.
+ */
+export function asksLeadFirst(store: Store, sessionId: Id): string | null {
+  const place = squadPlace(store, sessionId);
+  if (place?.role !== "member" || place.member.mode !== "auto") return null;
+  const leadId = place.squad?.leadSessionId ?? store.getSession(sessionId)?.startedBy ?? null;
+  const lead = leadId ? store.getSession(leadId) : undefined;
+  if (!lead || lead.archivedAt || personInTurn(store, sessionId)) return null;
+  return `你是自动档的队员，这个问题没有给人看。先用 mailbox_send 问${place.squad ? "领队" : "调度"}（toSessionId: ${lead.id}）：它能定就定，定不了的由它去问人，再告诉你。`;
+}
+
+/** Its 档 went from 自动 to another during the turn it is in, and it writes to its 领队: that it may ask the person now. */
+export function askPersonNow(store: Store, sessionId: Id, to: Id | null): string | null {
+  const place = squadPlace(store, sessionId);
+  if (place?.role !== "member" || !place.squad || place.squad.leadSessionId !== to || place.member.mode === "auto" || !place.member.modeAt) return null;
+  const [turn] = store.findItems(sessionId, "turn", {}, { newest: true, limit: 1 });
+  if (turn?.type !== "turn" || turn.endedAt || turn.startedAt > place.member.modeAt) return null;
+  return `人刚把你的档位改成了${SQUAD_MODE_LABEL[place.member.mode]}：要人拍板的事，现在直接用 decision_request 问人。`;
+}
+
 /** Which 小队 a session asks from (A4, DecisionRequest.squad): its name and 哪件事 (a 队员's item, else its task's title). */
 export function squadTag(store: Store, sessionId: Id): DecisionSquad | null {
   const place = squadPlace(store, sessionId);
@@ -145,11 +191,15 @@ export function memberOfLead(store: Store, sessionId: Id, leadId: Id): boolean {
 export const MODE_DUTY: Record<SquadMode, string> = {
   manual: "人会直接在这个会话里和你一起推进，细节听人的，不用每件事都去问领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。",
   semi: "要人拍板的事用 decision_request 直接问人，不经过领队。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么），领队这时才会收到；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
-  auto: "有问题先用 mailbox_send 问领队，不直接问人：超出领队交代的范围的，由领队去问人。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么）；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
+  auto: "有问题先用 mailbox_send 问领队，不直接问人：超出领队交代的范围的，由领队去问人（这时用 decision_request 会被挡回来；人自己在这个会话里跟你说话的那一轮除外，可以直接问）。做完用 handoff_submit 交接（做了什么、怎么验证的、还剩什么）；卡住了也用 handoff_submit，带 stuck: true 写清卡在哪。出错停下、碰到额度上限时 Studio 会自己告诉领队。",
 };
 
 const LEAD_DUTY =
-  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。";
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。人可以在小队页改队员的档位，以 _amo/squads.json 为准。";
+
+/** Asking the person (R4-14, 2026-12-08, plans/lead-talk.md; the user: 「多次重复说xxxx等3个问题再等你」). */
+const LEAD_ASKS =
+  "要人拍板的事用 decision_request 问，一件事一张：item 写哪件事，options 写选项，recommend 写你建议的那个，background 写一两句背景。卡片钉在人和你对话的输入框上面，人没答之前一直在。所以不要把问题只写在回复里，也不要在别的回复里再催、再数一遍还有几个在等。人在对话里直接答了，用 withdraw 撤掉那张；情况变了用 edit 改。手动、半自动的队员直接问人的问题也显示在那里，人的回答直接回给队员，不用你转述、也不叫醒你；问了什么、答了什么在回报的 asked、answered 行。自动档的队员来问你、你定不了的，由你发卡片问人，答了再转给它。";
 
 /**
  * The head of the role card of a 执行 session in a 小队 (R3-15, 12-04): 「你在 AMO Studio 里的角色：执行」 and its duty
@@ -189,6 +239,8 @@ export function leadCard(s: SquadRecord): string {
     `## 小队「${s.name}」：你是领队`,
     "",
     LEAD_DUTY,
+    "",
+    LEAD_ASKS,
     "",
     `- 你能用的派活工具：${has.length ? has.map((c) => `${DESK_CAPABILITY_LABEL[c]}（desk_${c}）`).join("、") : "还没有"}${lacks.length ? `；没有 ${lacks.map((c) => DESK_CAPABILITY_LABEL[c]).join("、")}：要用时请调度补，或者人在工作台的小队面板里勾上` : ""}`,
     `- 队员默认的档：${SQUAD_MODE_LABEL[s.mode]}（${s.mode}）`,

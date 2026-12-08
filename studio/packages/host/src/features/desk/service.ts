@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SquadMode, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadMode, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
@@ -726,6 +726,25 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return next;
   }
 
+  /** PATCH /api/desk/members/:sessionId: the person changes a 队员's 档 (R4-14); every window has it now. */
+  updateMember(sessionId: Id, input: { mode?: unknown }): void {
+    this.requireEnabled();
+    const mode = modeOf(input.mode);
+    if (!mode) throw new HostError("bad_request", "mode 只能是 manual / semi / auto（手动 / 半自动 / 自动）");
+    this.squads.setMode(sessionId, mode);
+    if (this.watcher) this.publishSnapshot();
+  }
+
+  /** A question of the model's own (R4-14): into the 小队's reports; one Codex asked in passing that 自动 kept from the person is answered why. */
+  private modelAsked(q: Extract<SessionItem, { type: "question" }>, isNew: boolean): void {
+    if (!isNew && q.state === "pending") return;
+    if (isNew && q.source === "codex-async" && q.state === "dismissed" && q.reason) {
+      void this.f.sessions.inbox.put(q.sessionId, `【AMO Studio】你问的「${q.questions?.[0]?.question.split("\n")[0] ?? ""}」：${q.reason}`, { kind: "mail", from: "AMO Studio" }).catch((err: unknown) => this.log(`desk: ${q.sessionId} not told why its question was kept: ${String(err)}`));
+      return;
+    }
+    this.squads.question(q);
+  }
+
   /** 改名 (R4-6, 2026-12-08): the questions still open say the new name, and every window has it now, not in SNAPSHOT_DELAY. */
   private renamed(squad: SquadRecord): void {
     this.renaming = true;
@@ -789,6 +808,13 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       if (e.type === "task.upserted" || e.type === "session.upserted" || e.type === "workspace.upserted" || e.type === "topic.upserted" || e.type === "workspace.removed") this.scheduleSnapshot();
       // A command left running ended, or began (how its session stands).
       if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "background") this.scheduleSnapshot();
+      if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "question" && this.enabled()) {
+        try {
+          this.modelAsked(e.item, e.type === "item.appended");
+        } catch (err) {
+          this.log(`desk: 小队 report of ${e.item.id}: ${String(err)}`);
+        }
+      }
       // 小队 (R3-4): a 领队's session_start in its own task makes a 队员 too; a turn of a 小队's session ended → a line.
       if (e.type === "decision.upserted" && this.enabled() && !this.renaming) {
         try {

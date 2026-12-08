@@ -1,0 +1,184 @@
+// AMO Studio — e2e of 领队对话分流 (R4-14, 2026-12-08, plans/lead-talk.md).
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
+
+let studio: Studio | undefined;
+
+test.afterEach(async () => {
+  await studio?.close();
+  studio = undefined;
+});
+
+const dark = async (page: Page, shoot: () => Promise<unknown>) => {
+  const before = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.waitForTimeout(200);
+  await shoot();
+  await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
+};
+
+/** A Studio with 工作台 on and a 小队 whose 领队 is in no task, and what drives it: the mock's models call the tools they are told to. */
+async function withSquad() {
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  const s = (studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } }));
+  const alpha = await s.api<Workspace>("POST", "/api/workspaces", { path: s.workspace("alpha") });
+  await s.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await s.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task: deskTask } = await s.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await s.api("POST", "/api/desk/task", { taskId: deskTask.id });
+  const { squad, session: lead } = await s.api<{ squad: { id: string }; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "管 AMO 的维护" } });
+  const session = async (id: string) => (await s.api<StateSnapshot>("GET", "/api/state")).sessions.find((x) => x.id === id)!;
+  const idle = (id: string) => expect.poll(async () => (await session(id)).status, { timeout: 45_000 }).toBe("idle");
+  const people = async () => (await s.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!.sessions;
+  const who = async (item: string) => (await people()).find((p) => p.item === item)!;
+  const send = (id: string, text: string) => s.api("POST", `/api/sessions/${id}/messages`, { text });
+  const items = async (id: string) => await s.api<SessionItem[]>("GET", `/api/sessions/${id}/items`);
+  const texts = async (id: string) => (await items(id)).flatMap((i) => (i.type === "user" ? [i.text] : []));
+  const tool = async (id: string, name: string, args: Record<string, unknown>) => {
+    await idle(id);
+    await send(id, `[[mcp: ${name} ${JSON.stringify(args)}]]`);
+  };
+  const member = async (item: string, text: string, more: Record<string, unknown> = {}) => {
+    await tool(lead.id, "desk_session_start", { text, item, title: `${item.split(" ")[0]} 的会话`, ...more });
+    await expect.poll(async () => !!(await who(item)), { timeout: 45_000 }).toBe(true);
+    return (await who(item)).sessionId;
+  };
+  return { s, squad, lead, alpha, idle, who, send, items, texts, tool, member };
+}
+
+test("领队输入框上面: its questions and its 队员's as cards answered in place, 卡住 as a red line; a 队员's 档位 shown and changed", async () => {
+  test.setTimeout(300_000);
+  const { s, squad, lead, idle, who, send, texts, tool, member } = await withSquad();
+  const { page, app } = s;
+  const squadPage = page.getByTestId("squad-page");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  // Nothing asked: nothing there.
+  const dock = squadPage.getByTestId("lead-dock");
+  await expect(dock).toHaveCount(0);
+
+  const r1 = await member("R1 · 列表的筛选", "先看看");
+  const r2 = await member("R2 · 旧数据迁移", "先看看");
+  await tool(lead.id, "decision_request", { question: "这一版今天发还是明天发？\n\n明天要开会，发了没人看着。", options: ["今天发", "明天发"], recommend: "明天发", background: "测试都过了。", item: "R9 · 发版" });
+
+  // One question stands open, without taking the keys from the composer, and no popup covers the conversation.
+  const asks = dock.getByTestId("lead-ask");
+  await expect(asks).toHaveCount(1, { timeout: 30_000 });
+  await expect(asks.first()).toContainText("R9 · 发版");
+  await expect(asks.first()).toContainText("测试都过了。");
+  await expect(asks.first().getByTestId("lead-opt")).toHaveText(["今天发", "明天发（建议）"]);
+  await expect(squadPage.getByTestId("question-popup")).toHaveCount(0);
+  await expect(squadPage.getByTestId("thread-decisions")).toHaveCount(0);
+  expect(await page.evaluate(() => !!document.activeElement?.closest(".lead-dock"))).toBe(false);
+  await screenshot(app, "studio", "lead-talk-one", page);
+
+  // A 队员's own comes to the same place, marked; several are a row each. What is typed on one is kept.
+  await asks.first().getByLabel("自己写回答").fill("下周一");
+  await tool(r1, "decision_request", { question: "先修列表还是筛选？", options: ["列表", "筛选"], recommend: "筛选" });
+  await tool(r2, "handoff_submit", { summary: "缺一份备份，做不下去", stuck: true });
+  await expect(asks).toHaveCount(2, { timeout: 30_000 });
+  await expect(dock.locator('[data-open="true"]')).toHaveCount(0);
+  await expect(asks.filter({ hasText: "R1 · 列表的筛选" })).toContainText("队员");
+  const stuck = dock.getByTestId("lead-stuck");
+  await expect(stuck).toContainText("R2 · 旧数据迁移");
+  await expect(stuck).toContainText("缺一份备份，做不下去");
+  const r3 = await member("R3 · 导入器重试", "先看看", { model: "Mock Claude" });
+  await idle(r3);
+  await send(r3, "[[ask]] 加上重试");
+  await expect(asks).toHaveCount(3, { timeout: 60_000 });
+  await expect(asks.filter({ hasText: "R3 · 导入器重试" })).toContainText("导入失败时要怎么重试");
+  await idle(lead.id);
+  for (const n of [4, 5]) {
+    await tool(lead.id, "decision_request", { question: `第 ${n} 件要不要一起做？`, options: ["做", "不做"], item: `R${n} · 小修` });
+    await idle(lead.id);
+  }
+  await expect(dock.getByTestId("lead-asks-fold")).toContainText("等你回答 5", { timeout: 30_000 });
+  await expect(asks).toHaveCount(3);
+  await screenshot(app, "studio", "lead-talk-many", page);
+  await dark(page, () => screenshot(app, "studio", "lead-talk-many-dark", page));
+  await dock.getByTestId("lead-asks-more").click();
+  await expect(asks).toHaveCount(5);
+
+  // Opened again: the draft is there. Its own window has the same.
+  await asks.filter({ hasText: "R9" }).getByTestId("lead-ask-open").click();
+  await expect(asks.filter({ hasText: "R9" }).getByLabel("自己写回答")).toHaveValue("下周一");
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
+  await squadPage.getByTestId("squad-window").click();
+  const win = await opening;
+  await expect(win.getByTestId("lead-ask")).toHaveCount(3, { timeout: 30_000 });
+  await win.getByTestId("lead-ask-open").filter({ hasText: "R9" }).click();
+  await screenshot(app, "studio", "lead-talk-window", win, "desk-win");
+
+  // By the suggestion, on the row: to the 队员 that asked, its 领队 not woken; gone in every window.
+  const told = (await texts(lead.id)).length;
+  await win.getByTestId("lead-ask").filter({ hasText: "先修列表还是筛选？" }).getByTestId("lead-ask-quick").click();
+  await expect(asks).toHaveCount(4, { timeout: 15_000 });
+  await expect(asks.filter({ hasText: "先修列表还是筛选？" })).toHaveCount(0);
+  await expect.poll(async () => (await texts(r1)).at(-1), { timeout: 30_000 }).toContain("筛选");
+  expect((await texts(lead.id)).length).toBe(told);
+  await clickClosing(win, win.getByTestId("desk-win-close"));
+
+  // Written, picked, declined with a reason.
+  await asks.filter({ hasText: "R9" }).getByLabel("自己写回答").press("Enter");
+  await expect(asks).toHaveCount(3, { timeout: 15_000 });
+  await expect.poll(async () => (await texts(lead.id)).some((t) => t.includes("下周一")), { timeout: 30_000 }).toBe(true);
+  await asks.filter({ hasText: "R4" }).getByTestId("lead-ask-open").click();
+  await asks.filter({ hasText: "R4" }).getByTestId("lead-opt").first().click();
+  await expect(asks).toHaveCount(2, { timeout: 15_000 });
+  await asks.filter({ hasText: "R5" }).getByTestId("lead-ask-open").click();
+  await asks.filter({ hasText: "R5" }).getByTestId("lead-decline").click();
+  await asks.getByLabel("不答的原因").fill("以后再说");
+  await asks.getByTestId("lead-decline-go").click();
+  await expect(asks).toHaveCount(1, { timeout: 15_000 });
+  await expect.poll(async () => (await texts(lead.id)).some((t) => t.includes("我没答：以后再说")), { timeout: 30_000 }).toBe(true);
+
+  // Folded it is one line, also after leaving; a red line goes with 知道了, off 「要你做的」 too.
+  await dock.getByTestId("lead-asks-fold").click();
+  await expect(asks).toHaveCount(0);
+  await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(dock.getByTestId("lead-asks-fold")).toContainText("R3 · 导入器重试");
+  await expect(asks).toHaveCount(0);
+  await dock.getByTestId("lead-asks-fold").click();
+  await stuck.getByTestId("lead-stuck-ack").click();
+  await expect(stuck).toHaveCount(0);
+  await expect(squadPage.getByTestId("squad-need").filter({ hasText: "R2" })).toHaveCount(0);
+
+  // One that stopped to ask is answered in its own conversation.
+  await asks.getByTestId("lead-ask-go").click();
+  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R3 · 导入器重试");
+  await expect(squadPage.getByTestId("question-card")).toBeVisible();
+  await squadPage.getByTestId("question-card").getByRole("button", { name: /不答了/ }).click();
+  await page.keyboard.press("Enter");
+  await idle(r3);
+
+  // 档位: by each 队员's name; changed there, it counts at once and wakes nobody.
+  const row = squadPage.locator(".squad-tree > li").filter({ has: page.locator(`[data-session="${r1}"]`) });
+  await expect(row.getByTestId("squad-mode")).toHaveText("半自动");
+  await expect(squadPage.locator(".squad-tree > li").first().getByTestId("squad-mode")).toHaveCount(0);
+  await idle(lead.id);
+  await idle(r1);
+  const [leadTold, r1Told] = [(await texts(lead.id)).length, (await texts(r1)).length];
+  await row.getByTestId("squad-mode").click();
+  await screenshot(app, "studio", "lead-talk-mode", page);
+  await page.getByTestId("squad-mode-menu").getByRole("menuitem", { name: /^自动/ }).click();
+  await expect(row.getByTestId("squad-mode")).toHaveText("自动", { timeout: 15_000 });
+  expect((await who("R1 · 列表的筛选")).mode).toBe("auto");
+  expect([(await texts(lead.id)).length, (await texts(r1)).length]).toEqual([leadTold, r1Told]);
+  await expect(dock).toHaveCount(0);
+
+  // Narrow, the 领队's conversation.
+  await tool(lead.id, "decision_request", { question: "这个窗口窄了还看得清吗？", options: ["看得清", "看不清，把选项都换成一行一个，长的也要能看全"], recommend: "看得清", item: "R6 · 名字特别长的一件事，看看窄窗口里怎么显示" });
+  await squadPage.getByTestId("squad-row").first().click();
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().includes("#"))!;
+    w.setMinimumSize(400, 400);
+    w.setSize(700, 720);
+  });
+  await expect(asks).toHaveCount(1, { timeout: 30_000 });
+  await screenshot(app, "studio", "lead-talk-narrow", page);
+});

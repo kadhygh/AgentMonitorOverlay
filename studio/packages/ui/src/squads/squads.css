@@ -71,3 +71,53 @@
   .squad-body > .col-resize-gap, .squad-page[data-pane="list"] .squad-side, .squad-page[data-pane="thread"] .squad-list { display: none; }
   .squad-to-list { display: inline-flex; align-items: center; }
 }
+
+/* 档位 beside a 队员's name (R4-14): over the row, which keeps room for it. */
+.sq-mode { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--text-dim); font: inherit; font-size: 11.5px; line-height: 18px; white-space: nowrap; cursor: pointer; }
+.sq-mode:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+.squad-tree > li { position: relative; }
+.squad-tree > li > .sq-mode { position: absolute; top: 5px; right: 8px; }
+.squad-tree > li:has(> .sq-mode) .squad-row-top { padding-right: 56px; }
+
+/* 领队输入框上面的卡片区 (R4-14, plans/lead-talk.md): as wide as the composer. */
+.lead-dock { width: 100%; max-width: var(--chat-width); display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: var(--fs-sm); }
+.lead-stuck { display: flex; align-items: center; gap: 6px; padding: 3px 5px 3px 10px; border: 1px solid var(--error-border); border-radius: var(--r-l); background: var(--error-bg); }
+.lead-stuck-text { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.lead-stuck b { color: var(--error-text); }
+.lead-stuck .btn-ghost { flex: none; }
+.lead-asks { border: 1px solid var(--attention-border); border-radius: var(--r-l); background: var(--attention-bg); min-width: 0; }
+.lead-asks-head { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 4px 10px; border: none; background: none; color: var(--attention); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.lead-asks-head > span { flex: none; }
+.lead-asks-head small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-cap); font-weight: 400; color: var(--text-dim); }
+.lead-asks-list { display: flex; flex-direction: column; gap: 4px; max-height: min(44vh, 420px); padding: 0 6px 6px; overflow-y: auto; scrollbar-width: thin; }
+.lead-asks-list > * { flex: none; }
+.lead-ask { min-width: 0; border: 1px solid var(--attention-border); border-radius: var(--r-m); background: var(--panel); }
+.lead-ask-row { display: flex; align-items: center; gap: 6px; padding-right: 4px; }
+.lead-ask-line { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 10px; border: none; background: none; color: var(--text); font: inherit; text-align: left; }
+button.lead-ask-line { cursor: pointer; }
+button.lead-ask-line:hover { background: var(--panel-raised); }
+.lead-ask-from { flex: 0 1 auto; display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 45%; color: var(--primary); font-size: var(--fs-cap); }
+.lead-ask-from b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.lead-ask-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lead-ask-note { flex: none; color: var(--text-dim); font-size: var(--fs-cap); }
+.lead-quick { flex: none; max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 8px; border: 1px solid var(--primary); border-radius: var(--r-m); background: var(--panel); color: var(--primary); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
+.lead-quick:hover:not(:disabled) { background: var(--panel-raised); }
+.lead-ask.open { display: flex; flex-direction: column; gap: 6px; padding: 5px 10px 9px; }
+.lead-ask.open > .lead-ask-line { flex: none; margin: 0 -10px; }
+.lead-ask.open .lead-ask-from { max-width: 100%; }
+.lead-ask.open h4 { margin: 0; font-size: var(--fs-body, 14px); font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lead-ask.open p { margin: 0; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lead-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.lead-opts button { max-width: 100%; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: var(--r-m); background: var(--panel); color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.lead-opts button:hover:not(:disabled) { background: var(--panel-raised); }
+.lead-opts button[data-rec] { border-color: var(--primary); color: var(--primary); font-weight: 600; }
+.lead-opts button:disabled, .lead-quick:disabled { opacity: 0.6; cursor: default; }
+.lead-own { display: flex; align-items: flex-end; gap: 6px; }
+.lead-own .field { flex: 1; min-width: 0; }
+.lead-own textarea { field-sizing: content; max-height: 120px; resize: none; }
+.lead-own .btn-ghost { flex: none; }
+.lead-ask > .form-error { padding: 0 10px 4px; }
+.lead-ask-pages { border: none; background: none; }
+.lead-ask-pages > .qc { max-height: none; }
+.lead-more { align-self: flex-start; padding: 0 10px; border: none; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
+.lead-more:hover { color: var(--text); }

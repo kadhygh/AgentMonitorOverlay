@@ -84,6 +84,8 @@ export interface ClaudeRuntimeOptions {
   localClaudeHome?: string;
   /** Claude 多账号 (2026-11-03): the subscription's accounts; default: the person's own dir only. */
   accounts?: ClaudeAccounts;
+  /** Why a session may not ask the person now (R4-14, ClaudeCore.askGate). */
+  askGate?: (sessionId: Id) => string | null;
   now?: () => Date;
   /** An idle query (no turn, no background task) is closed after this long; the next message resumes it. */
   idleCloseMs?: number;
@@ -187,6 +189,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       close: (id) => this.close(id),
       clearIdle: (live) => this.clearIdle(live),
       leaveOldAccount: (id) => this.leaveOldAccount(id),
+      askGate: (id) => options.askGate?.(id) ?? null,
       approvalNote: (id, toolName, input) => {
         const prefix = `mcp__${AMO_MCP_NAME}__`;
         return toolName.startsWith(prefix) ? amoApprovalNote(this.callable(id), toolName.slice(prefix.length), input) : undefined;

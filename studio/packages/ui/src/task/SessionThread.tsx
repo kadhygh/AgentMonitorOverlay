@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { projectWorkspaces, REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, type ApprovalDecision, type DecisionRequest, type ModelProfile, type Session, type StudioSettings, type SubsessionSetup, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { projectWorkspaces, REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, type ApprovalDecision, type DecisionRequest, type ModelProfile, type Session, type SquadView, type StudioSettings, type SubsessionSetup, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useSessionItems } from "../host/useSessionItems.js";
 import { useAnnotations } from "../review/useAnnotations.js";
@@ -14,6 +14,7 @@ import { FileLinks, type PreviewTarget } from "../files/FileLinks.js";
 import type { DeliveryAction } from "../chat/Transcript.js";
 import type { CopyStatus } from "../remote/remote.js";
 import { mainSessionId } from "../viewer/owner.js";
+import { LeadDock } from "../squads/LeadDock.js";
 import { Thread } from "./Thread.js";
 import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
@@ -71,6 +72,10 @@ interface SessionThreadProps {
   data: SessionData;
   /** Open decisions (all of them; this session's are picked here). */
   decisions: readonly DecisionRequest[];
+  /** StateSnapshot.squads: a 领队's conversation has its 小队's questions and 卡住 over the composer (R4-14). */
+  squads?: readonly SquadView[] | undefined;
+  /** To another session of the 小队, where `onJump` stays within a task. */
+  onSquadJump?(squadId: string, sessionId: string): void;
   busy: boolean;
   /** Runs a Host call; its failure is shown (and `busy` is the caller's while it runs). */
   run<T>(fn: () => Promise<T>): Promise<void>;
@@ -91,7 +96,7 @@ interface SessionThreadProps {
   atPassage?: boolean;
 }
 
-export function SessionThread({ link, task, session, sessions, tasks, workspaces, topics, profiles, settings, copy, data, decisions, busy, run, onError, onJump, onForkTurn, onPreview, cover, composerAway, shortView = false, initialScroll, atPassage = false }: SessionThreadProps) {
+export function SessionThread({ link, task, session, sessions, tasks, workspaces, topics, profiles, settings, copy, data, decisions, squads, onSquadJump, busy, run, onError, onJump, onForkTurn, onPreview, cover, composerAway, shortView = false, initialScroll, atPassage = false }: SessionThreadProps) {
   const { items, annotations, annotationRefs } = data;
   const profile = (id: string) => profiles.find((p) => p.id === id);
   // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
@@ -161,6 +166,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
       });
   };
 
+  const led = session && !copy ? squads?.find((q) => q.lead.sessionId === session.id) : undefined;
   return (
     <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} windowSession={session ? mainSessionId(sessions, session.id) : null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
       <Thread
@@ -204,6 +210,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotations={annotations}
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
+        {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={(id) => (onSquadJump ? onSquadJump(led.id, id) : onJump(id))} /> } : {})}
       />
       {startOverDialog}
     </FileLinks>

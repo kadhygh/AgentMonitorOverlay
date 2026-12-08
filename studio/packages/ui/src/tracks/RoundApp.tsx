@@ -159,6 +159,7 @@ function RoundWindow({ link, state, ask, task, session }: { link: HostLink; stat
           copy={copy}
           data={data}
           decisions={decisions}
+          squads={state.squads}
           busy={busy}
           run={run}
           onError={showError}
@@ -166,7 +167,7 @@ function RoundWindow({ link, state, ask, task, session }: { link: HostLink; stat
           onJump={(id) => {
             const to = state.sessions.find((s) => s.id === id);
             if (to?.taskId === task.id) void window.amo?.round?.open({ taskId: task.id, sessionId: id, towerFor: ask.towerFor });
-            else if (to?.taskId) void window.amo?.openInWorkbench?.({ taskId: to.taskId, sessionId: id });
+            else if (to && !to.topicId) void window.amo?.openInWorkbench?.({ ...(to.taskId ? { taskId: to.taskId } : {}), sessionId: id });
           }}
           onForkTurn={(_sessionId, turnId) => setForking(turnId)}
           onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}

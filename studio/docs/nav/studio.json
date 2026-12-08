@@ -584,6 +584,16 @@
           "anchor": "export function squadNow"
         },
         {
+          "label": "领队输入框上面的问题卡片和卡住（R4-14）",
+          "path": "studio/packages/ui/src/squads/LeadDock.tsx",
+          "anchor": "export function LeadDock"
+        },
+        {
+          "label": "自动档的队员问人被挡",
+          "path": "studio/packages/host/src/core/squads.ts",
+          "anchor": "export function asksLeadFirst"
+        },
+        {
           "label": "小队面板",
           "path": "studio/packages/ui/src/desk/SquadsPanel.tsx",
           "anchor": "export function SquadsButton"

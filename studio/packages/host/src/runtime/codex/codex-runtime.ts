@@ -75,6 +75,8 @@ export interface CodexRuntimeOptions {
   amoToolsListed?: (sessionId: Id, ms: number) => Promise<boolean>;
   /** What an AMO tool call the person is asked to approve would change (AmoTool.approvalNote), for the card. */
   approvalNote?: (sessionId: Id, toolName: string, args: Record<string, unknown>) => string | undefined;
+  /** Why the session may not ask the person now (R4-14, CodexCore.askGate). */
+  askGate?: (sessionId: Id) => string | null;
 }
 
 /** Every change, already persisted (except `item.delta`, which carries the last persisted seq), and log lines. */
@@ -103,6 +105,7 @@ export class CodexRuntime extends RuntimeBase {
       handleFor: (profileId) => this.handleFor(profileId),
       profile: (id) => this.profile(id),
       ...(options.approvalNote ? { approvalNote: options.approvalNote } : {}),
+      ...(options.askGate ? { askGate: options.askGate } : {}),
     };
     this.asks = new CodexAsks(core);
     this.events = new CodexEvents(

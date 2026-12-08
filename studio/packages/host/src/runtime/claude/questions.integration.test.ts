@@ -16,6 +16,8 @@ let root: string;
 let mock: ClaudeMockServer;
 let store: Store;
 let runtime: ClaudeRuntime;
+/** What askGate answers (R4-14: a 队员 on 自动 asks its 领队 first). */
+let gate: string | null = null;
 let workspace: Workspace;
 let task: Task;
 
@@ -37,7 +39,7 @@ beforeAll(async () => {
   mkdirSync(join(root, "workspace"), { recursive: true });
   mock = await startMockAnthropic();
   store = new Store(join(root, "studio.db"));
-  runtime = new ClaudeRuntime({ store, profiles: PROFILES, providers: { mock: mockClaudeProvider(mock.baseUrl) }, credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome: join(root, "claude-home") });
+  runtime = new ClaudeRuntime({ store, profiles: PROFILES, providers: { mock: mockClaudeProvider(mock.baseUrl) }, credentials: new StaticCredentialReader({ mock: "mock-key" }), claudeHome: join(root, "claude-home"), askGate: () => gate });
   workspace = store.addWorkspace({ path: join(root, "workspace"), name: "ws" });
   task = store.createTask({ title: "questions", workspaceId: workspace.id });
 });
@@ -81,6 +83,23 @@ describe("Claude questions", () => {
     await until(() => lastAgent(s.id).startsWith("MOCK-ANSWERED") && status(s.id) === "idle", "the reply");
     expect(lastAgent(s.id)).toContain("closed these questions in AMO Studio without answering");
     expect(question(s.id)).toMatchObject({ state: "dismissed" });
+  }, 120_000);
+
+  it("a session that may not ask the person now (askGate): the model reads why, nobody is asked; a plan review is shown as ever", async () => {
+    gate = "先用 mailbox_send 问领队";
+    try {
+      const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[ask]] 自动档" });
+      await until(() => status(s.id) === "idle" && lastAgent(s.id) !== "", "the reply");
+      expect(lastAgent(s.id)).toContain("先用 mailbox_send 问领队");
+      expect(items(s.id).some((i) => i.type === "question" || i.type === "approval")).toBe(false);
+      const p = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[plan]] 先计划", options: { permission: "plan" } });
+      await until(() => status(p.id) === "awaiting-answer", "the plan review");
+      expect(question(p.id)).toMatchObject({ source: "plan-review", state: "pending" });
+      await runtime.interrupt(p.id);
+      await until(() => status(p.id) === "idle", "idle");
+    } finally {
+      gate = null;
+    }
   }, 120_000);
 
   it("cancels a pending question on interrupt", async () => {

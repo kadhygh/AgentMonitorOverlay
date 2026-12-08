@@ -35,6 +35,8 @@ export class ClaudeAsks {
     const input = toolInput;
     if (toolName === "AskUserQuestion") {
       const questions = askedQuestions(input);
+      const gate = questions.length ? this.core.askGate?.(sessionId) : null;
+      if (gate) return Promise.resolve({ behavior: "deny", message: gate });
       if (questions.length) return this.askQuestion(sessionId, live, { kind: "ask", input, questions }, { source: "claude-ask", questions }, ctx);
     }
     if (toolName === "ExitPlanMode") {

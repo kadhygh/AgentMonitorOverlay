@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { inTurn, SQUAD_MODE_LABEL, type ArchivedSquad, type Session } from "@amo-studio/protocol";
+import { inTurn, type ArchivedSquad, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useSessionLatest } from "../board/sessionLatest.js";
 import { SquadsDialog, useSquads } from "../desk/SquadsPanel.js";
@@ -11,6 +11,7 @@ import type { View, ViewContext } from "../shell/views.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
+import { ModeButton } from "./ModeButton.js";
 import { lasted, personName, splitPeople, squadNow, squadOfSession, STAND_LABEL, stuckKey, type Person } from "./model.js";
 import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, useNow } from "./parts.js";
 
@@ -111,6 +112,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
         <span className="squad-row-text">
           <span className="squad-row-top">
             <PersonName p={x.p} />
+            {/* Room for the 档位 beside it (a button in a button is not allowed). */}
             <span className="sq-time">{relativeTime(x.at)}</span>
           </span>
           <span className="squad-row-sub">
@@ -119,6 +121,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
           </span>
         </span>
       </button>
+      <ModeButton link={link} p={x.p} />
     </li>
   );
 
@@ -201,6 +204,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               </button>
               <PersonName p={picked.p} />
               <StandWord x={picked} />
+              <ModeButton link={link} p={picked.p} />
               <span className="spacer" />
               <button type="button" className="btn-ghost small" aria-expanded={details} onClick={() => setDetails(!details)} title="做过的事项、档位、所在目录、在跑的后台命令" data-testid="squad-details-toggle">
                 详情 {details ? "▴" : "▾"}
@@ -284,10 +288,12 @@ function Details({ link, x, clock }: { link: HostLink; x: Person; clock: number 
   const working = !!x.s && inTurn(x.s.status);
   return (
     <dl className="squad-details" data-testid="squad-details">
-      {p.mode && (
+      {p.mode && p.role === "member" && (
         <>
           <dt>档位</dt>
-          <dd>{SQUAD_MODE_LABEL[p.mode]}</dd>
+          <dd>
+            <ModeButton link={link} p={p} />
+          </dd>
         </>
       )}
       <dt>目录</dt>

@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
@@ -237,6 +237,35 @@ export class SquadKeeper {
   }
 
   /**
+   * The person gives a 队员 another 档 (R4-14, 2026-12-08, the user: 「我是否能够直接切换它让它生效」). Whom it asks goes by the
+   * new one at once (core/squads.ts asksLeadFirst); its card comes with its next message (squadStamp). Nobody is woken.
+   */
+  setMode(sessionId: Id, mode: SquadMode): void {
+    const place = this.placeOf(sessionId);
+    const s = this.store.getSession(sessionId);
+    if (place?.role !== "队员" || !s) throw new HostError("bad_request", "只有小队的队员有档位");
+    if (place.mode === mode) return;
+    this.editMember(sessionId, (m) => ({ ...m, mode, modeAt: new Date().toISOString() }));
+    this.write(place.squad, { type: "mode", at: new Date().toISOString(), ...this.who(s, { ...place, mode }), by: "person", before: place.mode, after: mode });
+  }
+
+  /**
+   * A question the model asked with its own tool (AskUserQuestion, Codex's) by a 小队's session (R4-14): the lines
+   * decision_request leaves, `questionItem` naming it instead of `decision`. Not plan reviews and forms.
+   */
+  question(q: Extract<SessionItem, { type: "question" }>): void {
+    if (!q.questions?.length || q.source === "plan-review") return;
+    const place = this.placeOf(q.sessionId);
+    const s = this.store.getSession(q.sessionId);
+    if (!place || !s) return;
+    const asked = q.questions;
+    const base = { ...this.who(s, place), questionItem: q.id };
+    if (q.state === "pending") return this.write(place.squad, { type: "asked", at: q.createdAt, ...base, question: cut(asked.map((x) => x.question).join("\n"), PERSON_MAX), options: asked.length === 1 ? asked[0]!.options.map((o) => o.label) : [] });
+    const answer = asyncAnswerText(asked, q.answers ?? []);
+    this.write(place.squad, { type: "answered", at: new Date().toISOString(), ...base, question: cut(asked[0]!.question.split("\n")[0] ?? "", 200), state: q.state, ...(q.state === "answered" && q.answers ? { answer: cut(answer, PERSON_MAX) } : {}), ...(q.reason ? { reason: q.reason } : {}) });
+  }
+
+  /**
    * A 队员 is given its next 事项 with a message (R3-25). `later`: the message waits for the turn it is in to end, and so
    * does the 事项 — a handoff before then is still of the one it is on.
    */
@@ -433,7 +462,7 @@ export class SquadKeeper {
   handoff(s: Session, summary: string, stuck: boolean, woke: boolean): void {
     const at = new Date().toISOString();
     const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
-    this.store.setKv(SQUAD_HANDOFF_KEY + s.id, JSON.stringify({ at, stuck, turn: turn?.id ?? null } satisfies SquadHandoff));
+    this.store.setKv(SQUAD_HANDOFF_KEY + s.id, JSON.stringify({ at, stuck, turn: turn?.id ?? null, ...(stuck ? { text: cut(summary.trim(), 300) } : {}) } satisfies SquadHandoff));
     // Stuck is not handed over.
     if (!stuck) this.editMember(s.id, (m) => ({ ...m, items: itemsOf(m).map((x, i, all) => (i === all.length - 1 ? { ...x, handoffAt: at } : x)) }));
     const place = this.placeOf(s.id);

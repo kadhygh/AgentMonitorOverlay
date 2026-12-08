@@ -222,6 +222,8 @@ export interface SquadSession {
   item: string | null;
   items: SquadItem[];
   state: SquadState;
+  /** With `stuck`: where, in a line or two (R4-14); absent when nothing was said. */
+  stuck?: string;
   /** The commands it left running (its last turn over or not), oldest first. */
   background: Array<{ command: string; description: string | null; startedAt: string }>;
   /** Where it works. */

@@ -39,6 +39,13 @@ export function runningCommands(store: Store, sessionId: Id): SquadSession["back
   return store.listUnfinishedItems(sessionId).flatMap((i) => (i.type === "background" && i.state === "running" ? [{ command: i.command, description: i.description ?? null, startedAt: i.startedAt }] : []));
 }
 
+/** Where it is stuck, in a line or two: why its turn failed, or what it said at its handoff. */
+function stuckText(pass: Pick<Pass, "store">, s: Session): string {
+  const [turn] = pass.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
+  const why = turn?.type === "turn" && turn.state === "failed" ? turn.error || "出错停下了" : s.wake?.limit ? "碰到额度上限" : handoffOf(pass.store, s.id)?.text;
+  return (why ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
 /** The first that holds, in SQUAD_STATES' order. */
 export function stateOf(pass: Pick<Pass, "store" | "asking">, s: Session, background: SquadSession["background"]): SquadState {
   // A plan to review waits for the person's go-ahead too.
@@ -96,6 +103,8 @@ export function personOf(pass: Pass, s: Session, role: SquadSession["role"], par
   const m = pass.members[s.id];
   const ws = pass.store.getWorkspace(s.workspaceId);
   const background = runningCommands(pass.store, s.id);
+  const state = stateOf(pass, s, background);
+  const stuck = state === "stuck" ? stuckText(pass, s) : "";
   return {
     sessionId: s.id,
     title: s.title,
@@ -104,7 +113,8 @@ export function personOf(pass: Pass, s: Session, role: SquadSession["role"], par
     mode: m?.mode ?? null,
     item: m?.item ?? null,
     items: m ? itemsOf(m) : [],
-    state: stateOf(pass, s, background),
+    state,
+    ...(stuck ? { stuck } : {}),
     background,
     folder: ws?.path ?? null,
     project: ws ? (isCommon(ws) ? "公共" : ws.name) : null,

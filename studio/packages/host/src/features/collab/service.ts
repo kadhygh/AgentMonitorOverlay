@@ -1,4 +1,4 @@
-import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type DecisionCowork, type DecisionQuestion, type ChecklistItem, type Session } from "@amo-studio/protocol";
+import { inTurn, LOCAL_PERSON, sessionParty, type Id, type LocalMessageVia, type MessageOrigin, type TaskNote, type MailMessage, type MailRecipient, type DecisionRequest, type DecisionCowork, type DecisionQuestion, type DecisionSquad, type ChecklistItem, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { LocalMatters } from "./matters.js";
 import { LocalPendingSource } from "./pending-source.js";
@@ -180,10 +180,10 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
    * `cowork`: a 协作 主控's question to its own person (teamrelay/cowork.ts ask, 2026-11-26). `questions`: a card of several
    * (DecisionRequest.questions; at most 10, the rest is the AI's to ask later).
    */
-  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[]): DecisionRequest {
+  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[], itemIn?: string): DecisionRequest {
     const s = this.requireSession(sessionId);
     // 小队 (R3-4 A4): which 小队 and 哪件事, copied now (the session may leave it before the person answers).
-    const squad = squadTag(this.store, sessionId);
+    const squad = onItem(squadTag(this.store, sessionId), itemIn);
     const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}), ...(squad ? { squad } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
@@ -206,11 +206,11 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
   }
 
   /** 改 (2026-11-27): new question and options in place, the card marked 改过; the person's draft keeps what still fits (the card does). */
-  editDecision(id: Id, questionIn: unknown, optionsIn: unknown, questionsIn?: DecisionQuestion[], cowork?: DecisionCowork): DecisionRequest {
+  editDecision(id: Id, questionIn: unknown, optionsIn: unknown, questionsIn?: DecisionQuestion[], cowork?: DecisionCowork, itemIn?: string): DecisionRequest {
     const d = this.store.getDecision(id);
     if (!d || d.state !== "open") throw new HostError("conflict", `decision ${id} is not open`);
     const card = decisionCard(questionIn, optionsIn, questionsIn);
-    const next: DecisionRequest = { ...d, ...card, editedAt: new Date().toISOString(), ...(cowork ? { cowork } : {}) };
+    const next: DecisionRequest = { ...d, ...card, editedAt: new Date().toISOString(), ...(cowork ? { cowork } : {}), ...(d.squad ? { squad: onItem(d.squad, itemIn)! } : {}) };
     if (!card.questions) delete next.questions;
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });
@@ -384,6 +384,9 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     return next;
   }
 }
+
+/** Which 事项 the card is about, when the asker names one (R4-14: a 领队 asks about many). */
+const onItem = (squad: DecisionSquad | null, item: string | undefined): DecisionSquad | null => (squad && item?.trim() ? { ...squad, item: item.trim().slice(0, 120) } : squad);
 
 /** A decision card's text: the question, its options, and a card of several's questions, each cut to size (at most 10). */
 function decisionCard(questionIn: unknown, optionsIn: unknown, questionsIn?: DecisionQuestion[]): Pick<DecisionRequest, "question" | "options" | "questions"> {

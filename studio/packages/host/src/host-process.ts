@@ -26,6 +26,7 @@ import { amoToolsStale } from "./mcp/amo-mcp.js";
 import { nextListing } from "./mcp/slim.js";
 import { shellHelpEnv } from "./runtime/agent-env.js";
 import { acpCarded, cardInstructions, threadLoaded } from "./core/role.js";
+import { asksLeadFirst } from "./core/squads.js";
 import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager } from "./runtime/codex/server-manager.js";
@@ -340,6 +341,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
           return undefined;
         }
       },
+      askGate: (sessionId): string | null => asksLeadFirst(service.store, sessionId),
       approvalNote: (sessionId, toolName, args): string | undefined => amoApprovalNote(amoToolsFor(service, { sessionId }), toolName, args),
       roleGiven: (sessionId, how): void => {
         try {
@@ -372,6 +374,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
       // Only an explicit dir is passed down: otherwise the CLI is left to find ~/.claude (and ~/.claude.json) itself.
       ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
       accounts: claudeAccounts,
+      askGate: (sessionId): string | null => asksLeadFirst(service.store, sessionId),
       mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
       // AMO MCP 瘦身 (plans/mcp-size.md): listed, the session's groups; allowed and noted, every tool it may call.
       mcpTools: (sessionId): AmoTool[] => listedTools(service, { sessionId }),

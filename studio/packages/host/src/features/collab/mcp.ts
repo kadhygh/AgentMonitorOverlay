@@ -1,7 +1,23 @@
 import { z } from "zod";
-import type { Id } from "@amo-studio/protocol";
+import type { DecisionQuestion, Id } from "@amo-studio/protocol";
+import { asksLeadFirst, askPersonNow } from "../../core/squads.js";
 import { HostError } from "../../core/shared.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
+
+/**
+ * decision_request's question with the asker's pick and the background (R4-14): a card of one question, whose parts every
+ * card already draws. Without them the card is the plain one, as before.
+ */
+function askedWith(args: Record<string, unknown>): { options: unknown; questions?: DecisionQuestion[] } {
+  const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const recommend = text(args.recommend);
+  const detail = text(args.background);
+  const given = Array.isArray(args.options) ? args.options.map(text).filter(Boolean) : [];
+  if (!recommend && !detail) return { options: args.options ?? [] };
+  const options = given.length ? given : recommend ? [recommend] : [];
+  if (recommend && !options.includes(recommend)) throw new HostError("bad_request", "recommend 要和 options 里的一个写得一样");
+  return { options, questions: [{ text: text(args.question), options, ...(recommend ? { recommend } : {}), ...(detail ? { detail } : {}) }] };
+}
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
 export function collabTools({ service, caller }: ToolContext): AmoTool[] {
@@ -69,7 +85,7 @@ export function collabTools({ service, caller }: ToolContext): AmoTool[] {
                   : state === "queued"
                     ? "对方这一轮还没结束：等它停下就送进去。还没送到之前可以撤回（withdraw）或改写（edit）。"
                     : "已送进对方的会话。";
-          return { seq: m.seq, matter: matter ? `事项 ${matter.no}「${matter.title}」` : null, matterId: m.matter ?? null, to: m.to, state, note };
+          return { seq: m.seq, matter: matter ? `事项 ${matter.no}「${matter.title}」` : null, matterId: m.matter ?? null, to: m.to, state, note: [note, askPersonNow(service.store, c.sessionId, m.to.kind === "session" ? m.to.sessionId : null)].filter(Boolean).join("") };
         }),
     },
     {
@@ -89,8 +105,8 @@ export function collabTools({ service, caller }: ToolContext): AmoTool[] {
       name: "decision_request",
       title: "请求决策",
       description:
-        "Ask the person to decide something you should not decide alone (offer short options when you can). It is shown in the workbench's question popup and the Focus window; it does not block your turn. The answer comes into this conversation as a message once your turn is over. A subagent of yours (Claude's Task / Agent) does not ask: it writes what needs the person's word into what it hands back, and you ask. Things changed before they answered: withdraw (the id) takes the card back, edit (the id, with question and options) replaces it — do not leave them a stale question.",
-      inputSchema: { question: z.string().optional(), options: z.array(z.string()).optional(), withdraw: z.string().optional(), edit: z.string().optional() },
+        "Ask the person to decide what you should not decide alone (short options if you can). Shown in Studio and Focus; it does not block your turn: the answer comes into this conversation as a message once your turn is over. A subagent of yours (Claude's Task / Agent) does not ask: it hands back what needs the person's word, and you ask. Things changed before they answered: withdraw (the id) takes the card back, edit (the id, with question and options) replaces it. recommend: your pick, as in options; background: a line or two; item: which work.",
+      inputSchema: { question: z.string().optional(), options: z.array(z.string()).optional(), recommend: z.string().optional(), background: z.string().optional(), item: z.string().optional(), withdraw: z.string().optional(), edit: z.string().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
@@ -106,10 +122,14 @@ export function collabTools({ service, caller }: ToolContext): AmoTool[] {
           if (args.edit) {
             const d = service.collab.ownOpenDecision(c.sessionId, args.edit);
             if (d.cowork) throw new HostError("bad_request", `${d.id} 是协作里的卡片：用 cowork_ask 的 edit 改`);
-            const next = service.collab.editDecision(d.id, args.question, args.options ?? []);
+            const { options, questions } = askedWith(args);
+            const next = service.collab.editDecision(d.id, args.question, options, questions, undefined, args.item as string | undefined);
             return { id: next.id, state: next.state, note: "Changed in place (the card says 改过); the answer comes as before." };
           }
-          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, args.options);
+          const toLead = asksLeadFirst(service.store, c.sessionId);
+          if (toLead) throw new HostError("bad_request", toLead);
+          const { options, questions } = askedWith(args);
+          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, options, undefined, questions, args.item as string | undefined);
           return { id: d.id, state: d.state, note: "The answer comes into this conversation as a message once your turn is over." };
         }),
     },

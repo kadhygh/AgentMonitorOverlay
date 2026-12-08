@@ -77,6 +77,8 @@ export class CodexAsks {
     if ([...this.questions.values()].some((q) => q.profileId === handle.profileId && String(q.requestId) === String(r.id))) return;
     const raw = { method: r.method, ...(params.itemId ? { itemId: params.itemId } : {}), ...(params.turnId ? { turnId: params.turnId } : {}) };
     const questions = r.method === USER_INPUT ? inputQuestions(params.questions) : [];
+    const gate = questions.length ? this.core.askGate?.(s.id) : null;
+    if (gate) return handle.client.respond(r.id, { answers: Object.fromEntries(questions.map((q) => [q.id, { answers: [`[AMO Studio] ${gate}`] }])) });
     const item =
       r.method === USER_INPUT
         ? this.core.appendItem(s.id, { type: "question", source: "codex-input", questions, state: "pending" }, raw)

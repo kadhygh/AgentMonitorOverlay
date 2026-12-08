@@ -13,13 +13,16 @@ const PROFILES: ModelProfile[] = [{ id: "p-ds", label: "DS", runtime: "codex", p
 let store: Store;
 let servers: FakeServers;
 let runtime: CodexRuntime;
+/** What askGate answers (R4-14: a 队员 on 自动 asks its 领队 first). */
+let gate: string | null = null;
 let workspace: Workspace;
 let taskId: string;
 
 beforeEach(() => {
   store = new Store(":memory:");
   servers = new FakeServers(PROFILES);
-  runtime = new CodexRuntime({ store, servers, profiles: PROFILES });
+  gate = null;
+  runtime = new CodexRuntime({ store, servers, profiles: PROFILES, askGate: () => gate });
   workspace = store.addWorkspace({ path: "C:/sandbox/ws", name: "ws" });
   taskId = store.createTask({ title: "t", workspaceId: workspace.id }).id;
 });
@@ -72,6 +75,18 @@ describe("Codex questions", () => {
     await until(() => lastAgent(s.id).startsWith("FAKE-ANSWERS") && status(s.id) === "idle", "the reply");
     expect(lastAgent(s.id)).toBe('FAKE-ANSWERS: {"answers":{}}');
     expect(question(s.id)).toMatchObject({ state: "dismissed" });
+  });
+
+  it("a session that may not ask the person now (askGate, R4-14): the reason is the answer, nobody is asked; a form is shown as ever", async () => {
+    gate = "先用 mailbox_send 问领队";
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[ask]]" });
+    await until(() => lastAgent(s.id).startsWith("FAKE-ANSWERS") && status(s.id) === "idle", "the reply");
+    expect(lastAgent(s.id)).toContain("先用 mailbox_send 问领队");
+    expect(question(s.id)).toBeUndefined();
+    const f = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[form]]" });
+    await until(() => status(f.id) === "awaiting-answer", "the form");
+    await runtime.interrupt(f.id);
+    await until(() => status(f.id) === "idle", "idle");
   });
 
   it("cancels a pending question on interrupt", async () => {

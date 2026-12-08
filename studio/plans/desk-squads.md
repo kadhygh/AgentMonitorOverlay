@@ -150,7 +150,10 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 
 | `person` | 人直接对**队员**说的话（12-04，第二批 a）：写在它这一轮的 `turn` 行前面，一条消息一行 | `squad`、`session`、`task`、`project`、`text`（原文，最多 2000 字）。不算的：别的会话发来的、回报和留言（有 `origin` 的）、调度和领队的「传话」（`【…传话：…】` 开头）、「设为领队」时那句（`【调度把你设为…】`）、Studio 附在消息后面的角色卡变化；它的第一句话（开它的人写的）也不算 |
 | `asked` | 小队里的会话用 `decision_request` 问人（A4，12-04） | `squad`、`session`、`task`、`project`、`decision`（提问的 id）、`question`、`options` |
+| `mode` | 人在小队页改了队员的档位（R4-14） | `squad`、`session`、`task`、`project`、`by`、`before`、`after` |
 | `answered` | 人答了、不答了，或者它自己撤回 | `squad`、`session`、`task`、`project`、`decision`、`state`（`answered` / `declined` / `withdrawn`）、`answer?`、`reason?` |
+
+模型用自带的工具提问（AskUserQuestion、Codex 的 request_user_input，R4-14）写同样的 `asked` / `answered`，用 `questionItem`（对话里那一条的 id）代替 `decision`；计划审阅和表单不写。
 
 读的一方遇到不认识的 `type` 跳过。`asked` / `answered` 都不叫醒领队（`woke` 不写）。
 

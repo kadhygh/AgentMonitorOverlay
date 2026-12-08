@@ -644,4 +644,88 @@ describe("小队 第二批", () => {
     expect((await read({ full: true })).pending[0]?.text).toBe(long);
     await idle(b.id);
   }, 30_000);
+
+  /** The tool as the model calls it: what it reads back, an error's words too. */
+  const tool = async (sessionId: string, name: string, args: Record<string, unknown>) => {
+    const out = (await amoToolsFor(service, { sessionId }).find((t) => t.name === name)!.run(args as never)) as { isError?: boolean; content: Array<{ text: string }> };
+    return { error: !!out.isError, text: out.content[0]!.text };
+  };
+
+  /** Its newest message is replied to and the turn over. */
+  const answered = (id: string) =>
+    until(() => {
+      const items = store.listItems(id);
+      return store.getSession(id)!.status === "idle" && items.findLast((i) => i.type === "user" || i.type === "agent")?.type === "agent";
+    });
+
+  it("档位 changed by the person (R4-14): counts at once for who it asks, wakes nobody, is in the reports and its next message", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const member = await service.desk.startSession(lead.id, { text: "修列表", mode: "semi", item: "R4-2 · 列表" });
+    await idle(member.id);
+    const open = JSON.parse((await tool(member.id, "decision_request", { question: "按时间还是按名字排？", options: ["按时间", "按名字"], recommend: "按时间", background: "别处都按时间", item: "R4-3 · 排序" })).text) as { id: string };
+    expect(store.getDecision(open.id)).toMatchObject({ question: "按时间还是按名字排？", options: ["按时间", "按名字"], questions: [{ recommend: "按时间", detail: "别处都按时间" }], squad: { item: "R4-3 · 排序", role: "队员" } });
+    expect(await tool(member.id, "decision_request", { question: "x", options: ["a"], recommend: "b" })).toMatchObject({ error: true });
+
+    const [toLead, toMember] = [userTexts(lead.id).length, userTexts(member.id).length];
+    expect(() => service.desk.updateMember(member.id, { mode: "fast" })).toThrow(/mode/);
+    expect(() => service.desk.updateMember(lead.id, { mode: "auto" })).toThrow();
+    service.desk.updateMember(member.id, { mode: "auto" });
+    expect(reportLines(folder, squad.id).filter((l) => l.type === "mode")).toMatchObject([{ before: "semi", after: "auto", session: { id: member.id } }]);
+    expect(readMembers(store)[member.id]?.mode).toBe("auto");
+
+    // 自动: kept from the person and told whom to ask; the card asked before is still the person's to answer, its own to change.
+    const kept = await tool(member.id, "decision_request", { question: "要不要加筛选？", options: [] });
+    expect(kept.error).toBe(true);
+    expect(kept.text).toContain(lead.id);
+    expect(store.listDecisions().filter((d) => d.sessionId === member.id)).toHaveLength(1);
+    expect((await tool(member.id, "decision_request", { edit: open.id, question: "按时间排？", options: ["好", "不"] })).error).toBe(false);
+    service.collab.answerDecision(open.id, "好");
+    await until(() => userTexts(member.id).length > toMember);
+    await answered(member.id);
+    expect(userTexts(lead.id).length).toBe(toLead);
+    expect(userTexts(member.id).at(-1)).toContain("档位：自动");
+    // The answer on a card is not the person talking to it.
+    expect((await tool(member.id, "decision_request", { question: "再问一个", options: [] })).error).toBe(true);
+
+    // The person talks to it themselves: it may ask back. The 领队 writes next: no more.
+    await service.sessions.sendMessage(member.id, "这个你直接问我");
+    await answered(member.id);
+    expect((await tool(member.id, "decision_request", { question: "那要不要加筛选？", options: [] })).error).toBe(false);
+    await service.desk.message(lead.id, { sessionId: member.id, text: "先别动接口" });
+    await answered(member.id);
+    expect((await tool(member.id, "decision_request", { question: "接口呢？", options: [] })).error).toBe(true);
+    // The 领队 and one back on 半自动 ask as ever; without a 领队 there is nobody else to ask.
+    expect((await tool(lead.id, "decision_request", { question: "接口改不改？", options: [] })).error).toBe(false);
+    service.desk.updateMember(member.id, { mode: "semi" });
+    expect((await tool(member.id, "decision_request", { question: "接口？", options: [] })).error).toBe(false);
+    service.desk.updateMember(member.id, { mode: "auto" });
+    await idle(lead.id);
+    await service.sessions.archive(lead.id);
+    expect((await tool(member.id, "decision_request", { question: "领队不在了", options: [] })).error).toBe(false);
+  }, 30_000);
+
+  it("a question of the model's own is in the reports as a card's is; 卡住 says where (R4-14)", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const member = await service.desk.startSession(lead.id, { text: "先看看", mode: "semi", item: "R1 · 发布" });
+    await answered(member.id);
+    await service.sessions.sendMessage(member.id, "[[ask]]");
+    await until(() => store.getSession(member.id)!.status === "awaiting-answer");
+    const q = store.listItems(member.id).find((i): i is Extract<SessionItem, { type: "question" }> => i.type === "question")!;
+    await service.sessions.answerQuestion(member.id, q.id, { action: "answer", answers: [{ id: "target", selected: ["测试环境"] }, { id: "token", selected: [], other: "s3cret-value" }] });
+    await idle(member.id);
+    const lines = reportLines(folder, squad.id).filter((l) => l.questionItem);
+    expect(lines).toMatchObject([
+      { type: "asked", questionItem: q.id, session: { id: member.id } },
+      { type: "answered", questionItem: q.id, state: "answered" },
+    ]);
+    expect(lines[1]!.answer).toContain("测试环境");
+    expect(JSON.stringify(lines)).not.toContain("s3cret-value");
+    await tool(member.id, "handoff_submit", { summary: "缺一份备份\n做不下去", stuck: true });
+    expect(service.desk.squadsView().squads.find((x) => x.id === squad.id)!.sessions.find((x) => x.sessionId === member.id)).toMatchObject({ state: "stuck", stuck: expect.stringContaining("缺一份备份") });
+    await idle(lead.id);
+  }, 30_000);
 });

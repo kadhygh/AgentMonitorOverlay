@@ -4,6 +4,7 @@ import type { HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { SESSION_LOOK } from "../lib/status.js";
 import { PopThread } from "../task/PopThread.js";
+import { openSessionWindow } from "./windows/openSession.js";
 import { PopMenu, below, type Anchor } from "../task/TaskHead.js";
 
 // The 主控对话's inside (R3-6 第 2 批, 2026-12-03, plans/done/desk-windows.md): which of the 主控 task's sessions, the switch
@@ -104,6 +105,8 @@ export function LeadThread({ link, state, task, session, pick, toTask }: { link:
         const to = state.sessions.find((s) => s.id === id);
         if (to?.taskId === task.id && to.kind !== "sub") pick(id);
         else if (to?.taskId) toTask(to.taskId, id);
+        // A 小队's session without a task (a 队员 named over its 领队's composer, R4-14).
+        else if (to && !to.topicId) openSessionWindow(id);
       }}
       onForked={(s) => pick(s.id)}
     />
