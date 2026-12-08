@@ -35,6 +35,9 @@ export const UNFINISHED_ITEM = "(json_extract(body, '$.state') IN ('pending', 'r
 /** An id as newId makes it; others (a remote copy's, a test's) are looked for one by one. */
 const STUDIO_ID = /\b[a-z]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 
+/** The WAL file is cut back to this after a checkpoint (R4-18): one long transaction left it as big as it had been. */
+const WAL_LIMIT = 64 * 1024 * 1024;
+
 const attachmentsIn = (texts: readonly unknown[]): string[] => [...new Set(texts.flatMap((t) => (typeof t === "string" ? (t.match(ATTACHMENT_ID) ?? []) : [])))];
 
 export function newId(prefix: string): Id {
@@ -43,17 +46,22 @@ export function newId(prefix: string): Id {
 
 /**
  * SQLite-backed store (node:sqlite, works in Node 24 and Electron 44's Node). Single writer: only the Host opens it.
- * All methods are synchronous; callers emit HostEvents through `appendEvent` alongside each change they publish.
+ * All methods are synchronous; callers emit HostEvents through `appendEvent` alongside each change they publish, in one
+ * transaction with it, and tell them `afterCommit`.
  */
 export class Store extends DocumentStore {
   readonly db: DatabaseSync;
+  /** What waits for the commit (afterCommit), in order. */
+  private told: Array<() => void> = [];
 
   constructor(readonly path: string, private readonly now: () => Date = () => new Date()) {
     super();
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new DatabaseSync(path);
     try {
-      this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;");
+      this.db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000; PRAGMA synchronous = FULL; PRAGMA journal_size_limit = ${WAL_LIMIT};`);
+      // Upgrading the data still waits for the disk: it is rare, the person waits for it anyway, and what comes after a
+      // migration (old backups deleted, the platform keeping an older version to go back to) takes it as done.
       this.migrate();
       // R3-11 (2026-12-04): the items still under way, indexed. Every start asks each session for them (the runtimes settle
       // what the last Host left open), and without it SQLite read and parsed every item there is, several times: 8.5 s
@@ -61,6 +69,10 @@ export class Store extends DocumentStore {
       // shell's 20 s on a colleague's machine. Built once (1.3 s on that database), then a few rows. Not a migration: it
       // changes no table, so an older Studio still opens the data and keeps the index up to date without knowing it.
       this.db.exec(`CREATE INDEX IF NOT EXISTS items_unfinished ON items(session_id, seq) WHERE ${UNFINISHED_ITEM}`);
+      // R4-18 (2026-12-08, the user knows and agreed): from here a commit does not wait for the disk (5.8 ms → 0.1 ms an
+      // item). Power lost or a blue screen can take the last commits, never part of one nor the database; the Host ended
+      // or crashed takes none. What must not be taken back (files deleted for good): `flush` first.
+      this.db.exec("PRAGMA synchronous = NORMAL");
     } catch (err) {
       // Not left open: the file stays free for the newer Studio, and the Host can exit cleanly.
       this.db.close();
@@ -80,14 +92,48 @@ export class Store extends DocumentStore {
   transaction<T>(fn: () => T): T {
     if (this.db.isTransaction) return fn();
     this.db.exec("BEGIN IMMEDIATE");
+    // Still telling an earlier commit's (a listener writes): those stay.
+    const before = this.told.length;
+    let out: T;
     try {
-      const out = fn();
+      out = fn();
       this.db.exec("COMMIT");
-      return out;
     } catch (err) {
-      this.db.exec("ROLLBACK");
+      this.told.length = before;
+      // A commit that failed for the disk (full, an I/O error) may have rolled back by itself.
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
       throw err;
     }
+    if (!before) this.tell();
+    return out;
+  }
+
+  /**
+   * Runs `fn` once what is written now is committed: at once outside a transaction, after the outermost one's commit
+   * inside it, never when that rolls back. Windows and features hear of a change this way (R4-18): not before it is
+   * stored, and in the order it was.
+   */
+  afterCommit(fn: () => void): void {
+    if (this.db.isTransaction || this.told.length) this.told.push(fn);
+    else fn();
+  }
+
+  private tell(): void {
+    const failed: unknown[] = [];
+    for (let fn = this.told.shift(); fn; fn = this.told.shift()) {
+      try {
+        fn();
+      } catch (err) {
+        // The others still hear; the writer gets the first failure, as from a listener before.
+        failed.push(err);
+      }
+    }
+    if (failed.length) throw failed[0];
+  }
+
+  /** Everything committed so far is on the disk when this returns: before files it speaks of are deleted for good. */
+  flush(): void {
+    this.db.exec("PRAGMA wal_checkpoint(PASSIVE)");
   }
 
   private migrate(): void {
@@ -426,13 +472,19 @@ export class Store extends DocumentStore {
     return this.getSession(s.id)!;
   }
 
-  /** 远程 step 2: an item of a copied session as it came, under its own seq (new, or replacing the copy of it). */
-  putRemoteItem(item: SessionItem): { item: SessionItem; added: boolean } {
+  /**
+   * 远程 step 2: an item of a copied session as it came, under its own seq (new, or replacing the copy of it). `cut`:
+   * another item was there. A lost its last commits (power lost, R4-18) and went on from before them: what this computer
+   * has from there on is gone on A, and goes here too.
+   */
+  putRemoteItem(item: SessionItem): { item: SessionItem; added: boolean; cut: boolean } {
     const had = !!this.db.prepare("SELECT 1 FROM items WHERE id = ?").get(item.id);
     const { seq, ...body } = item;
+    const cut = !had && !!this.db.prepare("SELECT 1 FROM items WHERE session_id = ? AND seq = ?").get(item.sessionId, seq);
+    if (cut) this.db.prepare("DELETE FROM items WHERE session_id = ? AND seq >= ?").run(item.sessionId, seq);
     if (had) this.db.prepare("UPDATE items SET body = ? WHERE id = ?").run(JSON.stringify(body), item.id);
     else this.db.prepare("INSERT INTO items (session_id, seq, id, type, created_at, body) VALUES (?, ?, ?, ?, ?, ?)").run(item.sessionId, seq, item.id, item.type, item.createdAt, JSON.stringify(body));
-    return { item: this.getItem(item.id)!, added: !had };
+    return { item: this.getItem(item.id)!, added: !had, cut };
   }
 
   /** The highest seq of a session's items (0 when it has none). */
@@ -610,9 +662,8 @@ export class Store extends DocumentStore {
   }
 
   /**
-   * Many items of one session at once: one transaction. Each commit waits for the disk (synchronous = FULL, 2.5 ms on an
-   * SSD here), so thousands of appendItem in a row hold the Host for minutes (R4-11, 2026-12-08). Nobody is told: the
-   * caller publishes items.reloaded.
+   * Many items of one session at once: one transaction (R4-11, 2026-12-08: each commit waited for the disk then, and
+   * thousands of appendItem in a row held the Host for minutes). Nobody is told: the caller publishes items.reloaded.
    */
   appendItems(sessionId: Id, inputs: readonly SessionItemInput[]): void {
     this.transaction(() => {
@@ -638,8 +689,9 @@ export class Store extends DocumentStore {
     return next;
   }
 
-  listItems(sessionId: Id, afterSeq = 0): SessionItem[] {
-    return (this.db.prepare("SELECT * FROM items WHERE session_id = ? AND seq > ? ORDER BY seq").all(sessionId, afterSeq) as Row[]).map(toItem);
+  /** A session's items after `afterSeq`, oldest first; `limit`: only so many. */
+  listItems(sessionId: Id, afterSeq = 0, limit = -1): SessionItem[] {
+    return (this.db.prepare("SELECT * FROM items WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?").all(sessionId, afterSeq, limit) as Row[]).map(toItem);
   }
 
   /** The last `count` items of a session, oldest first. */
@@ -650,14 +702,14 @@ export class Store extends DocumentStore {
   /**
    * A session's items of a type whose body fields (dotted paths, e.g. `raw.turnId`) have these values, picked out by
    * SQLite rather than reading and parsing the whole session (2026-10-20: several callers did that per event or poll);
-   * oldest first, or the newest first with `newest`.
+   * oldest first, or the newest first with `newest`; `after`: only those after that seq.
    */
-  findItems(sessionId: Id, type: SessionItem["type"], where: Record<string, string | number | boolean> = {}, opts: { newest?: boolean; limit?: number } = {}): SessionItem[] {
+  findItems(sessionId: Id, type: SessionItem["type"], where: Record<string, string | number | boolean> = {}, opts: { newest?: boolean; limit?: number; after?: number } = {}): SessionItem[] {
     const keys = Object.keys(where);
     for (const k of keys) if (!/^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)*$/.test(k)) throw new Error(`bad item field ${k}`);
-    const sql = `SELECT * FROM items WHERE session_id = ? AND type = ?${keys.map((k) => ` AND json_extract(body, '$.${k}') = ?`).join("")} ORDER BY seq${opts.newest ? " DESC" : ""}${opts.limit ? ` LIMIT ${Math.floor(opts.limit)}` : ""}`;
+    const sql = `SELECT * FROM items WHERE session_id = ? AND seq > ? AND type = ?${keys.map((k) => ` AND json_extract(body, '$.${k}') = ?`).join("")} ORDER BY seq${opts.newest ? " DESC" : ""}${opts.limit ? ` LIMIT ${Math.floor(opts.limit)}` : ""}`;
     const values = keys.map((k) => (typeof where[k] === "boolean" ? (where[k] ? 1 : 0) : where[k]!));
-    return (this.db.prepare(sql).all(sessionId, type, ...values) as Row[]).map(toItem);
+    return (this.db.prepare(sql).all(sessionId, opts.after ?? 0, type, ...values) as Row[]).map(toItem);
   }
 
   /** Items still under way: a pending approval or question, a reply streaming, a tool, command, turn or compaction running. */

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { HostService } from "../../service.js";
@@ -93,6 +93,15 @@ describe("Claude terminal handoff", () => {
     await expect(service.sessions.sendMessage(s.id, "from studio")).rejects.toMatchObject({ code: "read_only" });
 
     await typeInTerminal(0, "from the terminal");
+    // Cut off half-way (R4-18): nothing came in and it is still the terminal's, so the next 收回 imports it once.
+    const before = items(s.id).length;
+    const spy = vi.spyOn(store, "updateSession").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    await expect(claude.reclaim(s.id)).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(items(s.id)).toHaveLength(before);
+    expect(session(s.id).writer).toBe("terminal-handoff");
     launcher.handles[0]!.exit();
     await until(() => session(s.id).writer === "workbench", "reclaimed on exit");
     expect(items(s.id).slice(-3).map((i) => [i.type, (i as { text?: string; markdown?: string; message?: string }).text ?? (i as { markdown?: string }).markdown ?? (i as { message?: string }).message])).toEqual([

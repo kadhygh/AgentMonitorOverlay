@@ -3,6 +3,10 @@ import type { Locator, Page } from "@playwright/test";
 
 /** Selects `text` inside `scope` (first match, may span inline elements) and right-clicks on the selection (scrolled into view first: a real click needs it on screen). */
 export async function selectAndRightClick(page: Page, scope: Locator, text: string): Promise<void> {
+  // The menu closes on a scroll, and the end of a turn scrolls the conversation: its row first, then past that scroll
+  // (R4-18: the reply shows sooner since a commit no longer waits for the disk, and the click came before the end).
+  await page.getByTestId("turn-fork").first().waitFor();
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => r())))));
   const box = await select(scope, text, true);
   await page.mouse.click(box.x, box.y, { button: "right" });
 }

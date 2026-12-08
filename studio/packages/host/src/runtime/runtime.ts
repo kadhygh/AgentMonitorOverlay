@@ -500,15 +500,19 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   }
 
   protected createSession(input: NewSessionInput): Session {
-    const s = this.store.createSession({ ...input, runtime: this.runtimeName, status: "idle", writer: "workbench" });
-    this.publish({ type: "session.upserted", session: s });
-    return s;
+    return this.store.transaction(() => {
+      const s = this.store.createSession({ ...input, runtime: this.runtimeName, status: "idle", writer: "workbench" });
+      this.publish({ type: "session.upserted", session: s });
+      return s;
+    });
   }
 
   protected updateSession(id: Id, patch: Parameters<Store["updateSession"]>[1]): Session {
-    const s = this.store.updateSession(id, patch);
-    this.publish({ type: "session.upserted", session: s });
-    return s;
+    return this.store.transaction(() => {
+      const s = this.store.updateSession(id, patch);
+      this.publish({ type: "session.upserted", session: s });
+      return s;
+    });
   }
 
   protected setStatus(id: Id, status: SessionStatus): void {
@@ -517,15 +521,18 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
   }
 
   protected appendItem(sessionId: Id, body: NewItemBody, raw?: { method: string; itemId?: string; turnId?: string }): SessionItem {
-    const item = this.store.appendItem({
-      ...body,
-      id: newId("i"),
-      sessionId,
-      createdAt: this.now().toISOString(),
-      ...(raw ? { raw: { runtime: this.runtimeName, ...raw } } : {}),
-    } as SessionItemInput);
-    this.publish({ type: "item.appended", item });
-    return item;
+    // The item and its event in one commit (R4-18).
+    return this.store.transaction(() => {
+      const item = this.store.appendItem({
+        ...body,
+        id: newId("i"),
+        sessionId,
+        createdAt: this.now().toISOString(),
+        ...(raw ? { raw: { runtime: this.runtimeName, ...raw } } : {}),
+      } as SessionItemInput);
+      this.publish({ type: "item.appended", item });
+      return item;
+    });
   }
 
   protected updateItem(itemId: Id, fn: (item: SessionItem) => SessionItem): void {
@@ -533,16 +540,16 @@ export abstract class RuntimeBase extends EventEmitter<RuntimeEvents> {
     if (!current) return;
     const next = fn(current);
     if (next === current) return;
-    this.publish({ type: "item.updated", item: this.store.replaceItem(next) });
+    this.store.transaction(() => this.publish({ type: "item.updated", item: this.store.replaceItem(next) }));
   }
 
   protected publish(event: HostEventInput): HostEvent {
     const persisted = this.store.appendEvent(event);
-    this.emit("event", persisted);
+    this.store.afterCommit(() => this.emit("event", persisted));
     return persisted;
   }
 
   protected emitTransient(event: HostEventInput): void {
-    this.emit("event", { ...event, seq: this.store.lastEventSeq() } as HostEvent);
+    this.store.afterCommit(() => this.emit("event", { ...event, seq: this.store.lastEventSeq() } as HostEvent));
   }
 }

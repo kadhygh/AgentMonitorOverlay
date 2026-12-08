@@ -295,7 +295,10 @@ export class RemoteCopies {
             const r = await this.ask<RemoteItemsAnswer>(peer, REMOTE_KINDS.items, { sessionId, since });
             // Many: written quietly, the windows told once at the end (LIVE_ITEMS).
             if (!quiet && (r.more || r.items.length > LIVE_ITEMS)) quiet = true;
-            for (const item of r.items) this.putItem(item, quiet);
+            // A page is one commit (R4-18): one each held this computer 1.0–1.5 s a page.
+            this.store.transaction(() => {
+              for (const item of r.items) this.putItem(item, quiet);
+            });
             if (!r.more || !r.items.length) break;
             since = r.items[r.items.length - 1]!.seq;
           }
@@ -312,8 +315,12 @@ export class RemoteCopies {
   /** `quiet`: stored only; the windows are told by items.reloaded when the catch-up ends. */
   private putItem(item: SessionItem, quiet = false): void {
     const taskId = this.store.getSession(item.sessionId)?.taskId;
-    const { item: stored, added } = this.store.putRemoteItem(taskId ? this.images.localize(taskId, item) : item);
-    if (!quiet) this.publish({ type: added ? "item.appended" : "item.updated", item: stored });
+    this.store.transaction(() => {
+      const { item: stored, added, cut } = this.store.putRemoteItem(taskId ? this.images.localize(taskId, item) : item);
+      if (quiet) return;
+      if (cut) this.publish({ type: "items.reloaded", sessionId: item.sessionId });
+      else this.publish({ type: added ? "item.appended" : "item.updated", item: stored });
+    });
   }
 
   /** The copy of a session of `peer`'s, while its task is still granted. */
@@ -368,8 +375,9 @@ export class RemoteCopies {
         const s = this.liveCopy(peer, p.item.sessionId);
         if (!s) return;
         const last = this.store.lastItemSeq(s.id);
-        if (this.store.getItem(p.item.id) || p.item.seq === last + 1) this.putItem(p.item);
-        else if (p.item.seq > last + 1) later(() => this.catchUp(peer, s.id));
+        // One not known at a seq already here: A went on from before its last commits (putRemoteItem's `cut`).
+        if (this.store.getItem(p.item.id) || p.item.seq <= last + 1) this.putItem(p.item);
+        else later(() => this.catchUp(peer, s.id));
         return;
       }
       case "open": {

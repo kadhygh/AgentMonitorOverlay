@@ -336,12 +336,16 @@ export class SquadKeeper {
     if (s.archivedAt || s.kind === "sub" || inTurnish(s)) return;
     const place = this.placeOf(s.id);
     if (!place) return;
-    const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
+    const [turn, earlier] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 2 });
     if (!turn || turn.type !== "turn" || turn.state === "running") return;
     const key = `desk-report-turn:${s.id}`;
-    if (this.store.getKv(key)?.value === turn.id) return;
+    const told = this.store.getKv(key)?.value;
+    if (told === turn.id) return;
+    // Counted on from the last line's turn: counting them all reads the whole conversation (R4-18).
+    const before = readLast(this.store)[s.id]?.turn;
+    const toldTurn = told && before ? this.store.getItem(told) : undefined;
+    const n = (toldTurn && before ? before : 0) + this.store.findItems(s.id, "turn", {}, { after: toldTurn?.seq ?? 0 }).length;
     this.store.setKv(key, turn.id);
-    const n = this.store.findItems(s.id, "turn").length;
     const state = turn.state === "failed" ? "failed" : turn.state === "interrupted" ? "stopped" : s.wake?.limit ? "limit" : "done";
     const [last] = this.store.findItems(s.id, "agent", {}, { newest: true, limit: 1 });
     const reply = last && last.type === "agent" && last.createdAt >= turn.startedAt ? last.markdown.trim() : "";
@@ -360,7 +364,7 @@ export class SquadKeeper {
       state,
       ...(turn.state === "failed" && turn.error ? { error: turn.error.slice(0, 500) } : {}),
       reply: reply.length > REPLY_MAX ? `${reply.slice(0, REPLY_MAX)}…` : reply,
-      commits: this.commits(s.id, turn),
+      commits: this.commits(s.id, turn, earlier?.seq ?? 0),
       woke,
     });
     const lastMap = readLast(this.store);
@@ -377,12 +381,12 @@ export class SquadKeeper {
   private personSaid(sessionId: Id): Array<{ at: string; text: string }> {
     const key = `desk-report-person:${sessionId}`;
     const after = Number(this.store.getKv(key)?.value ?? "0");
-    const users = this.store.findItems(sessionId, "user");
-    const first = users[0]?.id;
+    const users = this.store.findItems(sessionId, "user", {}, { after });
+    const first = this.store.findItems(sessionId, "user", {}, { limit: 1 })[0]?.id;
     const last = users.at(-1);
-    if (last && last.seq > after) this.store.setKv(key, String(last.seq));
+    if (last) this.store.setKv(key, String(last.seq));
     return users.flatMap((u) => {
-      const text = u.id !== first && u.seq > after ? personTyped(u) : null;
+      const text = u.id !== first ? personTyped(u) : null;
       return text ? [{ at: u.createdAt, text: cut(text, PERSON_MAX) }] : [];
     });
   }
@@ -412,10 +416,13 @@ export class SquadKeeper {
     else this.write(d.squad.id, { type: "answered", at: d.answeredAt ?? d.withdrawnAt ?? new Date().toISOString(), ...base, question: cut(d.question.split("\n")[0] ?? "", 200), state: d.state, ...(d.answer ? { answer: cut(d.answer, PERSON_MAX) } : {}), ...(d.declineReason ? { reason: d.declineReason } : {}) });
   }
 
-  /** The commits a turn made, as its commands printed them (worktrees too); best effort, never made up. */
-  private commits(sessionId: Id, turn: Extract<SessionItem, { type: "turn" }>): string[] {
+  /**
+   * The commits a turn made, as its commands printed them (worktrees too); best effort, never made up. Read from the turn
+   * before on (`after`), not the whole conversation (R4-18: 438 ms of 20 000 items at every turn's end).
+   */
+  private commits(sessionId: Id, turn: Extract<SessionItem, { type: "turn" }>, after: number): string[] {
     const out: string[] = [];
-    for (const item of this.store.findItems(sessionId, "tool")) {
+    for (const item of this.store.findItems(sessionId, "tool", {}, { after })) {
       if (item.type !== "tool" || item.createdAt < turn.startedAt || !item.detail) continue;
       for (const m of item.detail.matchAll(COMMIT_LINE)) if (!out.includes(m[1]!)) out.push(m[1]!);
     }

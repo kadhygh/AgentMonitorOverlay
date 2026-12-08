@@ -11,16 +11,26 @@ import { describeToolUse, toolResultText } from "./tool-use.js";
 // Claude Code's own transcripts of Studio's sessions (stage 16 split out of claude-runtime.ts): whether one exists,
 // reading it, and importing what a terminal added while the session was handed off.
 
-/** In-process SDK helpers (forkSession, getSessionMessages) read CLAUDE_CONFIG_DIR from this process. */
-export async function withConfigDir<T>(home: ClaudeHome, fn: () => Promise<T>): Promise<T> {
-  const previous = process.env.CLAUDE_CONFIG_DIR;
-  process.env.CLAUDE_CONFIG_DIR = home.dir;
-  try {
-    return await fn();
-  } finally {
-    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-    else process.env.CLAUDE_CONFIG_DIR = previous;
-  }
+let configDirFree: Promise<unknown> = Promise.resolve();
+
+/**
+ * In-process SDK helpers (forkSession, getSessionMessages) read CLAUDE_CONFIG_DIR from this process. One at a time
+ * (R4-18, 2026-12-08): two at once read each other's dir, and the one that ended last left its own behind for the whole
+ * Host. Never one inside another: it would wait for itself.
+ */
+export function withConfigDir<T>(home: ClaudeHome, fn: () => Promise<T>): Promise<T> {
+  const run = configDirFree.then(async () => {
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = home.dir;
+    try {
+      return await fn();
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+    }
+  });
+  configDirFree = run.catch(() => undefined);
+  return run;
 }
 
 export function readTranscript(ref: string, dir: string, home: ClaudeHome) {
@@ -57,15 +67,8 @@ export function lookForTranscript(ref: string, configDir: string): "here" | "non
   }
 }
 
-/**
- * Turns transcript messages (written by a terminal) into items; returns how many were added. In one transaction (R4-11,
- * 2026-12-08): each commit waits for the disk, and a long conversation taken over held the Host as a 分支 did.
- */
+/** Turns transcript messages (written by a terminal) into items; returns how many were added. In the caller's transaction: all of them or none. */
 export function importTranscript(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>): number {
-  return core.store.transaction(() => importMessages(core, sessionId, cwd, messages));
-}
-
-function importMessages(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>): number {
   let added = 0;
   const tools = new Map<string, Id>();
   for (const m of messages) {

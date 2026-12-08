@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
-import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
+import type { HostErrorCode, HostEvent, Id, ModelProfile, Session, SessionItem, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { isCommon } from "@amo-studio/protocol";
-import { type HostEventInput, type Store } from "./store/store.js";
+import { type HostEventInput, type SessionItemInput, type Store } from "./store/store.js";
 import type { SessionRuntimeApi } from "./runtime/runtime.js";
 import type { CredentialReader, CredentialStore } from "./runtime/credentials.js";
 import type { TerminalLauncher } from "./terminal/launcher.js";
@@ -275,10 +275,25 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   }
 
   publish(event: HostEventInput): HostEvent {
-    return step(`event ${event.type}`, () => {
-      const persisted = this.store.appendEvent(event);
-      this.emit("event", persisted);
-      return persisted;
+    const persisted = this.store.appendEvent(event);
+    this.store.afterCommit(() => step(`event ${event.type}`, () => this.emit("event", persisted)));
+    return persisted;
+  }
+
+  /** Studio's own row in a session, and its event, in one commit (R4-18). */
+  appendItem(input: SessionItemInput): SessionItem {
+    return this.store.transaction(() => {
+      const item = this.store.appendItem(input);
+      this.publish({ type: "item.appended", item });
+      return item;
+    });
+  }
+
+  replaceItem(next: SessionItem): SessionItem {
+    return this.store.transaction(() => {
+      const item = this.store.replaceItem(next);
+      this.publish({ type: "item.updated", item });
+      return item;
     });
   }
 

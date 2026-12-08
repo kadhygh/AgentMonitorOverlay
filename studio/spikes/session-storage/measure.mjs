@@ -132,15 +132,17 @@ const PARTS = {
     const noisy = process.env.AMO_MEASURE_BUSY === "1" ? forkProcess(new URL(import.meta.url), ["--busy-disk"], { env: { ...process.env, AMO_MEASURE_DIR: dir } }) : null;
     if (noisy) await new Promise((r) => setTimeout(r, 1000));
     const N = Number(process.env.AMO_MEASURE_N ?? 1500);
-    for (const sync of ["FULL", "NORMAL"]) {
-      const { store, ids } = seed(join(dir, `w-${sync}.db`), [{ n: 1000 }]);
+    // Before R4-18: FULL, the item and its event a commit each. Now: NORMAL, one commit.
+    for (const [sync, one] of [["FULL", false], ["NORMAL", false], ["NORMAL", true]]) {
+      const { store, ids } = seed(join(dir, `w-${sync}-${one}.db`), [{ n: 1000 }]);
       store.db.exec(`PRAGMA synchronous = ${sync}`);
       const each = [];
       const [t] = ms(() => {
-        for (let i = 0; i < N; i++) each.push(ms(() => store.appendEvent({ type: "item.appended", item: store.appendItem(item(ids[0], i)) }))[0]);
+        const put = (i) => store.appendEvent({ type: "item.appended", item: store.appendItem(item(ids[0], i)) });
+        for (let i = 0; i < N; i++) each.push(ms(() => (one ? store.transaction(() => put(i)) : put(i)))[0]);
       });
       each.sort((a, b) => a - b);
-      console.log(`   ${sync}: ${N} items one by one (append + event, 2 commits each) ${r1(t)} ms; one item median ${r1(each[N >> 1])}, 95% ${r1(each[Math.floor(N * 0.95)])}, worst ${r1(each[N - 1])} ms`);
+      console.log(`   ${sync}: ${N} items one by one (append + event, ${one ? "1 commit" : "2 commits"} each) ${r1(t)} ms; one item median ${each[N >> 1].toFixed(2)}, 95% ${r1(each[Math.floor(N * 0.95)])}, worst ${r1(each[N - 1])} ms`);
       store.close();
     }
     for (const n of noisy ? [5000] : [5000, 20000, 100000]) {
@@ -167,7 +169,12 @@ const PARTS = {
       const a = run();
       const [tools] = ms(() => store.findItems(ids[0], "tool"));
       const [turns] = ms(() => store.findItems(ids[0], "turn").length);
-      console.log(`   ${n} items (${r1(a.mb)} MB): GET items ${r1(a.read)} + ${r1(a.json)} ms; 小队 turn end: all tools ${r1(tools)}, all turns ${r1(turns)} ms`);
+      const [now] = ms(() => {
+        const [, earlier] = store.findItems(ids[0], "turn", {}, { newest: true, limit: 2 });
+        store.findItems(ids[0], "tool", {}, { after: earlier.seq });
+        store.findItems(ids[0], "turn", {}, { after: earlier.seq });
+      });
+      console.log(`   ${n} items (${r1(a.mb)} MB): GET items ${r1(a.read)} + ${r1(a.json)} ms; 小队 turn end: all tools ${r1(tools)}, all turns ${r1(turns)} ms; now ${r1(now)} ms`);
       store.close();
     }
   },
@@ -178,11 +185,19 @@ const PARTS = {
     const { itemForPeer } = await import(dist("features/remote/files.js"));
     for (const n of [5000, 20000]) {
       const { store, ids } = seed(join(dir, `a-${n}.db`), [{ n }]);
-      // As RemoteGrants.items: every page reads and parses everything left.
-      const page = (since) => {
+      // As RemoteGrants.items: before R4-18 every page read and parsed everything left, now 100 at a time.
+      function* rows(since, read) {
+        for (;;) {
+          const got = store.listItems(ids[0], since, read);
+          yield* got;
+          if (read < 0 || got.length < read) return;
+          since = got.at(-1).seq;
+        }
+      }
+      const page = (since, read) => {
         const out = [];
         let bytes = 0;
-        for (const it of store.listItems(ids[0], since)) {
+        for (const it of rows(since, read)) {
           const f = itemForPeer(fitItem(it), "C:/x");
           const b = Buffer.byteLength(JSON.stringify(f));
           if (out.length && (bytes + b > 600_000 || out.length >= 400)) return { out, more: true };
@@ -191,31 +206,34 @@ const PARTS = {
         }
         return { out, more: false };
       };
-      let pages = 0, total = 0, worst = 0, since = 0;
-      const all = [];
-      for (;;) {
-        const [t, p] = ms(() => page(since));
-        pages++;
-        total += t;
-        worst = Math.max(worst, t);
-        all.push(p.out);
-        if (!p.more) break;
-        since = p.out.at(-1).seq;
+      let all;
+      for (const read of [-1, 100]) {
+        let total = 0, worst = 0, since = 0;
+        all = [];
+        for (;;) {
+          const [t, p] = ms(() => page(since, read));
+          total += t;
+          worst = Math.max(worst, t);
+          all.push(p.out);
+          if (!p.more) break;
+          since = p.out.at(-1).seq;
+        }
+        console.log(`   ${n} items, the serving side, ${read < 0 ? "before" : "now"}: ${all.length} pages, ${r1(total)} ms in all, one page at most ${r1(worst)} ms`);
       }
-      console.log(`   ${n} items, the serving side: ${pages} pages, ${r1(total)} ms in all, one page at most ${r1(worst)} ms`);
       store.close();
-      const b = seed(join(dir, `b-${n}.db`), [{ n: 0 }]);
-      let wTotal = 0, wWorst = 0;
-      for (const p of all.slice(0, 12)) {
-        const [t] = ms(() => {
-          for (const it of p) b.store.putRemoteItem({ ...it, sessionId: b.ids[0] });
-        });
-        wTotal += t;
-        wWorst = Math.max(wWorst, t);
+      for (const now of [false, true]) {
+        const b = seed(join(dir, `b-${n}-${now}.db`), [{ n: 0 }]);
+        if (!now) b.store.db.exec("PRAGMA synchronous = FULL");
+        let total = 0, worst = 0;
+        for (const p of all.slice(0, 12)) {
+          const put = () => p.forEach((it) => b.store.putRemoteItem({ ...it, sessionId: b.ids[0] }));
+          const [t] = ms(() => (now ? b.store.transaction(put) : put()));
+          total += t;
+          worst = Math.max(worst, t);
+        }
+        console.log(`   the copy, ${now ? "now" : "before"}: ${all.slice(0, 12).reduce((x, p) => x + p.length, 0)} items ${r1(total)} ms, one page at most ${r1(worst)} ms`);
+        b.store.close();
       }
-      const wrote = all.slice(0, 12).reduce((x, p) => x + p.length, 0);
-      console.log(`   the copy: ${wrote} items one by one ${r1(wTotal)} ms, one page at most ${r1(wWorst)} ms`);
-      b.store.close();
     }
   },
 

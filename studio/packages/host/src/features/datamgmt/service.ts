@@ -156,6 +156,8 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
         await breathe();
       }
       if (unused.size) for (const att of this.store.attachmentsElsewhere(PURGING_KEY)) unused.delete(att);
+      // Power lost after this must not bring the conversation back without its pictures (R4-18).
+      if (unused.size) this.store.flush();
       const dir = this.f.attachments.dir();
       // `<id>.json`, `<id>.png`, and `<id>-<name>` (a file from a paired device; until R4-15 only its .json went).
       for (const name of unused.size && existsSync(dir) ? readdirSync(dir) : []) if (unused.has(name.slice(0, ATTACHMENT_ID_LENGTH))) await rm(join(dir, name), { force: true });

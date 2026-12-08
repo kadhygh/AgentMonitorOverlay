@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ModelProfile, OutsideSessionList, OutsideSessionPreview, Session, SessionItem, Workspace } from "@amo-studio/protocol";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { HostEvent, ModelProfile, OutsideSessionList, OutsideSessionPreview, Session, SessionItem, Workspace } from "@amo-studio/protocol";
 import { MOCK_CLAUDE_MODEL, removeTempDir, startMockAnthropic, type ClaudeMockServer, mockClaudeProvider } from "@amo-studio/testkit";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -154,6 +154,38 @@ describe("接续已有会话 (Claude)", () => {
     expect((items(other.id)[0] as { message: string }).message).toMatch(/压缩过上下文/);
     expect(store.getSession(other.id)!.status).not.toBe("running");
   }, 180_000);
+
+  it("cut off half-way leaves nothing: no session, no copy, nobody told; then it can be taken on (R4-18)", async () => {
+    const folder = join(root, "half-way");
+    const ref = writeTranscript(folder, "cli", [["q1", "r1"], ["q2", "r2"], ["q3", "r3"]]);
+    const before = store.listSessions().length;
+    const told: string[] = [];
+    const hear = (e: HostEvent) => void ((e.type === "session.upserted" || e.type === "item.appended") && told.push(e.type));
+    service.on("event", hear);
+    const real = store.appendItem.bind(store);
+    let n = 0;
+    const spy = vi.spyOn(store, "appendItem").mockImplementation((input) => {
+      if (++n === 4) throw new Error("disk full");
+      return real(input);
+    });
+    const start = () => claude.startSession({ taskId: null, topicId: null, profileId: "claude-sub", workspace, resumeFrom: ref });
+    await expect(start()).rejects.toThrow("disk full");
+    spy.mockRestore();
+    expect(n).toBe(4);
+    expect(store.listSessions()).toHaveLength(before);
+    expect(store.getKv(adoptedKey(ref))).toBeUndefined();
+    expect(told).toEqual([]);
+    expect(readdirSync(projectDir(folder))).toEqual([`${ref}.jsonl`]);
+
+    // Clicked twice: one of them.
+    const both = await Promise.allSettled([start(), start()]);
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const s = both.find((r) => r.status === "fulfilled")!.value;
+    expect(userTexts(s.id)).toEqual(["q1", "q2", "q3"]);
+    expect(told.slice(0, 2)).toEqual(["session.upserted", "item.appended"]);
+    expect(readdirSync(projectDir(folder)).sort()).toEqual([`${ref}.jsonl`, `${s.runtimeRef}.jsonl`].sort());
+    service.off("event", hear);
+  }, 60_000);
 
   it("refuses what cannot be taken on", async () => {
     await expect(service.tasks.createTask({ workspaceId: workspace.id, firstSession: { profileId: "claude-mock", resumeFrom: randomUUID() } })).rejects.toThrow(/Claude 订阅/);

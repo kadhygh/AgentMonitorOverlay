@@ -215,6 +215,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     }
     this.squads.repath();
     if (!adopt) this.services.repath(from, to);
+    // The folder is at its new place for good: where it is must not be lost with the power (R4-18).
+    this.store.flush();
     this.lastSnapshot.clear();
     this.writeSnapshot();
     this.startWatching();

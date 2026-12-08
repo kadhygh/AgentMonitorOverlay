@@ -244,8 +244,33 @@ describe("remote tasks between two Hosts (step 2)", () => {
     for (let i = 0; i < 450; i++) a.store.appendItem({ id: `away-${i}`, sessionId: session.id, createdAt: new Date().toISOString(), type: "notice", level: "info", message: `离开时的第 ${i} 条` });
     const seen: HostEvent[] = [];
     b.service.on("event", (e: HostEvent) => seen.push(e));
+    // R4-18: B commits a page once, A reads only what a page takes (not all that is left, every page).
+    let commits = 0;
+    let within = 0;
+    const exec = b.store.db.exec.bind(b.store.db);
+    const put = b.store.putRemoteItem.bind(b.store);
+    const list = a.store.listItems.bind(a.store);
+    let read = 0;
+    const spies = [
+      vi.spyOn(b.store.db, "exec").mockImplementation((sql) => (sql === "COMMIT" && commits++, exec(sql))),
+      vi.spyOn(b.store, "putRemoteItem").mockImplementation((item) => {
+        if (item.id.startsWith("away-") && b.store.db.isTransaction) within++;
+        if (item.id === "away-0") commits = 0;
+        return put(item);
+      }),
+      vi.spyOn(a.store, "listItems").mockImplementation((...args) => {
+        const out = list(...args);
+        read += out.length;
+        return out;
+      }),
+    ];
     b.restart();
     await until(() => b.store.getItem("away-449"), Boolean, "B caught up");
+    for (const spy of spies) spy.mockRestore();
+    expect(within).toBe(450);
+    expect(commits).toBeGreaterThan(0);
+    expect(commits).toBeLessThanOrEqual(5);
+    expect(read).toBeLessThan(650);
     await until(() => seen.filter((e) => e.type === "items.reloaded"), (r) => r.length > 0, "told once");
     expect(items(b, session.id).filter((i) => i.id.startsWith("away-")).length).toBe(450);
     // Not one by one.
@@ -267,6 +292,21 @@ describe("remote tasks between two Hosts (step 2)", () => {
     await until(() => b.store.getItem("brief-2"), Boolean, "B caught up again");
     await until(() => seen.filter((e) => e.type === "item.appended" && e.item.id.startsWith("brief-")), (r) => r.length === 3, "one by one");
     expect(seen.some((e) => e.type === "items.reloaded")).toBe(false);
+  }, 60_000);
+
+  it("A lost its last commits (power lost, R4-18) and went on: B's copy follows A", async () => {
+    const { a, b, toB } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    await until(() => agentTexts(b, session.id), (t) => t.includes("FAKE: 第一句"), "B has the first reply");
+    const add = (id: string) => a.service.appendItem({ id, sessionId: session.id, createdAt: new Date().toISOString(), type: "notice", level: "info", message: id });
+    for (const id of ["kept", "lost-1", "lost-2", "lost-3"]) add(id);
+    await until(() => b.store.getItem("lost-3"), Boolean, "B has them");
+    a.store.db.prepare("DELETE FROM items WHERE id LIKE 'lost-%'").run();
+    add("after-1");
+    add("after-2");
+    await until(() => b.store.getItem("after-2"), Boolean, "B has what came after");
+    expect(items(b, session.id).map((i) => [i.seq, i.id])).toEqual(items(a, session.id).map((i) => [i.seq, i.id]));
   }, 60_000);
 
   it("A away: B cannot send (said why) and catches up once A is back; a question is answered from B", async () => {

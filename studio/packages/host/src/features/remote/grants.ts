@@ -56,6 +56,8 @@ const id = (v: unknown, name: string): string => {
 /** Biggest piece of items one answer carries (the server passes frames up to 1 MB). */
 const ITEMS_BYTES = 600_000;
 const ITEMS_MAX = 400;
+/** Read so many at a time (R4-18): every page read all the rest of the conversation, 14.7 s in all for 20 000 items. */
+const ITEMS_READ = 100;
 /** An item bigger than this goes with its long texts cut. */
 const ITEM_BYTES = 300_000;
 const CUT = 40_000;
@@ -391,14 +393,18 @@ export class RemoteGrants {
     const out: SessionItem[] = [];
     let bytes = 0;
     const root = this.taskRoot(this.taskIdOf(sessionId));
-    for (const it of this.store.listItems(sessionId, since)) {
-      const fitted = itemForPeer(fitItem(it), root);
-      const n = Buffer.byteLength(JSON.stringify(fitted));
-      if (out.length && (bytes + n > ITEMS_BYTES || out.length >= ITEMS_MAX)) return { items: out, more: true };
-      out.push(fitted);
-      bytes += n;
+    for (let from = since; ; ) {
+      const read = this.store.listItems(sessionId, from, ITEMS_READ);
+      for (const it of read) {
+        const fitted = itemForPeer(fitItem(it), root);
+        const n = Buffer.byteLength(JSON.stringify(fitted));
+        if (out.length && (bytes + n > ITEMS_BYTES || out.length >= ITEMS_MAX)) return { items: out, more: true };
+        out.push(fitted);
+        bytes += n;
+      }
+      if (read.length < ITEMS_READ) return { items: out, more: false };
+      from = read.at(-1)!.seq;
     }
-    return { items: out, more: false };
   }
 
   /** One command from a paired device, answered (an error too: it is said, never thrown at the connection). */

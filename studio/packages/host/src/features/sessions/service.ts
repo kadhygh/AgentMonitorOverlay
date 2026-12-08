@@ -409,7 +409,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     }
     if (copied.length) this.publish({ type: "items.reloaded", sessionId: child.id });
     const from = s.title || "会话";
-    this.publish({ type: "item.appended", item: this.store.appendItem({ type: "notice", level: "info", message: pick ? `从「${from}」第 ${pick.n} 轮分出：上面是原会话到这一轮为止的对话，原会话不受影响。` : `从「${from}」分出，原会话不受影响。`, id: newId("i"), sessionId: child.id, createdAt: new Date().toISOString() } as SessionItemInput) });
+    this.host.appendItem({ type: "notice", level: "info", message: pick ? `从「${from}」第 ${pick.n} 轮分出：上面是原会话到这一轮为止的对话，原会话不受影响。` : `从「${from}」分出，原会话不受影响。`, id: newId("i"), sessionId: child.id, createdAt: new Date().toISOString() } as SessionItemInput);
     const session = pick ? this.store.setSessionForkOf(child.id, { sessionId: s.id, turn: pick.n }) : this.store.getSession(child.id)!;
     this.publish({ type: "session.upserted", session });
     return session;
@@ -969,14 +969,14 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    */
   private personSince(s: Session): string {
     const key = REPORT_PERSON_KEY + s.id;
-    const users = this.store.findItems(s.id, "user");
     const marked = this.store.getKv(key)?.value;
-    const after = marked !== undefined ? Number(marked) || 0 : this.personToldBefore(s, users);
-    const first = users[0]?.id;
+    const after = marked !== undefined ? Number(marked) || 0 : this.personToldBefore(s);
+    const users = this.store.findItems(s.id, "user", {}, { after });
+    const first = this.store.findItems(s.id, "user", {}, { limit: 1 })[0]?.id;
     const last = users.at(-1);
-    if (last && last.seq > after) this.store.setKv(key, String(last.seq));
+    if (last) this.store.setKv(key, String(last.seq));
     const said = users.flatMap((u) => {
-      const text = u.id !== first && u.seq > after ? personTyped(u) : null;
+      const text = u.id !== first ? personTyped(u) : null;
       return text ? [{ createdAt: u.createdAt, text }] : [];
     });
     if (!said.length) return "";
@@ -1004,13 +1004,13 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
    * before then carried every word since its start — the AMO 维护 领队 got 「12-03 21:07：先修 main.ts:613…」 with a report
    * of 12-04, said a day before, long dealt with. By the times here: a report has no item of the session to count by.
    */
-  private personToldBefore(s: Session, users: SessionItem[]): number {
+  private personToldBefore(s: Session): number {
     const last = this.store
       .listMailFrom(s.id)
       .filter((m) => m.via === "report" && m.to.kind === "session" && m.to.sessionId === s.reportTo)
       .at(-1);
     if (!last) return 0;
-    return users.filter((u) => u.createdAt <= last.createdAt).at(-1)?.seq ?? 0;
+    return this.store.findItems(s.id, "user").filter((u) => u.createdAt <= last.createdAt).at(-1)?.seq ?? 0;
   }
 
   /** How a session started with session_start wakes its caller (REPORT_WHEN_KEY): each turn, or only at a handoff or when stuck. */

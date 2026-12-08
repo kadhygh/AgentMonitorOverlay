@@ -92,7 +92,7 @@ export class SessionInbox extends Feature {
   withdraw(sessionId: Id, itemId: Id): boolean {
     const it = this.store.getItem(itemId);
     if (it?.type !== "user" || it.sessionId !== sessionId || it.delivery !== "held") return false;
-    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...it, delivery: "withdrawn" }) });
+    this.host.replaceItem({ ...it, delivery: "withdrawn" });
     if (!this.held(sessionId).length) this.forget(sessionId);
     return true;
   }
@@ -101,7 +101,7 @@ export class SessionInbox extends Feature {
   rewrite(sessionId: Id, itemId: Id, text: string): boolean {
     const it = this.store.getItem(itemId);
     if (it?.type !== "user" || it.sessionId !== sessionId || it.delivery !== "held") return false;
-    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...it, text }) });
+    this.host.replaceItem({ ...it, text });
     return true;
   }
 
@@ -163,7 +163,7 @@ export class SessionInbox extends Feature {
     const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
     if (!said || (turn && turn.seq > said.seq)) {
       const message = `${why}别处发来的消息先留在这里，没有送进去。要送，就发一条消息，或者点它旁边的「立即发送」：Studio 会先问你。`;
-      this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "warning", message }, FORGOTTEN)) });
+      this.host.appendItem(this.row(s, { type: "notice", level: "warning", message }, FORGOTTEN));
     }
     if (s.status !== "error") this.publish({ type: "session.upserted", session: this.store.updateSession(s.id, { status: "error" }) });
   }
@@ -173,7 +173,7 @@ export class SessionInbox extends Feature {
     if (!s || this.told.has(sessionId)) return;
     this.told.add(sessionId);
     const message = "你停下了这个会话：别的会话、中转、值守发来的消息先不送进去，等你发下一条消息时，排在它后面一起送进去；想现在送就点它旁边的「立即发送」。";
-    this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "info", message }, "inbox/paused")) });
+    this.host.appendItem(this.row(s, { type: "notice", level: "info", message }, "inbox/paused"));
   }
 
   /**
@@ -225,7 +225,7 @@ export class SessionInbox extends Feature {
     const reply = last?.type === "agent" && last.createdAt > item.createdAt ? last.markdown : null;
     const line = sinceLine(item.createdAt, turns, reply);
     if (!line) return;
-    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...item, text: [item.text.trimEnd(), "", line].join("\n") }) });
+    this.host.replaceItem({ ...item, text: [item.text.trimEnd(), "", line].join("\n") });
   }
 
   /** Watches sessions get free; sends what the last Host left held, and moves session_send's old queue in. */
@@ -292,7 +292,7 @@ export class SessionInbox extends Feature {
       try {
         if (!rt.resend) throw new Error("this Host cannot send a held message");
         // Set before sending: the runtime keeps the item's other fields when it changes its delivery.
-        if (behindPerson) this.publish({ type: "item.updated", item: this.store.replaceItem({ ...current, withPerson: true }) });
+        if (behindPerson) this.host.replaceItem({ ...current, withPerson: true });
         this.noteSince(sessionId, this.store.getItem(it.id) ?? current);
         await rt.resend(sessionId, it.id, []);
         this.tellSent(sessionId, it.id);
@@ -300,7 +300,7 @@ export class SessionInbox extends Feature {
         if ((err as { code?: string }).code === "memory_gone") return this.forgot(s, (err as Error).message.split("\n")[0]!);
         this.mark(it.id, "unsent");
         const why = err instanceof Error ? err.message : String(err);
-        this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "warning", message: `这条消息没能送进会话：${why}。可以点它下面的「重新发送」再试。` }, "inbox/failed")) });
+        this.host.appendItem(this.row(s, { type: "notice", level: "warning", message: `这条消息没能送进会话：${why}。可以点它下面的「重新发送」再试。` }, "inbox/failed"));
       }
     }
     if (!this.held(sessionId).length) this.forget(sessionId);
@@ -322,9 +322,7 @@ export class SessionInbox extends Feature {
   }
 
   private append(s: Session, text: string, origin?: MessageOrigin): SessionItem {
-    const item = this.store.appendItem(this.row(s, { type: "user", text, delivery: "held", ...(origin ? { origin } : {}) }, "user/inbox"));
-    this.publish({ type: "item.appended", item });
-    return item;
+    return this.host.appendItem(this.row(s, { type: "user", text, delivery: "held", ...(origin ? { origin } : {}) }, "user/inbox"));
   }
 
   /** A row of Studio's own in the session; in the turn running now, if one is (the transcript groups rows by turn). */
@@ -337,7 +335,7 @@ export class SessionInbox extends Feature {
   private mark(itemId: Id, delivery: "unsent"): void {
     const it = this.store.getItem(itemId);
     if (it?.type !== "user" || it.delivery !== "held") return;
-    this.publish({ type: "item.updated", item: this.store.replaceItem({ ...it, delivery }) });
+    this.host.replaceItem({ ...it, delivery });
   }
 
   private ids(): Set<Id> {
