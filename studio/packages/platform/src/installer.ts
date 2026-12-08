@@ -1,33 +1,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, linkSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { readJsonFile, updateJsonFile, writeJsonFile } from "@amo-studio/account";
+import { readJsonFile, renamePatiently, updateJsonFile, writeJsonFile } from "@amo-studio/account";
 import type { Source } from "./client.js";
 import { compareVersions, isToolId, isVersion, PlatformError, safeParts, type Manifest } from "./manifest.js";
 import { discard, emptyTrash, present } from "./remove.js";
 import { foldersInUse } from "./system.js";
-
-/** Errors Windows gives while another program has a file open: an antivirus scanning what was just written. */
-const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
-
-/**
- * renameSync, tried again for a while when the file or folder is held (2026-11-03: 火绒 opens a freshly downloaded exe
- * or dll to scan it, and while it does Windows refuses to rename the folder they are in — the platform's update to
- * 0.9.17 failed so; a moment later the same rename went through). Up to `waitMs`, then the error as it is.
- */
-export async function renamePatiently(from: string, to: string, waitMs = 30_000, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))): Promise<void> {
-  const until = Date.now() + waitMs;
-  for (let pause = 100; ; pause = Math.min(pause * 2, 2000)) {
-    try {
-      renameSync(from, to);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code ?? "";
-      if (!HELD.has(code) || Date.now() + pause > until) throw err;
-      await sleep(pause);
-    }
-  }
-}
 
 // Installs, updates, rolls back and removes the tools (plans/amo-lan-platform.md, 「安装和更新怎么做」):
 //   <apps>\<tool>\<version>\        one whole program folder per version, never changed in place

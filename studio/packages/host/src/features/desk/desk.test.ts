@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
@@ -93,15 +93,75 @@ describe("工作台", () => {
   it("keeps the page's reads and writes inside the folder, away from .git and _amo/", async () => {
     turnOn();
     await service.desk.setup();
-    expect(service.desk.writeFile({ path: "AMO维护/README.md", text: "# 规则" })).toMatchObject({ path: "AMO维护/README.md" });
+    expect(await service.desk.writeFile({ path: "AMO维护/README.md", text: "# 规则" })).toMatchObject({ path: "AMO维护/README.md" });
     expect(service.desk.readFile("/AMO维护/README.md").text).toBe("# 规则");
     expect(service.desk.list("").map((e) => e.name)).toEqual(expect.arrayContaining(["AMO维护", "_amo", "page.html"]));
     expect(service.desk.list("").map((e) => e.name)).not.toContain(".git");
     expect(() => service.desk.readFile("../studio.db")).toThrow(/不在工作台文件夹里/);
     expect(() => service.desk.readFile(join(root, "studio.db"))).toThrow(/不在工作台文件夹里/);
     expect(() => service.desk.readFile(".git/config")).toThrow(/不在工作台文件夹里/);
-    expect(() => service.desk.writeFile({ path: "_amo/tasks.json", text: "{}" })).toThrow(/只读/);
+    await expect(service.desk.writeFile({ path: "_amo/tasks.json", text: "{}" })).rejects.toThrow(/只读/);
+    await expect(service.desk.writeFile({ path: "AMO维护", text: "{}" })).rejects.toThrow(/是文件夹/);
     expect(() => service.desk.readFile("nothing.md")).toThrow(/没有 nothing.md/);
+  });
+
+  // Windows refuses to rename over a file any program has open, whatever it shares (EPERM): git, an antivirus, an editor.
+  describe.runIf(process.platform === "win32")("a file another program has open (R4-37)", () => {
+    const at = (name: string) => join(service.desk.folder(), name);
+    /** Opens the file as another program would, for `ms` (0: until let go). */
+    const hold = (name: string, ms: number) => {
+      const fd = openSync(at(name), "r");
+      let open = true;
+      const free = () => open && ((open = false), closeSync(fd));
+      if (ms) setTimeout(free, ms);
+      return free;
+    };
+    beforeEach(async () => {
+      turnOn();
+      await service.desk.setup();
+      await service.desk.writeFile({ path: "a.json", text: "0" });
+    });
+
+    it("for a moment: saved once it lets go; saves of one file go in as they came, another file does not wait", async () => {
+      hold("a.json", 250);
+      const done: string[] = [];
+      const save = (path: string, text: string) => service.desk.writeFile({ path, text }).then((f) => (done.push(f.text), f));
+      const saves = [save("a.json", "1"), save("A.json", "2"), save("a.json", "3"), save("b.json", "b")];
+      expect((await Promise.all(saves)).map((f) => f.text)).toEqual(["1", "2", "3", "b"]);
+      expect(done).toEqual(["b", "1", "2", "3"]);
+      expect(readFileSync(at("a.json"), "utf8")).toBe("3");
+      expect(readdirSync(service.desk.folder()).filter((n) => n.includes(".tmp"))).toEqual([]);
+    });
+
+    it("for longer: says so within about a second, the file as it was, nothing left beside it; the next save goes in", async () => {
+      const free = hold("a.json", 0);
+      const began = Date.now();
+      try {
+        await expect(service.desk.writeFile({ path: "a.json", text: "1" })).rejects.toMatchObject({ code: "conflict", message: expect.stringMatching(/a\.json 没存进去.*占着/) });
+      } finally {
+        free();
+      }
+      expect(Date.now() - began).toBeLessThan(1_500);
+      expect(readFileSync(at("a.json"), "utf8")).toBe("0");
+      expect(readdirSync(service.desk.folder()).filter((n) => n.includes(".tmp"))).toEqual([]);
+      expect((await service.desk.writeFile({ path: "a.json", text: "2" })).text).toBe("2");
+    });
+
+    it("one of _amo/: the others are written, and it is again a little later though nothing more changes", async () => {
+      const free = hold("_amo/tasks.json", 0);
+      store.createTask({ title: "占着时建的", workspaceId: alpha.id });
+      store.addWorkspace({ path: join(root, "beta"), name: "beta" });
+      try {
+        const written = service.desk.writeSnapshot();
+        expect(written).toContain("_amo/projects.json");
+        expect(written).not.toContain("_amo/tasks.json");
+      } finally {
+        free();
+      }
+      expect(readdirSync(at("_amo")).filter((n) => n.includes(".tmp"))).toEqual([]);
+      expect(readFileSync(at("_amo/tasks.json"), "utf8")).not.toContain("占着时建的");
+      await until(() => readFileSync(at("_amo/tasks.json"), "utf8").includes("占着时建的"));
+    });
   });
 
   it("says the folder's changes and commits them; _amo/ follows AMO", async () => {
@@ -109,7 +169,7 @@ describe("工作台", () => {
     await service.desk.setup();
     const events: HostEvent[] = [];
     service.on("event", (e) => events.push(e));
-    service.desk.writeFile({ path: "notes.md", text: "一行" });
+    await service.desk.writeFile({ path: "notes.md", text: "一行" });
     await until(() => events.some((e) => e.type === "desk.changed" && e.paths.includes("notes.md")));
     store.createTask({ title: "新任务", workspaceId: alpha.id });
     service.publish({ type: "task.upserted", task: store.listTasks().find((t) => t.title === "新任务")! });
@@ -201,7 +261,7 @@ describe("工作台文件夹", () => {
   it("moves the folder whole: its git, its files, its project and AGENTS.md; the old sessions archived, a new one on", async () => {
     const { lead, deskTask } = await ready();
     const from = service.desk.folder();
-    service.desk.writeFile({ path: "AMO维护/items/R1.json", text: "{}" });
+    await service.desk.writeFile({ path: "AMO维护/items/R1.json", text: "{}" });
     const to = join(root, "G盘", "AMO-Desk");
     const info = await service.desk.setFolder({ folder: to });
     expect(info).toMatchObject({ folder: to, ready: true, moved: { from, to, adopted: false, archived: [lead.id], leftover: null } });

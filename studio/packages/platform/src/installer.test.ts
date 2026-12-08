@@ -5,7 +5,8 @@ import { basename, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, sha256Of, startFakePlatformServer, type FakePlatformServer } from "@amo-studio/testkit";
 import { PlatformClient } from "./client.js";
-import { Installer, renamePatiently, type ProgramsFile } from "./installer.js";
+import { renamePatiently } from "@amo-studio/account";
+import { Installer, type ProgramsFile } from "./installer.js";
 import { channelVersion, checkManifest, compareVersions, safeParts } from "./manifest.js";
 
 let server: FakePlatformServer;

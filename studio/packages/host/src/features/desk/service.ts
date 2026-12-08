@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isHeld, renamePatiently } from "@amo-studio/account";
 import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadRecap, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -27,6 +28,17 @@ export const DESK_TASK_KEY = "desk:task";
 
 /** Waits after a change of AMO before _amo/ is written again, and after a file change before it is said and committed. */
 const SNAPSHOT_DELAY = 1500;
+/** How long a save waits for a file another program has open (R4-37), and how often one of _amo/ is tried again by itself. */
+const HELD_MS = 1000;
+const HELD_TRIES = 20;
+/** A temp file not needed any more; it may be the one held, and what went wrong before is what to say. */
+const discard = (tmp: string) => {
+  try {
+    rmSync(tmp, { force: true });
+  } catch {
+    // Left: the next save of the file writes over it, and the page does not list it (WRITING).
+  }
+};
 const FILES_DELAY = 400;
 const COMMIT_DELAY = 5000;
 /** What the page cannot reach: git's own files. */
@@ -191,7 +203,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     // The 主控 task's session to go on from: its latest main one.
     const taskId = this.taskId();
     const last = working.filter((x) => x.taskId === taskId && x.kind !== "sub").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
-    // Quiet: what is pending goes into the history first; no watcher, timer or git holds the folder.
+    // Quiet: what is pending goes into the history first; no save, watcher, timer or git holds the folder.
+    await Promise.allSettled(this.saving.values());
     if (this.commitTimer) {
       clearTimeout(this.commitTimer);
       this.commitTimer = null;
@@ -316,17 +329,47 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return { path: rel, text: readFileSync(abs, "utf8"), mtime: st.mtimeMs };
   }
 
-  writeFile(input: { path?: unknown; text?: unknown }): DeskFile {
+  /** Saves on their way, by file (Windows: any case). */
+  private saving = new Map<string, Promise<DeskFile>>();
+
+  /**
+   * The text goes beside the file and is renamed over it. Windows refuses that while any program has the file open (git
+   * committing, an antivirus, an editor): tried again for a second (R4-37, 2026-12-09: the page got a bare 500). One
+   * save of a file at a time, as they came, so an earlier one that waited does not go in over a later one.
+   */
+  async writeFile(input: { path?: unknown; text?: unknown }): Promise<DeskFile> {
     this.requireEnabled();
     const { abs, rel } = this.inside(input.path);
     if (rel === "" || rel.startsWith(`${DESK_SNAPSHOT_DIR}/`) || rel === DESK_SNAPSHOT_DIR) throw new HostError("bad_request", `${DESK_SNAPSHOT_DIR}/ 是 Studio 写的，只读`);
     if (typeof input.text !== "string") throw new HostError("bad_request", "text is required");
     if (Buffer.byteLength(input.text) > DESK_FILE_MAX) throw new HostError("bad_request", "text is too long");
-    mkdirSync(resolve(abs, ".."), { recursive: true });
+    if (existsSync(abs) && statSync(abs).isDirectory()) throw new HostError("bad_request", `${rel} 是文件夹，不能当文件存`);
+    const key = rel.toLowerCase();
+    const text = input.text;
+    const before = this.saving.get(key);
+    const mine = before ? before.then(() => this.replaceFile(rel, text), () => this.replaceFile(rel, text)) : this.replaceFile(rel, text);
+    this.saving.set(key, mine);
+    try {
+      return await mine;
+    } finally {
+      if (this.saving.get(key) === mine) this.saving.delete(key);
+    }
+  }
+
+  private async replaceFile(rel: string, text: string): Promise<DeskFile> {
+    // Where the folder is now: it may have moved while this one waited.
+    const { abs } = this.inside(rel);
+    mkdirSync(dirname(abs), { recursive: true });
     const tmp = `${abs}.${process.pid}.tmp`;
-    writeFileSync(tmp, input.text);
-    renameSync(tmp, abs);
-    return { path: rel, text: input.text, mtime: statSync(abs).mtimeMs };
+    try {
+      writeFileSync(tmp, text);
+      await renamePatiently(tmp, abs, HELD_MS);
+    } catch (err) {
+      discard(tmp);
+      if (isHeld(err)) throw new HostError("conflict", `${rel} 没存进去：它正被别的程序占着（编辑器、杀毒软件…），或者是只读的。关掉占着它的程序，或者过一会儿再存。（${(err as NodeJS.ErrnoException).code}）`);
+      throw err;
+    }
+    return { path: rel, text, mtime: statSync(abs).mtimeMs };
   }
 
   list(dir: unknown): DeskEntry[] {
@@ -905,6 +948,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   }
 
   private lastSnapshot = new Map<string, string>();
+  /** Times in a row one of _amo/ was held by another program. */
+  private snapshotHeld = 0;
 
   /** The files of _amo/ as AMO is now, by name (snapshot.ts, squads.ts). */
   private snapshotFiles(): DeskData {
@@ -920,23 +965,37 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return Object.fromEntries(Object.entries(all).filter(([name]) => names.includes(name)));
   }
 
-  /** _amo/: what AMO knows now. Answers the files whose content changed (generatedAt aside). */
+  /**
+   * _amo/: what AMO knows now. Answers the files whose content changed (generatedAt aside). One another program has open
+   * (an agent reading it) is left as it was and written with the next snapshot, which then comes by itself (R4-37).
+   */
   writeSnapshot(): string[] {
     const dir = join(this.folder(), DESK_SNAPSHOT_DIR);
     mkdirSync(dir, { recursive: true });
     const files = this.snapshotFiles();
     const changed: string[] = [];
+    let held: unknown = null;
     for (const [name, value] of Object.entries(files)) {
       const { generatedAt: _at, ...rest } = value as { generatedAt?: string };
       const key = `${dir}|${name}`;
       const same = JSON.stringify(rest);
       if (this.lastSnapshot.get(key) === same && existsSync(join(dir, name))) continue;
+      const tmp = join(dir, `${name}.${process.pid}.tmp`);
+      try {
+        writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`);
+        renameSync(tmp, join(dir, name));
+      } catch (err) {
+        discard(tmp);
+        if (!isHeld(err)) throw err;
+        held = err;
+        continue;
+      }
       this.lastSnapshot.set(key, same);
       changed.push(`${DESK_SNAPSHOT_DIR}/${name}`);
-      const tmp = join(dir, `${name}.${process.pid}.tmp`);
-      writeFileSync(tmp, `${JSON.stringify(value, null, 1)}\n`);
-      renameSync(tmp, join(dir, name));
     }
+    this.snapshotHeld = held ? this.snapshotHeld + 1 : 0;
+    if (this.snapshotHeld === HELD_TRIES) this.log(`desk: _amo/ still held by another program: ${String(held)}`);
+    if (held && this.snapshotHeld < HELD_TRIES) this.scheduleSnapshot();
     return changed;
   }
 
