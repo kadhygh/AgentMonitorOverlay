@@ -12,6 +12,7 @@ import { handleMcpRequest } from "../mcp/amo-mcp.js";
 import { listenInStudioRange, listenOnPort } from "../net.js";
 import { FEATURES } from "../features/index.js";
 import { isRemoteCopy, sessionMoving } from "../core/shared.js";
+import { step, textSize } from "../core/stalls.js";
 import { FileReply, JsonReply, route, str, obj, type Route, type RouteContext } from "./route.js";
 
 export type { RouteContext } from "./route.js";
@@ -127,9 +128,9 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
     }
   };
 
-  const send = (res: ServerResponse, status: number, payload: unknown) => {
+  const send = (res: ServerResponse, status: number, payload: unknown, label = "a request") => {
     res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    res.end(JSON.stringify(payload));
+    res.end(step(`answer to ${label}`, () => JSON.stringify(payload), (text) => textSize(text ?? "")));
   };
   const fail = (res: ServerResponse, status: number, code: HostErrorBody["error"]["code"], message: string) =>
     send(res, status, { error: { code, message } } satisfies HostErrorBody);
@@ -249,8 +250,10 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
       if (matched) {
         // A copy of a paired device's task (远程, step 2) takes only some of the API.
         service.remote.guardRoute(matched.route, matched.params);
-        const out = await matched.route.handle({ method: req.method!, path: url.pathname, params: matched.params, query: url.searchParams, body });
-        return out instanceof FileReply ? sendFile(res, out) : out instanceof JsonReply ? send(res, out.status, out.body) : send(res, 200, out);
+        const { route, params } = matched;
+        const label = `${route.method} ${route.path}`;
+        const out = await step(label, () => route.handle({ method: req.method!, path: url.pathname, params, query: url.searchParams, body }));
+        return out instanceof FileReply ? sendFile(res, out) : out instanceof JsonReply ? send(res, out.status, out.body, label) : send(res, 200, out, label);
       }
       for (const extra of options.extraRoutes ?? []) {
         const out = await extra({ method: req.method ?? "GET", path: url.pathname, params: {}, query: url.searchParams, body });
@@ -284,12 +287,14 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
       });
       const since = Number(url.searchParams.get("since") ?? 0) || 0;
       let cursor = since;
-      for (;;) {
-        const batch = service.store.listEvents(cursor, 1000);
-        for (const e of batch) ws.send(JSON.stringify(e));
-        if (batch.length < 1000) break;
-        cursor = batch.at(-1)!.seq;
-      }
+      step("events a window missed", () => {
+        for (;;) {
+          const batch = service.store.listEvents(cursor, 1000);
+          for (const e of batch) ws.send(JSON.stringify(e));
+          if (batch.length < 1000) break;
+          cursor = batch.at(-1)!.seq;
+        }
+      });
     });
   });
   const broadcast = (e: HostEvent) => {

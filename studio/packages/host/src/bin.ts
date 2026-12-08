@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { StartHostOptions } from "./host-process.js";
+import { logStalls } from "./core/stalls.js";
 import { watchStalls } from "./stall-watch.js";
 import { HOST_START_FAILED, HOST_START_STEP, HOST_START_STEP_LABELS, type HostStartFailedMessage, type HostStartStep, type HostStartStepMessage } from "@amo-studio/protocol";
 
@@ -100,6 +101,7 @@ if (!process.stdout.isTTY) {
 // A failure no request catches (a timer, a promise nobody awaited) would otherwise end the process, and every session
 // with it. Log it with its stack, tell the windows, and keep serving.
 let reportTo: ((err: unknown) => void) | null = null;
+let running = () => "starting";
 const survive = (what: string) => (err: unknown) => {
   console.error(`[${new Date().toISOString()}] ${what}; the Host keeps running:`, err);
   reportTo?.(err);
@@ -109,17 +111,10 @@ process.on("unhandledRejection", survive("unhandled promise rejection"));
 
 // Stalls of the Host's event loop: every window waits on it meanwhile (2026-10-21, "it has felt slow these ten minutes").
 if (process.env.AMO_STUDIO_TEST !== "1") {
-  const TICK = 100;
+  // Once it goes on: how long, and what the Host was at (R4-17, core/stalls.ts).
+  logStalls((line) => console.log(line), () => running());
   // One still held says where it is from another thread (R4-11, 2026-12-08: a Host that never went on left no line).
-  const beat = watchStalls();
-  let last = performance.now();
-  setInterval(() => {
-    beat();
-    const now = performance.now();
-    const late = now - last - TICK;
-    if (late >= 500) console.log(`Host stalled ${Math.round(late)}ms (event loop)`);
-    last = now;
-  }, TICK).unref();
+  setInterval(watchStalls(), 100).unref();
 }
 
 // Each step of the start, into host.log with the time since the process began, and to the shell's 启动窗口 (R3-11,
@@ -174,6 +169,7 @@ try {
   });
   console.log(`AMO Studio Host ${version} listening on ${host.info.url} (data: ${dataDir}; started in ${since()})`);
   reportTo = (err) => host.service.reportError(err);
+  running = () => `${host.service.store.listSessions().filter((s) => s.status === "running").length} running`;
   const stop = (keepServers: boolean) => {
     void host.shutdown({ keepServers }).then(() => process.exit(0));
   };

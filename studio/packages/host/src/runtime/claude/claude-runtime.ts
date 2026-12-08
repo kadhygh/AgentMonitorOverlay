@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { createSdkMcpServer, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage, type SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
+import { step } from "../../core/stalls.js";
 import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_PERMISSIONS, claudePermissionMode } from "../choices.js";
 import type { Store } from "../../store/store.js";
@@ -1084,7 +1085,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   private onMessage(sessionId: Id, live: Live, m: SDKMessage): void {
-    this.messages.onMessage(sessionId, live, m);
+    step(`Claude ${m.type}`, () => this.messages.onMessage(sessionId, live, m));
   }
 
   /** The query ended: normally (closed), after an interrupt, or with an error. */
@@ -1220,7 +1221,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       name: AMO_MCP_NAME,
       version: "0.5.0",
       ...(instructions ? { instructions } : {}),
-      tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => t.run(args as Record<string, unknown>), { annotations: { readOnlyHint: t.readOnly } })),
+      tools: tools.map((t) => tool(t.name, t.description, t.inputSchema, async (args) => step(`tool ${t.name}`, () => t.run(args as Record<string, unknown>)), { annotations: { readOnlyHint: t.readOnly } })),
       // Claude Code 2.1.304 (SDK 0.3.304) defers MCP tools behind ToolSearch by default: the agent would have to look
       // AMO's few, always-used tools up before every first use. They stay in the prompt (2026-10-20).
       alwaysLoad: true,

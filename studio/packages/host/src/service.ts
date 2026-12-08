@@ -56,6 +56,7 @@ import { RuntimeRouter } from "./runtime/runtime.js";
 import { TeamLink } from "./core/teamlink.js";
 import type { Feature, FeatureName } from "./core/feature.js";
 import { HostError, type HostServiceEvents } from "./core/shared.js";
+import { step } from "./core/stalls.js";
 
 // The composition root behind the Host API: the store, the runtimes and the event stream, the helpers every feature
 // shares, and one object per feature (features/<name>/). HTTP routes and MCP tools call into the features.
@@ -274,9 +275,11 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   }
 
   publish(event: HostEventInput): HostEvent {
-    const persisted = this.store.appendEvent(event);
-    this.emit("event", persisted);
-    return persisted;
+    return step(`event ${event.type}`, () => {
+      const persisted = this.store.appendEvent(event);
+      this.emit("event", persisted);
+      return persisted;
+    });
   }
 
   /** A failure outside any request (bin.ts catches it and keeps running): the windows show it once. */

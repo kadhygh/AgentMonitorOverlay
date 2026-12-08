@@ -5,6 +5,7 @@ import type { HostService } from "../service.js";
 import type { ToolsSubject } from "./groups.js";
 import { listedAs as startingListed, MCP_SESSION_HEADER, type McpIdentities } from "./identity.js";
 import { acpCarded } from "../core/role.js";
+import { step } from "../core/stalls.js";
 import { AMO_MCP_NAME, amoInstructions, amoToolsFor, CODEX_MCP_INSTRUCTIONS, listedTools, type McpCaller } from "./tools.js";
 import { PROMPTED_WRITE_TOOLS } from "./names.js";
 import { agyTools } from "./agy-tools.js";
@@ -59,7 +60,7 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   for (const t of runtime === "agy" ? agyTools(tools) : tools) {
     if (dsh && PROMPTED.has(t.name)) continue;
     const annotations = { readOnlyHint: t.readOnly, destructiveHint: false, openWorldHint: false };
-    server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>) => t.run(args));
+    server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>) => step(`tool ${t.name}`, () => t.run(args)));
   }
   const key = how.listedAs ?? null;
   slimToolList(server, key && !how.calling ? (names) => noteListed(key, names) : undefined);
