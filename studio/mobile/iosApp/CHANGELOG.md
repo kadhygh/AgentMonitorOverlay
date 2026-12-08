@@ -1,6 +1,6 @@
 # AMO Studio iOS 改动说明
 
-每次 `npm run release -- ios` 把「下一版」改成这一版的标题，传到 TestFlight。共用的代码（`mobile/shared`）跟 Android 版一样，Android 的改动说明在 `mobile/CHANGELOG.md`。
+改动说明写成 `changes/` 里的小文件（见 `changes/README.md`），不直接写在这里；每次 `npm run release -- ios` 把它们并成这一版的一节，传到 TestFlight。共用的代码（`mobile/shared`）跟 Android 版一样，Android 的改动说明在 `mobile/CHANGELOG.md`。
 
 ## 下一版
 

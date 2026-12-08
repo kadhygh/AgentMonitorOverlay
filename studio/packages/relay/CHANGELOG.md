@@ -1,6 +1,6 @@
 # AMO 中转服务 改动说明
 
-团队服务器上跑的中转服务（含问题页、下载页、平台的发布点）和中转客户端的界面内容。每次部署一节，标题写 `## 版本号（日期）`；部署用 `npm run release -- relay-service`，版本号也写进服务（`/api/health` 的 `version`）。
+团队服务器上跑的中转服务（含问题页、下载页、平台的发布点）和中转客户端的界面内容。改动说明写成 `changes/` 里的小文件（见 `changes/README.md`），不直接写在这里；每次部署把它们并成一节，标题是 `## 版本号（日期）`。部署用 `npm run release -- relay-service`，版本号也写进服务（`/api/health` 的 `version`）。
 
 ## 下一版
 

@@ -1,6 +1,6 @@
 # AMO 便签 改动说明
 
-改动先写进「## 下一版」；发布时（`npm run release -- notes` 或 `auto`）它会改成 `## 版本号（日期）`，这一节就是平台上显示的改动说明。
+改动说明写成 `changes/` 里的小文件（见 `changes/README.md`），不直接写在这里；发布时（`npm run release -- notes` 或 `auto`）它们并成 `## 版本号（日期）` 一节，就是平台上显示的改动说明。
 
 ## 下一版
 

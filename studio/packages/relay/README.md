@@ -15,7 +15,7 @@
 
 ## 发布与更新
 
-中转分两部分发布（2026-10-28 起）。**发布都走 `npm run release`**（2026-10-31 起，`scripts/release.mjs`）：它只从提交过的 master 打包，跑测试、升版本、把「下一版」改成版本标题、提交、打 tag，再调用下面的底层命令。不要直接跑底层命令发没提交的改动，下一次 `release` 会把它冲掉。
+中转分两部分发布（2026-10-28 起）。**发布都走 `npm run release`**（2026-10-31 起，`scripts/release.mjs`）：它只从提交过的 master 打包，跑测试、升版本、把改动说明并进 `CHANGELOG.md` 的版本那一节、提交、打 tag，再调用下面的底层命令。不要直接跑底层命令发没提交的改动，下一次 `release` 会把它冲掉。
 
 | 部分 | 怎么发 | 谁来更新 |
 |---|---|---|
@@ -41,7 +41,7 @@ npm run relay:mac -- deploy        # 传到 Mac
 ### 改了外壳时
 
 1. 改了 `shell-api.ts`（外壳给界面的接口）时，先把 `SHELL_VERSION` 加一；只改了外壳内部的不用。
-2. 改动说明写进 `packages/relay-app/CHANGELOG.md` 的「## 下一版」（平台上显示的就是它；版本号由 `release` 升）。
+2. 改动说明写成 `packages/relay-app/changes/` 里的一个小文件（写法见那里的 `README.md`；平台上显示的就是它；版本号由 `release` 升）。
 3. `npm run release -- relay`（默认发到测试通道，试过再 `npm run release -- promote relay <版本>`）。
 4. 要用新接口的界面，等平台上的新外壳发出去以后再 `npm run release -- relay-service`。比 `minShell` 旧的外壳会提示：平台装的写「在 AMO 平台的「工具」里更新 AMO 中转」，自己解压的写「需要重新下载客户端」。
 

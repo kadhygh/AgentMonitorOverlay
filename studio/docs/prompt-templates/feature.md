@@ -35,7 +35,7 @@
 
 ## 4. 收尾、合回 master
 
-1. 在改动的工具包的 `CHANGELOG.md`「## 下一版」里写一条给用户看的说明，写得具体、直白（工具和包见 `studio/scripts/amo-tools.mjs`）。怎么做的、怎么验证的写进提交信息；`studio/HANDOFF.md` 只改「还开着的事」里受影响的行（做完的删掉，新开的加一行）。
+1. 写改动说明：在改动的工具包的 `changes/` 里加一个小文件 `<编号>-<短名>.md`，第一行以 `- ` 开头，给用户看的，具体、直白（工具和包见 `studio/scripts/amo-tools.mjs`）；不改 `CHANGELOG.md`。怎么做的、怎么验证的写进提交信息；`studio/HANDOFF.md` 只改「还开着的事」里受影响的行（做完的删掉，新开的加一行）。
 2. 人说可以合了才合：
    - 在 worktree 里 `git rebase master`。有冲突自己解决，然后重跑 typecheck 和相关的测试；
    - 在主工作区执行 `git merge --ff-only studio/<主题>`。它说主工作区没提交的改动碰到了同样的文件、合不进去时，停下告诉人；不要 stash 或丢掉别人的改动；

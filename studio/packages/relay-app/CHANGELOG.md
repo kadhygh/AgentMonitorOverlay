@@ -1,6 +1,6 @@
 # AMO 中转（桌面客户端）改动说明
 
-改动先写进「## 下一版」；发布时（`npm run release -- relay` 或 `auto`）它会改成 `## 版本号（日期）`，这一节就是平台上显示的改动说明。
+改动说明写成 `changes/` 里的小文件（见 `changes/README.md`），不直接写在这里；发布时（`npm run release -- relay` 或 `auto`）它们并成 `## 版本号（日期）` 一节，就是平台上显示的改动说明。
 
 这里只记桌面程序（外壳，`packages/relay-app`）的版本。客户端界面（`packages/relay-ui`）照旧由中转服务下发、自己更新，不走这里的版本号。
 
