@@ -63,6 +63,8 @@ declare global {
         setMoving?(on: boolean): void;
         /** Focus window: 拖拽调整大小 on or off (2026-11-06); while on the window may activate. */
         setSizing?(on: boolean): void;
+        /** Focus window: a field in it was pressed (true) or left (R4-30); meanwhile the window has the keyboard. */
+        setTyping?(on: boolean): void;
         /** Focus window: a drag of the resize grip starts, moves or ends (the main process follows the pointer). */
         resize?(phase: "start" | "move" | "end"): void;
         /** Focus window: the parts of the window that take clicks (2026-10-15); the rest lets them through. */

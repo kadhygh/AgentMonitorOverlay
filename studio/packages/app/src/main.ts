@@ -527,6 +527,14 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     trace?.note("focus", on === true ? "sizing on" : "sizing off");
     if (testMode) (globalThis as { __amoFocusSizing?: boolean }).__amoFocusSizing = on === true;
   });
+  // 回复 on a tracked session (R4-30): Focus takes the keyboard from a press on the field until the field is left.
+  ipcMain.on("amo:focus-typing", (event, on: unknown) => {
+    if (!focusWindow || event.sender !== focusWindow.webContents) return;
+    setFocusActivatable(focusWindow, on === true);
+    // (Tests leave the person's keyboard alone.)
+    if (on === true && !testMode) focusWindow.focus();
+    trace?.note("focus", on === true ? "typing on" : "typing off");
+  });
   ipcMain.on("amo:focus-resize", (event, phase: unknown) => {
     if (!focusWindow || event.sender !== focusWindow.webContents || (phase !== "start" && phase !== "move" && phase !== "end")) return;
     resizeFocus?.(phase);

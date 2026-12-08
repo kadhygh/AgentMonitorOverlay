@@ -28,7 +28,8 @@ import { FocusFew, FocusLeadWords, FocusSquad, type FocusSquadBlock } from "./Fo
 import { useStuckAcks } from "../squads/ack.js";
 import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
 import { isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
-import { ALSO_MINE_KEY, PINNED_KEY, pinnedSession, SUBS_OPEN_KEY } from "./pins.js";
+import { TrackedEntry } from "./FocusTracked.js";
+import { ALSO_MINE_KEY, pinnedSession, SUBS_OPEN_KEY, TRACKED_FOLDED_KEY, useTracked } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { historyRows, readHistory, updateHistory, writeHistory, type Attention, type FocusRecord } from "./history.js";
 import { relativeTime, SESSION_LOOK } from "../lib/status.js";
@@ -188,7 +189,15 @@ export function FocusApp() {
   // A granted task's sessions: what they had before the grant is not to review here (lib/sessionSeen.ts withGrants).
   const seenData = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
   // 置顶 and which sessions show their subagents (2026-10-21); forgotten once their task or session is gone.
-  const pins = useStoredIds(PINNED_KEY);
+  const tracking = useTracked();
+  const pins = tracking.tasks;
+  const trackedFolded = useStoredIds(TRACKED_FOLDED_KEY);
+  // A tracked session's field has the keyboard: Focus may activate and stays open meanwhile.
+  const [typing, setTypingState] = useState(false);
+  const setTyping = (on: boolean) => {
+    if (on || typing) window.amo?.focus?.setTyping?.(on);
+    setTypingState(on);
+  };
   const subsOpen = useStoredIds(SUBS_OPEN_KEY);
   const liveTasksId = live ? live.tasks.filter((t) => !t.archivedAt).map((t) => t.id).join("|") : null;
   const liveSessionsId = live ? live.sessions.filter((s) => !s.archivedAt).map((s) => s.id).join("|") : null;
@@ -197,7 +206,11 @@ export function FocusApp() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
   useEffect(() => void (liveTasksId !== null && alsoMine.keepOnly(new Set(liveTasksId.split("|")))), [liveTasksId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  useEffect(() => void (liveSessionsId !== null && subsOpen.keepOnly(new Set(liveSessionsId.split("|")))), [liveSessionsId]);
+  useEffect(() => {
+    if (liveSessionsId === null) return;
+    const there = new Set(liveSessionsId.split("|"));
+    for (const list of [subsOpen, tracking.own, trackedFolded]) list.keepOnly(there);
+  }, [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const waiting = live ? needsMe(live).filter(mine) : [];
   const finished = live ? leadsTalking(unseenSessions(live.sessions, seenData), live.squads, seenData).filter((s) => !waiting.includes(s) && mine(s)) : [];
@@ -367,7 +380,14 @@ export function FocusApp() {
     const session = task && pinnedSession(task, state.sessions);
     return session ? [session] : [];
   });
-  const isPinned = (s: Session) => pinned.includes(s);
+  // 追踪 of a 小队's session (R4-30): by itself, as it has no task. Its questions are with it, and a 领队's 告诉你 and 小结.
+  const tracked = tracking.own.ids.flatMap((id) => {
+    const now = squads.find((q) => q.squad.id === squadOf(id));
+    const x = now?.people.find((p) => p.p.sessionId === id);
+    return now && x?.s && !x.s.taskId && mine(x.s) ? [{ x, s: x.s, now }] : [];
+  });
+  const isTracked = (sessionId: string) => tracked.some((t) => t.s.id === sessionId);
+  const isPinned = (s: Session) => pinned.includes(s) || isTracked(s.id);
   const pinnedTask = (s: Session) => !!s.taskId && pinned.some((p) => p.taskId === s.taskId);
   // 进行中 (2026-10-20): what is working now, so the open panel tells what goes on, not only what waits. Also a session
   // waiting for subagents of its own (2026-10-21).
@@ -378,10 +398,11 @@ export function FocusApp() {
   const shown = list.filter((s) => !isPinned(s));
   // A block for each 小队 with something going on: what is its is there and nowhere else (a pinned task's session is on top).
   const blocks: FocusSquadBlock[] = squads
-    .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id) }))
-    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id) || recaps.has(b.now.squad.id) || told.some((t) => t.squadId === b.now.squad.id));
+    .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id).filter((x) => !isTracked(x.p.sessionId)) }))
+    // (With only tracked ones at work its head still counts them.)
+    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id) || (!isTracked(b.now.squad.lead.sessionId) && (recaps.has(b.now.squad.id) || told.some((t) => t.squadId === b.now.squad.id))) || tracked.some((t) => t.now === b.now && (isWorking(t.x) || t.x.needs)));
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
-  const pinOf = (s: Session) => (s.taskId ? () => pins.toggle(s.taskId!) : undefined);
+  const pinOf = (s: Session) => (s.taskId || squadOf(s.id) ? () => tracking.toggle(s) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
   // Without a task (a 小队's session, R3-25) its own name stands where the task's would; a topic's as before.
   const alone = (s: Session) => !s.taskId && !s.topicId;
@@ -427,6 +448,11 @@ export function FocusApp() {
       </div>
     );
   };
+  const leadWords = (now: (typeof squads)[number]) => (
+    <FocusLeadWords squad={now.squad} told={told.filter((t) => t.squadId === now.squad.id)} recap={recaps.get(now.squad.id)?.recap} onOpen={() => goTo(now.squad.lead.sessionId, null)} onAck={() => readRecap(now.squad.lead.sessionId)} />
+  );
+  /** A 领队's last words in the chat, not its reply to a 队员. */
+  const chatWords = (s: Session) => (s.status === "idle" || s.status === "completed" ? state.squads?.find((q) => q.lead.sessionId === s.id)?.lead.chat?.text : undefined);
   const entry = (s: Session) => (
     <FocusEntry
       key={s.id}
@@ -446,16 +472,15 @@ export function FocusApp() {
         noteSeen([s.id]);
         setOpen(null);
       }}
-      pin={s.taskId ? <PinButton pinned={false} onToggle={() => pins.toggle(s.taskId!)} /> : undefined}
+      pin={pinOf(s) && <PinButton pinned={false} onToggle={pinOf(s)!} />}
       onOpen={squadOf(s.id) ? () => goTo(s.id, null) : undefined}
       cut={interruptedSince(s, state.sessions, seenData).length}
-      // Its last words in the chat, not its reply to a 队员.
-      words={s.status === "idle" || s.status === "completed" ? state.squads?.find((q) => q.lead.sessionId === s.id)?.lead.chat?.text : undefined}
+      words={chatWords(s)}
     />
   );
 
   // Moving and resizing work on the panel, so it shows while they last.
-  const expanded = !collapsed || eventOpen || hoverOpen || moving || sizing;
+  const expanded = !collapsed || eventOpen || hoverOpen || moving || sizing || typing;
   const mini = miniStatus(things, toReview.length, running);
   const toggleAutoExpand = () => {
     writeFocusAutoExpand(!autoExpand);
@@ -591,15 +616,42 @@ export function FocusApp() {
             </button>
           </div>
         )}
-        {(needs > 0 || working.length > 0 || pinned.length > 0 || blocks.length > 0 || notices.length > 0) && (
+        {(needs > 0 || working.length > 0 || pinned.length + tracked.length > 0 || blocks.length > 0 || notices.length > 0) && (
           <div className="focus-list" onClickCapture={acknowledge} onClick={(e) => revealOpened(e.currentTarget, e.target)} data-testid="focus-list">
             {/* A click here acknowledges the alert, on click rather than on press: the robot going away lets the panel
                 grow, which moved the buttons between press and release and lost the click (2026-10-20). */}
             {/* On top: Focus grows upwards from the bottom of the screen, so what starts and stops working here does not
                 move the buttons below it (2026-10-20: a decision's buttons jumped as a session finished). */}
-            {pinned.length > 0 && (
+            {pinned.length + tracked.length > 0 && (
               <div className="focus-group" data-testid="focus-pinned-group">
-                <div className="focus-group-head">置顶 {pinned.length}</div>
+                <div className="focus-group-head">置顶 {pinned.length + tracked.length}</div>
+                {tracked.map(({ x, s, now }) => {
+                  const own = asks.filter((d) => d.sessionId === s.id);
+                  return (
+                    <TrackedEntry
+                      key={s.id}
+                      link={link}
+                      x={x}
+                      session={s}
+                      squadName={now.squad.name}
+                      words={chatWords(s)}
+                      asking={own.length > 0}
+                      toReview={finished.includes(s) && isToReview(s, waiting)}
+                      subs={runningSubs(s.id, subs)}
+                      subsOpen={subsOpen.has(s.id)}
+                      onToggleSubs={toggleSubs(s)}
+                      // What waits for the person is out, folded or not.
+                      open={!trackedFolded.has(s.id) || waiting.includes(s)}
+                      onFold={() => trackedFolded.toggle(s.id)}
+                      onUntrack={() => tracking.toggle(s)}
+                      goTo={goToDeal}
+                      onTyping={setTyping}
+                    >
+                      {x.p.role === "lead" && leadWords(now)}
+                      {own.map(askCard)}
+                    </TrackedEntry>
+                  );
+                })}
                 {pinned.map((s) => {
                   const running = runningSubs(s.id, subs);
                   const review = !waiting.includes(s) && finished.includes(s);
@@ -656,9 +708,9 @@ export function FocusApp() {
               const id = b.now.squad.id;
               const first = b.now.lead ?? b.now.people[0];
               return (
-                <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)}>
-                  <FocusLeadWords squad={b.now.squad} told={told.filter((t) => t.squadId === id)} recap={recaps.get(id)?.recap} onOpen={() => goTo(b.now.squad.lead.sessionId, null)} onAck={() => readRecap(b.now.squad.lead.sessionId)} />
-                  <FocusFew rows={asks.filter((d) => squadOf(d.sessionId) === id).map(askCard)} />
+                <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)} onPin={(x) => x.s && tracking.toggle(x.s)}>
+                  {!isTracked(b.now.squad.lead.sessionId) && leadWords(b.now)}
+                  <FocusFew rows={asks.filter((d) => squadOf(d.sessionId) === id && !isTracked(d.sessionId)).map(askCard)} />
                   {shown.filter((s) => squadOf(s.id) === id).map(entry)}
                 </FocusSquad>
               );
@@ -737,8 +789,8 @@ export function FocusApp() {
               historyRows(history).map(({ record: r, count, handled, at }) => {
                 const s = state.sessions.find((x) => x.id === r.sessionId);
                 const name = s ? title(s) : "（会话已不在）";
-                // 置顶 from here too (10-22), while the task is there.
-                const task = s?.taskId ? state.tasks.find((t) => t.id === s.taskId && !t.archivedAt) : undefined;
+                // 置顶 from here too (10-22), while the task (the 小队's session) is there.
+                const pinnable = s && (s.taskId ? state.tasks.some((t) => t.id === s.taskId && !t.archivedAt) : !s.archivedAt && !!squadOf(s.id));
                 return (
                   <div key={`${r.key}@${r.at}`} className="focus-entry" data-tone={handled ? "wait" : "att"} data-testid="focus-history-entry" data-handled={handled ? "" : undefined}>
                     <div className="focus-row-line">
@@ -754,7 +806,7 @@ export function FocusApp() {
                         </span>
                         <span className="focus-time">{relativeTime(at)}</span>
                       </button>
-                      {task && <PinButton pinned={pins.has(task.id)} onToggle={() => pins.toggle(task.id)} />}
+                      {pinnable && <PinButton pinned={tracking.has(s)} onToggle={() => tracking.toggle(s)} />}
                     </div>
                   </div>
                 );

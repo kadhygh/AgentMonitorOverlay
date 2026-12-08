@@ -3,8 +3,9 @@ import type { Session, SquadView } from "@amo-studio/protocol";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { useStuckAcks } from "./ack.js";
-import { squadNow, squadWords } from "./model.js";
-import { SQUAD_NAME_MAX } from "./parts.js";
+import { personName, squadNow, squadWords } from "./model.js";
+import { useTracked } from "../focus/pins.js";
+import { SQUAD_NAME_MAX, TrackedMark } from "./parts.js";
 import { NameField } from "../task/EditableName.js";
 
 const FOLD_KEY = "amo.navSquadsFolded";
@@ -12,6 +13,7 @@ const FOLD_KEY = "amo.navSquadsFolded";
 /** 「小队」 in the left column, over 专题 and 项目: each with how many of it wait for the person. Folded it keeps those, and the one in front. */
 export function NavSquads({ squads, sessions, current, onOpen, onNew, onRename }: { squads: readonly SquadView[]; sessions: readonly Session[]; /** The 小队 in front. */ current: string | null; onOpen(squadId: string): void; onNew(): void; onRename(squadId: string, name: string): void }) {
   const acked = useStuckAcks();
+  const tracking = useTracked();
   const [folded, setFolded] = useState(() => readStored(FOLD_KEY) === "1");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -68,6 +70,7 @@ export function NavSquads({ squads, sessions, current, onOpen, onNew, onRename }
                 <path d="M7 6 4.4 10.3M9 6l2.6 4.3" />
               </svg>
               <span className="name">{n.squad.name}</span>
+              {n.people.some((x) => x.s && tracking.has(x.s)) && <TrackedMark title={`追踪着：${n.people.filter((x) => x.s && tracking.has(x.s)).map((x) => personName(x.p).main).join("、")}`} />}
               {n.needs.length > 0 && (
                 <span className="nav-asking" title={`${n.needs.length} 个会话要你处理`} data-testid="nav-squad-needs">
                   ! {n.needs.length}

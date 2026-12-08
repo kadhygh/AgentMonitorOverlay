@@ -57,7 +57,7 @@ function lastAt(s: Session | null, fallback: string): string {
   return s.status === "running" || s.status === "awaiting-approval" || s.status === "awaiting-answer" ? s.updatedAt : s.endedAt === undefined ? s.updatedAt : (s.endedAt ?? s.createdAt);
 }
 
-export function squadNow(squad: SquadView, sessions: readonly Session[], acked: ReadonlySet<string> = new Set()): SquadNow {
+export function squadNow(squad: SquadView, sessions: readonly Session[], acked: ReadonlySet<string> = new Set(), /** 追踪 (R4-30): before the others. */ tracked?: (s: Session) => boolean): SquadNow {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const subs = new Set(sessions.filter((s) => s.kind === "sub" && s.status === "running" && !s.archivedAt && s.parentId).map((s) => s.parentId!));
   const all = squad.sessions
@@ -78,10 +78,11 @@ export function squadNow(squad: SquadView, sessions: readonly Session[], acked: 
   }
   // The quietness of a branch is its whole: a 队员 whose sub-session runs stands with those at work.
   const busy = (x: Person): boolean => isActive(x) || (under.get(x.p.sessionId) ?? []).some(busy);
+  const first = (x: Person): boolean => (!!x.s && !!tracked?.(x.s)) || (under.get(x.p.sessionId) ?? []).some(first);
   const people: Person[] = [];
   const walk = (up: string | null, depth: number) => {
     const list = [...(under.get(up) ?? [])].sort(
-      (a, b) => Number(b.p.role === "lead") - Number(a.p.role === "lead") || Number(busy(b)) - Number(busy(a)) || (b.s?.createdAt ?? "").localeCompare(a.s?.createdAt ?? ""),
+      (a, b) => Number(b.p.role === "lead") - Number(a.p.role === "lead") || Number(first(b)) - Number(first(a)) || Number(busy(b)) - Number(busy(a)) || (b.s?.createdAt ?? "").localeCompare(a.s?.createdAt ?? ""),
     );
     for (const x of list) {
       // Without its 领队 in the list (archived) a 队员 stands at the top and is still a 队员.
@@ -173,13 +174,13 @@ export const RESTING_MS = 12 * 3600_000;
  * Who is listed and who is folded away, a 队员 always with what it opened: those quiet for RESTING_MS, and with `max` the
  * quiet ones past that many rows. The 领队, whoever is at work or waits for the person, and `keep` always show.
  */
-export function splitPeople(people: readonly Person[], now: number, { max = Infinity, keep }: { max?: number; keep?: string | undefined } = {}): { shown: Person[]; rest: Person[] } {
+export function splitPeople(people: readonly Person[], now: number, { max = Infinity, keep }: { max?: number; keep?: ((x: Person) => boolean) | undefined } = {}): { shown: Person[]; rest: Person[] } {
   const branches: Person[][] = [];
   for (const x of people) {
     if (x.depth <= 1 || !branches.length) branches.push([x]);
     else branches.at(-1)!.push(x);
   }
-  const must = (b: readonly Person[]) => b.some((x) => x.p.role === "lead" || isActive(x) || x.p.sessionId === keep);
+  const must = (b: readonly Person[]) => b.some((x) => x.p.role === "lead" || isActive(x) || !!keep?.(x));
   let room = max - branches.filter(must).reduce((n, b) => n + b.length, 0);
   // The most recent of the quiet ones get the room there is.
   const at = (b: readonly Person[]) => b.reduce((t, x) => (x.at > t ? x.at : t), "");

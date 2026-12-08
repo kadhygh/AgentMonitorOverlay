@@ -8,13 +8,15 @@ import { useDragWidth } from "../lib/dragWidth.js";
 import { relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import type { View, ViewContext } from "../shell/views.js";
+import { useTracked } from "../focus/pins.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
+import { TrackButton } from "../task/SessionHead.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
 import { lasted, personName, splitPeople, squadNow, squadOfSession, STAND_LABEL, stuckKey, type Person } from "./model.js";
-import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, useNow } from "./parts.js";
+import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, TrackedMark, useNow } from "./parts.js";
 
 // 小队页 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批; the user: 按 调度 → 领队 → 队员 → 子会话 的层级看, 一眼看清谁在做什么、
 // 什么要他处理): on the left what waits for the person, then the 领队, its 队员 and what they opened; on the right the
@@ -27,6 +29,7 @@ const fail = (err: unknown) => showToast({ text: errorText(err), error: true });
 export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }>; ctx: ViewContext }) {
   const { link, state, setView } = ctx;
   const acked = useStuckAcks();
+  const tracking = useTracked();
   const [data, setData] = useSquads(link);
   const clock = useNow();
   const col = useDragWidth("amo.squadWidth", 350, 260, 600);
@@ -48,7 +51,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   // Archived or restored just now: the answer is here before the state has it.
   const archived = data?.archived.find((q) => q.id === view.squadId);
   const squad = archived ? undefined : (state.squads?.find((q) => q.id === view.squadId) ?? data?.squads.find((q) => q.id === view.squadId));
-  const now = squad ? squadNow(squad, state.sessions, acked) : null;
+  const now = squad ? squadNow(squad, state.sessions, acked, tracking.has) : null;
   const picked = now ? (now.people.find((x) => x.p.sessionId === view.sessionId) ?? now.lead ?? now.people[0] ?? null) : null;
   const latest = useSessionLatest(link, now ? now.people.flatMap((x) => (x.s ? [x.s] : [])) : []);
 
@@ -107,7 +110,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
     } else if (s.taskId) setView({ kind: "task", taskId: s.taskId, sessionId: s.id, nav: Date.now() });
     else if (!s.topicId) openSessionWindow(s.id);
   };
-  const { shown, rest } = splitPeople(now.people, clock, { keep: picked?.p.sessionId });
+  const { shown, rest } = splitPeople(now.people, clock, { keep: (x) => x === picked || (!!x.s && tracking.has(x.s)) });
   const own = now.people.filter((x) => !x.p.taskId).length;
   const row = (x: Person) => (
     <li key={x.p.sessionId} style={{ paddingLeft: Math.min(x.depth, 4) * 16 }} data-depth={x.depth}>
@@ -116,6 +119,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
         <span className="squad-row-text">
           <span className="squad-row-top">
             <PersonName p={x.p} />
+            {x.s && tracking.has(x.s) && <TrackedMark />}
             {/* Room for the 档位 beside it (a button in a button is not allowed). */}
             <span className="sq-time">{relativeTime(x.at)}</span>
           </span>
@@ -210,6 +214,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               <StandWord x={picked} />
               <ModeButton link={link} p={picked.p} />
               <span className="spacer" />
+              {picked.s && <TrackButton on={tracking.has(picked.s)} what={picked.s.taskId ? "它的任务" : "这个会话"} onToggle={() => tracking.toggle(picked.s!)} />}
               <button type="button" className="btn-ghost small" aria-expanded={details} onClick={() => setDetails(!details)} title="做过的事项、档位、所在目录、在跑的后台命令" data-testid="squad-details-toggle">
                 详情 {details ? "▴" : "▾"}
               </button>

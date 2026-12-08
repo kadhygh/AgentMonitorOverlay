@@ -86,11 +86,19 @@ describe("noticesFor (R4-23)", () => {
   });
 });
 
+describe("追踪 (R4-30)", () => {
+  it("a tracked one comes right after the 领队, before those at work; a 队员 whose sub-session is, too", () => {
+    const q = squad([lead, p("run", "running"), p("boss", "idle"), p("kid", "idle", { role: "sub", parentId: "boss" }), p("quiet", "idle")]);
+    const sessions = [s("lead"), s("run", "running"), s("boss", "idle", { createdAt: ago(60) }), s("kid"), s("quiet", "idle", { createdAt: ago(90) })];
+    expect(ids(squadNow(q, sessions, undefined, (x) => x.id === "quiet" || x.id === "kid").people)).toEqual(["lead", "boss", "kid", "quiet", "run"]);
+  });
+});
+
 describe("splitPeople", () => {
   const people = (list: Array<[string, SquadState, number]>) => squadNow(squad([lead, ...list.map(([id, st]) => p(id, st))]), [s("lead", "idle", { endedAt: ago(500) }), ...list.map(([id, , h]) => s(id, "idle", { endedAt: ago(h) }))]).people;
   it("folds away who was quiet for long, never the 领队, who works or waits, nor the one kept", () => {
     const list = people([["new", "handed", 1], ["old", "handed", RESTING_MS / 3600_000 + 1], ["kept", "idle", 99], ["bg", "background", 99], ["stuck", "stuck", 99]]);
-    const { shown, rest } = splitPeople(list, NOW, { keep: "kept" });
+    const { shown, rest } = splitPeople(list, NOW, { keep: (x) => x.p.sessionId === "kept" });
     expect(ids(rest)).toEqual(["old"]);
     expect(ids(shown).sort()).toEqual(["bg", "kept", "lead", "new", "stuck"]);
   });

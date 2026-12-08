@@ -16,7 +16,7 @@ const SNIPPET_MAX = 300;
 const FOCUS_TAIL = 60;
 
 /** Latest content worth showing: the pending approval, else a pending question (answered in the workbench), else the last agent reply. */
-export function latestSnippet(items: readonly SessionItem[]): { text: string; approval: Approval | null } {
+export function latestSnippet(items: readonly SessionItem[], max = SNIPPET_MAX): { text: string; approval: Approval | null } {
   const question = items.find((i): i is Extract<SessionItem, { type: "question" }> => i.type === "question" && i.state === "pending");
   if (question && !items.some((i) => i.type === "approval" && i.state === "pending")) {
     const text =
@@ -25,13 +25,13 @@ export function latestSnippet(items: readonly SessionItem[]): { text: string; ap
         : question.source === "mcp-form"
           ? `等你填写：${question.message ?? ""}`
           : (question.questions ?? []).map((q) => q.question).join("\n");
-    return { text: text.length > SNIPPET_MAX ? `${text.slice(0, SNIPPET_MAX)}…` : text, approval: null };
+    return { text: text.length > max ? `${text.slice(0, max)}…` : text, approval: null };
   }
   const approval = [...items].reverse().find((i): i is Approval => i.type === "approval" && i.state === "pending") ?? null;
   if (approval) return { text: [approval.summary, approval.detail].filter(Boolean).join("\n"), approval };
   const reply = [...items].reverse().find((i) => i.type === "agent");
   const text = reply && reply.type === "agent" ? reply.markdown.trim() : "";
-  return { text: text.length > SNIPPET_MAX ? `${text.slice(0, SNIPPET_MAX)}…` : text, approval: null };
+  return { text: text.length > max ? `${text.slice(0, max)}…` : text, approval: null };
 }
 
 /** Placeholder while the Host connects (the decision hook runs before the link exists). */
@@ -111,10 +111,10 @@ export function FocusEntry({
 }
 
 /** The session's latest content and what can be done about it; `children` adds actions (取消置顶). */
-export function FocusDetail({ link, session, onDone, onOpen, words, children }: { words?: string | undefined; link: HostLink; session: Session; onDone?(): void; onOpen?: (() => void) | undefined; children?: ReactNode }) {
+export function FocusDetail({ link, session, onDone, onOpen, words, max, rowOpens, children }: { /** Its row opens it in the workbench: no button for that here. */ rowOpens?: boolean; words?: string | undefined; /** How much of its reply. */ max?: number; link: HostLink; session: Session; onDone?(): void; onOpen?: (() => void) | undefined; children?: ReactNode }) {
   // Its latest only: what is pending sits at the end (a long session's whole log was 10 MB, 2026-10-24).
   const { items } = useSessionItems(link, session.id, FOCUS_TAIL);
-  const latest = latestSnippet(items);
+  const latest = latestSnippet(items, max);
   const approval = latest.approval;
   const text = words && !approval ? words : latest.text;
   const [busy, setBusy] = useState(false);
@@ -142,13 +142,14 @@ export function FocusDetail({ link, session, onDone, onOpen, words, children }: 
           {error}
         </span>
       )}
+      {(!rowOpens || approval || onDone || children) && (
       <div className="focus-actions">
         {approval && (
           <button type="button" className="focus-approve" disabled={busy} onClick={() => void approve(approval)}>
             批准
           </button>
         )}
-        <button
+        {!rowOpens && <button
           type="button"
           className="focus-btn"
           onClick={() => {
@@ -158,7 +159,7 @@ export function FocusDetail({ link, session, onDone, onOpen, words, children }: 
           }}
         >
           在工作台打开
-        </button>
+        </button>}
         {onDone && (
           <button type="button" className="focus-btn" title="不用切回来看：算作审核完成，从 Focus 里移走" data-testid="focus-done" onClick={onDone}>
             我知道了
@@ -166,6 +167,7 @@ export function FocusDetail({ link, session, onDone, onOpen, words, children }: 
         )}
         {children}
       </div>
+      )}
     </div>
   );
 }

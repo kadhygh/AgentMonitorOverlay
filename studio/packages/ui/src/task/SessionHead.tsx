@@ -21,6 +21,28 @@ const WRITER = {
   archived: { label: "已归档 · 只读", color: "var(--text-dim)" },
 } as const;
 
+/** 追踪: `what` is put on top in Focus (the 小队页 has it for a session without a task, R4-30). */
+export function TrackButton({ on, what, onToggle }: { on: boolean; what: string; onToggle(): void }) {
+  return (
+    <button
+      type="button"
+      className={on ? "bar-btn labeled track on" : "bar-btn labeled track"}
+      aria-pressed={on}
+      aria-label="在 Focus 里追踪"
+      title={on ? `追踪中：${what}置顶在 Focus 最上面。点一下取消` : `追踪：把${what}置顶在 Focus 最上面（和在 Focus 里点置顶一样）`}
+      onClick={onToggle}
+      data-testid="session-track"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.6" />
+        <circle cx="8" cy="8" r="2.1" className={on ? "dot on" : "dot"} />
+        <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
+      </svg>
+      <span className="bar-label">{on ? "追踪中" : "追踪"}</span>
+    </button>
+  );
+}
+
 /**
  * The session's name and model, who writes to it, and its actions: 追踪, 分支, 归档, and ⋯ (VS Code, 资源管理器, 在终端打开,
  * 书签, 绑定到待办).
@@ -151,24 +173,7 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
       <span className="spacer" />
       {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
           is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
-      {onTrack && (
-        <button
-          type="button"
-          className={tracked ? "bar-btn labeled track on" : "bar-btn labeled track"}
-          aria-pressed={!!tracked}
-          aria-label="在 Focus 里追踪"
-          title={tracked ? "追踪中：这个任务置顶在 Focus 最上面。点一下取消" : "追踪：把这个任务置顶在 Focus 最上面（和在 Focus 里点置顶一样）"}
-          onClick={onTrack}
-          data-testid="session-track"
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <circle cx="8" cy="8" r="5.6" />
-            <circle cx="8" cy="8" r="2.1" className={tracked ? "dot on" : "dot"} />
-            <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
-          </svg>
-          <span className="bar-label">{tracked ? "追踪中" : "追踪"}</span>
-        </button>
-      )}
+      {onTrack && <TrackButton on={!!tracked} what="这个任务" onToggle={onTrack} />}
       {/* 归档 out of ⋯ (2026-10-28; 分支 went into ⋯ 2026-11-10); an archived session is restored from its banner below. */}
       {/* A remote task's session is archived on its own computer too (2026-10-30). */}
       {!session.archivedAt && (

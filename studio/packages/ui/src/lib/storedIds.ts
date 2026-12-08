@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { readStoredJson, writeStoredJson } from "./stored.js";
 
 // A list of ids kept per machine in localStorage, followed across windows: what Focus pins and opens (2026-10-21), the
@@ -9,26 +9,40 @@ export function readIds(key: string): string[] {
   return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
 }
 
-const writeIds = (key: string, ids: readonly string[]): void => writeStoredJson(key, ids);
+/** The same list elsewhere in this window (a storage event only reaches the others). */
+const CHANGED = "amo:stored-ids";
 
 /** A list of ids kept under `key`: whether one is in it, and putting it in or taking it out (first-come order). */
 export function useStoredIds(key: string): { ids: readonly string[]; has(id: string): boolean; toggle(id: string): void; keepOnly(live: ReadonlySet<string>): void } {
   const [ids, setIds] = useState<string[]>(() => readIds(key));
+  const now = useRef(ids);
   useEffect(() => {
+    const take = (next: string[]) => {
+      now.current = next;
+      setIds(next);
+    };
     const onStorage = (e: StorageEvent) => {
-      if (e.key === key || e.key === null) setIds(readIds(key));
+      if (e.key === key || e.key === null) take(readIds(key));
+    };
+    const onChanged = (e: Event) => {
+      const to = (e as CustomEvent<{ key: string; ids: string[] }>).detail;
+      if (to.key === key) take(to.ids);
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    window.addEventListener(CHANGED, onChanged);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(CHANGED, onChanged);
+    };
   }, [key]);
   const update = useCallback(
-    (f: (cur: string[]) => string[]) =>
-      setIds((cur) => {
-        const next = f(cur);
-        if (next.length === cur.length && next.every((x, i) => x === cur[i])) return cur;
-        writeIds(key, next);
-        return next;
-      }),
+    (f: (cur: string[]) => string[]) => {
+      const cur = now.current;
+      const next = f(cur);
+      if (next.length === cur.length && next.every((x, i) => x === cur[i])) return;
+      writeStoredJson(key, next);
+      window.dispatchEvent(new CustomEvent(CHANGED, { detail: { key, ids: next } }));
+    },
     [key],
   );
   return {

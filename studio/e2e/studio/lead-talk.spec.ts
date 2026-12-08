@@ -587,3 +587,120 @@ test("侧栏 (R4-28): the 批注 of the session picked, sent ones too; one in a 
   await row(lead.id).click();
   await expect(panel).toHaveCount(0);
 });
+
+test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a line to it, also while it rests; not in its 小队's block too, marked and first on the 小队页; gone once archived", async () => {
+  test.setTimeout(240_000);
+  const { s, squad, lead, idle, texts, tool, send, member } = await withSquad();
+  const { page, app } = s;
+  const squadPage = page.getByTestId("squad-page");
+  const row = (id: string) => squadPage.locator(`[data-testid="squad-row"][data-session="${id}"]`);
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const r1 = await member("R1 · 列表的筛选", "先看看列表的代码");
+  const r2 = await member("R2 · 旧数据迁移", "先看看");
+  await idle(r1);
+  await idle(r2);
+  await idle(lead.id);
+  const focusOpening = app.waitForEvent("window", { predicate: (w) => w.url().endsWith("#focus") });
+  await page.getByTestId("focus-toggle").click();
+  const focus = await focusOpening;
+  const tracked = (id: string) => focus.locator(`[data-testid="focus-tracked"][data-session="${id}"]`);
+  const block = focus.locator(`[data-testid="focus-squad"][data-squad="${squad.id}"]`);
+
+  // The older 队员, from its bar: first after the 领队 in the list, marked there and in the left column.
+  const order = () => squadPage.getByTestId("squad-row").evaluateAll((l) => l.map((e) => e.getAttribute("data-session")));
+  await expect.poll(order).toEqual([lead.id, r2, r1]);
+  await row(r1).click();
+  const track = squadPage.getByTestId("session-track");
+  await track.click();
+  await expect(track).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(order).toEqual([lead.id, r1, r2]);
+  await expect(row(r1).getByTestId("squad-tracked")).toBeVisible();
+  await expect(page.getByTestId("nav-squads").getByTestId("squad-tracked")).toHaveCount(1);
+  await expect(tracked(r1)).toContainText("R1 · 列表的筛选", { timeout: 15_000 });
+  await expect(tracked(r1)).toContainText("小队「AMO 维护」");
+  await expect(tracked(r1).getByTestId("focus-snippet")).toContainText("MOCK");
+  await screenshot(app, "studio", "squad-track-page", page);
+
+  // Answered from Focus, which may take the keyboard only while its field has it.
+  const focusable = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith("#focus"))!.isFocusable());
+  expect(await focusable()).toBe(false);
+  const field = tracked(r1).getByRole("textbox");
+  await field.click();
+  await expect.poll(focusable).toBe(true);
+  await field.fill("筛选也按项目分");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await expect.poll(async () => (await texts(r1)).at(-1), { timeout: 30_000 }).toContain("筛选也按项目分");
+  await expect(tracked(r1).getByTestId("focus-snippet")).toContainText("MOCK: 筛选也按项目分", { timeout: 30_000 });
+  await field.press("Escape");
+  await expect.poll(focusable).toBe(false);
+
+  // At work: counted by its 小队's block and not listed there; another is pinned from there.
+  await idle(r1);
+  await send(r1, "[[wait]]");
+  await send(r2, "[[wait]]");
+  await expect(block).toContainText("2 在跑", { timeout: 30_000 });
+  await block.getByTestId("focus-squad-fold").click();
+  await expect(block.getByTestId("focus-squad-row")).toHaveCount(1);
+  await block.getByTestId("focus-pin").click();
+  await expect(tracked(r2)).toBeVisible();
+  await expect(block.getByTestId("focus-squad-row")).toHaveCount(0);
+  await expect(block).toContainText("2 在跑");
+  await expect(row(r2).getByTestId("squad-tracked")).toBeVisible();
+  await s.api("POST", `/api/sessions/${r1}/interrupt`);
+  await s.api("POST", `/api/sessions/${r2}/interrupt`);
+
+  // Its question, an approval, and 卡住: with it, nowhere else.
+  await tool(r1, "decision_request", { question: "先修列表还是筛选？", options: ["列表", "筛选"] });
+  await expect(tracked(r1).getByTestId("focus-decision")).toContainText("先修列表还是筛选？", { timeout: 30_000 });
+  await expect(focus.getByTestId("focus-decision")).toHaveCount(1);
+  await idle(r2);
+  await send(r2, "[[shell: cmd /c echo hi]]");
+  await expect(tracked(r2).getByRole("button", { name: "批准", exact: true })).toBeVisible({ timeout: 30_000 });
+  await focus.waitForTimeout(400);
+  await screenshot(app, "studio", "focus-tracked", focus, "focus");
+  await dark(focus, () => screenshot(app, "studio", "focus-tracked-dark", focus, "focus"));
+  await tracked(r2).getByRole("button", { name: "批准", exact: true }).click();
+  await tracked(r1).getByRole("button", { name: "筛选", exact: true }).click();
+  await expect(focus.getByTestId("focus-decision")).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(async () => (await texts(r1)).at(-1), { timeout: 30_000 }).toContain("筛选");
+  await tool(r2, "handoff_submit", { summary: "缺一份备份，做不下去", stuck: true });
+  await expect(tracked(r2)).toContainText("缺一份备份，做不下去", { timeout: 30_000 });
+  // (The mock 领队 does the tool call its report quotes: it may be 卡住 itself.)
+  await expect(focus.getByTestId("focus-squad-stuck").filter({ hasText: "R2" })).toHaveCount(0);
+  await tracked(r2).getByTestId("focus-squad-ack").click();
+  await expect(tracked(r2).getByTestId("focus-squad-ack")).toHaveCount(0);
+
+  // Folded to its line; a tile keeps what was typed.
+  await tracked(r2).getByTestId("focus-tracked-fold").click();
+  await expect(tracked(r2).getByTestId("focus-snippet")).toHaveCount(0);
+  await field.click();
+  await field.fill("写了一半");
+  await focus.getByTestId("focus-compact").click();
+  await expect(focus.getByTestId("focus-mini")).toBeVisible({ timeout: 15_000 });
+  await screenshot(app, "studio", "focus-tracked-mini", focus, "focus");
+  await focus.getByTestId("focus-mini").click();
+  await expect(field).toHaveValue("写了一半");
+
+  // The 领队: what it tells the person is with it, once.
+  await row(lead.id).click();
+  await track.click();
+  await expect(tracked(lead.id)).toContainText("领队 · ");
+  await page.getByRole("button", { name: "列表" }).first().click();
+  await expect(squadPage).toHaveCount(0);
+  await tool(lead.id, "desk_tell", { item: "R1 · 列表的筛选", text: "筛选能用了" });
+  await expect(tracked(lead.id).getByTestId("focus-told")).toContainText("筛选能用了", { timeout: 30_000 });
+  await expect(focus.getByTestId("focus-told")).toHaveCount(1);
+  await focus.waitForTimeout(400);
+  await screenshot(app, "studio", "focus-tracked-lead", focus, "focus");
+
+  // Taken off; gone with the session.
+  await tracked(lead.id).getByTestId("focus-pin").click();
+  await expect(tracked(lead.id)).toHaveCount(0);
+  await expect(block.getByTestId("focus-told")).toHaveCount(1);
+  await idle(r1);
+  await s.api("POST", `/api/sessions/${r1}/archive`);
+  await expect(tracked(r1)).toHaveCount(0, { timeout: 15_000 });
+  await expect.poll(() => focus.evaluate(() => localStorage.getItem("amo.focusTracked"))).toBe(JSON.stringify([r2]));
+});

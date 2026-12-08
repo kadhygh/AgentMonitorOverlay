@@ -35,6 +35,18 @@ export function StandWord({ x, word = true }: { x: Person; word?: boolean }) {
   );
 }
 
+/** 追踪着 (R4-30): the target of the 追踪 button, filled. */
+export function TrackedMark({ title = "追踪中：置顶在 Focus 最上面" }: { title?: string }) {
+  return (
+    <svg className="sq-tracked" viewBox="0 0 16 16" width="12" height="12" role="img" aria-label="追踪中" data-testid="squad-tracked">
+      <title>{title}</title>
+      <circle cx="8" cy="8" r="5.6" />
+      <circle cx="8" cy="8" r="2.1" className="dot" />
+      <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
+    </svg>
+  );
+}
+
 /** 当前事项, then the session's own title small. */
 export function PersonName({ p }: { p: SquadSession }) {
   const { main, small } = personName(p);

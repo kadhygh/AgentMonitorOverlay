@@ -87,6 +87,8 @@ electron.contextBridge.exposeInMainWorld("amo", {
     setMoving: (on: boolean): void => electron.ipcRenderer.send("amo:focus-moving", on),
     /** Focus window only: 拖拽调整大小 is on (true) or off; while on the window may activate, so the grip takes presses. */
     setSizing: (on: boolean): void => electron.ipcRenderer.send("amo:focus-sizing", on),
+    /** Focus window only: a field in it was pressed (true) or left; meanwhile the window has the keyboard. */
+    setTyping: (on: boolean): void => electron.ipcRenderer.send("amo:focus-typing", on),
     /** Focus window only: a drag of the resize grip starts, moves or ends; the main process follows the pointer. */
     resize: (phase: "start" | "move" | "end"): void => electron.ipcRenderer.send("amo:focus-resize", phase),
     /** Focus window only: the parts of the window that are Focus (panel, robot, settings); clicks elsewhere go through. */
