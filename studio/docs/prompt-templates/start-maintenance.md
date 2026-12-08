@@ -21,7 +21,7 @@
 
 ## 3. 值守项
 
-两项，保存各要人批准一次。用 `duty_list` 找：有就用 `duty_save` 带它的 id 改，没有就新建。
+两项（车道目录在时加第三项），保存各要人批准一次。用 `duty_list` 找：有就用 `duty_save` 带它的 id 改，没有就新建。
 
 **日常值守**（标题是「日常值守」或旧名「AMO 维护」的那项）：
 
@@ -57,6 +57,23 @@ action: {
 - 失败了，问题页的打包进度会写停在哪；日常值守的检查看到后开会话去查。同一个 master 上它不会自己再试。
 - 日常值守关掉时它也跟着关。
 
+**全量 e2e 车道**（挂在日常值守下面；2026-12-08，`studio/plans/e2e-lane.md`）：只在车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 已经有了时设。目录不存在就跳过这一项，不要自己建（要用户同意）。
+
+```
+title: "全量 e2e 车道"
+schedule: {"every": 60}
+parentId: "<日常值守的 id>"
+action: {
+  "kind": "command",
+  "command": "node G:/PROJECT/AgentMonitorOverlay-lane/studio/scripts/e2e-lane.mjs --if-due",
+  "timeoutSec": 3600
+}
+```
+
+- 不开模型。master 有没跑过的提交、安静了 30 分钟、没有别的目录在跑 e2e 时，在车道目录里切到 master 跑一遍全量，记到 `%LOCALAPPDATA%\amo-dev\e2e\lane.jsonl`（`npm run e2e:lane` 看）。没事时什么都不输出。没跑完的（构建失败、超时、被停掉）同一个提交隔 30 分钟再试。
+- 车道目录是 master 的 detached worktree（`git worktree add --detach ..\AgentMonitorOverlay-lane master`），只给它用：不在里面改东西，也不用 `release -- sync`。
+- 挂了不叫值守、不拦自动打包。要安静（玩全屏游戏）时把这一项关掉，开着的一次会跑完。
+
 ## 4. 结束
 
-回一小段话：两个值守项开着没有、多久检查一次、会话开在哪个任务、在哪个文件夹里干活；值守目录和打包目录在 master 的哪个提交。人可以在顶栏「值守」里看它，问题页上看「要你看」。
+回一小段话：设了的值守项开着没有、多久检查一次、会话开在哪个任务、在哪个文件夹里干活；值守目录和打包目录在 master 的哪个提交。人可以在顶栏「值守」里看它，问题页上看「要你看」。

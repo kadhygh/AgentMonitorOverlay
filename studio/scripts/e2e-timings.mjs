@@ -31,6 +31,9 @@ export function testsOf(report) {
           ms: results.reduce((n, r) => n + (r.duration ?? 0), 0),
           attempts: results.length,
           status: t.status ?? results.at(-1)?.status ?? "",
+          // For the e2e lane (e2e-lane.mjs): where the test is written, and whether a run was cut off in it.
+          line: spec.line,
+          ...(results.some((r) => r.status === "interrupted") ? { interrupted: true } : {}),
         });
       }
     }

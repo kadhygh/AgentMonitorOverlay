@@ -157,8 +157,31 @@
         { "label": "不让测试写死随机端口段的检查", "path": "studio/scripts/test-ports.test.mjs", "anchor": "export function fixedSparePorts" },
         { "label": "本机同一时间只跑一套 e2e：开跑前拿的锁", "path": "studio/scripts/e2e-lock.mjs", "anchor": "export async function takeE2eLock" }
       ],
-      "related": ["infra.release"],
+      "related": ["infra.e2eLane", "infra.release"],
       "next": ["studio/HANDOFF.md", "studio/plans/maintenance.md"]
+    },
+    {
+      "id": "infra.e2eLane",
+      "label": "全量 e2e 的车道：在 master 上统一跑",
+      "aliases": ["车道", "e2e 车道", "e2e:lane", "e2e-lane", "lane.jsonl", "-lane 目录", "master 上跑全量"],
+      "category": "infra",
+      "purpose": "一条不开模型的值守命令（e2e-lane.mjs --if-due）在专用的 -lane worktree 里给 master 的新提交跑全量 e2e，一次记一行到 %LOCALAPPDATA%\\amo-dev\\e2e\\lane.jsonl；`npm run e2e:lane` 看。第一步只是记录：不叫值守、不拦打包。",
+      "steps": [
+        "什么时候跑：notDue（提交没跑过、master 安静够了、没有别的目录在跑 e2e、上一次跑完了）；能不能切这个目录：dirProblem。",
+        "结果那一行从 Playwright 的 JSON 报告算：laneLine。`stopped` 不为空的是没跑完，同一个提交隔 30 分钟再跑；别的目录抢了 e2e 锁不算一次（lockedOut）。",
+        "跑完要把 studio/screenshots 还原（e2e 会覆盖已跟踪的截图），不然目录脏了不能再切：cleanupPlan 算清单，restoreShots 照做，别的路径不动。",
+        "值守项怎么写在 docs/prompt-templates/start-maintenance.md。"
+      ],
+      "anchors": [
+        { "label": "什么时候跑", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function notDue" },
+        { "label": "能不能切这个目录", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function dirProblem" },
+        { "label": "报告到那一行", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function laneLine" },
+        { "label": "还原截图", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function restoreShots" },
+        { "label": "整个流程", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export async function ifDue" },
+        { "label": "单测", "path": "studio/scripts/e2e-lane.test.mjs", "anchor": "a folder it may move" }
+      ],
+      "related": ["infra.e2e", "studio.duty"],
+      "next": ["studio/plans/e2e-lane.md"]
     },
     {
       "id": "infra.docs",

@@ -1,6 +1,6 @@
 # 全量 e2e 的车道：在 master 上统一跑（e2e-lane）
 
-> 状态：第一步的设计写完，没写代码。R4-33 第 2 批（`plans/r4-33.md`），出自 `plans/architecture-review.md` 建议 1。第一步只加车道、不改任何规矩；第二步（会话合并前不再跑全量、自动打包只发车道跑过的提交）要用户在场再定。
+> 状态：第一步的脚本写好了（`scripts/e2e-lane.mjs`，单测过），还没真跑过一次：等用户同意开车道目录、加值守项（见「要用户做的」）。R4-33 第 2 批（`plans/r4-33.md`），出自 `plans/architecture-review.md` 建议 1。第一步只加车道、不改任何规矩；第二步（会话合并前不再跑全量、自动打包只发车道跑过的提交）要用户在场再定。
 
 ## 为什么
 
@@ -25,6 +25,12 @@ node <车道目录>/studio/scripts/e2e-lane.mjs --if-due
 
 **怎么跑**：车道目录 `git checkout --detach master`，依赖变了就装（照 `release.mjs` 的 `ensureDeps`），然后 `node scripts/e2e-full.mjs --no-wait`。脚本一开始把自己降到 BelowNormal，子进程跟着降。worker 数和重试照 `npm run e2e` 的默认。
 
+**防误切**：动手前确认所在目录是 `git worktree add` 出来的、detached HEAD、没有已跟踪文件的改动、名字以 `-lane` 结尾（或给了 `--dir-ok`）；不满足就打印原因、退出码 0。
+
+**跑完收拾**：e2e 的截图会覆盖 `studio/screenshots` 里已跟踪的 PNG，不还原的话目录是脏的，下一次就不能切了。跑完按清单还原它们，并删掉这次新生成的未跟踪截图（跑之前就在的不碰）。只动 `studio/screenshots`：别的路径被改了就记一行 `stopped` 写明哪些文件，不动。进程被停掉的（值守超时、Studio 退出），凭它留在 git 文件夹里的「正在跑」记录，下一次开头补做，记一行 `stopped`；没有这条记录时目录是脏的就什么都不做。脚本自己限 50 分钟（`--timeout`），比值守项的 3600 秒短，超时也记得下来。
+
+**退出码**：跑完了是 0（挂了用例也是 0），没跑完是 1。
+
 **结果记在哪**：仓库和程序文件夹外面，本机所有目录共用：`%LOCALAPPDATA%\amo-dev\e2e\lane.jsonl`，一次一行：
 
 ```json
@@ -32,7 +38,7 @@ node <车道目录>/studio/scripts/e2e-lane.mjs --if-due
 ```
 
 - 从 `test-results/e2e-report.json` 读（`e2e-timings.mjs` 已经会读）。
-- `stopped`：没跑完时写原因（构建失败、被打断、超时），这种不算「跑过」，下一次还会跑这个提交。
+- `stopped`：没跑完时写原因（构建失败、被打断、超时），这种不算「跑过」。同一个提交隔 30 分钟（`--retry-after`）再试，master 有了新提交不受限。开跑后别的目录抢先占了 e2e 锁的不算一次运行：不写行、不计时，下一分钟再看。（实现时定的，R4-33 主导：原来写的是下一次就再跑，master 构建不过时会每分钟重来一次，`stopped` 行还会挤掉真结果。）
 - 留最近 200 行。建议 5 的「偶发自己记」用同一个文件夹（`flaky.jsonl`）。
 
 **怎么看**：`npm run e2e:lane`（不带 `--if-due`）列最近 10 次：哪个提交、过了几条、挂了哪几条、哪几条重试才过。`-- --since 7d` 按用例汇总这一周挂过、重试过几次。

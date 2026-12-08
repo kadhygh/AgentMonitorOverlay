@@ -30,6 +30,7 @@
     "e2e": "node scripts/e2e-full.mjs",
     "e2e:related": "node scripts/e2e-related.mjs",
     "e2e:timings": "node scripts/e2e-timings.mjs",
+    "e2e:lane": "node scripts/e2e-lane.mjs",
     "start": "npm run build && electron packages/app",
     "notes": "npm run build && electron packages/notes",
     "reviewer": "npm run build && electron packages/reviewer/dist/main.js",
