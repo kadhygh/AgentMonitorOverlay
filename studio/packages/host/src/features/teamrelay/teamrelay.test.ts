@@ -134,6 +134,8 @@ describe("会话里用中转", () => {
     expect(told[0]!.sessionId).toBe(asking.id);
     expect(told[0]!.text).toContain("【中转回复】");
     expect(told[0]!.text).toContain("**上限放哪** → 服务端配置表");
+    // R4-34: the reply in its frame; what Studio says of it outside.
+    expect(told[0]!.text).toMatch(/threadId [^\n]*\n\n<外来内容 (\w+) 来自="程序老李" [^\n]*>\n### 程序老李 [\s\S]*\n<\/外来内容 \1>\n\n### 会话里的文件/);
     expect(told[0]!.text).not.toContain("打算写死在客户端常量里");
     expect(told[0]!.text).toContain("team_followup");
     const [back] = await coderClient.threads();

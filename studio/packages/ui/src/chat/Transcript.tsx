@@ -1,6 +1,6 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
-import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate } from "@amo-studio/protocol";
+import { inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate, whoSaid, withoutFrames } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
 import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
@@ -411,7 +411,8 @@ function UserBubble({ item }: { item: Extract<SessionItem, { type: "user" }> }) 
         {item.delivery && <DeliveryLine itemId={item.id} delivery={item.delivery} withPerson={item.withPerson === true} own={false} />}
       </OriginMessage>
     );
-  const { text: own, refs: annotations } = splitAnnotationRefs(sent);
+  // A 值守 session's first message is drawn as a bubble too: without the frame around what its check found (R4-34).
+  const { text: own, refs: annotations } = splitAnnotationRefs(whoSaid(item) === "other" ? withoutFrames(sent) : sent);
   const { text: withRefs, refs } = splitFileRefItems(own);
   // Its @ names (快速提交 among them) coloured as in the composer; what the message told the model of them on hover.
   const { text, names, commit, blocks } = splitMentionRefs(withRefs);

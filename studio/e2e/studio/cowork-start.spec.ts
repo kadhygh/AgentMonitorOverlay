@@ -182,7 +182,7 @@ test("对方收到邀请: 开这一方的主控 shows the invite; the new 主控
   await expect(first).toBeVisible({ timeout: 60_000 });
   await first.getByTestId("msg-origin-toggle").click();
   const body = first.getByTestId("msg-origin-body");
-  await expect(body).toContainText(`策划小王 拉 程序老李 进来时说：${DRAFT.invite}`);
+  await expect(body).toContainText(`策划小王 拉 程序老李 进来时说： ${DRAFT.invite}`);
   await expect(body).toContainText("挂在 程序老李 名下、还开着的事项");
   await expect(body).toContainText("事项 1「挡子弹要改哪」");
   await first.scrollIntoViewIfNeeded();

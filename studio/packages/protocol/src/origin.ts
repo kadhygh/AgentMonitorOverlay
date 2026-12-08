@@ -1,5 +1,6 @@
 import { splitRoleUpdate } from "./api.js";
 import type { MessageOrigin, MessageOriginKind, MessageSender } from "./entities.js";
+import { withoutFrames } from "./outside.js";
 
 // 交流框架 (2026-11-15, plans/collab-framework.md): a message an agent or Studio put into a session is told apart from
 // the person's. New rows carry `origin`; rows from before (and the first message of a session another one opened,
@@ -24,7 +25,8 @@ const HEADS: { kind: MessageOriginKind; re: RegExp; state?: MessageOrigin["state
 
 /**
  * Who a user row is from when it is not the person, and its text without the line that says so (`body`; the whole text
- * when the row has `origin` but no such line, as 值守's). null: the person's own message.
+ * when the row has `origin` but no such line, as 值守's), and without the frames around others' words (outside.ts).
+ * null: the person's own message.
  */
 export function messageOrigin(item: { text: string; origin?: MessageOrigin }): { origin: MessageOrigin; body: string } | null {
   for (const h of HEADS) {
@@ -33,9 +35,9 @@ export function messageOrigin(item: { text: string; origin?: MessageOrigin }): {
     const read: MessageOrigin = { kind: h.kind, from: h.from ?? (m[1] || "未命名会话"), ...(h.kind !== "relay" && h.kind !== "start" && h.kind !== "mail" && h.kind !== "cowork" && m[2] ? { sessionId: m[2] } : {}), ...(h.state ? { state: h.state } : {}) };
     // A stored origin wins (it has what the line does not: the people who answered, the 中转 sessions); the line only
     // gives the body.
-    return { origin: item.origin ?? read, body: item.text.slice(m[0].length) };
+    return { origin: item.origin ?? read, body: withoutFrames(item.text.slice(m[0].length)) };
   }
-  return item.origin ? { origin: item.origin, body: item.text } : null;
+  return item.origin ? { origin: item.origin, body: withoutFrames(item.text) } : null;
 }
 
 /** How what was put in as a plain message begins, on rows from before `by`: drawn as the person's, so not in HEADS. */

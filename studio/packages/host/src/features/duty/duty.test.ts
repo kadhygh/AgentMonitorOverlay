@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DutyRun, ModelProfile } from "@amo-studio/protocol";
+import { withoutFrames, type DutyRun, type ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
@@ -13,6 +13,9 @@ import { amoToolsFor } from "../../mcp/tools.js";
 
 // 值守 (2026-10-31, plans/issues.md): items run at their times, once at a time — a command, a session (its run lasts
 // as long as the session works), one of Studio's jobs — and a used-up subscription takes the fallback model or skips.
+
+/** What the check found, in its frame (R4-34); the rest of the message as written. */
+const foundText = (before: string, found: string) => ({ asymmetricMatch: (text: string) => /\n<外来内容 [0-9a-f]{8} 来自="值守检查「/.test(text) && text.startsWith(before) && withoutFrames(text).startsWith(`${before}${found}`) });
 
 const PROFILES: ModelProfile[] = [
   { id: "p", label: "P", runtime: "codex", provider: "x", model: "m" },
@@ -150,7 +153,7 @@ describe("值守", { timeout: 30_000 }, () => {
     writeFileSync(found, "新问题：#1 输入栏没缓存");
     const run = await once("a finding");
     expect(run).toMatchObject({ ok: true, summary: "会话这一轮结束了" });
-    expect(store.listItems(run!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: "照模板做\n\n值守检查发现：\n新问题：#1 输入栏没缓存", by: { kind: "studio" } });
+    expect(store.listItems(run!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: foundText("照模板做\n\n值守检查发现：\n", "新问题：#1 输入栏没缓存"), by: { kind: "studio" } });
     expect(await once("the same finding")).toMatchObject({ ok: true, skipped: true, summary: "检查结果和上次开会话时一样，不再开" });
 
     writeFileSync(found, "fail");
@@ -175,7 +178,7 @@ describe("值守", { timeout: 30_000 }, () => {
     writeFileSync(found, "该发布：AMO 便签（notes）");
     duty.update(id, { action: { kind: "session", profileId: "p", prompt: "维护", check: { kind: "all", checks: [{ kind: "builtin", name: "y.pending" }, { kind: "command", command: check }] } } });
     const both = await once("two findings");
-    expect(store.listItems(both!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: "维护\n\n值守检查发现：\n新问题：#2 列表断开\n\n该发布：AMO 便签（notes）" });
+    expect(store.listItems(both!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: foundText("维护\n\n值守检查发现：\n", "新问题：#2 列表断开\n\n该发布：AMO 便签（notes）") });
     writeFileSync(found, "fail");
     issues = "新问题：#3 便签闪退";
     const half = await once("one failing beside a finding");
@@ -215,7 +218,7 @@ describe("值守", { timeout: 30_000 }, () => {
     // Kept for the marks in the session list, past the item's last few runs.
     expect(duty.state().sessions).toEqual({ [run!.sessionId!]: item.id });
     const said = store.listItems(run!.sessionId!).find((i) => i.type === "user");
-    expect(said).toMatchObject({ text: expect.stringContaining("值守检查发现：\n构建失败：3 个测试没过") });
+    expect(said).toMatchObject({ text: expect.stringMatching(/值守检查发现：\n<外来内容 [^\n]*>\n构建失败：3 个测试没过\n<\/外来内容 /) });
     expect(said).toMatchObject({ text: expect.stringContaining("调 AMO 的 duty_stop 关掉它") });
     // The session it started stops it without an id.
     expect((await tool(run!.sessionId!, "duty_stop")).value!.item).toMatchObject({ id: item.id, enabled: false });
@@ -276,7 +279,7 @@ describe("值守", { timeout: 30_000 }, () => {
     const again = await once("the answer");
     expect(again).toMatchObject({ ok: true, sessionId: first!.sessionId, summary: "会话这一轮结束了" });
     expect(store.listSessions({ taskId: task.id })).toHaveLength(2);
-    expect(store.listItems(first!.sessionId!).filter((i) => i.type === "user").at(-1)).toMatchObject({ text: "照模板做\n\n值守检查发现：\n你回复了：#1 输入栏没缓存（等你回答，第 3 条）" });
+    expect(store.listItems(first!.sessionId!).filter((i) => i.type === "user").at(-1)).toMatchObject({ text: foundText("照模板做\n\n值守检查发现：\n", "你回复了：#1 输入栏没缓存（等你回答，第 3 条）") });
     // It waited for the new reply, not the old one.
     expect(store.listItems(first!.sessionId!).filter((i) => i.type === "agent").length).toBeGreaterThan(before);
 

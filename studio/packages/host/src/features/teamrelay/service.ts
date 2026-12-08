@@ -6,6 +6,7 @@ import { newId } from "../../store/store.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { readTeamSends, TEAM_SENDS_KEY } from "../../core/waits.js";
+import { framedMessages } from "./cowork-text.js";
 import { TeamCowork } from "./cowork.js";
 import { CoworkStarts } from "./cowork-start.js";
 import { CoworkPendingSource } from "./cowork-pending.js";
@@ -394,7 +395,7 @@ export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachmen
         const item = await takeSession(client, me, t.id);
         if (!item) continue;
         // With the session's files (2026-11-13): those the other side sent since this session last wrote are 新.
-        parts.push(await this.withFiles(client, item.thread.id, newRepliesText(item.thread, item, `用 team_session（threadId ${item.thread.id}）`), (f) => f.by !== me && f.at > item.lastWordAt));
+        parts.push(await this.withFiles(client, item.thread.id, [newRepliesText(item.thread, { ...item, fresh: [] }, `用 team_session（threadId ${item.thread.id}）`), ...framedMessages(item.fresh, me, item.asked)].join("\n\n"), (f) => f.by !== me && f.at > item.lastWordAt));
         if (item.thread.request?.state !== "done") replies++;
         threadIds.push(item.thread.id);
         const to = item.thread.request?.to;

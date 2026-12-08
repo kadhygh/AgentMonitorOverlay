@@ -1,10 +1,10 @@
-import { inTurn, nameLine, refId, sessionRefText, splitRoleUpdate, whoSaid, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
+import { frameOutside, inTurn, nameLine, refId, sessionRefText, splitRoleUpdate, whoSaid, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
 import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_ASK_VERSION, COWORK_ATTENTION_VERSION, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, COWORK_RETRACT_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { noteCoworkKnown } from "../../core/role.js";
 import { HostError, isRemoteCopy, MAX_QUESTION_CHARS } from "../../core/shared.js";
 import { compactionKnown, coworkHint, coworkTold, resetCoworkTold, setCoworkTell, writeCoworkCards, type CoworkCard } from "../../core/cowork.js";
-import { authorOf, beforeText, boardOpsText, boardText, concludedText, COWORK_BRIEF, coworkOverview, type CoworkFiles, type CoworkOverviewV2, deliveryFrom, deliveryText, deliveryWhere, joinedLine, messagesSection, oneMessageText, postResultText, sessionText } from "./cowork-text.js";
+import { authorOf, beforeText, boardOpsText, boardText, concludedText, COWORK_BRIEF, coworkOverview, type CoworkFiles, type CoworkOverviewV2, deliveryFrom, deliveryText, deliveryWhere, flat, framedMessages, joinedLine, messagesSection, oneMessageText, postResultText, sessionText } from "./cowork-text.js";
 import type { TeamRelayFeature } from "./service.js";
 import { findRelayClient, relayClientLaunch, relayTarget, startRelayClient, type RelayClientFound, type RelayClientLaunch } from "./relay-client.js";
 import { leadCard, matterCardsText, mattersSection, membersSection, partyName, pendingSection, roleLabel, unassignedCard, wakeText, workerCard, type WakeItem, type WakeWhy } from "./cowork-matters-text.js";
@@ -299,7 +299,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const m = a.role === "worker" ? c.matters?.find((x) => x.id === a.matter) : null;
     return {
       coworkId: c.id,
-      coworkTitle: c.title,
+      coworkTitle: flat(c.title),
       sessionId,
       mark,
       label: a.label,
@@ -706,7 +706,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
    * cowork_read: the 协作 and what is new since the agent last read; or one 子会话 (threadId); or one message in full (seq);
    * or the messages before a seq (before; with threadId, of that 子会话). Within COWORK_BRIEF's budgets (cowork-text.ts).
    */
-  async read(sessionId: Id, input: { coworkId?: unknown; threadId?: unknown; after?: unknown; seq?: unknown; before?: unknown }): Promise<string> {
+  async read(sessionId: Id, input: { coworkId?: unknown; threadId?: unknown; after?: unknown; seq?: unknown; before?: unknown }, framedFor?: string): Promise<string> {
     const { coworkId, mark } = this.mine(sessionId, input.coworkId);
     const { client } = this.relay();
     const detail = await this.call(() => client.cowork(coworkId));
@@ -749,9 +749,9 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     this.setReadAt(coworkId, mark, Math.max(after, feed.lastSeq));
     resetCoworkTold(this.store, sessionId, `unread:${coworkId}`);
     setCoworkTell(this.store, sessionId, `unread:${coworkId}`, null);
-    const section = messagesSection(feed.messages, c, forMe(feed.messages));
+    const section = messagesSection(feed.messages, c, forMe(feed.messages), framedFor);
     const v2 = c.matters ? await this.overviewV2(client, c, mark, own) : undefined;
-    const overview = coworkOverview({ cowork: c, events: detail.events, drafts: detail.drafts, mark, section, count: feed.messages.length, after, lastSeq: Math.max(after, feed.lastSeq), files: await this.coworkFiles(client, c), ...(v2 ? { v2 } : {}) });
+    const overview = coworkOverview({ cowork: c, events: detail.events, drafts: detail.drafts, mark, section, count: feed.messages.length, after, lastSeq: Math.max(after, feed.lastSeq), files: await this.coworkFiles(client, c), ...(v2 ? { v2 } : {}), ...(framedFor === undefined ? {} : { framedFor }) });
     const seen = await this.seenQueued(client, detail.deliveries, mark, section.full);
     return seen ? `${overview}\n\n${seen}` : overview;
   }
@@ -1559,7 +1559,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     if (!coworkId) throw new HostError("bad_request", `中转会话 ${threadId} 不是协作里的子会话`);
     if (!thread.members.includes(me)) throw new HostError("bad_request", `${me} 不在这个子会话的协作里`);
     const { cowork } = await this.call(() => client.cowork(coworkId));
-    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: cowork.title, title: thread.title, from: thread.request!.from, to: thread.request!.to, at: new Date().toISOString() };
+    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: flat(cowork.title), title: flat(thread.title), from: thread.request!.from, to: thread.request!.to, at: new Date().toISOString() };
     this.saveHandoffs([...this.handoffs().filter((x) => x.threadId !== threadId), h], threadId);
     return h;
   }
@@ -1577,7 +1577,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     const threadId = `${LEAD_ASK}${coworkId}`;
     // 邀请 (2026-11-26, 从对话里拉起协作): the word whoever brought me in left for me goes with the 主控 (the dialog shows it).
     const inv = cowork.invites?.find((v) => v.to === me);
-    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: cowork.title, title: cowork.title, from: me, to: me, at: new Date().toISOString(), lead: true, ...(inv ? { invite: { from: inv.from, text: inv.text, why: inv.why } } : {}) };
+    const h: CoworkHandoff = { threadId, coworkId, coworkTitle: flat(cowork.title), title: flat(cowork.title), from: me, to: me, at: new Date().toISOString(), lead: true, ...(inv ? { invite: { from: inv.from, text: inv.text, why: inv.why } } : {}) };
     this.saveHandoffs([...this.handoffs().filter((x) => x.threadId !== threadId), h], threadId);
     return h;
   }
@@ -1623,7 +1623,8 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       ...(hint?.lines ?? []),
       `${me} 在 AMO 中转里把协作「${h.coworkTitle}」的子会话「${h.title}」（${h.from} 问 ${h.to}）转到了这个会话，全文在下面。先和 ${me} 在这个对话里商量；${me} 让你回时，用 cowork_post（threadId ${threadId}）替 ${me} 回在子会话里（显示「${join.name}」），也可能 ${me} 看完自己去回。之后这个子会话里有人回复你，会再送进这个对话。`,
       ...(said ? [`${me} 另外交代：${said}`] : []),
-      threadAsText(thread, messages),
+      threadAsText(thread, []),
+      ...framedMessages(messages, me),
       ...(list ? [list] : []),
     ].join("\n\n");
     await this.f.sessions.inbox.put(target.id, body, { kind: "cowork", from: me, threadIds: [threadId], cowork: { id: h.coworkId, title: h.coworkTitle, where: `把子会话「${h.title}」转给你` } });
@@ -1689,7 +1690,7 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     if (already && already.role !== "lead") await this.setRole({ sessionId: target.id, coworkId: h.coworkId, role: "lead" });
     else if (!already) await this.join(target.id, h.coworkId, made ? (input.start?.session?.title?.trim() ? target.title : "主控") : undefined, { role: "lead" });
     const hint = coworkHint(this.store, target.id);
-    const overview = await this.read(target.id, { coworkId: h.coworkId });
+    const overview = await this.read(target.id, { coworkId: h.coworkId }, me);
     const waiting = await this.waitingOnPerson(h.coworkId, me);
     const body = [
       `【协作「${h.coworkTitle}」· ${me} 让你当这一方的主控】`,
@@ -1698,8 +1699,8 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
       ...(hint?.lines ?? []),
       // 邀请 and 挂在人名下的事项 (2026-11-26, plans/cowork.md 第 4 条): what the other side wants of this side, and what
       // was opened for the person while this side had no 主控 — for the 主控 to take on (「在等谁」 to itself or an 执行).
-      ...(h.invite ? [`${h.invite.from} 拉 ${me} 进来时说：${h.invite.text}${h.invite.why ? `（为什么找 ${me}：${h.invite.why}）` : ""}`] : []),
-      ...(waiting.length ? [`挂在 ${me} 名下、还开着的事项（这一方之前没有主控，只能等 ${me} 本人）：\n${waiting.map((m) => `- 事项 ${m.no}「${m.title}」（${MATTER_STATUS_LABEL[m.status]}）`).join("\n")}\n你接手后看一遍：你能处理的，把「在等谁」改成你自己或派出去的执行（cowork_matter update waitingOn）；真要 ${me} 拿主意的，照旧等 ${me}。`] : []),
+      ...(h.invite ? [`${h.invite.from} 拉 ${me} 进来时说：\n${frameOutside(h.invite.from, `${h.invite.text}${h.invite.why ? `（为什么找 ${me}：${h.invite.why}）` : ""}`)}`] : []),
+      ...(waiting.length ? [`挂在 ${me} 名下、还开着的事项（这一方之前没有主控，只能等 ${me} 本人）：\n${waiting.map((m) => `- 事项 ${m.no}「${flat(m.title)}」（${MATTER_STATUS_LABEL[m.status]}）`).join("\n")}\n你接手后看一遍：你能处理的，把「在等谁」改成你自己或派出去的执行（cowork_matter update waitingOn）；真要 ${me} 拿主意的，照旧等 ${me}。`] : []),
       ...(said ? [`${me} 另外交代：${said}`] : []),
       overview,
     ].join("\n\n");

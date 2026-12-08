@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { HostEvent, MessageOrigin, ModelProfile, Session } from "@amo-studio/protocol";
+import { withoutFrames, type HostEvent, type MessageOrigin, type ModelProfile, type Session } from "@amo-studio/protocol";
 import { saveAccount, type Protector } from "@amo-studio/account";
 import { personParty, RelayClient, RelayStore, startRelayServer, type RelayServer } from "@amo-studio/relay";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -186,7 +186,7 @@ describe("从对话里拉起协作 (2026-11-26)", () => {
     expect(h.invite).toEqual({ from: "程序老李", text: "射速表的列你来定", why: "数值是你管的" });
     const made = await service.teamRelay.cowork.acceptHandoff({ threadId: h.threadId, start: { workspaceId: alpha.id, session: { profileId: "p" } } });
     const first = told.find((t) => t.sessionId === made.sessionId)!;
-    expect(first.text).toContain("程序老李 拉 策划小王 进来时说：射速表的列你来定（为什么找 策划小王：数值是你管的）");
+    expect(withoutFrames(first.text)).toContain("程序老李 拉 策划小王 进来时说：\n射速表的列你来定（为什么找 策划小王：数值是你管的）");
     const waiting = first.text.split("\n\n").find((p) => p.startsWith("挂在 策划小王 名下、还开着的事项"))!;
     expect(waiting).toContain("- 事项 1「射速表的列」");
     expect(waiting).not.toContain("事项 2");

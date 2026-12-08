@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview, MessageSender } from "@amo-studio/protocol";
-import { parseRemoteProfileId } from "@amo-studio/protocol";
+import { notCommand, parseRemoteProfileId } from "@amo-studio/protocol";
 import { newId, type HostEventInput, type SessionItemInput, type Store } from "../store/store.js";
 import type { CliRecord } from "../core/purging.js";
 import { withDelivery } from "./items.js";
@@ -39,6 +39,12 @@ export interface SendOptions {
 /** The person's own word: what their windows and devices send. */
 export const PERSON: MessageSender = { kind: "person" };
 export const STUDIO: MessageSender = { kind: "studio" };
+
+/**
+ * Another session's or a page's text never runs as a `/` command (R4-34). The person's does, and Studio's: a 值守 item's
+ * prompt, a loop's wakeup and a confirmed plan are words the person set.
+ */
+const asWords = (text: string, by: MessageSender | undefined) => (by && by.kind !== "person" && by.kind !== "studio" ? notCommand(text) : text);
 
 /** raw.method of the notice a Claude session starts over with: its record was gone (R4-16, ClaudeRuntime.startOver). */
 export const STARTED_OVER = "claude/started-over";
@@ -247,10 +253,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
 
   startSession(input: Parameters<SessionRuntimeApi["startSession"]>[0]) {
-    return this.requireProfileRuntime(input.profileId).startSession(input);
+    return this.requireProfileRuntime(input.profileId).startSession(input.text ? { ...input, text: asWords(input.text, input.by) } : input);
   }
   sendMessage(sessionId: Id, text: string, images: readonly Attachment[] = [], options: SendOptions = {}) {
-    return this.forSession(sessionId).sendMessage(sessionId, text, images, options);
+    return this.forSession(sessionId).sendMessage(sessionId, asWords(text, options.by), images, options);
   }
   outsideSessions(): Promise<OutsideSessionList> {
     const r = this.claude;

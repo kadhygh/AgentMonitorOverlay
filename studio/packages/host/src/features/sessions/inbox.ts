@@ -1,4 +1,4 @@
-import { inTurn, sinceLine, type Id, type MessageOrigin, type Session, type SessionItem } from "@amo-studio/protocol";
+import { inTurn, notCommand, sinceLine, type Id, type MessageOrigin, type Session, type SessionItem } from "@amo-studio/protocol";
 import { newId, type SessionItemInput } from "../../store/store.js";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import type { SendOptions } from "../../runtime/runtime.js";
@@ -182,7 +182,9 @@ export class SessionInbox extends Feature {
    * when it is. `delivered`: it went in now; `waiting`: how many of the session's are still held. `origin` (2026-11-15,
    * plans/collab-framework.md): who it is from, kept on the row — the conversation shows it as theirs, not the person's.
    */
-  async put(sessionId: Id, text: string, origin?: MessageOrigin): Promise<{ delivered: boolean; waiting: number; itemId?: Id }> {
+  async put(sessionId: Id, words: string, origin?: MessageOrigin): Promise<{ delivered: boolean; waiting: number; itemId?: Id }> {
+    // Never a `/` command (R4-34), except a 值守 item's prompt: the person wrote that one.
+    const text = origin?.kind === "duty" ? words : notCommand(words);
     const s = this.requireSession(sessionId);
     if (s.archivedAt || s.writer === "archived") throw new HostError("read_only", "这个会话已归档，不能再往里发消息");
     if (s.kind === "sub") throw new HostError("read_only", "子 agent 不能单独接收消息");

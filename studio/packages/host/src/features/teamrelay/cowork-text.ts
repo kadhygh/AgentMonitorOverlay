@@ -1,3 +1,4 @@
+import { frameOutside } from "@amo-studio/protocol";
 import { AGENT_STATE_LABEL, decisionStands, messageAsText, sessionStateText, type BoardItem, type BoardLock, type BoardOpsResult, type BoardRejectCode, type Cowork, type CoworkDraft, type CoworkEvent, type CoworkInboxItem, type CoworkPostResult, type CoworkAskResult, type Message, type RelayFile, type Thread, sizeText } from "@amo-studio/relay/light";
 
 // 协作 (2026-11-23, plans/cowork.md): what the agent of a session in a 协作 reads — a delivery put into its conversation,
@@ -13,15 +14,36 @@ const time = (ms: number) => {
 export function authorOf(m: Message, cowork: Pick<Cowork, "agents">): string {
   if (m.via.kind !== "ai") return m.author;
   const conv = m.via.conv;
-  return cowork.agents.find((a) => a.mark === conv)?.name ?? `${m.author} 的 AI`;
+  return flat(cowork.agents.find((a) => a.mark === conv)?.name ?? `${m.author} 的 AI`);
+}
+
+/** A name or title others wrote, where a line of Studio's has it: one line (R4-34), so it cannot begin lines of its own. */
+export const flat = (name: string) => name.replace(/\s+/g, " ").trim();
+
+/**
+ * A message as it goes into a session (R4-34): someone else's in its frame; the person's (`me`) and their AIs' as it is,
+ * and an event (the service's line of what someone did) as one line.
+ */
+export function framedMessage(m: Message, me: string, text: string, by = m.via.kind === "ai" ? `${m.author} 的 AI` : m.author): string {
+  if (m.author === me) return text;
+  return m.kind === "event" ? flat(text) : frameOutside(by, text);
+}
+
+/** A 中转 session's messages as threadAsText lists them, each framed; `asked`: whose questions the first reply answers. */
+export function framedMessages(messages: Message[], me: string, asked?: Message): string[] {
+  let questions = (asked ?? messages.find((m) => m.kind === "request"))?.questions ?? [];
+  return messages.map((m) => {
+    if (m.questions?.length) questions = m.questions;
+    return framedMessage(m, me, messageAsText(m, questions));
+  });
 }
 
 /** Where a thread is in the 协作: 群聊, 事项 N「X」 (a service with 事项), or 子会话「X」. */
 export function whereOf(threadId: string, cowork: Pick<Cowork, "id" | "sessions" | "matters">, title?: string): string {
   if (threadId === cowork.id) return "群聊";
   const m = cowork.matters?.find((x) => x.id === threadId);
-  if (m) return `事项 ${m.no}「${m.title}」`;
-  return `子会话「${title ?? cowork.sessions.find((s) => s.id === threadId)?.title ?? threadId}」`;
+  if (m) return `事项 ${m.no}「${flat(m.title)}」`;
+  return `子会话「${flat(title ?? cowork.sessions.find((s) => s.id === threadId)?.title ?? threadId)}」`;
 }
 
 /** One message, headed by who wrote it (an agent by its name), when, where and its seq (for replyTo). */
@@ -124,12 +146,16 @@ function shownText(shown: Array<{ how: ShownAs; text: string }>): string {
   return parts.join("\n\n");
 }
 
-/** cowork_read's messages (the new ones, or those before a seq): within the budget, the agent's own whole. */
-export function messagesSection(messages: Message[], cowork: Pick<Cowork, "id" | "agents" | "sessions" | "matters">, forMe: (m: Message) => boolean): { text: string; full: Message[]; dropped: number; oldest: number | null } {
+/**
+ * cowork_read's messages (the new ones, or those before a seq): within the budget, the agent's own whole. `framedFor`: the
+ * person, when they go into a session as a message (framedMessage) and not as the tool's answer.
+ */
+export function messagesSection(messages: Message[], cowork: Pick<Cowork, "id" | "agents" | "sessions" | "matters">, forMe: (m: Message) => boolean, framedFor?: string): { text: string; full: Message[]; dropped: number; oldest: number | null } {
   const B = COWORK_BRIEF;
   const render = (m: Message, how: ShownAs) => (how === "full" ? coworkMessageText(m, cowork) : how === "clip" ? clippedMessageText(m, cowork, B.clipChars) : messageLine(m, cowork));
   const { shown, dropped } = pickByBudget(messages, { budget: B.readChars, whole: forMe, clip: B.clipChars, size: (m, how) => render(m, how).length });
-  const text = shownText(shown.map((s) => ({ how: s.how, text: render(s.m, s.how) })));
+  const put = (m: Message, how: ShownAs) => (framedFor === undefined || how === "line" ? render(m, how) : framedMessage(m, framedFor, render(m, how), authorOf(m, cowork)));
+  const text = shownText(shown.map((s) => ({ how: s.how, text: put(s.m, s.how) })));
   return { text, full: shown.filter((s) => s.how !== "line").map((s) => s.m), dropped, oldest: backFrom(shown, dropped) };
 }
 
@@ -155,7 +181,7 @@ export function deliveryWhere(items: CoworkInboxItem[]): string {
   const kinds = new Set(items.map((i) => `${i.delivery.reason} ${i.thread.id}`));
   if (kinds.size > 1) return `有 ${items.length} 条给你的消息`;
   const it = items[0]!;
-  const where = it.thread.kind === "cowork" ? "群聊" : `子会话「${it.thread.title}」`;
+  const where = it.thread.kind === "cowork" ? "群聊" : `子会话「${flat(it.thread.title)}」`;
   if (it.delivery.reason === "reply") return `回复了你发起的${where}`;
   return it.thread.kind === "cowork" ? "在群聊里 @ 了你" : `在${where}里 @ 了你`;
 }
@@ -168,16 +194,16 @@ export function deliveryFrom(items: CoworkInboxItem[], cowork: Pick<Cowork, "age
 /** The message a delivery batch puts into the session. */
 export function deliveryText(input: { items: CoworkInboxItem[]; cowork: Cowork; me: string; myName: string; mark: string; unread: number; lines: string[]; context?: Message[] }): string {
   const { items, cowork, me, myName, unread } = input;
-  const head = `【协作「${cowork.title}」· ${deliveryFrom(items, cowork)} ${deliveryWhere(items)}】`;
+  const head = `【协作「${flat(cowork.title)}」· ${deliveryFrom(items, cowork)} ${deliveryWhere(items)}】`;
   // What it answers and what came just before it in the same place, cut (COWORK_BRIEF), oldest first; then the @s whole.
   const given = new Set(items.map((i) => i.message.id));
   const context = (input.context ?? []).filter((m) => !given.has(m.id));
-  const before = context.length ? [`前文（每条截到 ${COWORK_BRIEF.contextChars} 字，全文用 cowork_read 带 seq）：`, ...context.map((m) => clippedMessageText(m, cowork, COWORK_BRIEF.contextChars)), "给你的："] : [];
-  const blocks = [...before, ...items.map((i) => coworkMessageText(i.message, cowork))];
+  const before = context.length ? [`前文（每条截到 ${COWORK_BRIEF.contextChars} 字，全文用 cowork_read 带 seq）：`, ...context.map((m) => framedMessage(m, me, clippedMessageText(m, cowork, COWORK_BRIEF.contextChars), authorOf(m, cowork))), "给你的："] : [];
+  const blocks = [...before, ...items.map((i) => framedMessage(i.message, me, coworkMessageText(i.message, cowork), authorOf(i.message, cowork)))];
   const last = items[items.length - 1]!;
   const replyTo = items.length === 1 ? `，replyTo ${last.message.seq}` : "（replyTo 写你回的那条的 #）";
   const how = [
-    `AMO Studio 从协作「${cowork.title}」转进来的（coworkId ${cowork.id}）。你在里面是「${myName}」，替 ${me} 说话；这个对话里和你说话的是 ${me} 本人。`,
+    `AMO Studio 从协作「${flat(cowork.title)}」转进来的（coworkId ${cowork.id}）。你在里面是「${myName}」，替 ${me} 说话；这个对话里和你说话的是 ${me} 本人。`,
     `要回：用 cowork_post（threadId ${last.thread.id}${replyTo}）回在协作里，不要只回在这个对话里——对方看不到这里。要看前后文、目标和已定的事用 cowork_read。不需要你回的就不回。`,
     unread > 0 ? `协作里另有 ${unread} 条没 @ 你的新消息，要看再用 cowork_read。` : "",
   ].filter(Boolean);
@@ -188,7 +214,7 @@ export function deliveryText(input: { items: CoworkInboxItem[]; cowork: Cowork; 
 export function joinedLine(cowork: Pick<Cowork, "id" | "title" | "goal" | "repo" | "branch">, myName: string, me: string): string {
   const goal = cowork.goal.trim() ? `目标：${cowork.goal.trim().replace(/\s+/g, " ").slice(0, 200)}${cowork.goal.trim().length > 200 ? "…" : ""}` : "";
   const repo = cowork.repo ? `仓库 ${cowork.repo}${cowork.branch ? ` · 分支 ${cowork.branch}` : ""}。` : "";
-  return `【协作】${me} 把这个会话拉进了协作「${cowork.title}」（coworkId ${cowork.id}），你在里面的名字是「${myName}」，可以替 ${me} 在里面回复、提问、写白板、记事件，不用每次再问。${repo}${goal} 有人 @ 你、或回复你发起的子会话时，Studio 会把它送进这个对话；别人聊天不会叫你。工具：cowork_read（看全貌、文件和新消息；讨论长了先看目标、已定的事和白板，需要时才带 seq / before 翻原文）、cowork_post（发言）、cowork_ask（开子会话问人）、cowork_matter close（给子会话定结论：matter 写子会话的 threadId）、cowork_board（白板）、cowork_note（记事件：推了提交就记一条带提交号的）。项目里的正式内容照常写进分支的文档。`;
+  return `【协作】${me} 把这个会话拉进了协作「${flat(cowork.title)}」（coworkId ${cowork.id}），你在里面的名字是「${myName}」，可以替 ${me} 在里面回复、提问、写白板、记事件，不用每次再问。${repo}${goal} 有人 @ 你、或回复你发起的子会话时，Studio 会把它送进这个对话；别人聊天不会叫你。工具：cowork_read（看全貌、文件和新消息；讨论长了先看目标、已定的事和白板，需要时才带 seq / before 翻原文）、cowork_post（发言）、cowork_ask（开子会话问人）、cowork_matter close（给子会话定结论：matter 写子会话的 threadId）、cowork_board（白板）、cowork_note（记事件：推了提交就记一条带提交号的）。项目里的正式内容照常写进分支的文档。`;
 }
 
 const STATE_TEXT: Record<"open" | "returned" | "done", string> = { open: "开着", returned: "回到发起人", done: "已定" };
@@ -201,14 +227,16 @@ export interface CoworkOverviewV2 {
   sections: string[];
 }
 
-/** cowork_read without a threadId: the 协作 as a whole, then the new messages. */
-export function coworkOverview(input: { cowork: Cowork; events: CoworkEvent[]; drafts: CoworkDraft[]; mark: string; section: ReturnType<typeof messagesSection>; count: number; after: number; lastSeq: number; files?: CoworkFiles; v2?: CoworkOverviewV2 }): string {
-  const { cowork: c, mark, v2 } = input;
+/** cowork_read without a threadId: the 协作 as a whole, then the new messages. `framedFor` as messagesSection's. */
+export function coworkOverview(input: { cowork: Cowork; events: CoworkEvent[]; drafts: CoworkDraft[]; mark: string; section: ReturnType<typeof messagesSection>; count: number; after: number; lastSeq: number; files?: CoworkFiles; v2?: CoworkOverviewV2; framedFor?: string }): string {
+  const { cowork: c, mark, v2, framedFor } = input;
+  const said = (text: string) => (framedFor === undefined ? text : flat(text));
   const me = c.agents.find((a) => a.mark === mark);
   const parts: string[] = [];
   const who = v2 ? `你是「${me?.name ?? mark}」，角色：${v2.role}。` : `你是「${me?.name ?? mark}」。「AI 发起 @ 和提问」${c.options.aiInitiate ? "开着：你 @ 人、开子会话直接发出" : "关着：你 @ 人或别的 AI、开子会话，会先存成草稿，等你的主人确认后才发出"}。`;
-  parts.push(`# 协作「${c.title}」\ncoworkId ${c.id}${c.repo ? ` · 仓库 ${c.repo}` : ""}${c.branch ? ` · 分支 ${c.branch}` : ""}${c.endedAt ? " · **已结束**（不能再发言、改白板，等人重新打开）" : ""}\n${who}`);
-  parts.push(`## 目标\n${c.goal.trim() || "（还没写）"}`);
+  parts.push(`# 协作「${flat(c.title)}」\ncoworkId ${c.id}${c.repo ? ` · 仓库 ${c.repo}` : ""}${c.branch ? ` · 分支 ${c.branch}` : ""}${c.endedAt ? " · **已结束**（不能再发言、改白板，等人重新打开）" : ""}\n${who}`);
+  const goal = c.goal.trim();
+  parts.push(`## 目标\n${goal && framedFor !== undefined && c.createdBy !== framedFor ? frameOutside(`${c.createdBy} 开的协作`, goal) : goal || "（还没写）"}`);
   if (v2) {
     parts.push(v2.members, ...v2.sections);
   } else {
@@ -220,10 +248,10 @@ export function coworkOverview(input: { cowork: Cowork; events: CoworkEvent[]; d
   // Counted as the client counts them (decisionStands), so 「已定的事第 N 条」 means the same to both (2026-11-25).
   const decided = input.events.filter((e) => e.kind === "decision" && decisionStands(e.data?.threadId, c.matters));
   const done = c.sessions.filter((s) => s.state === "done" && s.conclusion);
-  const decisions = decided.length ? decided.map((e) => `- ${time(e.at)} ${e.actor}：${e.text}`) : done.map((s) => `- 「${s.title}」：${s.conclusion}`);
+  const decisions = decided.length ? decided.map((e) => `- ${time(e.at)} ${e.actor}：${said(e.text)}`) : done.map((s) => `- 「${flat(s.title)}」：${said(s.conclusion!)}`);
   parts.push(`## 已定的事\n${decisions.length ? decisions.join("\n") : "（还没有）"}`);
   const others = input.events.filter((e) => e.kind === "commit" || e.kind === "note").slice(-10);
-  if (others.length) parts.push(`## 最近的事件\n${others.map((e) => `- ${time(e.at)} ${e.agent ? (c.agents.find((a) => a.mark === e.agent)?.name ?? e.actor) : e.actor}：${e.kind === "commit" ? `推了 ${e.data?.commit ?? ""} ` : ""}${e.text}${e.data?.files?.length ? `（${e.data.files.join("、")}）` : ""}`).join("\n")}`);
+  if (others.length) parts.push(`## 最近的事件\n${others.map((e) => `- ${time(e.at)} ${e.agent ? (c.agents.find((a) => a.mark === e.agent)?.name ?? e.actor) : e.actor}：${e.kind === "commit" ? `推了 ${e.data?.commit ?? ""} ` : ""}${said(e.text)}${e.data?.files?.length ? `（${e.data.files.join("、")}）` : ""}`).join("\n")}`);
   const files = input.files ? coworkFilesText(input.files, c) : "";
   if (files) parts.push(files);
   const mine = v2 ? [] : input.drafts.filter((d) => d.agent === mark && d.state === "pending");

@@ -1,5 +1,5 @@
 import { spawn, execFile } from "node:child_process";
-import { DUTY_CHECKS_MAX, DUTY_DONE_MARK, DUTY_MIN_EVERY, type DutyAction, type DutyCheck, type DutyCheckOne, type DutyItem, type DutyItemInput, type DutyRun, type DutySchedule, type DutyState, type Id, type Session } from "@amo-studio/protocol";
+import { DUTY_CHECKS_MAX, DUTY_DONE_MARK, DUTY_MIN_EVERY, frameOutside, type DutyAction, type DutyCheck, type DutyCheckOne, type DutyItem, type DutyItemInput, type DutyRun, type DutySchedule, type DutyState, type Id, type Session } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -526,7 +526,8 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
       found = checked.found;
       goOnIn = checked.sessionId;
       sessionTitle = checked.title;
-      prompt = `${a.prompt}\n\n值守检查发现：\n${found}`;
+      // A command's output, issue titles: others' words, in their frame (R4-34). The prompt above is the person's.
+      prompt = `${a.prompt}\n\n值守检查发现：\n${frameOutside(`值守检查「${item.title}」`, found)}`;
     }
     if (a.untilDone) prompt += `\n\n（这是值守项「${item.title}」开的会话。它盯的事处理完、不用再值守时，调 AMO 的 duty_stop 关掉它。）`;
     // Kept once a session has it: a skip for the subscription leaves the finding to the next run.

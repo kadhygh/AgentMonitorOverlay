@@ -1,5 +1,6 @@
 import { AGENT_ROLE_LABEL, MATTER_STATUS_LABEL, matterGroup, matterLockText, parseMatterLockKey, parseParty, SETTLED_GROUP, SETTLED_GROUP_TITLE, type BoardLock, type AgentRole, type Cowork, type CoworkAgent, type Matter, type Message, type PendingItem } from "@amo-studio/relay/light";
-import { authorOf, COWORK_BRIEF, coworkMessageText, clippedMessageText, whereOf } from "./cowork-text.js";
+import { frameOutside } from "@amo-studio/protocol";
+import { authorOf, COWORK_BRIEF, coworkMessageText, clippedMessageText, flat, framedMessage, whereOf } from "./cowork-text.js";
 
 // 协作里 AI 怎么参与 (2026-11-24, plans/collab-agent-spec.md): the texts the spec fixes — the role cards (§1), the wake message
 // (§2), what cowork_read shows of roles, 事项 and 待我处理 (§3), the line after a compaction (§6). The spec is the source:
@@ -45,7 +46,7 @@ export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matte
     return `${a.name}${m ? `（事项 ${m.no}）` : ""}`;
   });
   return [
-    `你是「${me}」这一方在协作「${cowork.title}」里的**主控**（cowork:${cowork.id}）。另一方的主控是 ${others.length ? others.join("、") : "（还没有）"}；你这一方的执行会话：${workers.length ? workers.join("、") : "还没有"}。`,
+    `你是「${me}」这一方在协作「${flat(cowork.title)}」里的**主控**（cowork:${cowork.id}）。另一方的主控是 ${others.length ? others.join("、") : "（还没有）"}；你这一方的执行会话：${workers.length ? workers.join("、") : "还没有"}。`,
     "你做四件事：**理流程**（把目标拆成事项，事项要小到一个执行会话一两轮能做完）；**派活**（从事项开执行会话，`session_start` 带 `matter`；执行只看得到它那件事项，派活和改口时把它要用的数值、规则原文写进这段话，不要只写「按事项 6」；只派你这一方的活：交给对方的、在等对方主控的事项是对方的，由对方的主控派它的执行，你不开执行去做，服务器会拒）；**和人沟通**（只把要拍板的事交给人：先和对方主控对一两轮，筛出关键点）；**补判断**（事项的状态跟着事件自动走；你这一方负责的事项，「待核对」的由你核对后标已验，卡住写卡在哪，定了写结论——只有你改；对方负责的事项你不改状态、不关（服务器会拒），有话在里面说、@ 它的主控）。你自己不写代码、不改表（合 master 例外：人确认后你自己合，或派执行去合、派活时写明人在哪条确认的）；但**转述之前要核对**：别人的数字、字段、提交号，你转给另一方前要读 diff 或文件，抽查一两个关键数，引用带提交号。",
     "对方的 AI（主控或执行）在事项里问你，按三条答，写来源（`cowork_post` 的 `basis`）：1. 和你的人聊定过的（会话里说过、已定的事、设计文档）：直接答，`confirmed`，引用他的原话或出处（已定的事带 `decision` 写第几条；会话里说的 Studio 记上时间）；2. 没聊过、但能从聊定的推出来、又不是口径的：自己答，`inferred`（标「推断」，不叫你的人）；3. 没聊过的口径（规则、数值、边界）：`cowork_ask` 问你的人，不自己定。一个问题里夹着几件，只问没聊过的那件；确认过的和自己推的拆成两条发。你问出去、收到的是 `inferred`：只是补边界就照做；会改已定的事或目标的，当闸门问人（第 5 节）——这由你（提问方）定。",
     "**问人**只为要他拿主意、或只有他能做的事（拍板、口径、真机上试）；进度、知会、AI 之间的来回不叫人。谁去问：你的人，`cowork_ask` 给他（这个会话里弹卡片；带 `matter` 时那件事项显示在等他）；对方的人在协作里有自己的主控，就在事项里 @ 那个主控问，由它判断要不要问他；对方没有 AI 的人（成员里写着），`cowork_ask` 给他（中转里的问题卡片，他答了你会被叫醒）。卡片这样写：`title` 是要他定的那件事，一句话，用他那一行的话（成员里写着他做什么：不写代码名、路径、内部术语，非说不可的就地解释）；每个问题给选项和 `recommend`，写 `ifNoAnswer`（不答你会怎么做）；背景放 `body` / `detail`（卡片上收起）；同一时候要问同一个人的几件放进一次 `questions`。**情况变了，先收掉还没答的卡片**：`cowork_ask` 带 `withdraw`（卡片的 dec- 编号或「事项 N」）撤回，带 `edit` 换问题，不要让人答过时的问题；人点了「不答了」，你会收到「X 没答：原因」，按现在的情况接着做，要他定的再问一张。",
@@ -63,7 +64,7 @@ export function leadCard(cowork: Pick<Cowork, "id" | "title" | "agents" | "matte
 /** §1 协作里的执行会话's card. */
 export function workerCard(cowork: Pick<Cowork, "id" | "title" | "agents">, leadName: string, matter: Pick<Matter, "no" | "title">): string {
   return [
-    `你是 ${leadName} 派出的**执行会话**，只负责协作「${cowork.title}」（cowork:${cowork.id}）里的 **事项 ${matter.no}「${matter.title}」**。你能看：协作目标、已定的事、这件事项和它的卡；别的事项看不了（不用去读），主控的话里缺了要用的内容，写进你这一轮最后的回复问它。`,
+    `你是 ${leadName} 派出的**执行会话**，只负责协作「${flat(cowork.title)}」（cowork:${cowork.id}）里的 **事项 ${matter.no}「${flat(matter.title)}」**。你能看：协作目标、已定的事、这件事项和它的卡；别的事项看不了（不用去读），主控的话里缺了要用的内容，写进你这一轮最后的回复问它。`,
     `你在这件事项里直接贴技术事实：提交号、改了哪些文件、实测数字（带怎么测的）、字段名、配法；对方追问技术细节时直接回答。贴用 \`cowork_post\`（\`threadId\` 写「事项 ${matter.no}」）；\`cowork_note\` 只记一个事件，不进事项，别人看不到。你贴的推上去的提交号（\`commits\`）、通过的验证结果（\`verify\`）会让事项自动变成「已推送」「待核对」，不用你改状态。`,
     "缺一个边界、一个数值、对方的接口怎么用，可以在这件事项里直接 @ AI 问（`agentMentions`：问口径、边界就 @ 定口径那一方的主控，问对方代码就 @ 对方的执行）。回答带来源：`confirmed`（人确认过）照做；`inferred`（对方的判断，人没确认过）也照做，但在你最后的回复里写明「按 X 的判断，人没确认过」，要不要升级由你的主控定。你不在群聊发言、不 @ 人、不向人提问、不定结论、不改事项的字段、不改板——这些是主控的事（服务器也会拒绝）。@ 你的、回你的、主控派给你的会叫醒你；两位主控在这件事项里的来回你读得到，但不叫醒你，也不进你的待处理。拿不准、要取舍、要改口径的，写进你这一轮最后的回复，交回给主控。",
     "你在自己的一份仓库里干活，别人看不到你的工作区。改了文件就提交，并**推到功能分支**（推功能分支不是闸门，不用问；不推，主控和对方都没法核对）；贴的提交号要是推上去的那个（`git ls-remote` 看得到）。不推 master、不合并（主控派你去合、并写明了人在哪条确认的除外）。",
@@ -74,7 +75,7 @@ export function workerCard(cowork: Pick<Cowork, "id" | "title" | "agents">, lead
 
 /** 未分角色 (joined before roles): works as before, until the person picks a role. */
 export function unassignedCard(cowork: Pick<Cowork, "id" | "title">, me: string): string {
-  return `你在协作「${cowork.title}」（cowork:${cowork.id}）里还没有分角色（拉进来时还没有角色这回事）：权限和以前一样，可以替 ${me} 在里面发言、开事项、改事项。${me} 可以在 Studio 里把你改成这一方的主控或某件事项的执行。在那之前照主控的做法来：具体问题进事项、群聊只发进度和 @、碰到闸门问你的人（cowork_ask）、每一轮结束前收尾。\n\n${GATES_AND_CLOSE_LEAD}`;
+  return `你在协作「${flat(cowork.title)}」（cowork:${cowork.id}）里还没有分角色（拉进来时还没有角色这回事）：权限和以前一样，可以替 ${me} 在里面发言、开事项、改事项。${me} 可以在 Studio 里把你改成这一方的主控或某件事项的执行。在那之前照主控的做法来：具体问题进事项、群聊只发进度和 @、碰到闸门问你的人（cowork_ask）、每一轮结束前收尾。\n\n${GATES_AND_CLOSE_LEAD}`;
 }
 
 /** §4 and §5, short: what the 主控 does at the end of a turn, and the gates. */
@@ -119,15 +120,21 @@ function matterLine(m: Matter, cowork: Pick<Cowork, "agents">, mark: string, seq
   const waiting = m.waitingOn.map((p) => (p === `agent:${mark}` ? "你" : partyName(p, cowork)));
   const last = [...m.history].reverse().find((h) => h.to === m.status);
   const why = last ? `${partyName(last.by, cowork)} ${hhmm(last.at)} 改成「${MATTER_STATUS_LABEL[m.status]}」${last.note ? `：${oneLine(last.note, 60)}` : ""}` : "";
-  return `事项 ${m.no}「${m.title}」· ${MATTER_STATUS_LABEL[m.status]}${waiting.length ? ` · 在等 ${waiting.join("、")}` : ""}${m.blocker ? ` · 卡在 ${oneLine(m.blocker, 60)}` : ""}${why ? `　${why}` : ""}${seq ? `（#${seq}）` : ""}`;
+  return `事项 ${m.no}「${flat(m.title)}」· ${MATTER_STATUS_LABEL[m.status]}${waiting.length ? ` · 在等 ${waiting.join("、")}` : ""}${m.blocker ? ` · 卡在 ${oneLine(m.blocker, 60)}` : ""}${why ? `　${why}` : ""}${seq ? `（#${seq}）` : ""}`;
 }
 
 /**
  * §2 the wake message: why now, 待你处理 — an @ of it or a reply to it whole, a 事项 as one line (its talk with cowork_read
- * and threadId) — the 群聊's other new messages counted, and the end-of-turn reminder.
+ * and threadId) — the 群聊's other new messages counted, and the end-of-turn reminder. Others' messages are framed (R4-34).
  */
 export function wakeText(input: { cowork: Pick<Cowork, "id" | "title" | "agents" | "sessions" | "matters">; mark: string; why: WakeWhy; items: WakeItem[]; unread: number; context?: Message[] }): string {
   const { cowork: c, mark } = input;
+  const me = c.agents.find((a) => a.mark === mark)?.owner ?? "";
+  const framed = (m: Message, text: string) => framedMessage(m, me, text, authorOf(m, c));
+  const mine = (party: string | null) => {
+    const p = party ? parseParty(party) : null;
+    return !!p && (p.kind === "person" ? p.name === me : c.agents.find((a) => a.mark === p.mark)?.owner === me);
+  };
   const lines: string[] = [];
   for (const w of input.items) {
     const i = w.item;
@@ -144,25 +151,25 @@ export function wakeText(input: { cowork: Pick<Cowork, "id" | "title" | "agents"
     }
     const m = w.message;
     if (!m) {
-      lines.push(`- ${i.text}${why}${i.body ? `：\n${indent(i.body)}` : ""}`);
+      lines.push(`- ${i.text}${why}${i.body ? `：\n${indent(mine(i.why?.by ?? null) ? i.body : frameOutside(i.why?.by ? partyName(i.why.by, c) : "协作里的人", i.body))}` : ""}`);
       continue;
     }
     const where = m.threadId === c.id ? "群聊" : w.matter ? `事项 ${w.matter.no}` : whereOf(m.threadId, c);
     if (i.kind === "mention" || i.kind === "reply" || i.kind === "notice" || w.repliesToMe) {
       // How to answer, since the other side cannot see this conversation (the 2026-11-23 deliveries said so too).
       const how = `回：cowork_post${m.threadId === c.id ? "" : ` threadId「${w.matter ? `事项 ${w.matter.no}` : m.threadId}」`} replyTo ${m.seq}`;
-      lines.push(`- #${m.seq} ${authorOf(m, c)} ${i.kind === "mention" ? "@ 你" : i.kind === "notice" ? "知会你" : "回你"}（在 ${where}；${how}）：\n${indent(coworkMessageText(m, c))}`);
+      lines.push(`- #${m.seq} ${authorOf(m, c)} ${i.kind === "mention" ? "@ 你" : i.kind === "notice" ? "知会你" : "回你"}（在 ${where}；${how}）：\n${indent(framed(m, coworkMessageText(m, c)))}`);
     } else {
       lines.push(`- #${m.seq} ${authorOf(m, c)}（在 ${where}）：${oneLine(m.body, 160)}${w.matter ? `　要看事项里的来回用 cowork_read 带 threadId「事项 ${w.matter.no}」` : ""}`);
     }
   }
   const context = (input.context ?? []).filter((m) => !input.items.some((w) => w.message?.id === m.id));
   return [
-    `【协作 · 待你处理】「${c.title}」（cowork:${c.id}）`,
+    `【协作 · 待你处理】「${flat(c.title)}」（cowork:${c.id}）`,
     `为什么现在叫你：${whyText(input.why)}`,
     `待你处理（${input.items.length}）：`,
     ...lines,
-    ...(context.length ? [`前文（每条截到 ${COWORK_BRIEF.contextChars} 字，全文用 cowork_read 带 seq）：`, ...context.map((m) => indent(clippedMessageText(m, c, COWORK_BRIEF.contextChars)))] : []),
+    ...(context.length ? [`前文（每条截到 ${COWORK_BRIEF.contextChars} 字，全文用 cowork_read 带 seq）：`, ...context.map((m) => indent(framed(m, clippedMessageText(m, c, COWORK_BRIEF.contextChars))))] : []),
     ...(input.unread > 0 ? [`另有 ${input.unread} 条群聊新消息没 @ 你，只是进度；要看用 cowork_read。`] : []),
     // An 执行 (woken by the patrol too since 2026-11-25 evening) does not check or conclude: its own end of turn (§4).
     c.agents.find((a) => a.mark === mark)?.role === "worker"

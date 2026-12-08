@@ -157,7 +157,7 @@ export class CoworkStarts extends Feature<"config" | "sessions" | "attachments" 
     const named = lead.kind === "new" && !!lead.start.session?.title?.trim();
     const join = await this.cowork.join(target.id, c.id, made ? (named ? target.title : "主控") : undefined, { role: "lead" });
     const hint = coworkHint(this.store, target.id);
-    const overview = await this.cowork.read(target.id, { coworkId: c.id });
+    const overview = await this.cowork.read(target.id, { coworkId: c.id }, me);
     // A new one's first sentence (the window's, prefilled with leadBrief) is the design summary; an existing one gets
     // the AI's leadBrief; the conversation itself talked it through and needs no summary of its own talk.
     const brief = made ? said : current ? "" : s.draft.leadBrief;

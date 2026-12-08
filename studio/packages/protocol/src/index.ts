@@ -32,6 +32,7 @@ export * from "./todo.js";
 export * from "./latest.js";
 export * from "./mcp.js";
 export * from "./origin.js";
+export * from "./outside.js";
 export * from "./tower.js";
 export * from "./whiteboard.js";
 export * from "./desk.js";
