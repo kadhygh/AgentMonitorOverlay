@@ -11,6 +11,7 @@ import { AgySection } from "./AgySection.js";
 import { ClaudeCodeSection } from "./ClaudeCodeSection.js";
 import { ClaudeAccountsSection } from "./ClaudeAccountsSection.js";
 import { useProfiles } from "../lib/balance.js";
+import { lastModelView, type ModelView as View } from "./model-view.js";
 
 /** What each 「+ … 方案」 adds. */
 const ADD_HINT = {
@@ -27,20 +28,13 @@ const ADD_HINT = {
 /** The built-in Claude subscription channel: it signs in through the person's own Claude Code. */
 const CLAUDE_SUBSCRIPTION = "claude-subscription";
 
-type View = { kind: "channel"; id: string } | { kind: "quick" } | { kind: "presets" };
-
-/** What was open last: 设置 opens on it again (for this window). */
-let lastView: View | null = null;
-/** The channel the page opens on next (a link to it from another page of 设置). */
-export const showChannelNext = (id: string): void => void (lastView = { kind: "channel", id });
-
 export function ModelsPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const [list] = useCredentials(link);
   const profiles = useProfiles(link);
   const [channels, reloadChannels] = useChannels(link);
-  const [view, setViewState] = useState<View | null>(lastView);
+  const [view, setViewState] = useState<View | null>(lastModelView.view);
   const setView = (v: View | null) => {
-    lastView = v;
+    lastModelView.view = v;
     setViewState(v);
   };
   const [dialog, setDialog] = useState<{ channel: ModelChannel | null; kind: ChannelKind } | null>(null);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountRow, AccountUsage, SubscriptionAccounts } from "@amo-studio/protocol";
-import { withAccounts } from "./accounts.js";
+import { stayingLines, withAccounts } from "./accounts.js";
 
 // 多账号 (R4-9): the numbers come from the readings, the account in use only from the Host.
 
@@ -34,5 +34,18 @@ describe("withAccounts", () => {
   it("an older Host without the list: the readings' own word", () => {
     const list = [read("a", 20, true), read("default", 10)];
     expect(withAccounts(list, [])).toEqual(list);
+  });
+});
+
+describe("stayingLines", () => {
+  const s = (sessionId: string, account: string, why: "turn" | "background" | "wait") => ({ sessionId, title: `会话${sessionId}`, account, why });
+  it("the turns per account, each background command and unknown wait with its session's name", () => {
+    expect(stayingLines([s("1", "a", "turn"), s("2", "a", "turn"), s("3", "b", "background"), s("4", "b", "wait"), s("5", "b", "turn")], (id) => `号${id}`)).toEqual([
+      "2 个会话还在「号a」上，这一轮做完就换过来",
+      "1 个会话还在「号b」上，这一轮做完就换过来",
+      "「会话3」的后台命令或子 agent 还在跑，留在「号b」上，结束了就换过来",
+      "「会话4」在「号b」上等额度恢复，发一条消息就换过来",
+    ]);
+    expect(stayingLines([], String)).toEqual([]);
   });
 });

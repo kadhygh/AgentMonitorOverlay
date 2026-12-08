@@ -91,14 +91,12 @@ describe("ClaudeAccounts", () => {
     await expect(accounts.switchTo(id)).rejects.toThrow(/还没登录/);
     signIn(dir);
 
-    // The runtime's guard: refused while a session is at work, its idle processes closed first otherwise.
-    let blocked: string | null = "有 1 个 Claude 会话正在进行";
-    let closed = 0;
-    accounts.setGuard({ blocked: () => blocked, beforeSwitch: async () => void closed++ });
-    await expect(accounts.switchTo(id)).rejects.toThrow(/正在进行/);
-    blocked = null;
+    // The runtime is told once the switch is made (R4-9: sessions at work do not stop it), and the answer waits for it.
+    const told: string[] = [];
+    let on = 0;
+    accounts.setProcesses({ switched: async (from, to) => void told.push(`${from}>${to} ${accounts.currentId()}`), staying: () => [], on: () => on });
     await accounts.switchTo(id);
-    expect(closed).toBe(1);
+    expect(told).toEqual([`default>${id} ${id}`]);
     expect(accounts.currentHome()).toEqual({ id, dir, explicit: true });
     expect(() => accounts.remove(id)).toThrow(/正在使用/);
     expect(() => accounts.remove("default")).toThrow(/不能删除/);
@@ -111,6 +109,9 @@ describe("ClaudeAccounts", () => {
       ["本机账号", true],
       ["公司", false],
     ]);
+    on = 1;
+    expect(() => accounts.remove(id)).toThrow(/有 1 个会话还在用这个账号/);
+    on = 0;
     accounts.remove(id);
     expect(existsSync(dir)).toBe(false);
     expect(accounts.count()).toBe(1);

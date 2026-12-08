@@ -28,6 +28,8 @@
 //   [[workflow-cut]]    run_workflow starts and gets no end before the turn's end_turn
 //   [[workflow-agents]] as [[workflow]], and its two agents written where agy 1.5.20 keeps them (workflowAgents below):
 //                       running for a while (their conversations name the parent), then done; the reply gives the output
+//   [[workflow-later]]  the same, but the turn ends at once and the agents go on after it
+//   [[who]]             replies `who=<the account's folder, or default>` (which account the process runs on, R4-9)
 //   [[verify]]          the prompt fails with agy's 403 "Verify your account to continue" (an account Google will not serve)
 //   [[verify-line]]     the same said as a ⚠ reply line, then end_turn
 // initialize's _meta says antigravity.tier: true (a capability, as agy 1.5.16 does); FAKE_AGY_TIER=<name> makes
@@ -208,6 +210,8 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   if (text.includes("[[env]]")) {
     const leaked = Object.keys(process.env).filter((k) => /^(GEMINI_|GOOGLE_)/i.test(k));
     reply(`mode=${s.mode} skip=${skip} model=${s.model} thought=${s.thought} update=${process.env.AGY_CLI_DISABLE_AUTO_UPDATE ?? "-"} leaked=${leaked.join(",") || "none"}`);
+  } else if (text.includes("[[who]]")) {
+    reply(`who=${geminiDirAt > 0 ? basename(dirname(process.argv[geminiDirAt + 1]!)) : "default"}`);
   } else if (text.includes("[[mcp-list]]")) {
     reply(`mcp=${a.mcp.map((m) => `${m.name}:${m.type ?? "stdio"}`).join(",") || "none"}`);
   } else if (/\[\[ask: (.+?)\]\]/.test(text)) {
@@ -217,6 +221,10 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: ok ? `ran ${cmd}` : "rejected" } }] });
     reply(ok ? `MOCK-AGY: ran ${cmd}` : "MOCK-AGY: not allowed");
+    if (text.includes("[[then-quota]]")) {
+      reply(QUOTA_LINE);
+      return { stopReason: "end_turn" };
+    }
   } else if (/\[\[edit: (.+?)\]\]/.test(text)) {
     const path = /\[\[edit: (.+?)\]\]/.exec(text)![1]!;
     if (s.mode === "plan") {
@@ -258,6 +266,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
       await workflowAgents(a.id);
       reply("`['Alpha', 'Beta']`");
     }
+    if (text.includes("[[workflow-later]]")) void workflowAgents(a.id);
     if (text.includes("[[workflow-wait]]")) {
       await new Promise<void>((resolve) => {
         a.cancel = resolve;

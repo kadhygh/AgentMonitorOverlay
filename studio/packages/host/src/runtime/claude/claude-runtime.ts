@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { createSdkMcpServer, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage, type SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
-import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
+import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountStaying, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
 import { step } from "../../core/stalls.js";
 import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_PERMISSIONS, claudePermissionMode } from "../choices.js";
@@ -15,7 +15,8 @@ import { claudeEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env
 import { claudeAutoCompactEnv } from "../compact.js";
 import { spawnClaudeProcess } from "../priority.js";
 import { localClaudeHome, readClaudeLogin, rememberSessionLogin, sessionClaudeLogin } from "./claude-login.js";
-import { keepsProcess } from "./wake.js";
+import { keepsProcess, studioCanWake } from "./wake.js";
+import { AccountMoves } from "../account-moves.js";
 import { shellHelpEnv } from "../agent-env.js";
 import { agentsMdInstructions } from "./project-instructions.js";
 import { AMO_MCP_INSTRUCTIONS, AMO_MCP_NAME, amoApprovalNote, type AmoTool } from "../../mcp/tools.js";
@@ -111,6 +112,8 @@ export interface ClaudeRuntimeOptions {
 const MCP_STATUS_DELAY_MS = 8_000;
 /** Claude 多账号的排查 (2026-11-12): how often host.log gets the processes and quotas while there are several accounts. */
 const ACCOUNT_TICK_MS = 5 * 60_000;
+/** A background task ended: the CLI starts its turn for it well within this long after its last message. */
+const BACKGROUND_TURN_MS = 3_000;
 
 /**
  * Defence in depth: an Agent call may ask for a permission `mode` (bypassPermissions, auto, dontAsk…) for its
@@ -156,6 +159,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly local: { dir: string; explicit: boolean };
   /** Claude 多账号: the subscription runs on the current one (its dir shares the default dir's records). */
   readonly accounts: ClaudeAccounts;
+  /** Processes on the local login that have not ended yet, the closing ones too. */
+  private readonly processes = new Set<Live>();
+  /** The processes a switch left on another account, until each can be closed. */
+  private readonly moves: AccountMoves;
 
   private readonly core: ClaudeCore;
   private readonly usageTracker: ClaudeUsageTracker;
@@ -179,19 +186,29 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       sendMessage: (id, text) => this.sendMessage(id, text),
       close: (id) => this.close(id),
       clearIdle: (live) => this.clearIdle(live),
+      leaveOldAccount: (id) => this.leaveOldAccount(id),
       approvalNote: (id, toolName, input) => {
         const prefix = `mcp__${AMO_MCP_NAME}__`;
         return toolName.startsWith(prefix) ? amoApprovalNote(this.callable(id), toolName.slice(prefix.length), input) : undefined;
       },
     };
     this.accounts = options.accounts ?? new ClaudeAccounts(this.store, { defaultDir: this.local.dir, defaultExplicit: this.local.explicit, ...(options.baseEnv ? { baseEnv: options.baseEnv } : {}) });
-    this.accounts.setGuard({ blocked: () => this.switchBlocked(), beforeSwitch: (from, to) => this.beforeAccountSwitch(from, to) });
+    this.moves = new AccountMoves({
+      move: () => {
+        for (const [id, live] of [...this.live]) if (this.offAccount(live) && this.stays(id, live) === null) void this.close(id);
+      },
+      staying: () => this.staying(),
+      changed: () => this.accounts.stayingChanged(),
+      log: (line) => this.emit("log", line),
+    });
+    this.accounts.setProcesses({ switched: (from, to) => this.accountSwitched(from, to), staying: () => this.staying(), on: (id) => [...this.processes].filter((l) => l.account === id).length });
     this.usageTracker = new ClaudeUsageTracker(this.store, { accounts: this.accounts, baseUrl: (p) => (p.provider ? this.options.providers[p.provider]?.baseUrl : undefined), log: (line) => this.emit("log", line) });
-    this.wake = new ClaudeWake(this.core, (sessionId) => {
+    this.wake = new ClaudeWake(this.core, (sessionId, live) => {
       const profileId = this.store.getSession(sessionId)?.profileId;
-      return profileId ? this.usageTracker.usedUpUntil(this.limitKey(profileId), this.now().getTime()) : null;
+      return profileId ? this.usageTracker.usedUpUntil(this.limitKey(profileId, live.account), this.now().getTime()) : null;
     });
     this.turns = new ClaudeTurns(this.core, (sessionId, live, by) => {
+      live.notified = false;
       this.wake.onTurnStart(sessionId, live, by);
       this.traceTurnStart(sessionId, live, by);
     });
@@ -212,7 +229,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
           this.lastRateLog.set(sessionId, line);
           this.emit("log", `claude account: rate limit event in ${sessionId} (process on ${live?.account ?? "-"}, current ${this.accounts.currentId()}): ${line}`);
         }
-        this.usageTracker.record(this.limitKey(profileId), info);
+        this.usageTracker.record(this.limitKey(profileId, live?.account ?? null), info);
       },
       noteSkills: (sessionId, skills) => {
         const profileId = this.store.getSession(sessionId)?.profileId;
@@ -376,6 +393,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private async deliver(session: Session, content: SDKUserMessage["message"]["content"], options: SendOptions, item: (mode: SendMode, delivery: UserDelivery | undefined) => Id): Promise<{ mode: SendMode }> {
     const sessionId = session.id;
     await this.closing.get(sessionId);
+    await this.leaveOldAccount(sessionId);
     const live = this.ensureLive(session, options.startOver === true);
     // Not into a `/` command (what follows one is the command's): the message after it says so.
     if (live.startedOver && !(typeof content === "string" && parseSlashCommand(content))) {
@@ -653,7 +671,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       return;
     }
     if (!live.account) return;
-    if (live.account !== current) this.emit("log", `claude account: WARNING turn started (by ${by}) in ${sessionId} in a process on ${live.account}, but the current account is ${current}`);
+    // R4-9: what was queued at the CLI, or a background command's end, in a process a switch left on the old account.
+    if (live.account !== current) this.emit("log", `claude account: turn starts in ${sessionId} (by ${by}) on ${live.account}, where its process stays for now; the current account is ${current}`);
     else this.emit("log", `claude account: turn starts in ${sessionId} (by ${by}) on ${live.account}`);
   }
 
@@ -833,6 +852,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** Closes every running query and waits for the processes to end (Host shutdown). Sessions resume on the next message. */
   async closeAll(): Promise<void> {
     this.wake.shutdown();
+    this.moves.stop();
     this.accounts.shutdown();
     this.subagents.shutdown();
     if (this.accountTick) clearInterval(this.accountTick);
@@ -992,6 +1012,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     // Claude 多账号的排查 (2026-11-12): which account this process is meant to bill, and what decides its login.
     if (home.login === "local") {
       live.account = this.accounts.currentId();
+      this.processes.add(live);
       this.emit("log", `claude account: ${session.id} starts a process on account ${live.account} (${this.accountLabel(live.account)}) · ${authEnvSummary(env)} · ${settingsAuthSummary(home.dir)} · ${dirAccountSummary(home.dir, !!home.explicit)}`);
     }
     if (lost) {
@@ -1085,6 +1106,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   private onMessage(sessionId: Id, live: Live, m: SDKMessage): void {
+    live.lastMessageAt = Date.now();
     step(`Claude ${m.type}`, () => this.messages.onMessage(sessionId, live, m));
   }
 
@@ -1092,6 +1114,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private finish(sessionId: Id, live: Live, err: unknown): void {
     if (live.finished) return;
     live.finished = true;
+    this.processes.delete(live);
     if (live.account) this.emit("log", `claude account: ${sessionId} query on ${live.account} ended (${live.closedByHost ? "closed by Studio" : err ? `error: ${firstLine(err)}` : "by the CLI"})`);
     if (this.live.get(sessionId) === live) this.live.delete(sessionId);
     this.clearIdle(live);
@@ -1110,6 +1133,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     live.atCli.clear();
     for (const settle of live.onAtCli.values()) settle();
     this.subagents.endAll(live, !!err && !live.interrupted);
+    if (this.offAccount(live)) this.moves.look();
     if (!this.store.getSession(sessionId)) return;
     // Its CLI's timers went with the process: Studio's own takes over (see studioWakeDue).
     if (this.store.getSession(sessionId)?.wake) this.wake.arm(sessionId);
@@ -1141,6 +1165,11 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   private scheduleIdle(sessionId: Id, live: Live): void {
     this.clearIdle(live);
+    // 多账号: the turn a switch let finish is over.
+    if (this.offAccount(live)) {
+      this.moves.look();
+      if (this.live.get(sessionId) !== live) return;
+    }
     // A change of the person's MCP servers waited for this turn: the next message starts a process that has it.
     if (live.mcpStale && this.canRestart(live) && !keepsProcess(this.store.getSession(sessionId)?.wake, this.now())) {
       void this.close(sessionId);
@@ -1356,38 +1385,74 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     return { dir, explicit, login: "local" };
   }
 
-  /** The key of a profile's rate-limit windows: the subscription's are the current account's. */
-  private limitKey(profileId: Id): string {
+  /** The key of a profile's rate-limit windows: the subscription's are those of the account the process runs on. */
+  private limitKey(profileId: Id, account: Id | null): string {
     const profile = this.options.profiles.find((p) => p.id === profileId);
-    return profile && this.isSubscription(profile) ? `${profileId}|${this.accounts.currentId()}` : profileId;
+    return profile && this.isSubscription(profile) ? `${profileId}|${account ?? this.accounts.currentId()}` : profileId;
+  }
+
+  // ---- 多账号: switching while sessions run (R4-9, 2026-12-08, plans/multi-account.md) ------------------------------------
+
+  private offAccount(live: Live): boolean {
+    return live.account !== null && live.account !== this.accounts.currentId();
   }
 
   /**
-   * Claude 多账号: switching waits until no session on the local login is at work — a turn, an approval or question
-   * waiting, a background command or a subagent in its process (the user, 2026-11-03: 会话进行中禁止切换).
+   * Why a process cannot be closed for another account without losing something; null when it can. "turn": a turn, what
+   * the person is asked, messages waiting at the CLI, or the turn it is about to start for a background task that ended.
    */
-  private switchBlocked(): string | null {
-    const busy = new Set<Id>();
-    for (const s of this.store.listSessions()) {
-      if (s.runtime !== "claude" || s.archivedAt || s.kind === "sub") continue;
-      if (!inTurn(s.status)) continue;
-      if (sessionClaudeLogin(this.store, s.id) === "local") busy.add(s.id);
-    }
-    for (const [id, live] of this.live) {
-      if (sessionClaudeLogin(this.store, id) !== "local") continue;
-      if (live.running || live.background.size || live.approvals.size || live.questions.size) busy.add(id);
-    }
-    return busy.size ? `有 ${busy.size} 个 Claude 会话正在进行，等它${busy.size > 1 ? "们" : ""}结束（或停止）后再切换账号` : null;
+  private stays(sessionId: Id, live: Live): AccountStaying["why"] | null {
+    if (live.running || live.approvals.size || live.questions.size) return "turn";
+    // A CLI without message lifecycles never says it read one: between turns there is none waiting.
+    if (live.undelivered.size && live.capabilities.has("msg_lifecycle_v1")) return "turn";
+    if ([...live.background].some((id) => !live.endedTasks.has(id)) || [...live.subs.values()].some((id) => this.store.getSession(id)?.status === "running")) return "background";
+    if (this.quietIn(live) > 0) return "turn";
+    return studioCanWake(this.store.getSession(sessionId)?.wake) ? null : "wait";
   }
 
-  /** Before switching: the idle processes on the old account close; their next message resumes on the new one. */
-  private async beforeAccountSwitch(from?: Id, to?: Id): Promise<void> {
-    const ids = [...this.live.keys()].filter((id) => sessionClaudeLogin(this.store, id) === "local");
-    this.emit("log", `claude account: switching ${from ?? "?"} -> ${to ?? "?"}; closing ${ids.length} process(es)${ids.length ? `: ${ids.map((id) => `${id} on ${this.live.get(id)?.account ?? "-"}`).join(", ")}` : ""}`);
-    await Promise.all(ids.map((id) => this.close(id)));
-    await Promise.all(ids.map((id) => this.closing.get(id)));
-    const left = [...this.live.keys()].filter((id) => sessionClaudeLogin(this.store, id) === "local");
-    this.emit("log", `claude account: switch ${from ?? "?"} -> ${to ?? "?"}: processes closed${left.length ? `; WARNING still alive: ${left.join(", ")}` : ""}`);
+  /** How long until the CLI would have started the turn a background task's end gives it (0: none expected). */
+  private quietIn(live: Live): number {
+    return live.notified || live.endedTasks.size ? Math.max(0, live.lastMessageAt + BACKGROUND_TURN_MS - Date.now()) : 0;
+  }
+
+  private staying(): AccountStaying[] {
+    const out: AccountStaying[] = [];
+    for (const [id, live] of this.live) {
+      const why = this.offAccount(live) ? this.stays(id, live) : null;
+      if (why) out.push({ sessionId: id, title: this.store.getSession(id)?.title ?? "", account: live.account!, why });
+    }
+    return out;
+  }
+
+  /**
+   * Before a message: a process on another account with nothing under way closes, and the message starts one on the
+   * account in use. A message also ends the wait at a usage limit, so that does not hold it. Right after a background
+   * task ended, it waits (at most a few seconds) to see whether the CLI starts its turn: the message then goes there.
+   */
+  private async leaveOldAccount(sessionId: Id): Promise<void> {
+    const until = Date.now() + 2 * BACKGROUND_TURN_MS;
+    for (;;) {
+      const live = this.live.get(sessionId);
+      // Another message may have closed it meanwhile: a new process waits for the old one's end.
+      if (!live) return this.closing.get(sessionId);
+      if (!this.offAccount(live)) return;
+      const why = this.stays(sessionId, live);
+      if (why === "turn" && !live.running && this.quietIn(live) > 0 && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 100));
+        continue;
+      }
+      if (why === null || (why === "wait" && this.store.getSession(sessionId)?.wake?.limit)) await this.close(sessionId);
+      return;
+    }
+  }
+
+  /** After a switch: the idle processes on another account close (their next message resumes on the new one), the others stay. */
+  private async accountSwitched(from: Id, to: Id): Promise<void> {
+    const before = [...this.live].filter(([, l]) => this.offAccount(l)).map(([id]) => id);
+    this.moves.look();
+    const left = this.staying();
+    this.emit("log", `claude account: switched ${from} -> ${to}; ${before.length} process(es) on another account, ${left.length} at work stay for now${left.length ? `: ${left.map((s) => `${s.sessionId} on ${s.account} (${s.why})`).join(", ")}` : ""}`);
+    await Promise.all(before.map((id) => (this.live.has(id) ? undefined : this.closing.get(id))));
   }
 
   private cwdOf(sessionId: Id): string | undefined {

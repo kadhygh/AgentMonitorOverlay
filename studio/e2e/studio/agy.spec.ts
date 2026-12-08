@@ -35,7 +35,8 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
   await expect(dialog.getByTestId("auto-compact-agy")).toBeVisible();
   const section = dialog.getByTestId("agy-section");
   await expect(section.getByTestId("agy-exe")).toContainText("test");
-  await section.getByTestId("agy-check").click();
+  await section.getByTestId("account-more").click();
+  await page.getByTestId("account-menu").getByRole("menuitem", { name: "检查" }).click();
   await expect(section.getByTestId("agy-check-result")).toContainText("可用 · ACP 1", { timeout: 30_000 });
   await expect(section.getByTestId("agy-tier")).toContainText("Google AI Pro");
   // Gemini only, until another model is ticked here.
@@ -138,31 +139,33 @@ test("Gemini (Antigravity): accounts — add, switch, an account Google will not
   const section = dialog.getByTestId("agy-section");
   const rows = section.getByTestId("agy-account");
   await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText("本机默认");
+  await expect(rows.first()).toContainText("和终端共用");
 
   await section.getByTestId("agy-account-add").click();
   await section.getByTestId("agy-account-label").fill("工作号");
   await section.getByTestId("agy-account-add-go").click();
   await expect(rows).toHaveCount(2);
   const work = rows.filter({ hasText: "工作号" });
-  await expect(work).toHaveAttribute("data-state", "signed-in", { timeout: 30_000 });
-  await expect(work.getByTestId("agy-account-state")).toContainText("✓");
+  await expect(work).toContainText("✓ 已登录", { timeout: 30_000 });
+  await expect(work.getByTestId("account-state")).toContainText("✓");
   await work.getByTestId("agy-account-switch").click();
   await expect(work).toHaveAttribute("data-current", "1");
-  await expect(work).toContainText("正在使用");
+  await expect(work).toContainText("当前");
 
   // Google stops serving the account: 检查 finds it (no browser), with agy's words and what to do.
   const status = await studio.api<AgyStatus>("GET", "/api/agy");
   const dir = status.accounts.find((a) => a.label === "工作号")!.dir;
   writeFileSync(join(dir, "fake-agy-ineligible"), "");
-  await work.getByTestId("agy-check").click();
-  await expect(work).toHaveAttribute("data-state", "unusable", { timeout: 30_000 });
+  await work.getByTestId("account-more").click();
+  await page.getByTestId("account-menu").getByRole("menuitem", { name: "检查" }).click();
+  await expect(work).toContainText("账号用不了 Gemini", { timeout: 30_000 });
   const trouble = work.getByTestId("agy-account-trouble");
   await expect(trouble).toContainText("not eligible for Antigravity");
   await expect(trouble).toContainText("重新登录");
   await expect(trouble).toContainText("登出");
   await expect(work.getByTestId("agy-account-login")).toHaveText("重新登录");
-  await expect(work.getByTestId("agy-account-logout")).toBeVisible();
+  await work.getByTestId("account-more").click();
+  await expect(page.getByTestId("account-menu").getByRole("menuitem")).toHaveText(["检查", "改名", "登出"]);
   await screenshot(studio.app, "studio", "agy-accounts", page);
   expect(existsSync(join(dir, "fake-agy-browser-opened"))).toBe(false);
 });

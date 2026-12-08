@@ -34,7 +34,7 @@ export class AgyFeature extends Feature {
       check: readAgyCheck(this.store, accountKey(AGY_CHECK_KEY, current)),
       accounts: runtime?.accountList() ?? [],
       current,
-      switchBlocked: runtime?.blocked() ?? null,
+      switchBlocked: null,
       extraModels: readAgyModels(this.store),
       offered: agyOffered(runtime?.offered() ?? null),
       tier: readAgyTier(this.store, accountKey(AGY_TIER_KEY, current)),
@@ -70,10 +70,8 @@ export class AgyFeature extends Feature {
     const account = id ?? runtime.accounts.currentId();
     if (!runtime.accounts.has(account)) throw new HostError("not_found", `没有这个 Gemini 账号：${account}`);
     if (runtime.accounts.busyOf(account)?.state === "running") return this.status();
-    if (fresh && account === runtime.accounts.currentId()) {
-      const blocked = runtime.blocked();
-      if (blocked) throw new HostError("conflict", blocked);
-    }
+    const inUse = fresh ? runtime.inUse(account, "重新登录") : null;
+    if (inUse) throw new HostError("conflict", inUse);
     const now = () => new Date().toISOString();
     runtime.accounts.setBusy(account, { state: "running", at: now(), message: "在浏览器里登录 Google 账号（最多等 5 分钟）" });
     void runtime

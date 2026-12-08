@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AgyAccount, AgyStatus } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useLiveResource } from "../host/live.js";
+import { AccountItem, RenameField, StayingNote, useAccountGroups, type SignInView } from "./AccountItem.js";
 
 // 设置 → 模型 → Antigravity · Gemini (2026-11-24, plans/agy.md): which agy Gemini sessions run on, its Google accounts
 // and their sign-ins, 「检查」, and the models besides Gemini agy offers — off until turned on here (the user: 默认不可选，
@@ -50,6 +51,53 @@ export function AgySection({ link }: { link: HostLink }) {
 
   const others = (status?.offered ?? []).filter((m) => !/^gemini/i.test(m.id));
   const current = status?.accounts.find((a) => a.id === status.current);
+  const { groups, staying } = useAccountGroups(link, "agy", status?.accounts ?? [], status?.current ?? "");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const viewOf = (a: AgyAccount, twin: boolean): SignInView => {
+    const s = STATE[a.signIn.state];
+    const running = a.login?.state === "running";
+    const signedOut = a.signIn.state === "signed-out";
+    const unusable = a.signIn.state === "unusable";
+    // agy's logout ends the sign-in: the terminal's when it is that one. Whether it ends another sign-in of the same
+    // Google account too is not known.
+    const risk = a.isDefault ? "这是 agy 自己的登录，终端里的 agy 也会一起退出登录。" : twin ? "同一个 Google 账号还有一份和终端共用的登录，那一份可能也会一起失效（没有验证过）。" : "";
+    const login = () => {
+      if (signedOut || !risk || window.confirm(`重新登录「${a.label}」？会先登出：${risk}`)) void act(`login:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/login", { id: a.id }, { fresh: !signedOut }));
+    };
+    return {
+      id: a.id,
+      label: a.label,
+      withTerminal: a.isDefault,
+      dir: a.dir,
+      ok: !signedOut && !unusable,
+      state: `${s.mark} ${s.text}`,
+      sub: [a.email && a.email !== a.label ? a.email : null, a.tier].filter(Boolean).join(" · "),
+      signIn: running || !(signedOut || unusable) ? null : { label: signedOut ? "登录" : "重新登录", title: signedOut ? "在浏览器里登录这个账号" : "先登出、再在浏览器里登录（换一个 Google 账号，或账号卡住时用）", run: login },
+      actions: running
+        ? [{ label: "改名", run: () => setRenaming(a.id) }]
+        : [
+            !signedOut && !unusable && { label: "重新登录", title: "先登出、再在浏览器里登录（换一个 Google 账号，或账号卡住时用）", run: login },
+            { label: "检查", title: "开一次 agy 看这个账号能不能用、读一次额度；不调模型，不开浏览器", run: () => void act(`check:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/check", { id: a.id })) },
+            { label: "改名", run: () => setRenaming(a.id) },
+            !signedOut && {
+              label: "登出",
+              title: "退出这个账号的登录；账号留在列表里",
+              run: () => {
+                if (!risk || window.confirm(`登出「${a.label}」？${risk}`)) void act(`logout:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/logout", { id: a.id }), `「${a.label}」已登出`);
+              },
+            },
+            !a.isDefault &&
+              a.id !== status?.current && {
+                label: "删除",
+                run: () => {
+                  const what = twin ? "只删 Studio 里添加的这一份的文件夹，不登出，和终端共用的那份不受影响。" : "会登出它、删掉它在本机的文件夹。";
+                  if (window.confirm(`删除账号「${a.label}」？${what}对话记录和终端的放在一起，不受影响。`)) void act(`remove:${a.id}`, () => call(link, "DELETE /api/agy/accounts/:id", { id: a.id }), `已删除「${a.label}」`);
+                },
+              },
+          ],
+      below: <AccountTrouble account={a} />,
+    };
+  };
 
   return (
     <div className="dsh-section" data-testid="agy-section">
@@ -73,10 +121,23 @@ export function AgySection({ link }: { link: HostLink }) {
         <>
           <span className="settings-label">Google 账号</span>
           <div className="claude-accounts" role="list" data-testid="agy-accounts">
-            {status.accounts.map((a) => (
-              <AccountRow key={a.id} link={link} account={a} current={a.id === status.current} switchBlocked={status.switchBlocked} busy={busy} act={act} />
-            ))}
+            {groups.map((g) => {
+              const edited = g.signIns.find((a) => a.id === renaming);
+              return (
+                <AccountItem
+                  key={g.id}
+                  testId="agy-account"
+                  group={g}
+                  views={g.signIns.map((a) => viewOf(a, g.signIns.length > 1))}
+                  currentSignIn={status.current}
+                  busy={busy}
+                  onSwitch={(id, name) => void act(`switch:${id}`, () => call(link, "PUT /api/agy/accounts/current", {}, { id }), `已切换到「${name}」`)}
+                  rename={edited && <RenameField value={edited.label} onCancel={() => setRenaming(null)} onSave={(text) => void act(`rename:${edited.id}`, () => call(link, "PATCH /api/agy/accounts/:id", { id: edited.id }, { label: text })).then(() => setRenaming(null))} />}
+                />
+              );
+            })}
           </div>
+          <StayingNote lines={staying} />
           {adding ? (
             <form
               className="claude-account-add"
@@ -101,11 +162,6 @@ export function AgySection({ link }: { link: HostLink }) {
               <button type="button" className="btn-ghost small" onClick={() => setAdding(true)} data-testid="agy-account-add">
                 + 添加账号
               </button>
-              {status.switchBlocked && (
-                <span className="settings-hint" data-testid="agy-switch-blocked">
-                  {status.switchBlocked}
-                </span>
-              )}
             </div>
           )}
           {status.check && (
@@ -117,10 +173,10 @@ export function AgySection({ link }: { link: HostLink }) {
             </span>
           )}
           <ul className="settings-hint claude-login-notes" data-testid="agy-login-notes">
-            <li>「本机默认账号」就是 agy 自己的登录，你在终端里用 agy 也是它；登出它，终端里的 agy 也会退出登录。添加的账号各有自己的文件夹，登录互不影响。</li>
+            <li>「和终端共用」的就是 agy 自己的登录，你在终端里用 agy 也是它；登出它，终端里的 agy 也会退出登录。添加的账号各有自己的文件夹，登录互不影响。</li>
             <li>只有点「登录 / 重新登录」才会打开浏览器；读额度、检查、会话碰到登录问题都不会自己弹登录页。</li>
             <li>「登录」时 agy 会直接用它存着的登录，所以账号卡住（反复要验证、换不了号）时点「重新登录」：先登出再开浏览器。浏览器里自动选中了用不了的那个 Google 账号的话，选「使用其他账号」，或者把登录页复制到无痕窗口里登录。</li>
-            <li>有 Gemini 会话正在进行时不能切换或登出；切换后，空闲会话的下一条消息就用新账号。额度用完不会自动换号。</li>
+            <li>有会话在跑也能切换：正在跑的在原来的账号上做完这一轮，下一条消息（包括排队的）换到新账号。后台工作流还在跑的会话留在原来的账号上，结束了再换。还有会话在用的账号不能登出、重新登录或删除。额度用完不会自动换号。</li>
           </ul>
         </>
       )}
@@ -159,125 +215,11 @@ export function AgySection({ link }: { link: HostLink }) {
   );
 }
 
-function AccountRow({
-  link,
-  account: a,
-  current,
-  switchBlocked,
-  busy,
-  act,
-}: {
-  link: HostLink;
-  account: AgyAccount;
-  current: boolean;
-  switchBlocked: string | null;
-  busy: string | null;
-  act(key: string, fn: () => Promise<AgyStatus>, done?: string): Promise<void>;
-}) {
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const state = STATE[a.signIn.state];
+/** An account Google will not serve (agy's words, what to do), a sign-in going on or one that failed. */
+function AccountTrouble({ account: a }: { account: AgyAccount }) {
   const running = a.login?.state === "running";
-  const signedOut = a.signIn.state === "signed-out";
-  const blockedHere = current ? switchBlocked : null;
-  const sub = [a.email && a.email !== a.label ? a.email : null, a.tier].filter(Boolean).join(" · ");
   return (
-    <div className={current ? "claude-account current" : "claude-account"} role="listitem" data-testid="agy-account" data-id={a.id} data-current={current ? "1" : "0"} data-state={a.signIn.state}>
-      <div className="claude-account-head">
-        {renaming !== null ? (
-          <form
-            className="claude-account-rename"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void act(`rename:${a.id}`, () => call(link, "PATCH /api/agy/accounts/:id", { id: a.id }, { label: renaming })).then(() => setRenaming(null));
-            }}
-          >
-            <input className="field" value={renaming} onChange={(e) => setRenaming(e.target.value)} maxLength={60} aria-label="账号名字" autoFocus />
-            <button type="submit" className="btn-ghost small">
-              保存
-            </button>
-            <button type="button" className="btn-ghost small" onClick={() => setRenaming(null)}>
-              取消
-            </button>
-          </form>
-        ) : (
-          <b className="claude-account-name" title={a.dir}>
-            {a.label}
-          </b>
-        )}
-        {current && <span className="claude-account-badge">✓ 正在使用</span>}
-        {a.isDefault && <span className="claude-account-tag">本机默认</span>}
-        <span className="spacer" />
-        {!current && !signedOut && !running && (
-          <button
-            type="button"
-            className="btn-primary small"
-            disabled={!!busy || !!switchBlocked}
-            title={switchBlocked ?? `切换到「${a.label}」：之后 Gemini 会话都用这个账号`}
-            onClick={() => void act(`switch:${a.id}`, () => call(link, "PUT /api/agy/accounts/current", {}, { id: a.id }), `已切换到「${a.label}」`)}
-            data-testid="agy-account-switch"
-          >
-            {busy === `switch:${a.id}` ? "切换中…" : "切换"}
-          </button>
-        )}
-        {!running && (
-          <button
-            type="button"
-            className="btn-ghost small"
-            disabled={!!busy || (!signedOut && !!blockedHere)}
-            title={signedOut ? "在浏览器里登录这个账号" : "先登出、再在浏览器里登录（换一个 Google 账号，或账号卡住时用）"}
-            onClick={() => void act(`login:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/login", { id: a.id }, { fresh: !signedOut }))}
-            data-testid="agy-account-login"
-          >
-            {signedOut ? "登录" : "重新登录"}
-          </button>
-        )}
-        {!signedOut && !running && (
-          <button
-            type="button"
-            className="btn-ghost small"
-            disabled={!!busy || !!blockedHere}
-            title={blockedHere ?? (a.isDefault ? "退出 agy 的登录（终端里的 agy 也会退出）；账号留在列表里" : "退出这个账号的登录；账号留在列表里")}
-            onClick={() => {
-              if (!a.isDefault || window.confirm("登出本机默认账号？这是 agy 自己的登录，终端里的 agy 也会一起退出登录。")) void act(`logout:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/logout", { id: a.id }), `「${a.label}」已登出`);
-            }}
-            data-testid="agy-account-logout"
-          >
-            {busy === `logout:${a.id}` ? "登出中…" : "登出"}
-          </button>
-        )}
-        {!running && (
-          <button type="button" className="btn-ghost small" disabled={!!busy} onClick={() => void act(`check:${a.id}`, () => call(link, "POST /api/agy/accounts/:id/check", { id: a.id }))} data-testid="agy-check" title="开一次 agy 看这个账号能不能用、读一次额度；不调模型，不开浏览器">
-            {busy === `check:${a.id}` ? "检查中…" : "检查"}
-          </button>
-        )}
-        {renaming === null && !running && (
-          <button type="button" className="btn-ghost small" disabled={!!busy} onClick={() => setRenaming(a.label)}>
-            改名
-          </button>
-        )}
-        {!a.isDefault && !current && !running && (
-          <button
-            type="button"
-            className="btn-ghost small danger"
-            disabled={!!busy}
-            onClick={() => {
-              if (window.confirm(`删除账号「${a.label}」？会登出它、删掉它在本机的文件夹；对话记录在默认账号那里，不受影响。`)) void act(`remove:${a.id}`, () => call(link, "DELETE /api/agy/accounts/:id", { id: a.id }), `已删除「${a.label}」`);
-            }}
-            data-testid="agy-account-remove"
-          >
-            删除
-          </button>
-        )}
-      </div>
-      <span className="claude-account-sub">
-        <span className={`credential-state${state.ok ? " saved" : ""}`} data-testid="agy-account-state">
-          {state.mark} {state.text}
-        </span>
-        {sub && <span>{sub}</span>}
-        <code className="login-dir" title={a.dir}>
-          {a.dir}
-        </code>
-      </span>
+    <>
       {a.signIn.state === "unusable" && (
         <div className="claude-account-login" data-testid="agy-account-trouble">
           <span className="form-error">agy 的原话：{a.signIn.said ?? "（没有说原因）"}</span>
@@ -288,12 +230,12 @@ function AccountRow({
                 <button type="button" className="link-btn" onClick={() => openExternal(a.signIn.verifyUrl!)} data-testid="agy-account-verify">
                   打开 Google 的验证页
                 </button>
-                ，验证完点「检查」；
+                ，验证完在「⋯」里点「检查」；
               </>
             ) : (
               "可能是这个账号要先在浏览器里验证、没开通，或者地区 / 档位不支持；"
             )}
-            要换账号就点「重新登录」，在浏览器里选「使用其他账号」（或用无痕窗口）；不用了就「登出」。
+            要换账号就点「重新登录」，在浏览器里选「使用其他账号」（或用无痕窗口）；不用了就在「⋯」里「登出」。
           </span>
         </div>
       )}
@@ -308,6 +250,6 @@ function AccountRow({
           )}
         </div>
       )}
-    </div>
+    </>
   );
 }

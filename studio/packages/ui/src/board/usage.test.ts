@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountUsage } from "@amo-studio/protocol";
-import { afterReset, inUseOnly, peak, readAgo, resetIn, resetSinceRead, severalAccounts } from "./UsageFooter.js";
+import { afterReset, bySubscription, peak, readAgo, resetIn, resetSinceRead } from "./UsageFooter.js";
 
 describe("resetIn", () => {
   const now = new Date("2026-10-14T10:00:00Z");
@@ -20,11 +20,11 @@ describe("左下角 with several accounts and windows read before their reset (2
   const acct = (profileId: string, id: string, current: boolean, windows: AccountUsage["windows"] = [], updatedAt: string | null = "2026-12-03T09:55:00Z"): AccountUsage => ({ profileId, label: profileId, windows, note: null, updatedAt, account: { id, label: id, current } });
   const gpt: AccountUsage = { profileId: "codex-default", label: "GPT", windows: [], note: null, updatedAt: null };
 
-  it("folded: the account in use of each subscription, the others' entries as they are", () => {
+  it("one entry per subscription: the account in use, with the accounts only when there are several (R4-9)", () => {
     const list = [acct("claude", "work", true), acct("claude", "home", false), acct("gemini", "a", false), acct("gemini", "b", true), gpt];
-    expect(inUseOnly(list).map((u) => `${u.profileId}:${u.account?.id ?? "-"}`)).toEqual(["claude:work", "gemini:b", "codex-default:-"]);
-    expect(severalAccounts(list)).toBe(true);
-    expect(severalAccounts([acct("claude", "work", true), gpt])).toBe(false);
+    const brief = (l: AccountUsage[]) => bySubscription(l).map((x) => `${x.shown.profileId}:${x.shown.account?.id ?? "-"} ${x.accounts.map((a) => a.account!.id).join(",")}`);
+    expect(brief(list)).toEqual(["claude:work work,home", "gemini:b a,b", "codex-default:- "]);
+    expect(brief([acct("claude", "work", true), gpt])).toEqual(["claude:work ", "codex-default:- "]);
   });
 
   it("a window whose reset went by is left out of the folded number, and asked for once more", () => {

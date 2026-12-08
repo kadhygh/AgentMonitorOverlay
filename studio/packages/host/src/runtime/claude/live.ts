@@ -80,6 +80,14 @@ export interface Live {
   /** Message types Studio failed to handle in this query (each told once in the conversation). */
   handlerErrors: Set<string>;
   background: Set<string>;
+  /**
+   * 多账号 (R4-9): tasks of `background` that ended but were not notified (one stopped with TaskStop may never be), a
+   * background task's notification no turn has taken up yet, and when the CLI last said anything. The CLI answers such a
+   * notification with a turn of its own right away: the process is not closed for another account before that.
+   */
+  endedTasks: Set<string>;
+  notified: boolean;
+  lastMessageAt: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   /** Tokens in the context after the latest model call of this turn (from the assistant messages' usage). */
   context?: number;
@@ -149,7 +157,7 @@ export interface Live {
   stopLoopAtEnd: boolean;
   /** The next message is Studio's own (wake), not the person's. */
   sendingForStudio: boolean;
-  /** Claude 多账号: the account the process was started on (local login only; for host.log, 2026-11-12). */
+  /** Claude 多账号: the account the process was started on, and stays on (local login only). */
   account: string | null;
 }
 
@@ -174,6 +182,9 @@ export function newLive(push: Live["push"], end: Live["end"]): Live {
     closedByHost: false,
     handlerErrors: new Set(),
     background: new Set(),
+    endedTasks: new Set(),
+    notified: false,
+    lastMessageAt: 0,
     idleTimer: null,
     turn: null,
     streaming: [],

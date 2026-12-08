@@ -4,13 +4,17 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Mark } from "../chat/pickers.js";
 import { balanceText, useBalance, useProfiles } from "../lib/balance.js";
 import { quotaOf } from "../lib/quota.js";
+import { useAccounts, withAccounts } from "../lib/accounts.js";
 
 // 设置 → 额度 (2026-10-15): every account whose quota Studio can follow — the subscriptions' use (GPT, Claude) and the
 // balance of channels whose site tells it (设置 → 模型) — and where each shows: the bottom of the left column, Focus.
 
 export function QuotaPage({ link, settings }: { link: HostLink; settings: StudioSettings | null }) {
   const profiles = useProfiles(link);
-  const [usage, setUsage] = useState<AccountUsage[] | null>(null);
+  const [read, setUsage] = useState<AccountUsage[] | null>(null);
+  // With several accounts, a subscription's line is the account in use now (the first entry), also after a switch.
+  const accounts = useAccounts(link);
+  const usage = read && withAccounts(read, accounts);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     call(link, "GET /api/usage")

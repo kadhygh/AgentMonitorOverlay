@@ -293,6 +293,11 @@ export class AgyWorkflowAgents {
     if (!this.o.inTurn(sessionId) && now - w.moved > (running ? QUIET_MS : SETTLE_MS)) this.pause(w);
   }
 
+  /** A background workflow of the session may still be running (its agents are looked for or at work). */
+  busy(sessionId: Id): boolean {
+    return !!this.watches.get(sessionId)?.timer;
+  }
+
   private pause(w: Watch): void {
     if (w.timer) clearInterval(w.timer);
     w.timer = null;

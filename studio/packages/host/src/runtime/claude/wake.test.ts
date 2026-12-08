@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { agentToolUseId, isUsageLimitText, keepsProcess, LIMIT_CONTINUE_GRACE_MS, LIMIT_CONTINUE_TEXT, LIMIT_KEEP_MS, LOOP_AFTER_RESTART_MS, LOOP_LATE_MS, loopFromScheduleWakeup, studioWakeDue } from "./wake.js";
+import { agentToolUseId, isUsageLimitText, keepsProcess, LIMIT_CONTINUE_GRACE_MS, LIMIT_CONTINUE_TEXT, LIMIT_KEEP_MS, LOOP_AFTER_RESTART_MS, LOOP_GIVE_UP_MS, LOOP_LATE_MS, loopFromScheduleWakeup, studioWakeDue } from "./wake.js";
 
 const now = new Date("2026-10-16T02:00:00.000Z");
 const at = (ms: number) => new Date(now.getTime() + ms).toISOString();
@@ -40,6 +40,8 @@ describe("wake", () => {
     expect(studioWakeDue({ loop }, false, now)?.at).toBe(Date.parse(loop.at));
     // Its time passed while no process ran (a Host restart): shortly after.
     expect(studioWakeDue({ loop: { ...loop, at: at(-600_000) } }, false, now)?.at).toBe(now.getTime() + LOOP_AFTER_RESTART_MS);
+    // Left over from long ago: not woken any more.
+    expect(studioWakeDue({ loop: { ...loop, at: at(-LOOP_GIVE_UP_MS - 1000) } }, false, now)).toBeNull();
     expect(studioWakeDue({ loop: { ...loop, prompt: "" } }, false, now)).toBeNull();
     expect(studioWakeDue(null, false, now)).toBeNull();
   });

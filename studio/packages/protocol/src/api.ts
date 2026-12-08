@@ -668,6 +668,20 @@ export interface SubscriptionAccounts {
   /** The row in use: always one of `accounts`. */
   current: Id;
   accounts: AccountRow[];
+  /** Sessions whose process is still on another account than `current` (a switch while they were at work); absent: none. */
+  staying?: AccountStaying[];
+}
+
+/**
+ * A session that goes on on the account it was started on after a switch: until its turn ends ("turn": a reply, an approval
+ * or a question), its background commands and agents do ("background"), or a usage limit whose reset time is not known is
+ * over ("wait"). A message moves it at once in the last case; in the second it goes to the old account too.
+ */
+export interface AccountStaying {
+  sessionId: Id;
+  title: string;
+  account: Id;
+  why: "turn" | "background" | "wait";
 }
 
 /** "signed-out" cannot be switched to; "unusable": signed in, but the provider will not serve it; "unknown": not found out. */
@@ -726,7 +740,7 @@ export interface ClaudeAccountLogin {
 export interface ClaudeAccountsState {
   current: Id;
   accounts: ClaudeAccount[];
-  /** Why switching is not possible now (a Claude session is at work); null when it is. */
+  /** Always null since R4-9 (a session at work no longer stops a switch); for windows older than that. */
   switchBlocked: string | null;
 }
 
@@ -812,7 +826,7 @@ export interface AgyStatus {
   accounts: AgyAccount[];
   /** The account Gemini sessions use. */
   current: Id;
-  /** Why switching (or signing the current account out) is not possible now: a Gemini session is at work. */
+  /** Always null since R4-9 (a session at work no longer stops a switch); for windows older than that. */
   switchBlocked: string | null;
   /** The models besides Gemini that agy offers and the person turned on (设置; off by default, 2026-11-24). */
   extraModels: string[];

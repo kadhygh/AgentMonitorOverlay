@@ -3,12 +3,13 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import type { ClaudeAccount, ClaudeAccountLogin, ClaudeAccountsState, Id } from "@amo-studio/protocol";
+import type { AccountStaying, ClaudeAccount, ClaudeAccountLogin, ClaudeAccountsState, Id } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { localClaudeSignedIn } from "./claude-login.js";
 import { requireClaudeCode } from "./executable.js";
 import { hostOnlyEnv } from "../agent-env.js";
 import { linkAccountDir, removeAccountTree } from "../account-dirs.js";
+import { inUseText } from "../account-moves.js";
 import type { SignInEntry } from "../account-rows.js";
 
 // Claude 多账号 (2026-11-03, the user's call: 方案 C). Claude Code keeps one login per config dir — its documented way to
@@ -22,8 +23,9 @@ import type { SignInEntry } from "../account-rows.js";
 // Mode, and an editor that saves by renaming breaks a hard link). The default dir stays the one place these live: a
 // session on any account resumes the same transcript, and the person's terminal `claude` is untouched.
 //
-// Only the person switches (设置 → 模型, or 额度 at the bottom left), and not while a Claude session is at work (the
-// runtime's guard). Studio never moves to another account by itself when one runs out (the user, 2026-11-03).
+// Only the person switches (设置 → 模型, or 额度 at the bottom left); Studio never moves to another account by itself when
+// one runs out (the user, 2026-11-03). A switch takes effect at once, also while sessions are at work (R4-9, the user
+// 2026-12-08): those finish their turn on the account their process was started on (runtime/account-moves.ts).
 
 const KEY = "settings:claude-accounts";
 const PLAN: Record<string, string> = { max: "Max", pro: "Pro", team: "Team", enterprise: "Enterprise", free: "Free" };
@@ -70,14 +72,22 @@ export interface ClaudeAccountsOptions {
   baseEnv?: NodeJS.ProcessEnv;
 }
 
+/** What the Claude runtime knows of the processes on the accounts. */
+export interface AccountProcesses {
+  /** The account in use changed: idle processes on another one close (settles once they have). */
+  switched(from: Id, to: Id): Promise<void>;
+  staying(): AccountStaying[];
+  /** How many processes run on the account. */
+  on(id: Id): number;
+}
+
 /** The account list, the current account, signing in, and linking an account's dir to the default one. */
 export class ClaudeAccounts {
   private readonly logins = new Map<Id, { child: ChildProcess; state: ClaudeAccountLogin; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<() => void>();
   /** Accounts whose dir holds a login `claude auth status` says is none (asked when one was expired); told by noteStatus. */
   private readonly loggedOut = new Set<Id>();
-  /** Set by the Claude runtime: why switching is not possible now (a session at work), and what to do before it. */
-  private guard: { blocked(): string | null; beforeSwitch(from?: Id, to?: Id): Promise<void> } | null = null;
+  private processes: AccountProcesses | null = null;
 
   constructor(
     private readonly store: Store,
@@ -88,8 +98,19 @@ export class ClaudeAccounts {
     return this.options.root ?? join(homedir(), ".claude-accounts");
   }
 
-  setGuard(guard: { blocked(): string | null; beforeSwitch(from?: Id, to?: Id): Promise<void> }): void {
-    this.guard = guard;
+  /** Set by the Claude runtime. */
+  setProcesses(processes: AccountProcesses): void {
+    this.processes = processes;
+  }
+
+  /** The sessions still on another account than the one in use. */
+  staying(): AccountStaying[] {
+    return this.processes?.staying() ?? [];
+  }
+
+  /** The runtime's: who is still on another account changed. */
+  stayingChanged(): void {
+    this.changed();
   }
 
   /** Called on every change (list, current, a sign-in's progress). */
@@ -225,7 +246,7 @@ export class ClaudeAccounts {
         login: this.logins.get(a.id)?.state ?? null,
       };
     });
-    return { current: saved.current, accounts, switchBlocked: this.guard?.blocked() ?? null };
+    return { current: saved.current, accounts, switchBlocked: null };
   }
 
   // ---- changing ----------------------------------------------------------------------------------------------------
@@ -252,19 +273,17 @@ export class ClaudeAccounts {
     this.changed();
   }
 
-  /** 切换. The guard refuses while a Claude session is at work, and closes the idle processes of the old account. */
+  /** 切换: at once, whatever runs (R4-9); a signed-out account is refused. The answer waits for the idle processes to close. */
   async switchTo(id: Id): Promise<void> {
     const saved = this.read();
     const a = this.require(saved, id);
     if (saved.current === id) return;
     if (this.signedOut(a)) throw Object.assign(new Error(`账号「${labelOf(a, this.profileOf(a).email)}」还没登录，先登录再切换`), { code: "conflict" });
-    const blocked = this.guard?.blocked();
-    if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
-    await this.guard?.beforeSwitch(saved.current, id);
-    const now = this.read();
-    now.current = id;
-    this.write(now);
+    const from = saved.current;
+    saved.current = id;
+    this.write(saved);
     this.changed();
+    await this.processes?.switched(from, id);
   }
 
   /** Removes an added account: its sign-in, its dir (links first: never what they point to). */
@@ -273,6 +292,8 @@ export class ClaudeAccounts {
     const a = this.require(saved, id);
     if (a.id === DEFAULT_ACCOUNT) throw Object.assign(new Error("和终端共用的账号不能删除"), { code: "bad_request" });
     if (saved.current === id) throw Object.assign(new Error("正在使用的账号不能删除：先切换到别的账号"), { code: "conflict" });
+    const inUse = inUseText(this.processes?.on(id) ?? 0, "删除");
+    if (inUse) throw Object.assign(new Error(inUse), { code: "conflict" });
     this.cancelLogin(id, false);
     removeAccountDir(this.root, a.dir);
     saved.accounts = saved.accounts.filter((x) => x.id !== id);

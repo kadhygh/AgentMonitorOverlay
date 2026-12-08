@@ -8,6 +8,8 @@ import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import { AGY_PROFILE_ID } from "../profiles.js";
+import { accountKey } from "./accounts.js";
+import { AGY_QUOTA_KEY } from "./install.js";
 
 // Gemini sessions on Antigravity (2026-11-24, plans/agy.md) through a whole Host, with a scripted ACP agent standing in
 // for `agy acp` (testkit fake-agy-agent.ts). No Google account or model is reached.
@@ -73,7 +75,7 @@ const idle = (host: RunningHost, id: string) => until(() => status(host, id), (s
 const lastReply = async (host: RunningHost, id: string, n: number) => replies(await until(() => items(host, id), (l) => replies(l).length >= n)).at(n - 1);
 
 async function start(host: RunningHost, text: string, options: Record<string, unknown> = {}): Promise<Session> {
-  const ws = await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") });
+  const ws = (await state(host)).workspaces.find((w) => w.path === join(root, "ws")) ?? (await call<Workspace>(host, "POST", "/api/workspaces", { path: join(root, "ws") }));
   const { session } = await call<{ task: Task; session: Session }>(host, "POST", "/api/tasks", { title: "Gemini 任务", workspaceId: ws.id, firstSession: { profileId: AGY_PROFILE_ID, text, options } });
   return session;
 }
@@ -704,17 +706,90 @@ describe("agy runtime", () => {
       ]);
     }, 30_000);
 
-    it("refuses to switch accounts while a Gemini session is at work", async () => {
-      const host = await boot();
-      const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { signIn: false });
-      const acc = added.accounts.find((a) => !a.isDefault)!;
-      await call(host, "POST", `/api/agy/accounts/${acc.id}/login`, {});
-      await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts.find((a) => a.id === acc.id)?.signIn.state === "signed-in");
-      const s = await start(host, "[[slow]]");
-      await until(() => status(host, s.id), (x) => x === "running");
-      expect((await call<AgyStatus>(host, "GET", "/api/agy")).switchBlocked).toMatch(/有 Gemini 会话正在进行/);
-      await expect(call(host, "PUT", "/api/agy/accounts/current", { id: acc.id })).rejects.toThrow(/有 Gemini 会话正在进行/);
-      await call(host, "POST", `/api/sessions/${s.id}/interrupt`, {});
+    // R4-9 (the user 2026-12-08: 立刻换，跑着的做完这一轮).
+    describe("switching while sessions run", () => {
+      const accountsOf = async (host: RunningHost) => (await call<SubscriptionAccounts[]>(host, "GET", "/api/accounts")).find((s) => s.provider === "agy")!;
+      const use = (host: RunningHost, id: string) => call<AgyStatus>(host, "PUT", "/api/agy/accounts/current", { id });
+      const signedIn = async (host: RunningHost, label: string) => {
+        const before = (await call<AgyStatus>(host, "GET", "/api/agy")).accounts.map((x) => x.id);
+        const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { label, signIn: false });
+        const acc = added.accounts.find((x) => !before.includes(x.id))!;
+        await call(host, "POST", `/api/agy/accounts/${acc.id}/login`, {});
+        await until(() => call<AgyStatus>(host, "GET", "/api/agy"), (x) => x.accounts.find((y) => y.id === acc.id)?.signIn.state === "signed-in" && !x.accounts.some((y) => y.login?.state === "running"));
+        return acc.id;
+      };
+      const approve = async (host: RunningHost, id: string) => {
+        const item = (await until(() => items(host, id), (l) => l.some((i) => i.type === "approval" && i.state === "pending"))).find((i) => i.type === "approval" && i.state === "pending") as Extract<SessionItem, { type: "approval" }>;
+        await call(host, "POST", `/api/approvals/${item.approvalId}`, { sessionId: id, decision: "accept" });
+      };
+
+      it("等批准、排队: the turn goes on on its account; what waited and the next message go to the account in use, switched twice or not", async () => {
+        const host = await boot();
+        const work = await signedIn(host, "工作号");
+        const spare = await signedIn(host, "备用");
+        const s = await start(host, "[[ask: echo hi]]");
+        const other = await start(host, "[[who]]");
+        await idle(host, other.id);
+        await until(() => status(host, s.id), (x) => x === "awaiting-approval");
+        await send(host, s.id, "[[who]] 排队的");
+        await use(host, work);
+        expect(await accountsOf(host)).toMatchObject({ current: work, staying: [{ sessionId: s.id, account: "default", why: "turn" }] });
+        await use(host, spare);
+        expect(await status(host, s.id)).toBe("awaiting-approval");
+        // Its sign-in cannot be taken away meanwhile.
+        for (const path of ["logout", "login"]) await expect(call(host, "POST", `/api/agy/accounts/default/${path}`, { fresh: true })).rejects.toThrow(/有 1 个会话还在用这个账号/);
+        await send(host, other.id, "[[who]]");
+        await approve(host, s.id);
+        const list = await until(() => items(host, s.id), (l) => replies(l).some((r) => r.startsWith("who=")));
+        expect(replies(list)).toEqual(["MOCK-AGY: ran echo hi", `who=${spare}`]);
+        expect(list.filter((i) => i.type === "user" && i.delivery)).toEqual([]);
+        await idle(host, s.id);
+        expect(await lastReply(host, other.id, 2)).toBe(`who=${spare}`);
+        expect((await accountsOf(host)).staying).toBeUndefined();
+      }, 40_000);
+
+      it("后台工作流: its agents are not cut off by a switch; the session moves once they are done", async () => {
+        const host = await boot({ env: { FAKE_AGY_AGENTS_MS: "4000" } });
+        const work = await signedIn(host, "工作号");
+        const s = await start(host, "[[workflow-later]]");
+        await idle(host, s.id);
+        await use(host, work);
+        expect((await accountsOf(host)).staying).toMatchObject([{ sessionId: s.id, why: "background" }]);
+        await send(host, s.id, "[[who]]");
+        await until(() => items(host, s.id), (l) => replies(l).includes("who=default"));
+        await until(() => accountsOf(host), (x) => !x.staying, 20_000);
+        const subs = (await state(host)).sessions.filter((x) => x.kind === "sub" && x.parentId === s.id);
+        expect(subs.map((x) => x.status)).toEqual(["completed", "completed"]);
+        await send(host, s.id, "[[who]] 再来");
+        await until(() => items(host, s.id), (l) => replies(l).includes(`who=${work}`));
+      }, 60_000);
+
+      it("a quota used up after a switch is the account's the turn ran on; the wait goes on and a message uses the account in use", async () => {
+        const host = await boot();
+        const work = await signedIn(host, "工作号");
+        const s = await start(host, "[[ask: echo hi]] [[then-quota]]");
+        await until(() => status(host, s.id), (x) => x === "awaiting-approval");
+        await use(host, work);
+        await approve(host, s.id);
+        await until(async () => (await state(host)).sessions.find((x) => x.id === s.id)?.wake?.limit, (x) => !!x);
+        await idle(host, s.id);
+        expect((await state(host)).sessions.find((x) => x.id === s.id)).toMatchObject({ status: "idle", wake: { limit: { autoContinue: true } } });
+        // Kept for the account it ran on only.
+        const kept = (id: string) => host.service.store.getKv(accountKey(AGY_QUOTA_KEY, id));
+        expect([!!kept("default"), !!kept(work)]).toEqual([true, false]);
+        await send(host, s.id, "[[who]]");
+        await until(() => items(host, s.id), (l) => replies(l).includes(`who=${work}`));
+        expect((await state(host)).sessions.find((x) => x.id === s.id)?.wake).toBeFalsy();
+      }, 40_000);
+
+      it("to a signed-out account: refused, the one in use stays", async () => {
+        const host = await boot();
+        const added = await call<AgyStatus>(host, "POST", "/api/agy/accounts", { signIn: false });
+        const acc = added.accounts.find((x) => !x.isDefault)!;
+        await call(host, "POST", `/api/agy/accounts/${acc.id}/logout`);
+        await expect(use(host, acc.id)).rejects.toThrow(/还没登录/);
+        expect((await accountsOf(host)).current).toBe("default");
+      }, 30_000);
     });
   });
 });

@@ -436,11 +436,6 @@ describe("ClaudeRuntime", () => {
       const secondDir = join(root, "accounts", second);
       writeFileSync(join(secondDir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-local-second", refreshToken: "sk-ant-ort01-local-second", expiresAt, scopes: ["user:inference", "user:profile"], subscriptionType: "pro" } }));
       expect(lstatSync(join(secondDir, "projects")).isSymbolicLink()).toBe(true);
-      // Not while a session is at work (the user: 会话进行中禁止切换).
-      await local.sendMessage(s.id, "[[slow]] busy for a moment");
-      expect(accounts.state().switchBlocked).toMatch(/正在进行/);
-      await expect(accounts.switchTo(second)).rejects.toThrow(/正在进行/);
-      await until(() => status(s.id) === "idle", "busy turn over");
       await accounts.switchTo(second);
       expect(accounts.currentId()).toBe(second);
       // The same session goes on under the second account: its token goes out, and the conversation is all there.

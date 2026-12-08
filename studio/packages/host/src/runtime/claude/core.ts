@@ -21,6 +21,8 @@ export interface ClaudeCore extends RuntimeCore {
   sendMessage(sessionId: Id, text: string): Promise<unknown>;
   close(sessionId: Id): Promise<void>;
   clearIdle(live: Live): void;
+  /** 多账号: closes the session's process when it is on another account than the one in use and nothing is under way in it. */
+  leaveOldAccount(sessionId: Id): Promise<void>;
   /** What an AMO tool call the person is asked to approve would change (AmoTool.approvalNote), for the card. */
   approvalNote?(sessionId: Id, toolName: string, input: Record<string, unknown>): string | undefined;
 }

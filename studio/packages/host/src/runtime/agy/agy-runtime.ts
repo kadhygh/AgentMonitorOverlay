@@ -1,7 +1,7 @@
 import { spawn as spawnChild } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { inTurn, titleFromText, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
+import { inTurn, titleFromText, type AccountStaying, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
@@ -11,6 +11,7 @@ import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../c
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { AcpConnection, AcpError } from "../acp.js";
+import { AccountMoves, inUseText } from "../account-moves.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
 import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 import { rotateLog } from "../dsh/dsh-runtime.js";
@@ -97,6 +98,8 @@ interface ImageBlock {
 interface Live {
   conn: AcpConnection;
   acpId: string;
+  /** Gemini 多账号 (R4-9): the account the process was started on, and stays on. */
+  account: Id;
   /** The process runs with --dangerously-skip-permissions (完全访问): a narrower permission needs a new process. */
   skip: boolean;
   /** Model, thinking level and mode last set on agy's session. */
@@ -121,6 +124,10 @@ const USAGE_TIMEOUT_MS = 30_000;
 export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly live = new Map<Id, Live>();
   private readonly starting = new Map<Id, Promise<Live>>();
+  /** Processes being ended: their session's next one starts, and their account's folder goes, only after them. */
+  private readonly releasing = new Map<Promise<void>, { sessionId: Id; account: Id }>();
+  /** The processes a switch left on another account, until each can be ended (runtime/account-moves.ts). */
+  private readonly moves: AccountMoves;
   private readonly mcpTold = new Map<Id, string>();
   private closing = false;
   /** What stops the `/usage` runs when the Host closes. */
@@ -149,6 +156,14 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       notice: (id, message) => void this.appendItem(id, { type: "notice", level: "warning", message }, { method: "agy/wake" }),
       busy: (id) => !!this.live.get(id)?.inflight,
       send: (id, text) => this.sendMessage(id, text),
+      log: (line) => this.emit("log", line),
+    });
+    this.moves = new AccountMoves({
+      move: () => {
+        for (const [id, live] of [...this.live]) if (this.offAccount(live) && !this.working(id, live)) void this.release(id);
+      },
+      staying: () => this.staying(),
+      changed: () => this.accounts.changed(),
       log: (line) => this.emit("log", line),
     });
     // The sessions' records are in the default account's folder: an added account's are linked to it (accounts.ts).
@@ -181,7 +196,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     // inside session/new is not verified (no Google account on the machine this was written on, 2026-11-26).
     const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "agy", tools: options.tools });
     const { skip } = agyPermissionMode(options.permission);
-    const conn = this.spawn(input.workspace.path, skip, `new-${Date.now()}`);
+    const account = this.accounts.currentId();
+    const conn = this.spawn(input.workspace.path, skip, `new-${Date.now()}`, { home: this.accounts.currentHome() });
     const extra = this.extraMcp({ workspaceId: input.workspace.id, ...(options.mcp ? { mcp: options.mcp } : {}) });
     let session: Session;
     let image = false;
@@ -193,8 +209,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       skipped = fit.skipped;
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
       this.remember(created);
-      this.noteTier([created._meta, init.meta]);
-      if (this.signInState() !== "unusable") this.noteSignIn(this.accounts.currentId(), "signed-in");
+      this.noteTier([created._meta, init.meta], false, account);
+      if (this.signInState(account) !== "unusable") this.noteSignIn(account, "signed-in");
       session = this.createSession({
         taskId: input.taskId,
         topicId: input.topicId,
@@ -209,13 +225,14 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       });
     } catch (err) {
       conn.kill();
-      throw this.explain(err);
+      throw this.explain(err, account);
     }
     if (token) this.options.identities!.bind(token, session.id);
-    const live = this.adopt(session, conn, skip, image);
+    const live = this.adopt(session, conn, skip, image, account);
     live.mcpKey = extra.key;
     this.tellSkippedMcp(session.id, skipped);
-    await this.applyOptions(session.id, live);
+    this.starting.set(session.id, Promise.resolve(live));
+    await this.applyOptions(session.id, live).finally(() => this.starting.delete(session.id));
     if (input.text) await this.sendMessage(session.id, input.text);
     return this.store.getSession(session.id)!;
   }
@@ -239,7 +256,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     // session in a new one (session/resume), which lists them anew. A running turn keeps its own until the next. That
     // agy lists them anew on session/resume is not verified (no Google account on the machine, 2026-11-26).
     const was = this.live.get(sessionId);
-    if (was && !was.inflight && this.options.amoToolsStale?.(sessionId)) await this.release(sessionId);
+    // 多账号 (R4-9): one on another account than the one in use is closed too, unless its background workflow still runs.
+    if (was && !was.inflight && (this.options.amoToolsStale?.(sessionId) || (this.offAccount(was) && !this.working(sessionId, was)))) await this.release(sessionId);
     const live = await this.ensureLive(session);
     if (blocks.length && !live.images) throw Object.assign(new Error("agy 说这个会话不收图片，图片没有发出去"), { code: "bad_request" });
     if (live.inflight) {
@@ -708,11 +726,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
    */
   async login(id: Id = this.accounts.currentId(), fresh = false): Promise<void> {
     if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
-    if (fresh && id === this.accounts.currentId()) {
-      const blocked = this.blocked();
-      if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
-      await this.releaseIdle();
-    }
+    if (fresh) await this.freeAccount(id, "重新登录");
     const probe = join(this.options.dir, "probe");
     mkdirSync(probe, { recursive: true });
     const conn = this.spawn(probe, false, `login-${id}`, { home: this.accounts.home(id) });
@@ -732,11 +746,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** 「登出」: agy's own `logout` for the account (ACP, tried 12-01); the account stays in the list, signed out. */
   async logout(id: Id = this.accounts.currentId()): Promise<void> {
     if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
-    if (id === this.accounts.currentId()) {
-      const blocked = this.blocked();
-      if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
-      await this.releaseIdle();
-    }
+    await this.freeAccount(id, "登出");
     const probe = join(this.options.dir, "probe");
     mkdirSync(probe, { recursive: true });
     const conn = this.spawn(probe, false, `logout-${id}`, { home: this.accounts.home(id), noBrowser: true });
@@ -760,17 +770,19 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return this.accounts.add(label);
   }
 
-  /** 切换: only by the person, not while a Gemini session is at work, never to a signed-out account. */
+  /**
+   * 切换: only by the person, never to a signed-out account; at once, whatever runs (R4-9, the user 2026-12-08). Idle
+   * processes on the old account end (the next message resumes the session on the new one), those at work finish first.
+   */
   async switchAccount(id: Id): Promise<void> {
     if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
     if (this.accounts.currentId() === id) return;
     if (this.signInState(id) === "signed-out") throw Object.assign(new Error(`账号「${this.accounts.labelOf(id)}」还没登录，先登录再切换`), { code: "conflict" });
-    const blocked = this.blocked();
-    if (blocked) throw Object.assign(new Error(blocked), { code: "conflict" });
-    // The idle processes run on the old account: the next message resumes the session on the new one.
-    await this.releaseIdle();
     this.accounts.setCurrent(id);
-    this.emit("log", `agy account switched to ${id}`);
+    this.moves.look();
+    const left = this.staying();
+    this.emit("log", `agy account switched to ${id}${left.length ? `; still on another account: ${left.map((s) => `${s.sessionId} on ${s.account} (${s.why})`).join(", ")}` : ""}`);
+    await Promise.all(this.releasing.keys());
   }
 
   /** 删除: an added account, not the current one — agy's logout for it (its sign-in), then its folder. */
@@ -778,20 +790,42 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!this.accounts.has(id)) throw Object.assign(new Error(`没有这个 Gemini 账号：${id}`), { code: "not_found" });
     if (id === AGY_DEFAULT_ACCOUNT) throw Object.assign(new Error("和终端共用的账号不能删除（可以登出）"), { code: "bad_request" });
     if (id === this.accounts.currentId()) throw Object.assign(new Error("正在使用的账号不能删除：先切换到别的账号"), { code: "conflict" });
+    await this.freeAccount(id, "删除");
     // Another sign-in of the same Google account (R4-9): only the folder goes. Whether agy's logout ends the account's other
     // sign-ins too is not known, and the other one may be the terminal's.
     if (this.signInState(id) !== "signed-out" && !this.accounts.hasTwin(id)) await this.logout(id).catch((err: unknown) => this.emit("log", `agy logout of a removed account failed (${id}): ${String(err)}`));
     this.accounts.remove(id, [AGY_USAGE_KEY, AGY_TIER_KEY, AGY_CHECK_KEY, AGY_QUOTA_KEY]);
   }
 
-  /** Why the current account cannot be switched or signed out now: a Gemini session at work. */
-  blocked(): string | null {
-    const busy = [...this.live.values()].some((l) => l.inflight) || this.store.listSessions().some((s) => s.runtime === "agy" && !s.archivedAt && inTurn(s.status));
-    return busy ? "有 Gemini 会话正在进行，等它结束（或停止）后再切换或登出" : null;
+  // ---- 多账号: switching while sessions run (R4-9, plans/multi-account.md) --------------------------------------------------
+
+  private offAccount(live: Live): boolean {
+    return live.account !== this.accounts.currentId();
   }
 
-  private async releaseIdle(): Promise<void> {
-    for (const [id, live] of [...this.live]) if (!live.inflight) await this.release(id);
+  /** A turn (what it asks the person too), a process coming up for one, or a background workflow's agents: ending the process would cut them off. */
+  private working(sessionId: Id, live: Live): boolean {
+    return live.inflight || this.starting.has(sessionId) || this.agents.busy(sessionId);
+  }
+
+  /** The sessions whose process is still on another account than the one in use. */
+  staying(): AccountStaying[] {
+    return [...this.live].flatMap(([id, live]) =>
+      this.offAccount(live) && this.working(id, live) ? [{ sessionId: id, title: this.store.getSession(id)?.title ?? "", account: live.account, why: live.inflight || this.starting.has(id) ? ("turn" as const) : ("background" as const) }] : [],
+    );
+  }
+
+  /** Why the account's sign-in cannot be taken away now (重新登录、登出、删除): sessions at work on it. */
+  inUse(id: Id, what: string): string | null {
+    return inUseText([...this.live].filter(([s, l]) => l.account === id && this.working(s, l)).length, what);
+  }
+
+  /** Ends the account's idle processes; refused while a session is at work on it. */
+  private async freeAccount(id: Id, what: string): Promise<void> {
+    const inUse = this.inUse(id, what);
+    if (inUse) throw Object.assign(new Error(inUse), { code: "conflict" });
+    for (const [s, live] of [...this.live]) if (live.account === id) void this.release(s);
+    await Promise.all([...this.releasing].flatMap(([done, on]) => (on.account === id ? [done] : [])));
   }
 
   /** The accounts for 设置 (each with its plan). */
@@ -850,10 +884,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     for (const t of this.speedTimers) clearTimeout(t);
     this.speedTimers.clear();
     this.wake.shutdown();
+    this.moves.stop();
     this.agents.shutdown();
     this.usageAbort.abort();
     await Promise.all([...this.usageRuns.values(), ...this.checks.values()].map((p) => p.catch(() => undefined)));
-    await Promise.all([...this.live.keys()].map((id) => this.release(id)));
+    for (const id of [...this.live.keys()]) void this.release(id);
+    await Promise.all(this.releasing.keys());
   }
 
   // ---- processes --------------------------------------------------------------------------------------------------
@@ -932,7 +968,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       const workspace = this.store.getWorkspace(session.workspaceId);
       if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
       const { skip } = agyPermissionMode(session.options.permission);
-      const conn = this.spawn(workspace.path, skip, session.id);
+      await Promise.all([...this.releasing].flatMap(([done, of]) => (of.sessionId === session.id ? [done] : [])));
+      const account = this.accounts.currentId();
+      const conn = this.spawn(workspace.path, skip, session.id, { home: this.accounts.currentHome() });
       let image = false;
       const extra = this.extraMcp(session.id);
       let skipped: McpSkipped[] = [];
@@ -944,13 +982,13 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
         const token = this.options.identities?.tokenFor(session.id);
         const resumed = await conn.request<SessionSetup>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
         this.remember(resumed);
-        this.noteTier([resumed?._meta, init.meta]);
-        if (this.signInState() !== "unusable") this.noteSignIn(this.accounts.currentId(), "signed-in");
+        this.noteTier([resumed?._meta, init.meta], false, account);
+        if (this.signInState(account) !== "unusable") this.noteSignIn(account, "signed-in");
       } catch (err) {
         conn.kill();
-        throw this.explain(err);
+        throw this.explain(err, account);
       }
-      const live = this.adopt(session, conn, skip, image);
+      const live = this.adopt(session, conn, skip, image, account);
       live.mcpKey = extra.key;
       this.tellSkippedMcp(session.id, skipped);
       await this.applyOptions(session.id, live);
@@ -960,8 +998,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     return p;
   }
 
-  private adopt(session: Session, conn: AcpConnection, skip: boolean, images: boolean): Live {
-    const live: Live = { conn, acpId: session.runtimeRef!, skip, applied: {}, inflight: false, queue: [], images, transcript: new AgyTranscript(this.makeCore(), session.id, this.store.getWorkspace(session.workspaceId)?.path), waiting: new Map(), idleTimer: null, mcpKey: "" };
+  private adopt(session: Session, conn: AcpConnection, skip: boolean, images: boolean, account: Id): Live {
+    const live: Live = { conn, acpId: session.runtimeRef!, account, skip, applied: {}, inflight: false, queue: [], images, transcript: new AgyTranscript(this.makeCore(), session.id, this.store.getWorkspace(session.workspaceId)?.path), waiting: new Map(), idleTimer: null, mcpKey: "" };
     this.live.set(session.id, live);
     conn.on("notification", (method, params) => {
       if (method !== "session/update") return;
@@ -988,9 +1026,15 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /** Ends the session's process (idle, archived, or for 完全访问 going on or off). */
-  private async release(sessionId: Id): Promise<void> {
+  private release(sessionId: Id): Promise<void> {
     const live = this.live.get(sessionId);
-    if (!live) return;
+    if (!live) return Promise.resolve();
+    const done = this.end(sessionId, live).finally(() => this.releasing.delete(done));
+    this.releasing.set(done, { sessionId, account: live.account });
+    return done;
+  }
+
+  private async end(sessionId: Id, live: Live): Promise<void> {
     this.live.delete(sessionId);
     if (live.idleTimer) clearTimeout(live.idleTimer);
     if (!this.closing) this.agents.ended(sessionId);
@@ -1022,7 +1066,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     await this.applyOptions(sessionId, live).catch((err: unknown) => this.emit("log", `agy set options failed for ${sessionId}: ${String(err)}`));
     this.wake.turnStarted(sessionId);
     // Where agy will record this turn's model calls, and how far it had got (speed.ts).
-    const file = conversationDb(this.accounts.geminiDirOf(this.accounts.currentId()), live.acpId);
+    const file = conversationDb(this.accounts.geminiDirOf(live.account), live.acpId);
     live.calls = { file, after: lastCall(file) };
     live.transcript.openTurn();
     this.setStatus(sessionId, "running");
@@ -1030,7 +1074,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       .request<PromptAnswer>("session/prompt", { sessionId: live.acpId, prompt: [...(text ? [{ type: "text", text }] : []), ...images] }, 0)
       .then(
         (r) => this.endTurn(sessionId, live, r?.stopReason ?? "end_turn", undefined, r),
-        (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err).message, undefined, rawText(err)),
+        (err: unknown) => this.endTurn(sessionId, live, "error", this.explain(err, live.account).message, undefined, rawText(err)),
       )
       .catch((err: unknown) => this.emit("log", `agy turn end failed for ${sessionId}: ${String(err)}`));
   }
@@ -1079,7 +1123,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const warned = live.transcript.takeWarning();
     // A sign-in problem ending the turn (2026-12-01): the prompt's error, or agy's ⚠ line (as its quota line) saying the
     // account cannot use Gemini. Kept for the account and said with what to do; nothing signs in again by itself.
-    const account = this.accounts.currentId();
+    const account = live.account;
     const signIn = error ? signInTrouble(failure ?? error) : warned && isSignInWarning(warned.text) ? signInTrouble(warned.text) : null;
     if (signIn) {
       this.noteTrouble(account, signIn);
@@ -1128,17 +1172,25 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       this.appendItem(sessionId, { type: "error", message: error }, { method: "session/prompt" });
       this.setStatus(sessionId, "error");
       this.armIdle(sessionId, live);
+      if (this.offAccount(live)) this.moves.look();
       return;
     }
-    // 完全访问 switched, or the MCP servers changed, during the turn: the process starts again for what waits.
+    // 完全访问 switched, the MCP servers changed or the person switched accounts during the turn: the process starts
+    // again for what waits.
     const session = this.store.getSession(sessionId);
-    if (session && (live.skip !== agyPermissionMode(session.options.permission).skip || this.mcpChanged(sessionId, live)) && this.live.get(sessionId) === live) {
+    if (session && (live.skip !== agyPermissionMode(session.options.permission).skip || this.mcpChanged(sessionId, live) || (this.offAccount(live) && !this.agents.busy(sessionId))) && this.live.get(sessionId) === live) {
       const queued = live.queue.splice(0);
       await this.release(sessionId);
-      if (!queued.length) return this.setStatus(sessionId, "idle");
+      if (!queued.length) {
+        // A message sent while the process ended has started the next turn already.
+        if (!this.live.get(sessionId)?.inflight) this.setStatus(sessionId, "idle");
+        return this.moves.look();
+      }
       try {
         const fresh = await this.ensureLive(session);
         fresh.queue.push(...queued);
+        this.moves.look();
+        if (fresh.inflight) return;
         const next = takeQueue(fresh)!;
         await this.prompt(sessionId, fresh, next.text, next.images, next.items);
       } catch (err) {
@@ -1156,6 +1208,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.unsent(live);
     this.setStatus(sessionId, "idle");
     this.armIdle(sessionId, live);
+    if (this.offAccount(live)) this.moves.look();
   }
 
   private unsent(live: Live): void {
@@ -1285,8 +1338,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /**
-   * agy's error as Studio says it. One about the sign-in (signin.ts) is kept for the account (`id`, default the current
-   * one: its sessions are the ones running) and said with what to do — Studio never signs in again by itself (12-01).
+   * agy's error as Studio says it. One about the sign-in (signin.ts) is kept for the account (`id`, default the current one) and said with what to do — Studio never signs in again by itself (12-01).
    */
   private explain(err: unknown, id: Id = this.accounts.currentId()): Error {
     if (err instanceof Error && (err as { code?: unknown }).code === "bad_request") return err;

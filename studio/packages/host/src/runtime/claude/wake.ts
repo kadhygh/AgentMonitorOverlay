@@ -13,6 +13,11 @@ export const LIMIT_CONTINUE_GRACE_MS = 5 * 60_000;
 export const LOOP_LATE_MS = 5 * 60_000;
 /** A wakeup Studio takes over after a Host restart, when its time has passed already. */
 export const LOOP_AFTER_RESTART_MS = 60_000;
+/**
+ * A loop whose process is gone and whose time passed longer ago than this is left alone. Until R4-9 (2026-12-08) Studio
+ * never sent such a wakeup (wake-control.ts fire): the ones left over from weeks before must not all start at once.
+ */
+export const LOOP_GIVE_UP_MS = 24 * 60 * 60_000;
 /** Studio starts a session's turn itself at most this often. */
 export const WAKE_MIN_GAP_MS = 10 * 60_000;
 /** A usage limit without auto-continue keeps the process this long after the reset (the CLI may go on by itself). */
@@ -53,6 +58,7 @@ export function studioWakeDue(wake: SessionWake | null | undefined, alive: boole
   }
   if (wake.loop?.prompt) {
     const at = Date.parse(wake.loop.at);
+    if (!alive && now.getTime() - at > LOOP_GIVE_UP_MS) return null;
     return { at: alive ? at + LOOP_LATE_MS : Math.max(at, now.getTime() + (at <= now.getTime() ? LOOP_AFTER_RESTART_MS : 0)), text: wake.loop.prompt, why: "loop" };
   }
   return null;
@@ -63,6 +69,15 @@ export function keepsProcess(wake: SessionWake | null | undefined, now: Date): b
   if (!wake) return false;
   if (wake.limit) return !wake.limit.resetsAt || now.getTime() < Date.parse(wake.limit.resetsAt) + LIMIT_KEEP_MS;
   return !!wake.loop;
+}
+
+/**
+ * 多账号 (R4-9): whether Studio can wake the session without its process, so a switch may close it. Not when only the CLI
+ * knows how the wait ends: a usage limit to go on after with no reset time known, a loop without its prompt.
+ */
+export function studioCanWake(wake: SessionWake | null | undefined): boolean {
+  if (wake?.limit) return !wake.limit.autoContinue || !!wake.limit.resetsAt;
+  return !wake?.loop || !!wake.loop.prompt;
 }
 
 /**

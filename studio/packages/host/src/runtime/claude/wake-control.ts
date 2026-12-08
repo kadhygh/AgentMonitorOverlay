@@ -20,7 +20,7 @@ export class ClaudeWake {
   constructor(
     private readonly core: ClaudeCore,
     /** The latest reset among the session's quota windows known to be used up (ms), if any. */
-    private readonly usedUpUntil: (sessionId: Id) => number | null,
+    private readonly usedUpUntil: (sessionId: Id, live: Live) => number | null,
   ) {}
 
   onScheduleWakeup(sessionId: Id, live: Live, input: Record<string, unknown>, result: unknown): void {
@@ -61,7 +61,7 @@ export class ClaudeWake {
   /** When the usage limit that stopped this turn resets: from the refusal, else a quota window known to be used up. */
   private limitResetsAt(sessionId: Id, live: Live): string | null {
     if (live.refused?.resetsAt) return new Date(live.refused.resetsAt * 1000).toISOString();
-    const until = this.usedUpUntil(sessionId);
+    const until = this.usedUpUntil(sessionId, live);
     return until === null ? null : new Date(until).toISOString();
   }
 
@@ -95,9 +95,10 @@ export class ClaudeWake {
     if (!due) return;
     // setTimeout holds at most ~24.8 days; a later time is checked again then.
     const delay = Math.min(Math.max(0, due.at - this.core.now().getTime()), 2 ** 31 - 1);
+    const planned = { at: due.at, for: this.waitsFor(session) };
     const timer = setTimeout(() => {
       this.timers.delete(sessionId);
-      void this.fire(sessionId, due.at);
+      void this.fire(sessionId, planned);
     }, delay);
     timer.unref?.();
     this.timers.set(sessionId, timer);
@@ -110,14 +111,23 @@ export class ClaudeWake {
     return due && last !== undefined ? { ...due, at: Math.max(due.at, last + WAKE_MIN_GAP_MS) } : due;
   }
 
-  /** Studio starts the session's next turn itself: the CLI did not (or its process is gone). */
-  private async fire(sessionId: Id, plannedAt: number): Promise<void> {
+  /** What a timer was set for: the wake itself, and whether the CLI's own timers are there. */
+  private waitsFor(session: Session): string {
+    return JSON.stringify([session.wake ?? null, this.core.live.has(session.id)]);
+  }
+
+  /**
+   * Studio starts the session's next turn itself: the CLI did not (or its process is gone). R4-9: what the timer was set
+   * for is compared, not the time worked out again — without a process a loop's time, once reached, is always "in a
+   * minute" (LOOP_AFTER_RESTART_MS), so a loop Studio had taken over was put off for ever.
+   */
+  private async fire(sessionId: Id, planned: { at: number; for: string }): Promise<void> {
     const session = this.core.store.getSession(sessionId);
     if (!session || session.archivedAt || session.writer !== "workbench") return;
     const due = this.due(session);
     // Changed since (a turn ran, the person stepped in) or not yet: armed again for what holds now.
-    if (!due || due.at !== plannedAt) return this.arm(sessionId);
-    if (due.at > this.core.now().getTime()) return this.arm(sessionId);
+    if (!due || planned.for !== this.waitsFor(session)) return this.arm(sessionId);
+    if (planned.at > this.core.now().getTime()) return this.arm(sessionId);
     // Busy: the turn's end arms the timer again.
     if (this.core.live.get(sessionId)?.running) return;
     this.core.log(`Studio wakes ${sessionId} (${due.why})`);
@@ -129,6 +139,7 @@ export class ClaudeWake {
     }
     try {
       await this.core.closing.get(sessionId);
+      await this.core.leaveOldAccount(sessionId);
       const live = this.core.ensureLive(this.core.requireSession(sessionId));
       live.sendingForStudio = true;
       await this.core.sendMessage(sessionId, due.text);

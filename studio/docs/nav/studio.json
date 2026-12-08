@@ -854,7 +854,7 @@
       "label": "模型渠道、账号和额度",
       "aliases": ["渠道", "channel", "额度", "quota", "余额", "balance", "Claude 多账号", "ClaudeAccounts", "profile", "UsageFooter"],
       "category": "host",
-      "purpose": "会话能选的模型（profile）：内置的、用户加的第三方渠道（设置 → 模型）、Claude 多账号；订阅额度和渠道余额的读取与缓存，左下角额度、额度页显示。Claude 只用本机 Claude Code 登录。",
+      "purpose": "会话能选的模型（profile）：内置的、用户加的第三方渠道（设置 → 模型）、Claude 和 Gemini 多账号；订阅额度和渠道余额的读取与缓存，左下角额度、额度页显示。Claude 只用本机 Claude Code 登录。",
       "anchors": [
         { "label": "渠道注册表", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "export class ChannelRegistry" },
         { "label": "ChannelsFeature（余额）", "path": "studio/packages/host/src/features/channels/service.ts", "anchor": "cachedBalance" },
@@ -862,6 +862,8 @@
         { "label": "内置 DeepSeek 按登录方式查余额（账号 / Key）", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "template: \"deepseek-account\"" },
         { "label": "Claude 订阅额度", "path": "studio/packages/host/src/runtime/claude/claude-usage.ts", "anchor": "fetchClaudeUsage" },
         { "label": "Claude 多账号", "path": "studio/packages/host/src/runtime/claude/accounts.ts", "anchor": "export class ClaudeAccounts" },
+        { "label": "多账号：当前账号和账号行推给窗口", "path": "studio/packages/host/src/features/accounts/service.ts", "anchor": "export class AccountsFeature" },
+        { "label": "多账号：会话在跑时切换（留在旧账号上的进程）", "path": "studio/packages/host/src/runtime/account-moves.ts", "anchor": "export class AccountMoves" },
         { "label": "内置 profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN" },
         { "label": "额度栏", "path": "studio/packages/ui/src/board/UsageFooter.tsx" }
       ],

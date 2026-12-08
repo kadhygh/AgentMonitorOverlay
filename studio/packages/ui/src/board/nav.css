@@ -69,29 +69,34 @@
 .usage-acct-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .usage-acct .usage-win-line { line-height: 18px; }
 .usage-query { margin-left: auto; }
+.usage-acct-head { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.usage-acct-head .usage-acct-name { max-width: 100%; }
 /* A narrow column has no room for the name beside a window's line: the name goes above it. */
 @container (max-width: 235px) {
   .usage-acct { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  .usage-acct-head { flex-direction: row; justify-content: space-between; align-items: center; gap: 8px; }
 }
-/* Claude 多账号 (2026-11-13, 方案 A): every account a card, its windows side by side; the one in use tinted, with a bar
-   on its left and 「✓ 正在使用」 instead of 切换. */
-.usage-card { display: flex; flex-direction: column; gap: 2px; padding: 7px 8px 8px; margin: 3px 0; border-radius: 7px; border: 1px solid var(--divider); }
-.usage-card.current { background: var(--selected); border-color: transparent; box-shadow: inset 3px 0 0 var(--primary); }
-.usage-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
-.usage-card-name { font-size: 12.5px; font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-card-tag { margin-left: auto; flex: none; font-size: 11px; color: var(--primary); white-space: nowrap; }
-.usage-card-head .usage-switch { margin-left: auto; flex: none; }
-.usage-card-who { font-size: 11px; color: var(--text-faint); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-card-grid { display: grid; gap: 8px; margin-top: 4px; }
-.usage-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.usage-cell-label { font-size: 10.5px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-cell-left { font-family: var(--font-code); font-size: 11.5px; color: var(--text); white-space: nowrap; }
-.usage-cell-left.hot { color: var(--error-text); }
-.usage-cell-reset { font-family: var(--font-code); font-size: 10.5px; color: var(--text-faint); white-space: nowrap; }
-/* UsageAccount with an account (the 远程 line shows another computer's that way). */
-.usage-acct-who { color: var(--text-dim); }
-.usage-acct-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.usage-acct.other .usage-acct-name { font-weight: 500; color: var(--text-dim); }
+/* 多账号 (R4-9, 额度栏 A): a subscription with several accounts — 「N 个账号」 by its name; open, the account in use named
+   above its windows and a row per account under them. */
+.usage-sub + .usage-acct, .usage-acct + .usage-sub, .usage-sub + .usage-sub { border-top: 1px solid var(--divider); }
+.usage-sub-toggle { flex: none; border: none; background: transparent; padding: 0; font-size: 11px; line-height: 18px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
+.usage-sub-toggle:hover, .usage-sub-toggle:focus-visible { color: var(--primary); text-decoration: underline; }
+.usage-sub-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; line-height: 18px; color: var(--text); }
+.usage-sub-who b { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-now { flex: none; font-size: 10.5px; line-height: 16px; padding: 0 5px; border-radius: 2px; background: var(--primary); color: var(--on-primary); white-space: nowrap; }
+.usage-opts { display: flex; flex-direction: column; padding-bottom: 9px; }
+.usage-opts-head { font-size: 11px; line-height: 18px; color: var(--text-faint); margin-bottom: 2px; }
+.usage-opt { display: flex; align-items: center; gap: 6px; width: 100%; height: 27px; padding: 0 6px; border: none; border-radius: var(--r-s); background: transparent; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.usage-opt:hover:not(.current) { background: var(--chip); }
+.usage-opt.current { background: var(--selected); cursor: default; }
+.usage-opt-mark { flex: none; width: 12px; color: var(--text-faint); }
+.usage-opt.current .usage-opt-mark { color: var(--primary); }
+.usage-opt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-opt.current .usage-opt-name { font-weight: 600; }
+.usage-opt-left { flex: none; font-family: var(--font-code); font-size: 11.5px; white-space: nowrap; }
+.usage-opt-left.hot { color: var(--error-text); }
+.usage-opt-act { flex: none; min-width: 26px; text-align: right; font-size: 11px; color: var(--primary); white-space: nowrap; }
+.usage-note.wait { color: var(--attention); line-height: 1.5; }
 .usage-note.error { color: var(--error-text); }
 .usage-win { display: flex; flex-direction: column; gap: 3px; }
 .usage-win-line { display: flex; align-items: center; gap: 8px; font-size: var(--fs-cap); color: var(--text-dim); }
@@ -104,9 +109,7 @@
 .usage-note { font-size: 11px; color: var(--text-faint); }
 .usage-list .link-btn { padding: 0; }
 .usage-list > .link-btn { align-self: flex-start; margin: 4px 0 6px; }
-/* 刷新 and, with several accounts, 收起其他账号 / 展开全部账号 (2026-12-03) on one line under the list. */
 .usage-tools { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; }
-.usage-tools .usage-fold { margin-left: auto; white-space: nowrap; }
 
 /* Settings, under the Host status (stage 12). */
 .nav-bottom { display: flex; align-items: center; gap: 4px; padding-right: 8px; border-top: 1px solid var(--border); background: var(--bg-nav); }

@@ -1,4 +1,4 @@
-import type { AccountRow, AccountUsage, SubscriptionAccounts } from "@amo-studio/protocol";
+import type { AccountRow, AccountStaying, AccountUsage, SubscriptionAccounts } from "@amo-studio/protocol";
 import { call, HostApiError } from "../host/client.js";
 import { sharedLive } from "../host/shared.js";
 
@@ -44,4 +44,16 @@ export function withAccounts(usage: readonly AccountUsage[], accounts: readonly 
     out.push(...rows.map((r) => ({ ...(of(r) ?? { ...blank, note: "额度还没读过" }), account: { id: r.id, label: r.label, current: r.id === sub.current, name: r.name, email: r.email, plan: r.plan } })));
   }
   return out;
+}
+
+/** What is said of the sessions still on another account (AccountStaying), one line per reason; `name`: an account's name. */
+export function stayingLines(staying: readonly AccountStaying[], name: (id: string) => string): string[] {
+  const lines: string[] = [];
+  const turns = staying.filter((s) => s.why === "turn");
+  for (const account of new Set(turns.map((s) => s.account))) lines.push(`${turns.filter((s) => s.account === account).length} 个会话还在「${name(account)}」上，这一轮做完就换过来`);
+  for (const s of staying) {
+    if (s.why === "background") lines.push(`「${s.title || "会话"}」的后台命令或子 agent 还在跑，留在「${name(s.account)}」上，结束了就换过来`);
+    if (s.why === "wait") lines.push(`「${s.title || "会话"}」在「${name(s.account)}」上等额度恢复，发一条消息就换过来`);
+  }
+  return lines;
 }

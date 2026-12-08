@@ -1,4 +1,4 @@
-import type { SubscriptionAccounts } from "@amo-studio/protocol";
+import type { AccountStaying, SubscriptionAccounts } from "@amo-studio/protocol";
 import { accountRows } from "../../runtime/account-rows.js";
 import { readClaudeLogin } from "../../runtime/claude/claude-login.js";
 import { AGY_TIER_KEY, readAgyTier } from "../../runtime/agy/install.js";
@@ -28,11 +28,14 @@ export class AccountsFeature extends Feature<"claudeAccounts"> {
     const claude = this.profiles.filter((p) => p.runtime === "claude" && !!p.provider && this.options.channels?.claudeProviders[p.provider]?.auth === "oauth").map((p) => p.id);
     if (claude.length && readClaudeLogin(this.store) === "local") {
       const accounts = this.f.claudeAccounts.accounts;
-      out.push({ provider: "claude", profileIds: claude, ...accountRows(accounts.signIns(), accounts.currentId()) });
+      out.push({ provider: "claude", profileIds: claude, ...withStaying(accountRows(accounts.signIns(), accounts.currentId()), accounts.staying()) });
     }
     const gemini = this.profiles.filter((p) => p.runtime === "agy").map((p) => p.id);
     const agy = this.options.agy?.accounts;
-    if (agy && gemini.length) out.push({ provider: "agy", profileIds: gemini, ...accountRows(agy.signIns((id) => readAgyTier(this.store, accountKey(AGY_TIER_KEY, id))), agy.currentId()) });
+    if (agy && gemini.length) {
+      const rows = accountRows(agy.signIns((id) => readAgyTier(this.store, accountKey(AGY_TIER_KEY, id))), agy.currentId());
+      out.push({ provider: "agy", profileIds: gemini, ...withStaying(rows, this.options.agy!.staying()) });
+    }
     return out;
   }
 
@@ -44,4 +47,13 @@ export class AccountsFeature extends Feature<"claudeAccounts"> {
     this.told = now;
     this.publish({ type: "accounts.updated", accounts });
   }
+}
+
+/** The sessions still on another account, named by its row; one on another sign-in of the account in use is not on another account. */
+function withStaying(rows: ReturnType<typeof accountRows>, staying: readonly AccountStaying[]): ReturnType<typeof accountRows> & { staying?: AccountStaying[] } {
+  const left = staying.flatMap((s) => {
+    const row = rows.accounts.find((r) => r.logins.includes(s.account));
+    return row && row.id !== rows.current ? [{ ...s, account: row.id }] : [];
+  });
+  return left.length ? { ...rows, staying: left } : rows;
 }

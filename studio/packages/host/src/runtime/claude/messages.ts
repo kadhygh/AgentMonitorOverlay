@@ -296,6 +296,7 @@ export class ClaudeMessages {
         if (!taskId) return;
         const toolUseId = str(s.tool_use_id) || undefined;
         live.background.add(taskId);
+        live.endedTasks.delete(taskId);
         live.tasks.set(taskId, { ...(toolUseId ? { toolUseId } : {}), description: str(s.description), ...(str(s.task_type) ? { type: str(s.task_type) } : {}) });
         if (toolUseId && live.subs.has(toolUseId)) {
           live.backgroundSubs.add(toolUseId);
@@ -313,6 +314,7 @@ export class ClaudeMessages {
         // A foreground command sent to the background while it ran.
         if (patch.is_backgrounded === true && !live.bgItems.has(taskId)) turns.startBackground(sessionId, live, taskId);
         const itemId = live.bgItems.get(taskId);
+        if (live.background.has(taskId) && (patch.status === "completed" || patch.status === "failed" || patch.status === "killed")) live.endedTasks.add(taskId);
         const state: BackgroundState | null = patch.status === "completed" ? "completed" : patch.status === "failed" ? "failed" : patch.status === "killed" ? "stopped" : null;
         if (itemId && state) turns.settleBackground(itemId, state, patch.error);
         // A background agent that ended (10-22: one stopped with TaskStop got no task_notification and stayed running).
@@ -323,7 +325,9 @@ export class ClaudeMessages {
         const taskId = str(s.task_id);
         if (!taskId) return;
         live.background.delete(taskId);
+        live.endedTasks.delete(taskId);
         const toolUseId = str(s.tool_use_id);
+        if (live.bgItems.has(taskId) || live.backgroundSubs.has(toolUseId) || live.resumes.has(toolUseId)) live.notified = true;
         // A resumed agent's notification names the SendMessage call that resumed it.
         const child = (toolUseId ? (live.subs.get(toolUseId) ?? live.resumes.get(toolUseId)) : undefined) ?? subagents.child(live, taskId);
         if (child) subagents.end(live, child, s.status === "completed" ? "completed" : s.status === "stopped" ? "interrupted" : "error");
