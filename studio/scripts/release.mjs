@@ -44,11 +44,14 @@
 // picked up by the next one: a version committed but not tagged is published without another bump — by auto too
 // (R4-25), when the team server says it has neither that version nor a later one. New 「下一版」 entries by then: the next
 // version takes them and the unsent one's, whose section goes into its own.
+// 「下一版」 above is what waits for the next version: the .md files in changes/ beside the tool's CHANGELOG.md, one per
+// change (R4-33, plans/change-notes.md; README.md is none), and what is written under the CHANGELOG's 「## 下一版」, the old
+// way. The release commit puts the files' lines into the version's section, in the order they came, and deletes them.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, setPriority, tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { TOOLS, studio } from "./amo-tools.mjs";
 import { marketingVersion, releaseIos, withMarketingVersion } from "./ios-release.mjs";
 import { building, openPublish, publishReporter, syncPublish } from "./desk-publish.mjs";
@@ -104,6 +107,8 @@ const PROTOCOL = join(studio, "packages", "relay", "src", "protocol.ts");
 const VERSION_RE = /export const RELAY_VERSION = "([^"]+)";/;
 const pkgFile = (t) => t.versionFile ?? (t.service ? PROTOCOL : join(studio, "packages", t.pkg, "package.json"));
 const changelogFile = (t) => t.changelog ?? join(studio, "packages", t.pkg, "CHANGELOG.md");
+/** What waits for the next version, a file per change (R4-33, plans/change-notes.md): changes/ beside the CHANGELOG. */
+const notesDir = (t) => join(dirname(changelogFile(t)), "changes");
 const versionOf = (t, text = readFileSync(pkgFile(t), "utf8")) => (t.ios ? marketingVersion(text) : t.service ? VERSION_RE.exec(text)[1] : JSON.parse(text).version);
 const tagOf = (t, v) => `${t.id}-v${v}`;
 const lastTag = (t) => git("tag", "--list", `${t.id}-v*`, "--sort=-v:refname").split("\n").filter(Boolean)[0] ?? null;
@@ -118,6 +123,39 @@ function nextEntries(text) {
   const body = text.slice(at + NEXT.length + 1);
   const end = body.search(/\n## /);
   return (end < 0 ? body : body.slice(0, end)).split("\n").filter((l) => l.startsWith("- "));
+}
+
+/**
+ * The change notes in the target's changes/ (every .md but README.md), by name: [{ file (from the repository's top),
+ * text }], text with "\n" and nothing after its last line. -z: git writes a Chinese name as escapes without it.
+ */
+function notes(t, ref) {
+  const dir = notesDir(t);
+  const names = ref ? git("ls-tree", "-z", "--name-only", ref, `${rel(dir)}/`).split("\0").map((f) => basename(f)) : existsSync(dir) ? readdirSync(dir) : [];
+  return names
+    .filter((n) => /\.md$/i.test(n) && n.toLowerCase() !== "readme.md")
+    .sort()
+    .map((n) => `${rel(dir)}/${n}`)
+    .map((file) => ({ file, text: show(ref, file).replace(/^\uFEFF/, "").replaceAll("\r\n", "\n").trimEnd() }));
+}
+
+/** What is wrong with a note, or null. A heading in it would end the version's section: what comes after it is lost. */
+function noteProblem(text) {
+  if (!text) return "是空的";
+  if (!text.startsWith("- ")) return "第一行要以「- 」开头";
+  return /^##\s/m.test(text) ? "不能有「## 」开头的标题行" : null;
+}
+
+/**
+ * What waits for the next version: 「下一版」's entries (the old way, still good), then the notes'. A note without an
+ * entry counts as one: with none its tool would not be due, and preflight, which says what is wrong with it, never run.
+ */
+function pending(t, ref) {
+  const own = notes(t, ref).flatMap(({ file, text }) => {
+    const entries = text.split("\n").filter((l) => l.startsWith("- "));
+    return entries.length ? entries : [`（${basename(file)} 格式不对）`];
+  });
+  return [...nextEntries(show(ref, rel(changelogFile(t)))), ...own];
 }
 
 /** Commits on `ref` since the target's last tag that touch its paths: [{ sha, at (ms), subject }]; null when it has no tag yet. */
@@ -194,24 +232,32 @@ async function due() {
     const ch = changes(t);
     // Not released yet (no tag: iOS until its first release by hand) or unchanged: its CHANGELOG need not exist.
     if (!ch?.length) continue;
-    const entries = nextEntries(show("master", rel(changelogFile(t))));
+    const entries = pending(t, "master");
     const v = untagged(t);
     const left = await unsent(t, v);
     if (!entries.length && !left) continue;
-    // The release commit is not a change; the entries in 「下一版」 now came after it.
+    // The release commit is not a change; the entries waiting now came after it.
     out.push({ t, changes: ch.filter((c) => c.sha !== v?.sha), entries, unsent: left, latest: Math.max(...ch.map((c) => c.at)), firstEntry: entries.length ? firstEntryAt(t, v?.sha ?? lastTag(t)) : Infinity });
   }
   return out;
 }
 
-/** When 「下一版」 got its first entry since `from`, the target's last release (ms): the oldest commit after which the section has one. */
+/**
+ * When the first entry waiting now came since `from`, the target's last release (ms): the oldest commit after which
+ * 「下一版」 has one, or the one that added the oldest of the notes there now, whichever was first.
+ */
 function firstEntryAt(t, from) {
   const file = rel(changelogFile(t));
+  const files = notes(t, "master").map((n) => n.file);
+  const added = files.length ? git("log", "--diff-filter=A", "--format=%ct", `${from}..master`, "--", ...files) : "";
+  let first = Math.min(Date.now(), ...added.split("\n").filter(Boolean).map((ct) => Number(ct) * 1000));
   const out = git("log", "--reverse", "--format=%H%x09%ct", `${from}..master`, "--", file);
   for (const [sha, ct] of out ? out.split("\n").map((l) => l.split("\t")) : []) {
-    if (nextEntries(show(sha, file)).length) return Number(ct) * 1000;
+    if (!nextEntries(show(sha, file)).length) continue;
+    first = Math.min(first, Number(ct) * 1000);
+    break;
   }
-  return Date.now();
+  return first;
 }
 
 /**
@@ -271,10 +317,14 @@ async function preflight(targets) {
   for (const t of targets) {
     const version = versionOf(t);
     const text = readFileSync(changelogFile(t), "utf8");
-    const entries = nextEntries(text);
+    for (const n of notes(t)) {
+      const wrong = noteProblem(n.text);
+      if (wrong) throw new Error(`${t.label}：改动说明 ${n.file.replace(/^studio\//, "")} 格式不对：${wrong}`);
+    }
+    const entries = pending(t);
     // A run that committed this version and failed before publishing it: publish it now, no new version.
     const resume = !gitOk("rev-parse", "-q", "--verify", `refs/tags/${tagOf(t, version)}`) && text.includes(`\n## ${version}（`) && !entries.length;
-    if (!resume && !entries.length) throw new Error(`${t.label}：CHANGELOG.md 的「${NEXT.slice(3)}」里还没写改动说明（${rel(changelogFile(t)).replace(/^studio\//, "")}）`);
+    if (!resume && !entries.length) throw new Error(`${t.label}：还没写改动说明：在 ${rel(notesDir(t)).replace(/^studio\//, "")}/ 里加一个 .md（第一行以「- 」开头），或写进它旁边 CHANGELOG.md 的「${NEXT.slice(3)}」`);
     plan.push({ t, from: version, resume, entries, fold: resume || !entries.length ? null : ((await unsent(t))?.version ?? null) });
   }
   return { w, plan };
@@ -290,17 +340,41 @@ function today() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** The notes in the order they came onto master; the same second: by name. A name used before: its last coming. */
+function inOrder(list) {
+  const at = new Map(list.map((n) => [n, Number(git("log", "-1", "--diff-filter=A", "--format=%ct", "HEAD", "--", n.file)) || Infinity]));
+  return [...list].sort((a, b) => (at.get(a) === at.get(b) ? 0 : at.get(a) - at.get(b)));
+}
+
+/** The CHANGELOG with the notes' lines after the entries 「下一版」 has (`next`: its heading). */
+function withNotes(log, list, next, eol) {
+  if (!list.length) return log;
+  const { index, 0: heading } = next.exec(log);
+  const start = index + heading.length;
+  const tail = log.slice(start);
+  const end = tail.search(/^## /m);
+  const own = (end < 0 ? tail : tail.slice(0, end)).trim();
+  const body = [own, ...list.map((n) => n.text.replaceAll("\n", eol))].filter(Boolean).join(eol);
+  return `${log.slice(0, start)}${eol}${body}${eol}${end < 0 ? "" : `${eol}${tail.slice(end)}`}`;
+}
+
 /**
- * Writes the new version: package.json (the service: RELAY_VERSION) and the CHANGELOG heading. `fold`: the version before
- * it that never went out — its heading goes, so its entries are this version's, which is the first to have them.
+ * Writes the new version: package.json (the service: RELAY_VERSION) and the CHANGELOG heading, with the notes of changes/
+ * in its section and their files gone. `fold`: the version before it that never went out — its heading goes, so its
+ * entries are this version's, which is the first to have them.
  */
 function writeVersion(t, version, fold = null) {
   const cl = changelogFile(t);
-  const log = readFileSync(cl, "utf8");
+  const before = readFileSync(cl, "utf8");
   // CRLF in a checkout with core.autocrlf (the 值守 directory): 0.7.1 went out with its entries still under 「下一版」.
-  const eol = log.includes("\r\n") ? "\r\n" : "\n";
+  const eol = before.includes("\r\n") ? "\r\n" : "\n";
   const next = new RegExp(`\\r?\\n${NEXT}\\r?\\n`);
-  if (!next.test(log)) throw new Error(`${t.label}：CHANGELOG.md 里找不到「${NEXT.slice(3)}」这一节`);
+  if (!next.test(before)) throw new Error(`${t.label}：CHANGELOG.md 里找不到「${NEXT.slice(3)}」这一节`);
+  // As committed, not as on disk: in the main checkout someone may have written one since preflight. git rm stages them
+  // for the release commit, and refuses one with a change not committed yet rather than losing it.
+  const list = inOrder(notes(t, "HEAD"));
+  if (list.length) git("rm", "-q", "--", ...list.map((n) => n.file));
+  const log = withNotes(before, list, next, eol);
   const pj = pkgFile(t);
   const text = readFileSync(pj, "utf8");
   writeFileSync(pj, t.ios ? withMarketingVersion(text, version) : t.service ? text.replace(VERSION_RE, `export const RELAY_VERSION = "${version}";`) : text.replace(/"version": "[^"]+"/, `"version": "${version}"`));
@@ -564,7 +638,7 @@ function status() {
   for (const t of Object.values(TARGETS)) {
     const tag = lastTag(t);
     const ch = changes(t);
-    const entries = nextEntries(readFileSync(changelogFile(t), "utf8"));
+    const entries = pending(t);
     const since = ch === null ? "还没有发布 tag" : ch.length ? `之后 ${ch.length} 个提交（最早 ${ago(Math.min(...ch.map((c) => c.at)))}）` : "之后没有改动";
     console.log(`${t.label.padEnd(10)} ${versionOf(t).padEnd(8)} 上次 ${tag ?? "—"}，${since}；「下一版」${entries.length} 条`);
   }
@@ -750,12 +824,13 @@ try {
       // after a commit landed, while the session that made it may still have been testing; quiet `--retry-quiet` first.
       if (failed && !clicked && Date.now() - masterAt() < minutes("--retry-quiet", 10)) break;
       // 2026-11-09 (Studio 0.9.53 stopped at 提交版本): the release commit lands by a fast-forward in the main checkout,
-      // and git refuses it while a file it writes (a CHANGELOG, a package.json, the lock) has someone's uncommitted
-      // change there — a 维护迭代 session writes 「下一版」 before it commits. Wait for that commit (it moves master)
-      // instead of running the tests, failing and calling 值守 in.
+      // and git refuses it while a file it writes (a CHANGELOG, a note, a package.json, the lock) has someone's uncommitted
+      // change there — a 维护迭代 session writes its entry before it commits. Wait for that commit (it moves master)
+      // instead of running the tests, failing and calling 值守 in. Not for a new note git does not track yet (R4-33): it
+      // is in no commit this build sends and the release commit does not write it, so it does not stop the fast-forward.
       const main = where().main;
-      const writes = [...new Set(list.filter((d) => d.entries.length).flatMap((d) => [changelogFile(d.t), pkgFile(d.t), ...(d.t.ios || d.t.service ? [] : [join(studio, "package-lock.json")])]))].map(rel);
-      const held = main && writes.length ? spawnSync("git", ["status", "--porcelain", "--", ...writes], { cwd: main, encoding: "utf8" }).stdout.split("\n").filter(Boolean) : [];
+      const writes = [...new Set(list.filter((d) => d.entries.length).flatMap((d) => [changelogFile(d.t), notesDir(d.t), pkgFile(d.t), ...(d.t.ios || d.t.service ? [] : [join(studio, "package-lock.json")])]))].map(rel);
+      const held = main && writes.length ? spawnSync("git", ["status", "--porcelain", "--untracked-files=no", "--", ...writes], { cwd: main, encoding: "utf8" }).stdout.split("\n").filter(Boolean) : [];
       if (held.length) {
         console.log(`等主工作区提交：${held.map((l) => l.slice(3)).join("、")} 有没提交的改动，发布提交合不进 master`);
         break;
