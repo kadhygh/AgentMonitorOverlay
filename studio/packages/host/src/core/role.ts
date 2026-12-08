@@ -232,7 +232,8 @@ function beforeProcess(host: RoleHost, sessionId: Id): CardRecord | null {
 /** A Claude process starts: its card as instructions. `fresh`: a new conversation, which shows them to the model. */
 export function cardInstructions(host: RoleHost, sessionId: Id, card: string, fresh: boolean): string {
   const cut = card.length > CLAUDE_INSTRUCTIONS_MAX;
-  const before = beforeProcess(host, sessionId);
+  // A new conversation in a session that had one (R4-16, its record is gone) has none of what the old one was told.
+  const before = fresh ? null : beforeProcess(host, sessionId);
   const stamped = !!host.store.getKv(stampKey(sessionId))?.value;
   // A copy of a conversation from outside Studio never had AMO: it is shown them too.
   const shown = fresh || (!before && !stamped);

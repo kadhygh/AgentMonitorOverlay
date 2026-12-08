@@ -14,6 +14,7 @@ import { FileLinks, type PreviewTarget } from "../files/FileLinks.js";
 import type { DeliveryAction } from "../chat/Transcript.js";
 import type { CopyStatus } from "../remote/remote.js";
 import { Thread } from "./Thread.js";
+import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
 
 // One session's conversation and composer with everything they do wired (2026-11-16, split out of TaskPage.tsx): the
@@ -119,11 +120,13 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
     }
   }
   const approve = (approvalId: string, decision: ApprovalDecision) => (session ? run(() => call(link, "POST /api/approvals/:approvalId", { approvalId }, { sessionId: session.id, decision })) : Promise.resolve());
-  async function send(text: string, attachments: string[], now = false, subsessions: SubsessionSetup[] = []): Promise<boolean> {
+  const { orStartOver, dialog: startOverDialog } = useStartOver();
+  async function send(text: string, attachments: string[], now = false, subsessions: SubsessionSetup[] = [], asking?: () => void): Promise<boolean> {
     if (!session) return false;
     try {
       const referred = annotationRefs.list.map((a) => a.id);
-      await call(link, "POST /api/sessions/:id/messages", { id: session.id }, { text, ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(subsessions.length ? { subsessions } : {}) });
+      const sent = await orStartOver((over) => call(link, "POST /api/sessions/:id/messages", { id: session.id }, { ...over, text, ...(attachments.length ? { attachments } : {}), ...(referred.length ? { annotations: referred } : {}), ...(now ? { now: true } : {}), ...(subsessions.length ? { subsessions } : {}) }), asking);
+      if (!sent) return false;
       annotationRefs.sent();
       return true;
     } catch (err) {
@@ -141,8 +144,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         (err: unknown) => (onError(err instanceof HostApiError ? err.message : String(err)), false),
       );
     void run(async () => {
-      if (action === "now") await call(link, "POST /api/sessions/:id/items/:itemId/send-now", { id, itemId });
-      else await call(link, "POST /api/sessions/:id/items/:itemId/resend", { id, itemId });
+      if (action === "now") await orStartOver((over) => call(link, "POST /api/sessions/:id/items/:itemId/send-now", { id, itemId }, over));
+      else await orStartOver((over) => call(link, "POST /api/sessions/:id/items/:itemId/resend", { id, itemId }, over));
     });
   };
   const bookmark = (anchor: Parameters<typeof bookmarkPassage>[2]) => {
@@ -178,6 +181,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         onApprove={(item, decision) => void approve(item.approvalId, decision)}
         onJump={onJump}
         onSend={send}
+        orStartOver={orStartOver}
         onInterrupt={() => session && void run(() => call(link, "POST /api/sessions/:id/interrupt", { id: session.id }))}
         onDelivery={deliver}
         canWithdraw={canWithdraw}
@@ -200,6 +204,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
       />
+      {startOverDialog}
     </FileLinks>
   );
 }

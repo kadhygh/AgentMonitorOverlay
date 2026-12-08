@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { resolve as resolvePath } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { createSdkMcpServer, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKUserMessage, type SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
 import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
 import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_PERMISSIONS, claudePermissionMode } from "../choices.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
-import { RuntimeBase, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STARTED_OVER, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { claudeEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env.js";
 import { claudeAutoCompactEnv } from "../compact.js";
@@ -22,6 +22,10 @@ import { noteListed, slimToolList } from "../../mcp/slim.js";
 
 /** How long a message waits for the CLI to list the AMO tools again after they changed (alignAmoTools). */
 const AMO_RELIST_WAIT_MS = 3_000;
+/** With the first message of a session that starts over (R4-16): the model is not to guess what 「继续」 goes on from. */
+const STARTED_OVER_NOTE = "（AMO Studio：这个会话以前聊过，但 Claude Code 的对话记录不在了，你看不到之前的内容。需要前文就问，不要猜。）";
+/** Nothing was sent; the first line is why (SessionRuntimeApi.lostMemory). */
+const memoryGone = (why: string) => Object.assign(new Error(`${why}\n没有发出去。要从头开始，就在这个会话的输入框里发一条，Studio 会先问你。`), { code: "memory_gone" });
 
 /** The parts of the MCP SDK's McpServer a running process's AMO tools are changed through (private in its types). */
 interface AmoInstance {
@@ -38,7 +42,7 @@ import { askCommands, askModels, askOnce, CLI_SETTING_SOURCES, withTimeout } fro
 import { ClaudeSubagents } from "./subagents.js";
 import { firstLine } from "./tool-use.js";
 import { requireClaudeCode } from "./executable.js";
-import { handoffKey, hasTranscript, importTranscript, readTranscript, withConfigDir } from "./transcripts.js";
+import { handoffKey, hasTranscript, importTranscript, lookForTranscript, readTranscript, withConfigDir } from "./transcripts.js";
 import { ClaudeTurns } from "./turns.js";
 import { ClaudeUsageTracker } from "./usage-tracker.js";
 import { ClaudeAccounts } from "./accounts.js";
@@ -371,7 +375,12 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private async deliver(session: Session, content: SDKUserMessage["message"]["content"], options: SendOptions, item: (mode: SendMode, delivery: UserDelivery | undefined) => Id): Promise<{ mode: SendMode }> {
     const sessionId = session.id;
     await this.closing.get(sessionId);
-    const live = this.ensureLive(session);
+    const live = this.ensureLive(session, options.startOver === true);
+    // Not into a `/` command (what follows one is the command's): the message after it says so.
+    if (live.startedOver && !(typeof content === "string" && parseSlashCommand(content))) {
+      live.startedOver = false;
+      content = typeof content === "string" ? `${content}\n\n${STARTED_OVER_NOTE}` : [...content, { type: "text", text: STARTED_OVER_NOTE }];
+    }
     const mode: SendMode = live.running ? "queue" : "start";
     // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the message goes in; a running turn keeps
     // what it has until the next one (plans/mcp-size.md).
@@ -533,7 +542,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const workspace = this.store.getWorkspace(parent.workspaceId);
     if (!workspace || !parent.runtimeRef) throw new Error(`session ${sessionId} cannot be forked`);
     const home = this.homeOf(parent.id);
-    if (!hasTranscript(parent.runtimeRef, home)) throw Object.assign(new Error("这个会话还没有对话内容，不能分支"), { code: "conflict" });
+    if (!hasTranscript(parent.runtimeRef, home)) throw Object.assign(new Error(this.whyForgotten(parent)?.concat("所以不能分支。") ?? "这个会话还没有对话内容，不能分支"), { code: "conflict" });
     // The copy stays in the parent's config dir, so the branch runs the way the parent did.
     if (home.login === "local" && !this.isSubscription(profile)) throw Object.assign(new Error("这个会话用本机 Claude Code 的登录，分支只能继续用 Claude 订阅"), { code: "bad_request" });
     const title = spec.title || `${parent.title || "会话"} · 分支`;
@@ -781,6 +790,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const exe = requireClaudeCode();
     const workspace = this.store.getWorkspace(session.workspaceId);
     if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
+    const lost = this.lostMemory(sessionId);
+    if (lost) throw memoryGone(lost);
     const home = this.homeOf(sessionId);
     const env = { ...shellHelpEnv(this.store), ...claudeEnv(this.profile(session.profileId), this.options.providers, this.options.credentials, home, this.options.baseEnv), ...claudeAutoCompactEnv(this.store, session.profileId) };
     await this.close(sessionId);
@@ -866,8 +877,8 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /** Every command goes to Claude Code as the text `/name args` (compact included); it answers as for a message. */
-  async runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
-    const sent = await this.sendMessage(sessionId, `/${name}${args ? ` ${args}` : ""}`);
+  async runCommand(sessionId: Id, name: string, args: string, options: SendOptions = {}): Promise<SlashCommandResult> {
+    const sent = await this.sendMessage(sessionId, `/${name}${args ? ` ${args}` : ""}`, [], options);
     return { mode: sent.mode };
   }
 
@@ -897,13 +908,53 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- the process --------------------------------------------------------------------------------------------------
 
-  private ensureLive(session: Session): Live {
+  /** SessionRuntimeApi.lostMemory. A running process still has the conversation, whatever became of its record. */
+  lostMemory(sessionId: Id): string | null {
+    const session = this.store.getSession(sessionId);
+    return !session || session.kind === "sub" || this.live.has(sessionId) ? null : this.whyForgotten(session);
+  }
+
+  /**
+   * R4-16 (2026-12-08): Claude Code deletes transcripts not touched for 30 days (cleanupPeriodDays). Studio then started an
+   * empty conversation under the same id without a word: 171 of the user's 175 sessions older than that had none left.
+   * Only a session the model answered in since it last started over can have lost anything.
+   */
+  private whyForgotten(session: Session): string | null {
+    if (!session.runtimeRef) return null;
+    const [reply] = this.store.findItems(session.id, "agent", {}, { newest: true, limit: 1 });
+    const [over] = this.store.findItems(session.id, "notice", { "raw.method": STARTED_OVER }, { newest: true, limit: 1 });
+    if (!reply || (over && over.seq > reply.seq)) return null;
+    const home = this.homeOf(session.id);
+    const found = lookForTranscript(session.runtimeRef, home.dir);
+    if (found === "here") return null;
+    // An account's dir with a `projects` of its own instead of the link, or CLAUDE_CONFIG_DIR set since.
+    const others = home.login === "local" ? [...new Set([...this.accounts.homes().map((h) => h.dir), join(homedir(), ".claude")])] : [];
+    const other = others.find((dir) => dir !== home.dir && lookForTranscript(session.runtimeRef!, dir) === "here");
+    if (other) return `Claude 的记录在另一个文件夹里（${other}），现在的账号用的是 ${home.dir}，接不上，模型不记得上面的对话。换回原来的账号就能接着聊。`;
+    if (found !== "none") return `现在读不到 Claude 的记录（${found.unreadable}），它可能还在。能读到以后就能接着聊，现在发的话模型不记得上面的对话。`;
+    return "Claude 那边的记录已被清理，模型不记得上面的对话。";
+  }
+
+  /**
+   * The person sends anyway: under a new id, so a record that was only out of reach is neither written to nor in the way.
+   */
+  private startOver(session: Session, why: string): string {
+    const ref = randomUUID();
+    this.emit("log", `${session.id}: starts over as ${ref} (was ${session.runtimeRef}): ${why}`);
+    this.updateSession(session.id, { runtimeRef: ref });
+    this.appendItem(session.id, { type: "notice", level: "warning", message: "从这里重新开始：Claude 那边没有上面的对话了，模型只记得这条以下的内容。" }, { method: STARTED_OVER });
+    return ref;
+  }
+
+  private ensureLive(session: Session, startOver = false): Live {
     const existing = this.live.get(session.id);
     if (existing) return existing;
+    const lost = this.lostMemory(session.id);
+    if (lost && !startOver) throw memoryGone(lost);
     const profile = this.profile(session.profileId);
     const workspace = this.store.getWorkspace(session.workspaceId);
     if (!workspace) throw new Error(`workspace ${session.workspaceId} not found`);
-    const ref = session.runtimeRef!;
+    let ref = session.runtimeRef!;
     const home = this.homeOf(session.id);
     const agentsMd = agentsMdInstructions(workspace.path);
     // Before anything is set up: without a Claude Code the person is told so, not a spawn error.
@@ -941,6 +992,10 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (home.login === "local") {
       live.account = this.accounts.currentId();
       this.emit("log", `claude account: ${session.id} starts a process on account ${live.account} (${this.accountLabel(live.account)}) · ${authEnvSummary(env)} · ${settingsAuthSummary(home.dir)} · ${dirAccountSummary(home.dir, !!home.explicit)}`);
+    }
+    if (lost) {
+      ref = this.startOver(session, lost);
+      live.startedOver = true;
     }
     const resumed = hasTranscript(ref, home);
     const mcp = this.mcpOptions(session.id, plan, live, !resumed);

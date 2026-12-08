@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 import type { Id } from "@amo-studio/protocol";
@@ -31,6 +31,30 @@ export function hasTranscript(ref: string, home: ClaudeHome): boolean {
   const projects = join(home.dir, "projects");
   if (!existsSync(projects)) return false;
   return readdirSync(projects).some((dir) => existsSync(join(projects, dir, `${ref}.jsonl`)));
+}
+
+/**
+ * Whether a config dir has the transcript (R4-16): `none` only when everything was read and it is not there. A folder that
+ * cannot be read, or a link whose target is away (an account's `projects`, a project's folder moved to another disk),
+ * says nothing about it.
+ */
+export function lookForTranscript(ref: string, configDir: string): "here" | "none" | { unreadable: string } {
+  const projects = join(configDir, "projects");
+  try {
+    const entries = readdirSync(projects, { withFileTypes: true }).filter((e) => !e.isFile());
+    if (entries.some((e) => existsSync(join(projects, e.name, `${ref}.jsonl`)))) return "here";
+    for (const e of entries) {
+      if (statSync(join(projects, e.name, `${ref}.jsonl`), { throwIfNoEntry: false })) return "here";
+      if (e.isSymbolicLink()) statSync(join(projects, e.name));
+      else readdirSync(join(projects, e.name));
+    }
+    return "none";
+  } catch (err) {
+    const { code = "", path = projects } = err as NodeJS.ErrnoException;
+    // No conversation was ever kept here, or all of them were deleted.
+    if (code === "ENOENT" && path === projects && existsSync(configDir) && !lstatSync(projects, { throwIfNoEntry: false })) return "none";
+    return { unreadable: `${path}${code ? `，${code}` : ""}` };
+  }
 }
 
 /**

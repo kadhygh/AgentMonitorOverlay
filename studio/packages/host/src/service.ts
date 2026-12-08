@@ -267,7 +267,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       if (err instanceof HostError) throw err;
       const e = err as { code?: string; message?: string };
       // Runtimes mark the errors that are the caller's (a command Studio refuses, a background command not found).
-      const code: HostErrorCode = e.code === "read_only" || e.code === "bad_request" || e.code === "not_found" ? e.code : fallback;
+      const code: HostErrorCode = e.code === "read_only" || e.code === "bad_request" || e.code === "not_found" || e.code === "memory_gone" ? e.code : fallback;
       throw new HostError(code, e.message ?? String(err));
     }
   }

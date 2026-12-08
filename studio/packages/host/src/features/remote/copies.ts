@@ -116,7 +116,7 @@ export class RemoteCopies {
       const e = (f.body ?? {}) as { code?: string; message?: string };
       // A command A's Studio does not know yet (远程创建's rt.catalog / rt.create, 2026-10-29): say what to do.
       if (e.code === "unknown_kind") throw new HostError("runtime_error", `${name} 上的 Studio 版本太旧，先在那台电脑上更新`);
-      const code: HostErrorCode = e.code === "not_found" || e.code === "bad_request" || e.code === "conflict" || e.code === "read_only" ? e.code : "runtime_error";
+      const code: HostErrorCode = e.code === "not_found" || e.code === "bad_request" || e.code === "conflict" || e.code === "read_only" || e.code === "memory_gone" ? e.code : "runtime_error";
       throw new HostError(code, e.message ?? `${name} 回了一个错误`);
     }
     return f.body as T;
@@ -461,13 +461,13 @@ export class RemoteCopies {
   }
 
   /** A message, its pictures and files sent first (2026-10-29 evening: they were refused before). */
-  async send(sessionId: Id, text: string, images: readonly Attachment[], options: { now?: boolean } = {}): Promise<{ mode: SendMode }> {
+  async send(sessionId: Id, text: string, images: readonly Attachment[], options: { now?: boolean; startOver?: boolean } = {}): Promise<{ mode: SendMode }> {
     const { peer } = this.target(sessionId);
     const along = await sendAlong((p, k, b, ms, off) => this.ask(p, k, b, ms, off), peer, this.ctx.peer(peer)?.name ?? peer.account, text, images);
     // A's copy of the message names its own attachments: this computer's go in their place (copy-images.ts).
     this.images.sent(sessionId, images.map((a) => a.id));
     try {
-      return await this.ask<{ mode: SendMode }>(peer, REMOTE_KINDS.send, { sessionId, text: along.text, ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(options.now ? { now: true } : {}) });
+      return await this.ask<{ mode: SendMode }>(peer, REMOTE_KINDS.send, { sessionId, text: along.text, ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(options.now ? { now: true } : {}), ...(options.startOver ? { startOver: true } : {}) });
     } catch (err) {
       this.images.failed(sessionId);
       throw err;
@@ -490,17 +490,17 @@ export class RemoteCopies {
   }
 
   /** 立即发送 (2026-11-02): a waiting message of the session, on A; the item's change comes back with A's push. */
-  async sendNow(sessionId: Id, itemId: Id): Promise<void> {
+  async sendNow(sessionId: Id, itemId: Id, options: { startOver?: boolean } = {}): Promise<void> {
     const { task, peer } = this.target(sessionId);
     // Said here, before anything goes (2026-11-12): an older A would never hear it.
     if (!task.remote?.sendNow) throw new HostError("bad_request", `${task.remote?.name ?? "那台电脑"} 上的 Studio 要更新到 ${REMOTE_SEND_NOW_SINCE} 或更新的版本，才能从这台电脑立即发送`);
-    await this.ask(peer, REMOTE_KINDS.sendNow, { sessionId, itemId });
+    await this.ask(peer, REMOTE_KINDS.sendNow, { sessionId, itemId, ...(options.startOver ? { startOver: true } : {}) });
   }
 
   /** 重新发送 (2026-11-02): A sends its own copy of the message again (with the pictures A keeps). */
-  async resend(sessionId: Id, itemId: Id): Promise<{ mode: SendMode }> {
+  async resend(sessionId: Id, itemId: Id, options: { startOver?: boolean } = {}): Promise<{ mode: SendMode }> {
     const { peer } = this.target(sessionId);
-    return this.ask<{ mode: SendMode }>(peer, REMOTE_KINDS.resend, { sessionId, itemId });
+    return this.ask<{ mode: SendMode }>(peer, REMOTE_KINDS.resend, { sessionId, itemId, ...(options.startOver ? { startOver: true } : {}) });
   }
 
   /**

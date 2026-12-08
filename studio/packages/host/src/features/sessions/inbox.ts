@@ -1,6 +1,7 @@
 import { inTurn, sinceLine, type Id, type MessageOrigin, type Session, type SessionItem } from "@amo-studio/protocol";
 import { newId, type SessionItemInput } from "../../store/store.js";
 import { Feature, type FeatureHost } from "../../core/feature.js";
+import type { SendOptions } from "../../runtime/runtime.js";
 import type { SessionsFeature } from "./service.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 
@@ -20,6 +21,8 @@ const INBOX_KEY = "sessions.inbox";
 const PEER_QUEUE_KEY = "sessions.peer-queue";
 /** How long the next held message waits for the turn the first one started to show (see deliver). */
 const TURN_SEEN_MS = 3000;
+/** The notice that what is held waits because the model lost the conversation (forgot). */
+const FORGOTTEN = "inbox/memory-gone";
 /**
  * 打字时不插队 (2026-11-15, plans/collab-framework.md): how long after the person last touched a session's composer what
  * comes for it is still held. Long enough to write a careful answer, short enough that a box left with half a line
@@ -50,6 +53,12 @@ export class SessionInbox extends Feature {
    * or for 立即发送 — a session stopped on purpose is not started again by a reply arriving. Until the Host restarts.
    */
   private readonly paused = new Set<Id>();
+  /**
+   * Paused because the model would remember nothing of the conversation (R4-16, 2026-12-08): why. Nobody is there to ask,
+   * so nothing starts an empty conversation by itself: the rows stay held, the session shows 出错 (the list, Focus, its
+   * 小队's 领队), and they go in with the person's next message, as after 停止. A Host that starts finds out again.
+   */
+  private readonly forgotten = new Map<Id, string>();
   /** Paused sessions already told so in a notice. */
   private readonly told = new Set<Id>();
   /**
@@ -106,6 +115,7 @@ export class SessionInbox extends Feature {
   /** The person wrote again: what is held goes in now, with their message (queued or steered as theirs would be). */
   resume(sessionId: Id): void {
     const typed = this.stopTyping(sessionId);
+    this.forgotten.delete(sessionId);
     if (!this.paused.delete(sessionId) && !typed) return;
     this.told.delete(sessionId);
     void this.flush(sessionId, true).catch(() => undefined);
@@ -136,6 +146,26 @@ export class SessionInbox extends Feature {
     clearTimeout(timer);
     this.typing.delete(sessionId);
     return true;
+  }
+
+  /** Why what is held here waits for the person, when the model lost the conversation (for who sent it). */
+  waitsForPerson(sessionId: Id): string | null {
+    return this.forgotten.get(sessionId) ?? null;
+  }
+
+  private forgot(s: Session, why: string): void {
+    this.paused.add(s.id);
+    this.told.add(s.id);
+    this.forgotten.set(s.id, why);
+    this.log(`inbox: ${s.id} waits for the person: ${why}`);
+    // Said once, however often the Host starts before they come.
+    const [said] = this.store.findItems(s.id, "notice", { "raw.method": FORGOTTEN }, { newest: true, limit: 1 });
+    const [turn] = this.store.findItems(s.id, "turn", {}, { newest: true, limit: 1 });
+    if (!said || (turn && turn.seq > said.seq)) {
+      const message = `${why}别处发来的消息先留在这里，没有送进去。要送，就发一条消息，或者点它旁边的「立即发送」：Studio 会先问你。`;
+      this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "warning", message }, FORGOTTEN)) });
+    }
+    if (s.status !== "error") this.publish({ type: "session.upserted", session: this.store.updateSession(s.id, { status: "error" }) });
   }
 
   private tellPaused(sessionId: Id): void {
@@ -171,14 +201,15 @@ export class SessionInbox extends Feature {
   }
 
   /** 立即发送 on a held row: it goes now — into the running turn as the person's would, which then gives way to it. */
-  async sendNow(sessionId: Id, itemId: Id): Promise<void> {
+  async sendNow(sessionId: Id, itemId: Id, options: SendOptions = {}): Promise<void> {
     const item = this.store.getItem(itemId);
     if (item?.type !== "user" || item.sessionId !== sessionId || item.delivery !== "held") return;
     const rt = this.runtime;
     if (!rt.resend) throw new HostError("bad_request", "this Host cannot send a held message");
     this.noteSince(sessionId, item);
-    await this.wrap(() => rt.resend!(sessionId, itemId, [], { now: true }));
+    await this.wrap(() => rt.resend!(sessionId, itemId, [], { ...options, now: true }));
     this.tellSent(sessionId, itemId);
+    if (options.startOver) this.resume(sessionId);
   }
 
   /**
@@ -266,6 +297,7 @@ export class SessionInbox extends Feature {
         await rt.resend(sessionId, it.id, []);
         this.tellSent(sessionId, it.id);
       } catch (err) {
+        if ((err as { code?: string }).code === "memory_gone") return this.forgot(s, (err as Error).message.split("\n")[0]!);
         this.mark(it.id, "unsent");
         const why = err instanceof Error ? err.message : String(err);
         this.publish({ type: "item.appended", item: this.store.appendItem(this.row(s, { type: "notice", level: "warning", message: `这条消息没能送进会话：${why}。可以点它下面的「重新发送」再试。` }, "inbox/failed")) });

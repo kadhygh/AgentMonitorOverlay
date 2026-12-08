@@ -36,6 +36,7 @@ import { READ_HERE_EVENT } from "../lib/scrollPin.js";
 import { checkDrawnAfterSend } from "../chat/drawnCheck.js";
 import { readPlaceOf, restoreReadPlace, type ReadPlace } from "./readPlace.js";
 import { typedText, unansweredPrompt } from "./takeBack.js";
+import type { OrStartOver } from "./useStartOver.js";
 import type { AnnotationRefs } from "../review/annotationRefs.js";
 import { pendingQuestion } from "../chat/questions/flow.js";
 import { SlashMenu, useSlashCommands } from "../chat/cli/SlashMenu.js";
@@ -88,7 +89,9 @@ interface ThreadProps {
   onJump(sessionId: string): void;
   /** `attachments`: ids of uploaded images sent along; `now`: 立即发送 (Ctrl+Enter while it works, 2026-11-02). */
   /** `subsessions`: the 子会话设定 the message names (2026-11-05). */
-  onSend(text: string, attachments: string[], now?: boolean, subsessions?: SubsessionSetup[]): Promise<boolean>;
+  /** `asking`: a question to the person came up before it can go (R4-16): they may take their time. */
+  onSend(text: string, attachments: string[], now?: boolean, subsessions?: SubsessionSetup[], asking?: () => void): Promise<boolean>;
+  orStartOver: OrStartOver;
   onInterrupt(): void;
   /** 立即发送 a waiting message / 重新发送 one never read / 撤回 a waiting one (the buttons under it); true once done. */
   onDelivery?(itemId: string, action: DeliveryAction): Promise<boolean> | void;
@@ -139,7 +142,7 @@ interface ThreadProps {
 
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions = [], remote }: ThreadProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -488,7 +491,7 @@ ${d}` : back));
   }
 
   /** Runs a `/` command: Studio's own here (open the Review window), the rest through the Host. */
-  async function runCommand(command: SlashCommand, args: string): Promise<boolean> {
+  async function runCommand(command: SlashCommand, args: string, asking?: () => void): Promise<boolean> {
     if (!session) return false;
     if (command.local === "open-review") {
       openReview({ workspaceId: session.workspaceId, sessionId: session.id });
@@ -496,8 +499,7 @@ ${d}` : back));
     }
     jumpToEnd();
     try {
-      await call(link, "POST /api/sessions/:id/commands", { id: session.id }, { name: command.name, ...(args ? { args } : {}) });
-      return true;
+      return !!(await orStartOver((over) => call(link, "POST /api/sessions/:id/commands", { id: session.id }, { name: command.name, ...(args ? { args } : {}), ...over }), asking));
     } catch (err) {
       onError?.(err instanceof HostApiError ? err.message : String(err));
       return false;
@@ -507,6 +509,13 @@ ${d}` : back));
   async function send(now = false) {
     const text = draft.trim();
     if (!canSend) return;
+    // While the person is asked, their words are back in the composer; sent after all, they leave it.
+    let asked = false;
+    const asking = () => {
+      asked = true;
+      setDraft((d) => (d.trim() ? d : text));
+    };
+    const sentAfterAll = () => asked && setDraft((d) => (d === text ? "" : d));
     if (isRevising) {
       setDraft("");
       if (!(await revise(text))) setDraft((d) => (d.trim() ? d : text));
@@ -520,7 +529,8 @@ ${d}` : back));
         return;
       }
       setDraft("");
-      if (!(await runCommand(command.command, command.args))) setDraft((d) => (d.trim() ? d : text));
+      if (await runCommand(command.command, command.args, asking)) sentAfterAll();
+      else setDraft((d) => (d.trim() ? d : text));
       return;
     }
     // Clear at once so the next message can be typed while this one is on its way; put it back if sending failed
@@ -546,13 +556,20 @@ ${d}` : back));
       setDraft((d) => (d.trim() ? d : text));
       onError?.(`发出去 ${SEND_GIVE_UP_MS / 1000} 秒了，Host 还没回应：文字放回了输入框。先看一眼对话里有没有这条，没有再发。`);
     }, SEND_GIVE_UP_MS);
-    const ok = await onSend(message, ids, givesWay, setups);
+    const ok = await onSend(message, ids, givesWay, setups, () => {
+      clearTimeout(slow);
+      clearTimeout(giveUp);
+      setSending((cur) => (cur === sid ? null : cur));
+      asking();
+    });
     settled = true;
     clearTimeout(slow);
     clearTimeout(giveUp);
     setSending((cur) => (cur === sid ? null : cur));
-    if (ok) attach.release(sent);
-    else {
+    if (ok) {
+      attach.release(sent);
+      sentAfterAll();
+    } else {
       if (givesWay) setHaltAsked((cur) => (cur?.kind === "now" ? null : cur));
       if (!gaveUp) setDraft((d) => (d.trim() ? d : text));
       attach.restore(sent);

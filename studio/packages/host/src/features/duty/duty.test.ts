@@ -280,12 +280,18 @@ describe("值守", { timeout: 30_000 }, () => {
     // It waited for the new reply, not the old one.
     expect(store.listItems(first!.sessionId!).filter((i) => i.type === "agent").length).toBeGreaterThan(before);
 
+    // R4-16: one whose model lost the conversation is not gone on in either, its prompt says all a new one needs.
+    (service.runtime as { lostMemory?: (id: string) => string | null }).lostMemory = (id) => (id === first!.sessionId ? "记录没了。" : null);
+    finding = { text: "你回复了：#1 输入栏没缓存（等你回答，第 4 条）", sessionId: first!.sessionId!, title: "#1 输入栏没缓存" };
+    const anew = await once("the session that forgot");
+    expect(anew!.sessionId).not.toBe(first!.sessionId);
+
     // A session this item did not start (or one archived) is not gone on in: a new one.
     finding = { text: "你回复了：#1 输入栏没缓存（等你回答，第 5 条）", sessionId: setter.id, title: "#1 输入栏没缓存" };
     const fresh = await once("someone else's session");
     expect(fresh!.sessionId).not.toBe(setter.id);
     expect(fresh!.sessionId).not.toBe(first!.sessionId);
-    expect(store.listSessions({ taskId: task.id })).toHaveLength(3);
+    expect(store.listSessions({ taskId: task.id })).toHaveLength(4);
   });
 
   it("a command that prints AMO_DUTY_DONE turns its item off: a command item, a check with or without a finding", async () => {

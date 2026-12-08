@@ -1050,6 +1050,23 @@ describe("远程立即发送 between two Hosts (2026-11-12)", () => {
   }, 60_000);
 });
 
+describe("a message from B to a session whose model lost the conversation (R4-16, 2026-12-08)", () => {
+  it("A's memory_gone comes back as such, so B can ask its person; startOver goes along", async () => {
+    const { a, b, toB } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active", "B's copy");
+    await until(() => agentTexts(b, session.id), (t) => t.includes("FAKE: 第一句"), "B has A's items");
+    const sent = vi.spyOn(a.service.sessions, "sendMessage").mockImplementation(async (_id, _text, _images, _refs, options) => {
+      if (!options?.startOver) throw new HostError("memory_gone", "记录没了。\n没有发出去。");
+      return { mode: "start" };
+    });
+    await expect(b.service.sessions.sendMessage(session.id, "接着做")).rejects.toMatchObject({ code: "memory_gone", message: "记录没了。\n没有发出去。没有问的话，到 A-PC 上发，或者先更新你这边的 Studio。" });
+    await expect(b.service.sessions.sendMessage(session.id, "接着做", [], [], { startOver: true })).resolves.toEqual({ mode: "start" });
+    sent.mockRestore();
+  }, 60_000);
+});
+
 describe("远程撤回 between two Hosts (R3-5, 2026-12-03)", () => {
   it("B's 撤回 of a waiting message is done on A (rt.withdraw-waiting, said in kinds); A's answer comes back; an older A is refused on B, saying what to update to", async () => {
     const { a, b, toB } = await paired();

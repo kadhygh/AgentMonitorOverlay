@@ -29,7 +29,12 @@ export type SendMode = "start" | "steer" | "queue";
 /** `now` (立即发送, 2026-11-02): while a turn runs, the model reads the message at once (the turn's step gives way). */
 export interface SendOptions {
   now?: boolean;
+  /** The person was told the model remembers nothing of the conversation, and sends anyway (lostMemory). */
+  startOver?: boolean;
 }
+
+/** raw.method of the notice a Claude session starts over with: its record was gone (R4-16, ClaudeRuntime.startOver). */
+export const STARTED_OVER = "claude/started-over";
 
 export interface RuntimeEvents {
   /** Every change, already persisted (except `item.delta`, which carries the last persisted seq). */
@@ -70,7 +75,7 @@ export interface SessionRuntimeApi {
    * 立即发送 (2026-11-02, Claude and Codex): a message still waiting (`delivery: "waiting"`) is read by the model now —
    * the running turn gives way, as the CLIs' Send now does. Nothing when it is not waiting any more.
    */
-  sendNow?(sessionId: Id, itemId: Id): Promise<void>;
+  sendNow?(sessionId: Id, itemId: Id, options?: SendOptions): Promise<void>;
   /**
    * 撤回 (R3-5, 2026-12-03): a message still waiting is taken back before the model reads it; its row becomes
    * `withdrawn`. false: the model got it already (or it is not waiting). Absent: the runtime cannot (Codex: its waiting
@@ -82,6 +87,11 @@ export interface SessionRuntimeApi {
    * item goes again, with its `images`; `now` as for sendMessage.
    */
   resend?(sessionId: Id, itemId: Id, images: readonly Attachment[], options?: SendOptions): Promise<{ mode: SendMode }>;
+  /**
+   * Claude only (R4-16, 2026-12-08): why the model would remember nothing of this session's conversation if it were
+   * written to now; null when it would. Sending then fails with `memory_gone` unless `startOver`.
+   */
+  lostMemory?(sessionId: Id): string | null;
   /** A new session from this one's conversation (no model call): see ForkSpec. */
   fork(sessionId: Id, spec?: ForkSpec): Promise<Session>;
   archive(sessionId: Id): Promise<Session[]>;
@@ -106,7 +116,7 @@ export interface SessionRuntimeApi {
   /** The runtime's own `/` commands and skills for the session (stage 12, S12-E); Studio's are added by the Host. */
   listCommands?(sessionId: Id): Promise<SlashCommandList>;
   /** Runs one (`compact` included); see `POST /api/sessions/:id/commands`. */
-  runCommand?(sessionId: Id, name: string, args: string): Promise<SlashCommandResult>;
+  runCommand?(sessionId: Id, name: string, args: string, options?: SendOptions): Promise<SlashCommandResult>;
   /** Stops a background command (Claude only). */
   stopBackground?(sessionId: Id, taskId: string): Promise<void>;
   /** Claude only (stage 15): stop the session's loop, or switch going on by itself after a usage limit. */
@@ -139,7 +149,7 @@ export interface AskOnceRequest {
   timeoutMs: number;
 }
 
-const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume", "askOnce"] as const;
+const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "lostMemory", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume", "askOnce"] as const;
 
 /**
  * Routes calls to the runtime of the session, or of the profile for new sessions. The Host's own (host-process.ts) has
@@ -246,10 +256,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     if (!r?.checkResume) throw Object.assign(new Error("这个 Studio 没有 Claude"), { code: "bad_request" });
     return r.checkResume(profileId, ref);
   }
-  sendNow(sessionId: Id, itemId: Id): Promise<void> {
+  sendNow(sessionId: Id, itemId: Id, options: SendOptions = {}): Promise<void> {
     const r = this.forSession(sessionId);
     if (!r.sendNow) throw Object.assign(new Error("这种会话不能立即发送：消息会在这一轮结束后发出"), { code: "bad_request" });
-    return r.sendNow(sessionId, itemId);
+    return r.sendNow(sessionId, itemId, options);
   }
   withdraw(sessionId: Id, itemId: Id): Promise<boolean> {
     const r = this.forSession(sessionId);
@@ -260,6 +270,9 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const r = this.forSession(sessionId);
     if (!r.resend) throw Object.assign(new Error("这种会话不能重新发送消息"), { code: "bad_request" });
     return r.resend(sessionId, itemId, images, options);
+  }
+  lostMemory(sessionId: Id): string | null {
+    return this.forSession(sessionId).lostMemory?.(sessionId) ?? null;
   }
   choices(profileId: Id) {
     return this.requireProfileRuntime(profileId).choices(profileId);
@@ -315,10 +328,10 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
     const r = this.forSession(sessionId);
     return r.listCommands ? r.listCommands(sessionId) : { commands: [] };
   }
-  runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
+  runCommand(sessionId: Id, name: string, args: string, options: SendOptions = {}): Promise<SlashCommandResult> {
     const r = this.forSession(sessionId);
     if (!r.runCommand) throw new Error("this runtime has no commands");
-    return r.runCommand(sessionId, name, args);
+    return r.runCommand(sessionId, name, args, options);
   }
   stopBackground(sessionId: Id, taskId: string): Promise<void> {
     const r = this.forSession(sessionId);

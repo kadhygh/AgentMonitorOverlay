@@ -16,6 +16,7 @@ export interface ClaudeCore extends RuntimeCore {
   homeOf(sessionId: Id): ClaudeHome;
   /** The session's project folder. */
   cwdOf(sessionId: Id): string | undefined;
+  /** Throws `memory_gone` when the model would remember nothing of the conversation (ClaudeRuntime.lostMemory). */
   ensureLive(session: Session): Live;
   sendMessage(sessionId: Id, text: string): Promise<unknown>;
   close(sessionId: Id): Promise<void>;

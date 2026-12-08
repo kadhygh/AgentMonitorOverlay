@@ -201,15 +201,15 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   }
 
   /** 立即发送 (2026-11-02): a message still waiting is read by the model now (see SessionRuntimeApi.sendNow). */
-  async sendNow(sessionId: Id, itemId: Id): Promise<void> {
+  async sendNow(sessionId: Id, itemId: Id, options: SendOptions = {}): Promise<void> {
     const s = this.requireSession(sessionId);
     const item = this.store.getItem(itemId);
     // One held in the inbox (2026-11-04): it goes now, and the running turn gives way to it. A copy's held row is held
     // in A's inbox (2026-11-12): A's sendNow does that there, as for a waiting one.
-    if (s.runtime !== "remote" && item?.type === "user" && item.sessionId === sessionId && item.delivery === "held") return this.inbox.sendNow(sessionId, itemId);
+    if (s.runtime !== "remote" && item?.type === "user" && item.sessionId === sessionId && item.delivery === "held") return this.inbox.sendNow(sessionId, itemId, options);
     const rt = this.runtime;
     if (!rt.sendNow) throw new HostError("bad_request", "this Host cannot send a waiting message now");
-    await this.wrap(() => rt.sendNow!(sessionId, itemId));
+    await this.wrap(() => rt.sendNow!(sessionId, itemId, options));
   }
 
   /**
@@ -238,7 +238,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
   }
 
   /** 重新发送 a message its process never read, with the pictures it had (those still kept here). */
-  async resend(sessionId: Id, itemId: Id): Promise<{ mode: SendMode }> {
+  async resend(sessionId: Id, itemId: Id, options: SendOptions = {}): Promise<{ mode: SendMode }> {
     this.requireSession(sessionId);
     const item = this.store.getItem(itemId);
     if (item?.type !== "user" || item.sessionId !== sessionId) throw new HostError("not_found", `message ${itemId} not found`);
@@ -252,7 +252,9 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     });
     const rt = this.runtime;
     if (!rt.resend) throw new HostError("bad_request", "this Host cannot send a message again");
-    return this.wrap(() => rt.resend!(sessionId, itemId, images));
+    const result = await this.wrap(() => rt.resend!(sessionId, itemId, images, options));
+    if (options.startOver) this.inbox.resume(sessionId);
+    return result;
   }
 
   /** The uploaded images a message carries, checked: known ids, at most MAX_MESSAGE_IMAGES. */

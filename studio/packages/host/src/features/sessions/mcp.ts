@@ -73,6 +73,8 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
                 ? "这是给人开的会话：作为背景更新，随人的下一条消息带进去，不打断。"
                 : r.delivered
                   ? "已发进会话。"
+                  : service.sessions.inbox.waitsForPerson(r.session.id)
+                    ? `没有送进去，留在会话里等人处理：${service.sessions.inbox.waitsForPerson(r.session.id)}急的话告诉人，或者另开一个会话。`
                   : `它这一轮还没结束（${r.session.status}），等它停下就送进去（排着 ${r.waiting} 条）。送到之前可以撤回（withdraw: ${r.seq}）或改写（edit: ${r.seq}）。`;
           return { sessionId: r.session.id, title: r.session.title, ...(r.seq ? { seq: r.seq } : {}), delivered: r.delivered, waiting: r.waiting, note };
         }),

@@ -78,7 +78,7 @@ export interface CliRoutes {
    * thread/compact/start), Codex `code-review` starts review mode, a skill runs with `args`, any other Claude command
    * is sent as `/name args`. 409 while a Codex turn runs and the command cannot join it.
    */
-  "POST /api/sessions/:id/commands": { req: { name: string; args?: string }; res: SlashCommandResult };
+  "POST /api/sessions/:id/commands": { req: { name: string; args?: string; startOver?: boolean }; res: SlashCommandResult };
   /** Stops a background command of the session (Claude: stop_task). */
   "POST /api/sessions/:id/background/:taskId/stop": { req: void; res: { ok: true } };
   /** The tail of a background command's output. */

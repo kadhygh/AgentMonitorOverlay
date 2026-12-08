@@ -37,7 +37,7 @@ export class CliFeature extends Feature<"gitReview"> {
     if (args.length > 20_000) throw new HostError("bad_request", "args are too long");
     if (name === REVIEW_COMMAND.name) throw new HostError("bad_request", "/review opens the Git Review window in the UI");
     if (!this.runtime.runCommand) throw new HostError("bad_request", "this Host cannot run commands");
-    return this.wrap(() => this.runtime.runCommand!(sessionId, name, args), "conflict");
+    return this.wrap(() => this.runtime.runCommand!(sessionId, name, args, { startOver: b.startOver === true }), "conflict");
   }
 
   async stopBackground(sessionId: Id, taskId: string): Promise<void> {

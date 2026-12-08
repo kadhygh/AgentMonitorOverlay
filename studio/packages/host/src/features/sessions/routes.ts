@@ -3,6 +3,9 @@ import { route, type Route, str, obj } from "../../http/route.js";
 import { HostError } from "../../core/shared.js";
 import { checkSetups } from "./setups.js";
 
+/** 立即发送 / 重新发送 after the person was told the model remembers nothing (memory_gone, R4-16). */
+const startsOver = (body: unknown) => ({ startOver: (body as { startOver?: unknown } | null | undefined)?.startOver === true });
+
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function sessionsRoutes(service: HostService): Route[] {
   return [
@@ -24,14 +27,15 @@ export function sessionsRoutes(service: HostService): Route[] {
       const annotations = b.annotations ?? [];
       if (!Array.isArray(annotations) || annotations.some((a) => typeof a !== "string")) throw new HostError("bad_request", "annotations must be a list of ids");
       if (b.now !== undefined && typeof b.now !== "boolean") throw new HostError("bad_request", "now must be true or false");
+      const startOver = b.startOver === true;
       // 子会话设定 named in the message (2026-11-05): kept for this session's session_start before it reads the message.
       const setups = checkSetups(b.subsessions);
       if (setups.length) service.sessions.rememberSetups(params.id!, setups);
-      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { now: b.now === true });
+      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { now: b.now === true, startOver });
     }, { remoteCopy: "forward" }),
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.
-    route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params }) => (await service.sessions.sendNow(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),
-    route("POST /api/sessions/:id/items/:itemId/resend", ({ params }) => service.sessions.resend(params.id!, params.itemId!), { remoteCopy: "forward" }),
+    route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params, body }) => (await service.sessions.sendNow(params.id!, params.itemId!, startsOver(body)), { ok: true }), { remoteCopy: "forward" }),
+    route("POST /api/sessions/:id/items/:itemId/resend", ({ params, body }) => service.sessions.resend(params.id!, params.itemId!, startsOver(body)), { remoteCopy: "forward" }),
     // 撤回 a waiting message (R3-5, 2026-12-03): on a copy, done on A.
     route("POST /api/sessions/:id/items/:itemId/withdraw", async ({ params }) => (await service.sessions.withdrawWaiting(params.id!, params.itemId!), { ok: true }), { remoteCopy: "forward" }),
     route("POST /api/sessions/:id/wake", ({ params, body }) => service.sessions.setWakeChoice(params.id!, body)),

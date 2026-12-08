@@ -44,6 +44,8 @@ export interface Live {
   /** Settles once the session's permission mode is in force (see ensureLive). */
   ready: Promise<void>;
   interrupted: boolean;
+  /** Started without the session's earlier conversation (R4-16): its first message tells the model so. */
+  startedOver?: boolean;
   /**
    * 立即发送 (2026-11-02): the turn ends to give way to a waiting message, not because the person stopped it — its end
    * is "interrupted" (the CLI says error_during_execution), and nothing of 停止 (declined approvals, the 15 s close) runs.

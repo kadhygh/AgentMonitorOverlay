@@ -423,7 +423,7 @@ export class RemoteGrants {
           // Its user item (appended as it goes in) marks the turn as this device's (onHostEvent).
           this.sending.set(s.id, { account: from.account, device: from.device });
           try {
-            return ok(await sessions.sendMessage(s.id, claimedText(plain, claimed), claimed.images.map((a) => a.id), [], { now: b.now === true }));
+            return ok(await sessions.sendMessage(s.id, claimedText(plain, claimed), claimed.images.map((a) => a.id), [], { now: b.now === true, startOver: b.startOver === true }));
           } catch (err) {
             this.sending.delete(s.id);
             this.ctx.inbox().drop(claimed);
@@ -448,14 +448,14 @@ export class RemoteGrants {
         }
         case REMOTE_KINDS.sendNow: {
           const s = this.sessionFor(from, id(b.sessionId, "sessionId"), true);
-          await sessions.sendNow(s.id, id(b.itemId, "itemId"));
+          await sessions.sendNow(s.id, id(b.itemId, "itemId"), { startOver: b.startOver === true });
           // No new user item marks the turn (noteUser): the turn that now runs the message is this device's.
           this.markTurn(s.id, from);
           return ok({ ok: true });
         }
         case REMOTE_KINDS.resend: {
           const s = this.sessionFor(from, id(b.sessionId, "sessionId"), true);
-          const sent = await sessions.resend(s.id, id(b.itemId, "itemId"));
+          const sent = await sessions.resend(s.id, id(b.itemId, "itemId"), { startOver: b.startOver === true });
           this.markTurn(s.id, from);
           return ok(sent);
         }
@@ -609,6 +609,8 @@ ${taskId}`, ask, () => answerView({ host: this.ctx.host, task, root }, ask)));
         }
       }
     } catch (err) {
+      // A Studio before R4-16 cannot ask its person, and only shows this.
+      if (err instanceof HostError && err.code === "memory_gone") return fail(err.code, `${err.message}没有问的话，到 ${this.ctx.deviceName()} 上发，或者先更新你这边的 Studio。`);
       if (err instanceof HostError) return fail(err.code, err.message);
       return fail("runtime_error", err instanceof Error ? err.message : String(err));
     }

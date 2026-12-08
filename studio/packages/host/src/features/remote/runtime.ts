@@ -35,11 +35,11 @@ export class RemoteRuntime extends EventEmitter<RuntimeEvents> implements Sessio
     return this.copies().send(sessionId, text, images, options);
   }
   /** 立即发送 and 重新发送 (2026-11-02): done on A (the copy's items carry A's ids). */
-  sendNow(sessionId: Id, itemId: Id): Promise<void> {
-    return this.copies().sendNow(sessionId, itemId);
+  sendNow(sessionId: Id, itemId: Id, options: SendOptions = {}): Promise<void> {
+    return this.copies().sendNow(sessionId, itemId, options);
   }
-  resend(sessionId: Id, itemId: Id): Promise<{ mode: SendMode }> {
-    return this.copies().resend(sessionId, itemId);
+  resend(sessionId: Id, itemId: Id, _images: readonly Attachment[] = [], options: SendOptions = {}): Promise<{ mode: SendMode }> {
+    return this.copies().resend(sessionId, itemId, options);
   }
   interrupt(sessionId: Id): Promise<void> {
     return this.copies().interrupt(sessionId);

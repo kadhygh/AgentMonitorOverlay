@@ -1123,7 +1123,7 @@ export interface HostRoutes
    * `now` (立即发送, 2026-11-02; Claude and Codex): while a turn runs, the model reads the message at once — the turn's
    * current step gives way (Ctrl+Enter); `mode` stays what the message would have been without it.
    */
-  "POST /api/sessions/:id/messages": { req: { text: string; attachments?: Id[]; annotations?: Id[]; now?: boolean; subsessions?: SubsessionSetup[] }; res: { mode: "start" | "steer" | "queue" } };
+  "POST /api/sessions/:id/messages": { req: { text: string; attachments?: Id[]; annotations?: Id[]; now?: boolean; startOver?: boolean; subsessions?: SubsessionSetup[] }; res: { mode: "start" | "steer" | "queue" } };
   "POST /api/sessions/:id/interrupt": { req: void; res: { ok: true } };
   /**
    * 打字时不插队 (2026-11-15): the person touched this session's composer (`active`; said at most once a minute while
@@ -1198,9 +1198,9 @@ export interface HostRoutes
   "GET /api/sessions/:id/review-progress": { req: void; res: import("./reviewprogress.js").ReviewProgress };
   "PUT /api/sessions/:id/review-progress": { req: import("./reviewprogress.js").ReviewChange; res: import("./reviewprogress.js").ReviewProgress };
   /** 立即发送 on a message still waiting (delivery `waiting`): the running turn gives way and the model reads it now. Nothing when it is not waiting any more. */
-  "POST /api/sessions/:id/items/:itemId/send-now": { req: void; res: { ok: true } };
+  "POST /api/sessions/:id/items/:itemId/send-now": { req: void | { startOver?: boolean }; res: { ok: true } };
   /** 重新发送 a message its process never read (delivery `unsent`): the same item goes again. */
-  "POST /api/sessions/:id/items/:itemId/resend": { req: void; res: { mode: "start" | "steer" | "queue" } };
+  "POST /api/sessions/:id/items/:itemId/resend": { req: void | { startOver?: boolean }; res: { mode: "start" | "steer" | "queue" } };
   /**
    * 撤回 a message of the person's still waiting (R3-5, 2026-12-03): the model will not read it, its row says 已撤回.
    * Refused (conflict) once the model got it, and for a Codex session (its waiting message is at app-server already).
@@ -1378,7 +1378,12 @@ export type RouteResponse<R extends HostRoute> = HostRoutes[R]["res"];
 export interface HostErrorBody {
   error: { code: HostErrorCode; message: string };
 }
-export type HostErrorCode = "bad_request" | "not_found" | "conflict" | "read_only" | "runtime_error" | "internal";
+/**
+ * `memory_gone` (R4-16, 2026-12-08): the session has a conversation, but Claude Code's record of it is not there. Nothing
+ * was sent; the same request with `startOver: true` sends it to a model that remembers nothing of it. The message's first
+ * line says what is wrong, the rest what to do.
+ */
+export type HostErrorCode = "memory_gone" | "bad_request" | "not_found" | "conflict" | "read_only" | "runtime_error" | "internal";
 
 /** Events on `ws://127.0.0.1:<port>/api/events?since=<eventSeq>`. `seq` is global and monotonic. */
 export type HostEvent = { seq: number } & (

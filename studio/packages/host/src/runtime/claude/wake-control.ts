@@ -134,6 +134,11 @@ export class ClaudeWake {
       await this.core.sendMessage(sessionId, due.text);
     } catch (err) {
       this.core.log(`Studio could not wake ${sessionId}: ${firstLine(err)}`);
+      // Nobody is there to ask (R4-16): it does not try again by itself, and the session shows 出错 until the person comes.
+      if ((err as { code?: string }).code === "memory_gone") {
+        this.set(sessionId, null);
+        this.core.setStatus(sessionId, "error");
+      }
       this.core.appendItem(sessionId, { type: "notice", level: "warning", message: `Studio 没能自动继续这条会话：${firstLine(err)}` });
     }
   }

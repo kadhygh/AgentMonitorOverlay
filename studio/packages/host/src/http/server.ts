@@ -138,6 +138,7 @@ export async function startHostServer(options: HostServerOptions): Promise<HostS
     not_found: 404,
     conflict: 409,
     read_only: 409,
+    memory_gone: 409,
     runtime_error: 502,
     internal: 500,
   };

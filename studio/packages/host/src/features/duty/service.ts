@@ -556,7 +556,7 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
       // The person answered on what an older session of this item took: go on there, where the work and its context
       // are (问题 #1's follow-up, the user, 2026-10-31). Only with the item's own model: a fallback starts afresh.
       const older = goOnIn && !note ? this.store.getSession(goOnIn) : undefined;
-      if (older && this.sessions()[older.id] === item.id && older.taskId === task.id && !older.archivedAt && !sessionMoving(older) && older.status !== "error") {
+      if (older && this.sessions()[older.id] === item.id && older.taskId === task.id && !older.archivedAt && !sessionMoving(older) && older.status !== "error" && !this.runtime.lostMemory?.(older.id)) {
         const repliesBefore = this.replies(older.id);
         // Through its inbox (2026-11-04), as every message of Studio's own: it is free (checked above), so it goes now.
         await this.f.sessions.inbox.put(older.id, prompt, { kind: "duty", from: item.title });
