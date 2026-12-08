@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve } from "node:path";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -107,7 +107,30 @@ async function json(req: IncomingMessage): Promise<Record<string, unknown>> {
   }
 }
 
-export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDir: string; port?: number }): Promise<NotesServer> {
+/** The ports above 1023 Chromium will not open (the Fetch standard's 「bad port」 list): the relay's FETCH_BAD_PORTS, which a test compares. */
+export const BAD_PORTS: ReadonlySet<number> = new Set([1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080]);
+
+/**
+ * Listens on this computer only, on `port` or one the system picks — another one when that is a port Chromium refuses to
+ * open: this machine hands out 1024–15000, and at 1719 neither 便签 nor 待办 showed anything (R4-36, 2026-12-09: 1 of 200
+ * starts). The relay does the same.
+ */
+export async function listenLocal(server: Pick<Server, "listen" | "close" | "address" | "once" | "off">, port = 0): Promise<number> {
+  for (let tries = 0; ; tries++) {
+    await new Promise<void>((ok, fail) => {
+      server.once("error", fail);
+      server.listen(port, "127.0.0.1", () => {
+        server.off("error", fail);
+        ok();
+      });
+    });
+    const got = (server.address() as AddressInfo).port;
+    if (port || !BAD_PORTS.has(got) || tries >= 10) return got;
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+}
+
+export async function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDir: string; port?: number }): Promise<NotesServer> {
   const { store, shell } = o;
   const token = randomBytes(24).toString("hex");
   const tokenBuf = Buffer.from(token);
@@ -322,23 +345,18 @@ export function startNotesServer(o: { store: NotesStore; shell: NotesShell; uiDi
     });
   });
 
-  return new Promise((ok, fail) => {
-    server.once("error", fail);
-    server.listen(o.port ?? 0, "127.0.0.1", () => {
-      const { port } = server.address() as AddressInfo;
-      ok({
-        url: `http://127.0.0.1:${port}`,
-        token,
-        announce: () => announce(),
-        announceTodo,
-        studioLinked: () => studios.size > 0,
-        close: () =>
-          new Promise<void>((done) => {
-            for (const ws of [...sockets, ...studios]) ws.terminate();
-            wss.close();
-            server.close(() => done());
-          }),
-      });
-    });
-  });
+  const port = await listenLocal(server, o.port);
+  return {
+    url: `http://127.0.0.1:${port}`,
+    token,
+    announce: () => announce(),
+    announceTodo,
+    studioLinked: () => studios.size > 0,
+    close: () =>
+      new Promise<void>((done) => {
+        for (const ws of [...sockets, ...studios]) ws.terminate();
+        wss.close();
+        server.close(() => done());
+      }),
+  };
 }

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import WebSocket from "ws";
 import type { TodoView } from "@amo-studio/protocol";
 import { listenInStudioRange, removeTempDir } from "@amo-studio/testkit";
-import { startNotesServer, type NotesServer, type NotesShell } from "./server.js";
+import { FETCH_BAD_PORTS } from "../../relay/src/server.js";
+import { BAD_PORTS, listenLocal, startNotesServer, type NotesServer, type NotesShell } from "./server.js";
 import { NotesStore } from "./store.js";
 
 /** A free port of the tests' range (the notes server listens by itself). */
@@ -22,7 +23,26 @@ let home = "";
 afterEach(async () => {
   await server?.close();
   server = undefined;
-  removeTempDir(home);
+  if (home) removeTempDir(home);
+  home = "";
+});
+
+describe("the port the system picks (R4-36)", () => {
+  /** A server the system gives these ports, one after the other. */
+  const given = (...ports: number[]) => {
+    const asked: number[] = [];
+    const s = { once: () => s, off: () => s, address: () => ({ port: ports[asked.length - 1] }), listen: (port: number, _host: string, ok: () => void) => (asked.push(port), ok(), s), close: (done: () => void) => (done(), s) };
+    return { asked, server: s as unknown as Parameters<typeof listenLocal>[0] };
+  };
+  it("another one when Chromium would refuse it; a port asked for by number stays", async () => {
+    expect([...BAD_PORTS]).toEqual([...FETCH_BAD_PORTS]);
+    const picked = given(1719, 6000, 8123);
+    expect(await listenLocal(picked.server)).toBe(8123);
+    expect(picked.asked).toEqual([0, 0, 0]);
+    const asked = given(6000);
+    expect(await listenLocal(asked.server, 6000)).toBe(6000);
+    expect(asked.asked).toEqual([6000]);
+  });
 });
 
 describe("the windows' event socket", () => {
