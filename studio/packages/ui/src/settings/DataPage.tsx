@@ -123,7 +123,7 @@ export function DataPage({ link, state, settings }: { link: HostLink; state: Sta
         </button>
       </span>
       <span className="settings-hint">
-        已归档的项目、专题、任务和会话。恢复后回到原处；彻底删除后找不回来。项目文件夹里的文件，以及 Codex、Claude Code 自己保存的对话记录，都不会被删除。
+        已归档的项目、专题、任务和会话。恢复后回到原处；彻底删除后找不回来。项目文件夹里的文件不会被删除；Codex、Gemini、DeepSeek 自己保存的对话记录删不删，看上面的开关。
       </span>
       <div role="radiogroup" aria-label="类型" className="chips">
         {FILTERS.map((f) => (
@@ -178,7 +178,7 @@ export function DataPage({ link, state, settings }: { link: HostLink; state: Sta
           <ul className="confirm-risks">
             <li>一起删除：{takes(confirm.summary)}。</li>
             {confirm.entry.kind === "workspace" && <li>只删除 Studio 里的记录（任务、会话、批注、文件标记），项目文件夹本身和里面的文件不动。</li>}
-            <li>Codex、Claude Code 自己保存的对话记录不会被删除。</li>
+            <li>{confirm.summary.records ? `Codex、Gemini、DeepSeek 那边的 ${confirm.summary.records} 份对话记录也一起删除；Claude Code 自己保存的不删。` : "Codex、Claude Code 自己保存的对话记录不会被删除。"}</li>
             <li>删除后不能恢复。</li>
           </ul>
         </ConfirmDialog>

@@ -38,12 +38,12 @@ test("保留时间: lists what goes before saving, archives and deletes it, writ
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("tab", { name: "数据管理" }).click();
   const box = dialog.getByTestId("retention");
-  for (const id of ["archive", "claude", "remove"]) await expect(box.getByTestId(`retention-${id}`)).not.toBeChecked();
+  for (const id of ["archive", "claude", "remove", "records"]) await expect(box.getByTestId(`retention-${id}`)).not.toBeChecked();
   await expect(box.getByTestId("retention-claude-now")).toContainText("Claude 那边现在是 30 天（默认）");
   await expect(box.getByTestId("retention-save")).toBeDisabled();
   await screenshot(app, "studio", "retention-off", page);
 
-  for (const id of ["archive", "claude", "remove"]) await box.getByTestId(`retention-${id}`).check();
+  for (const id of ["archive", "claude", "remove", "records"]) await box.getByTestId(`retention-${id}`).check();
   await box.getByTestId("retention-keepDays").fill("");
   await expect(box.getByTestId("retention-message")).toContainText("天数要填");
   await expect(box.getByTestId("retention-save")).toBeDisabled();
@@ -54,6 +54,7 @@ test("保留时间: lists what goes before saving, archives and deletes it, writ
   await expect(sure).toContainText("从 30 天改成 20 天");
   await expect(sure).toContainText("比现在短");
   await expect(sure).toContainText("现在彻底删除 1 个任务、0 个会话");
+  await expect(sure).toContainText("它们在 Codex、Gemini、DeepSeek 那边的记录也一起删");
   await sure.getByTestId("retention-archive-names").locator("summary").click();
   await sure.getByTestId("retention-remove-names").locator("summary").click();
   await expect(sure.getByTestId("retention-archive-names")).toContainText("很久没动的任务");

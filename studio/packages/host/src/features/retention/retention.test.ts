@@ -9,13 +9,14 @@ import { PINNED_TASKS_KEY } from "../../core/shared.js";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
+import { RecordInUse } from "../../runtime/runtime.js";
 import { Store } from "../../store/store.js";
 
 // 保留时间 (R4-19): what 自动归档 and 自动删除 take, and everything they leave alone. The store's clock stands at
 // 2026-01-01 while things are made; the feature looks 40 days later.
 
 const PROFILES: ModelProfile[] = [{ id: "p-ds", label: "DS", runtime: "codex", provider: "amo-ds", model: "ds-model" }];
-const ON: RetentionSettings = { archive: true, archiveDays: 30, keepDays: 30, claude: false, remove: true };
+const ON: RetentionSettings = { archive: true, archiveDays: 30, keepDays: 30, claude: false, remove: true, records: false };
 const START = Date.parse("2026-01-01T00:00:00.000Z");
 const DAY = 86_400_000;
 
@@ -191,6 +192,51 @@ describe("check", () => {
     expect(host.config.settings().autoArchived).toBeNull();
     await host.retention.check();
     expect(store.getTask(idle.task.id)!.archivedAt).toBeNull();
+  });
+});
+
+describe("the CLIs' own records", () => {
+  const withRef = (s: Session, ref: string) => store.updateSession(s.id, { runtimeRef: ref });
+
+  it("stay when the switch is off", async () => {
+    const asked: string[] = [];
+    host.runtime.forget = async (r) => void asked.push(r.ref);
+    const { task: t, session: s } = task();
+    withRef(s, "t1");
+    archiveAt(1, t, s);
+    expect((await host.data.preview("task", t.id)).records).toBe(0);
+    await host.data.purge("task", t.id);
+    await host.data.settled();
+    expect(asked).toEqual([]);
+  });
+
+  it("go with what is deleted by hand too, the newest first; one still needed, or a CLI that is away, is tried again", async () => {
+    store.setKv("retention.settings", JSON.stringify({ ...ON, archive: false, remove: false, records: true }));
+    const asked: string[] = [];
+    let fail: Error | null = new RecordInUse("forked");
+    host.runtime.forget = async (r) => {
+      asked.push(r.ref);
+      if (r.ref === "t1" && fail) throw fail;
+    };
+    const { task: t, session: s } = task();
+    withRef(s, "t1");
+    clock = START + 1000;
+    const fork = session(t.id, s.id);
+    withRef(fork, "t2");
+    archiveAt(1, t, s, fork);
+    expect((await host.data.preview("task", t.id)).records).toBe(2);
+    expect((await host.data.purge("task", t.id)).records).toBe(2);
+    await host.data.settled();
+    expect(asked).toEqual(["t2", "t1"]);
+    fail = new Error("no Codex");
+    await host.data.forgetRecords();
+    expect(logs.at(-1)).toContain("1 wait (codex: Error: no Codex)");
+    fail = null;
+    await host.retention.check();
+    await host.data.settled();
+    await host.data.forgetRecords();
+    expect(asked).toEqual(["t2", "t1", "t1", "t1"]);
+    expect(store.getKv("data.purging")).toBeUndefined();
   });
 });
 

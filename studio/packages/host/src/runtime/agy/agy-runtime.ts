@@ -1,6 +1,7 @@
-import { spawn as spawnChild } from "node:child_process";
+import { execFile, spawn as spawnChild } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import { inTurn, titleFromText, type AccountStaying, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
@@ -8,6 +9,8 @@ import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { AMO_MCP_NAME } from "../../mcp/tools.js";
 import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
 import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../choices.js";
+import type { CliRecord } from "../../core/purging.js";
+import { forgetAgyConversation } from "./forget.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { AcpConnection, AcpError } from "../acp.js";
@@ -650,6 +653,17 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
+  }
+
+  /** Its accounts share one folder of conversations, the default one's (accounts.ts). */
+  async forget({ ref }: CliRecord): Promise<void> {
+    const gemini = this.accounts.defaultGeminiDir;
+    await forgetAgyConversation(gemini, ref, (args) => {
+      const launch = this.options.agent ? { path: this.options.agent.command } : resolveAgy(this.baseEnv());
+      if ("error" in launch) throw new Error(launch.error);
+      const env = { ...agyEnv(withoutHostEnv(this.baseEnv())), USERPROFILE: dirname(gemini), HOME: dirname(gemini) };
+      return promisify(execFile)(launch.path, [...(this.options.agent?.args ?? []), ...args], { env, windowsHide: true, timeout: 60_000 });
+    });
   }
 
   async respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void> {

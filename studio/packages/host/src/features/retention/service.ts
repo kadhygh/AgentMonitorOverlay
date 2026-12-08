@@ -1,7 +1,7 @@
-import { collectSubtreeIds, RETENTION_DAYS_MAX, RETENTION_DEFAULTS, type Id, type RetentionEntry, type RetentionPreview, type RetentionSettings, type RetentionState, type Session, type Task } from "@amo-studio/protocol";
+import { collectSubtreeIds, RETENTION_DAYS_MAX, type Id, type RetentionEntry, type RetentionPreview, type RetentionSettings, type RetentionState, type Session, type Task } from "@amo-studio/protocol";
 import { Feature } from "../../core/feature.js";
 import { sameOwner } from "../../core/owner.js";
-import { AUTO_ARCHIVED_KEY, readAutoArchived } from "../../core/retention.js";
+import { AUTO_ARCHIVED_KEY, readAutoArchived, readRetention, RETENTION_KEY } from "../../core/retention.js";
 import { HostError, PINNED_TASKS_KEY, SCHEDULER_TASK_KEY } from "../../core/shared.js";
 import { readMembers, readSquads } from "../../core/squads.js";
 import { readClaudeCleanup, writeClaudeCleanup } from "../../runtime/claude/cleanup-setting.js";
@@ -10,7 +10,6 @@ import { readClaudeCleanup, writeClaudeCleanup } from "../../runtime/claude/clea
 // 60 天。我们也要加自动删除的功能」, 「删归档满N天…也要有按时间自动归档的设置」. Off until turned on. What cannot be told is
 // kept: a time that does not read, a window that never said which sessions have a draft.
 
-const SETTINGS_KEY = "retention.settings";
 const DRAFTS_KEY = "retention.drafts";
 const DAY = 86_400_000;
 /** After the Host's start, so that it does not compete with the windows opening and sessions going on. */
@@ -31,7 +30,7 @@ export class RetentionFeature extends Feature<"config" | "data" | "desk" | "duty
   // ---- settings
 
   settings(): RetentionSettings {
-    return { ...RETENTION_DEFAULTS, ...this.read<Partial<RetentionSettings>>(SETTINGS_KEY, {}) };
+    return readRetention(this.store);
   }
 
   state(): RetentionState {
@@ -63,7 +62,7 @@ export class RetentionFeature extends Feature<"config" | "data" | "desk" | "duty
     const asks = [...(s.archive && (!was.archive || s.archiveDays < was.archiveDays) ? archive : []), ...(s.remove && (!was.remove || s.keepDays < was.keepDays) ? remove : [])];
     if (asks.some((e) => !shown.has(e.id))) throw new HostError("conflict", "要归档或删除的名单变了，请再点一次「保存」看一遍");
     if (s.claude) this.writeClaude(s.keepDays);
-    this.store.setKv(SETTINGS_KEY, JSON.stringify(s));
+    this.store.setKv(RETENTION_KEY, JSON.stringify(s));
     void this.check();
     return this.state();
   }
@@ -181,6 +180,7 @@ export class RetentionFeature extends Feature<"config" | "data" | "desk" | "duty
   }
 
   private async run(): Promise<void> {
+    if (!this.stopped) this.f.data.forgetRecords();
     const start = this.settings();
     if (this.stopped || (!start.archive && !start.remove) || !this.store.getKv(DRAFTS_KEY)) return;
     const failed = new Set<Id>();
@@ -238,5 +238,5 @@ function checked(input: unknown): RetentionSettings {
     if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > RETENTION_DAYS_MAX) throw new HostError("bad_request", `天数要是 1 到 ${RETENTION_DAYS_MAX} 的整数`);
     return v;
   };
-  return { archive: o.archive === true, archiveDays: days(o.archiveDays), keepDays: days(o.keepDays), claude: o.claude === true, remove: o.remove === true };
+  return { archive: o.archive === true, archiveDays: days(o.archiveDays), keepDays: days(o.keepDays), claude: o.claude === true, remove: o.remove === true, records: o.records === true };
 }

@@ -6,10 +6,11 @@ import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { DSH_DEFAULT_PERMISSION, DSH_PERMISSIONS, dshPermissionMode } from "../choices.js";
 import type { CredentialReader } from "../credentials.js";
+import type { CliRecord } from "../../core/purging.js";
 import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { AcpConnection, AcpError } from "../acp.js";
-import { allTurnStats, dshLogText, dshTurnStats, type DshTurnStats } from "./session-log.js";
+import { allTurnStats, dshLogText, dshTurnStats, forgetDshSession, type DshTurnStats } from "./session-log.js";
 import {
   ACP_VERSION,
   DSH_ACP_ARGS,
@@ -534,6 +535,11 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
+  }
+
+  /** DSH has no way to delete a session: its log's folder, and what it keeps read of it, in Studio's own DSH home. */
+  async forget({ ref }: CliRecord): Promise<void> {
+    forgetDshSession(join(this.options.dir, "home"), ref);
   }
 
   async respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void> {

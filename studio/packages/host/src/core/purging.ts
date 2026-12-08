@@ -1,4 +1,4 @@
-import type { Id } from "@amo-studio/protocol";
+import type { Id, SessionRuntime } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { HostError } from "./shared.js";
 
@@ -9,6 +9,15 @@ import { HostError } from "./shared.js";
 export interface PurgeWork {
   sets: Array<{ title: string; workspaceIds: Id[]; topicIds: Id[]; taskIds: Id[]; sessionIds: Id[] }>;
   attachmentIds: string[];
+  /** The deleted sessions' records at their CLIs (RetentionSettings.records), still to go. */
+  records?: CliRecord[];
+}
+
+/** A session as its CLI knows it: the Codex thread, agy's conversation, DSH's session. */
+export interface CliRecord {
+  runtime: SessionRuntime;
+  ref: string;
+  profileId: Id;
 }
 
 export const PURGING_KEY = "data.purging";

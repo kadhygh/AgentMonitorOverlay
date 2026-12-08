@@ -133,7 +133,14 @@ export function RetentionSection({ link }: { link: HostLink }) {
         <input type="checkbox" checked={draft.remove} disabled={busy} onChange={(e) => change({ remove: e.target.checked })} data-testid="retention-remove" />
         <span className="feature-text">
           <span className="settings-label">自动删除归档满 {draft.keepDays || "?"} 天的任务和会话</span>
-          <span className="settings-hint">从归档那天算，删了找不回来。没归档的一直留着；带书签的会话、归档的项目和专题不删。只删 Studio 里的，Codex、Claude Code、Gemini、DeepSeek 自己存的记录不动。</span>
+          <span className="settings-hint">从归档那天算，删了找不回来。没归档的一直留着；带书签的会话、归档的项目和专题不删。</span>
+        </span>
+      </label>
+      <label className="settings-row feature-row retention-sub">
+        <input type="checkbox" checked={draft.records} disabled={busy} onChange={(e) => change({ records: e.target.checked })} data-testid="retention-records" />
+        <span className="feature-text">
+          <span className="settings-label">彻底删除时，连 Codex、Gemini、DeepSeek 那边的记录一起删</span>
+          <span className="settings-hint">自动删的、手动点「彻底删除」的都算，找不回来。关着时只删 Studio 里的。你在终端和 Codex 应用里自己开的会话不碰；Claude Code 的记录由它按天数自己清理。</span>
         </span>
       </label>
       <div className="settings-row">
@@ -163,6 +170,7 @@ export function RetentionSection({ link }: { link: HostLink }) {
                 {ask.preview.remove.length
                   ? `现在彻底删除 ${ask.preview.remove.filter((e) => e.kind === "task").length} 个任务、${ask.preview.sessions} 个会话（${formatBytes(ask.preview.bytes)}），找不回来。`
                   : "现在没有要删的。"}
+                {next.records && "它们在 Codex、Gemini、DeepSeek 那边的记录也一起删。"}
                 以后每天检查一次，到期的直接删，不再问。
                 {ask.preview.remove.length > 0 && <Names list={ask.preview.remove} verb="归档" testId="retention-remove-names" />}
               </li>

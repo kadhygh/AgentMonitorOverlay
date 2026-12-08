@@ -15,9 +15,14 @@ export interface RetentionSettings {
   claude: boolean;
   /** 自动删除: tasks and sessions archived for `keepDays`. */
   remove: boolean;
+  /**
+   * 彻底删除 (by itself or by hand) takes the session's record at Codex, Gemini (agy) and DeepSeek (DSH) too (the user,
+   * 2026-12-08: 「studio删除时，对应的三家的会话也直接删除」). Claude Code's go by `cleanupPeriodDays`.
+   */
+  records: boolean;
 }
 
-export const RETENTION_DEFAULTS: RetentionSettings = { archive: false, archiveDays: 14, keepDays: 60, claude: false, remove: false };
+export const RETENTION_DEFAULTS: RetentionSettings = { archive: false, archiveDays: 14, keepDays: 60, claude: false, remove: false, records: false };
 export const RETENTION_DAYS_MAX = 3650;
 /** What Claude Code does when its settings do not say. */
 export const CLAUDE_CLEANUP_DEFAULT = 30;

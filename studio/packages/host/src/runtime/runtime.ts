@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview } from "@amo-studio/protocol";
 import { parseRemoteProfileId } from "@amo-studio/protocol";
 import { newId, type HostEventInput, type SessionItemInput, type Store } from "../store/store.js";
+import type { CliRecord } from "../core/purging.js";
 import { withDelivery } from "./items.js";
 import { profileGone } from "./profiles.js";
 
@@ -96,6 +97,11 @@ export interface SessionRuntimeApi {
   fork(sessionId: Id, spec?: ForkSpec): Promise<Session>;
   archive(sessionId: Id): Promise<Session[]>;
   unarchive(sessionId: Id): Promise<Session[]>;
+  /**
+   * Deletes the CLI's own record of a session Studio has deleted (R4-19); fine when it is gone already. Throws
+   * RecordInUse when the CLI still needs it, anything else when it could not be asked.
+   */
+  forget?(record: CliRecord): Promise<void>;
   respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void>;
   /** Answers a pending `question` item (stage 12): the reply must fit its source (see QuestionReply). */
   answerQuestion(sessionId: Id, itemId: Id, reply: QuestionReply): Promise<void>;
@@ -149,7 +155,10 @@ export interface AskOnceRequest {
   timeoutMs: number;
 }
 
-const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "lostMemory", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume", "askOnce"] as const;
+const OPTIONAL = ["usage", "cachedUsage", "handoff", "reclaim", "lostMemory", "forget", "listCommands", "runCommand", "stopBackground", "setWakeChoice", "applyChatSettings", "refreshMcp", "syncAmoTools", "mcpStatus", "outsideSessions", "outsidePreview", "checkResume", "askOnce"] as const;
+
+/** A record its CLI still needs: a Codex thread another one was forked from. Tried again later. */
+export class RecordInUse extends Error {}
 
 /**
  * Routes calls to the runtime of the session, or of the profile for new sessions. The Host's own (host-process.ts) has
@@ -302,6 +311,9 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
   unarchive(sessionId: Id) {
     return this.forSession(sessionId).unarchive(sessionId);
+  }
+  async forget(record: CliRecord): Promise<void> {
+    await this.byRuntime(record.runtime).forget?.(record);
   }
   respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision) {
     return this.forSession(sessionId).respondApproval(sessionId, approvalId, decision);

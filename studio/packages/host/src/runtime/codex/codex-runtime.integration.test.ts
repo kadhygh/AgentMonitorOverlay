@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import type { ModelProfile, SessionItem, Workspace } from "@amo-studio/protocol"
 import { DEMO_FILE, DEMO_FILE_TEXT, TINY_PNG_BASE64, mockCodexProvider, removeTempDir, startMockModel, type MockModelServer } from "@amo-studio/testkit";
 import { Store } from "../../store/store.js";
 import { StaticCredentialReader } from "../credentials.js";
+import { RecordInUse } from "../runtime.js";
 import { CodexRuntime } from "./codex-runtime.js";
 import { CodexServerManager } from "./server-manager.js";
 
@@ -233,4 +234,27 @@ describe("Codex runtime against the real app-server", () => {
     await host.runtime.sendMessage(mainId, "after unarchive");
     await until(() => lastAgent(mainId)?.markdown === "MOCK: after unarchive", "reply after unarchive");
   }, 90_000);
+
+  it("deletes a thread for good, not while another was forked from it (R4-19)", async () => {
+    const start = async (text: string) => {
+      const s = await host.runtime.startSession({ taskId, topicId: null, profileId: "codex-mock", workspace, text });
+      await until(() => lastAgent(s.id)?.markdown === `MOCK: ${text}` && settled(s.id)(), text);
+      return s;
+    };
+    const s = await start("to delete");
+    const fork = await host.runtime.fork(s.id, { peer: true });
+    const record = (id: string) => ({ runtime: "codex" as const, ref: host.store.getSession(id)!.runtimeRef!, profileId: "a profile since removed" });
+    await host.runtime.archive(s.id);
+    await expect(host.runtime.forget(record(s.id))).rejects.toThrow(RecordInUse);
+    await host.runtime.sendMessage(fork.id, "in the fork");
+    await until(() => lastAgent(fork.id)?.markdown === "MOCK: in the fork" && settled(fork.id)(), "the fork goes on");
+    await host.runtime.archive(fork.id);
+    await host.runtime.forget(record(fork.id));
+    await host.runtime.forget(record(s.id));
+    const left = (readdirSync(join(root, "codex-home"), { recursive: true }) as string[]).filter((f) => f.includes("rollout"));
+    for (const id of [s.id, fork.id]) expect(left.filter((f) => f.includes(record(id).ref))).toEqual([]);
+    expect(left.length).toBeGreaterThan(0);
+    // Gone already: fine.
+    await host.runtime.forget(record(s.id));
+  }, 60_000);
 });

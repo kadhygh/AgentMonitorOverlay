@@ -5,13 +5,18 @@ import { collectSubtreeIds, isCommon, type ArchivedEntry, type DataKind, type Id
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { sameOwner } from "../../core/owner.js";
-import { PURGING_KEY, PURGING_NOTE, purging, type PurgeWork } from "../../core/purging.js";
+import { PURGING_KEY, PURGING_NOTE, purging, type CliRecord, type PurgeWork } from "../../core/purging.js";
+import { readRetention } from "../../core/retention.js";
 import { readSquads } from "../../core/squads.js";
+import { RecordInUse } from "../../runtime/runtime.js";
 
 const KINDS: readonly DataKind[] = ["workspace", "topic", "task", "session"];
 
 /** What one deletion takes: the ids by kind, plus its title. */
 type PurgeSet = PurgeWork["sets"][number];
+
+/** The CLIs whose records go with the session when the person says so; Claude Code cleans up by itself. */
+const FORGETS = new Set<Session["runtime"]>(["codex", "agy", "dsh"]);
 
 /** Items read or deleted before the event loop is let go: a few ms. */
 const BATCH = 500;
@@ -21,7 +26,8 @@ const breathe = () => new Promise<void>((r) => setImmediate(r));
 /**
  * 设置 → 数据管理 (2026-10-14): lists what is archived and deletes it for good. Only archived things can go, with
  * everything that belongs only to them (Store.purge); nothing live may hang on them (a restored fork of a deleted
- * session, a restored task of a deleted project). Files in projects and the CLIs' own records are never touched.
+ * session, a restored task of a deleted project). Files in projects are never touched, the CLIs' own records only with
+ * RetentionSettings.records (forgetRecords).
  *
  * R4-15 (2026-12-08): each picture read the whole database once, 2 s each on the user's 879 MB, and the Host answered
  * nobody meanwhile. Now the items go a batch at a time, then the rest in one transaction, then one pass looks for all the
@@ -75,16 +81,17 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
         await breathe();
       }
     }
-    return this.summary(k, String(id), set, items, attachments.size);
+    return this.summary(k, String(id), set, items, attachments.size, this.recordsOf(set).length);
   }
 
   /** Answers once it is gone; its pictures follow (settled). */
   async purge(kind: unknown, id: unknown): Promise<PurgeSummary> {
     const { k, set } = this.resolve(kind, id);
     this.update((w) => w.sets.push(set));
-    const { items, attachments } = await this.inTurn(() => this.take(set));
+    const { items, attachments, records } = await this.inTurn(() => this.take(set));
     void this.inTurn(() => this.sweep());
-    return this.summary(k, String(id), set, items, attachments);
+    if (records) this.forgetRecords();
+    return this.summary(k, String(id), set, items, attachments, records);
   }
 
   /** At the Host's start: what the last one was still deleting. */
@@ -97,6 +104,7 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
   /** Once nothing is being deleted any more (tests). */
   async settled(): Promise<void> {
     await this.last;
+    await this.forgetting;
   }
 
   private last: Promise<unknown> = Promise.resolve();
@@ -114,11 +122,12 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
   private update(change: (w: PurgeWork) => void): void {
     const w = this.work();
     change(w);
-    if (w.sets.length || w.attachmentIds.length) this.store.setKv(PURGING_KEY, JSON.stringify(w));
+    if (!w.records?.length) delete w.records;
+    if (w.sets.length || w.attachmentIds.length || w.records) this.store.setKv(PURGING_KEY, JSON.stringify(w));
     else this.store.deleteKv(PURGING_KEY);
   }
 
-  private async take(set: PurgeSet): Promise<{ items: number; attachments: number }> {
+  private async take(set: PurgeSet): Promise<{ items: number; attachments: number; records: number }> {
     let items = 0;
     const attachments = new Set<string>();
     for (const s of set.sessionIds) {
@@ -135,13 +144,58 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
         await breathe();
       }
     }
+    const records = this.recordsOf(set);
     this.store.transaction(() => {
       this.store.purge(set);
-      this.update((w) => (w.sets = w.sets.filter((x) => JSON.stringify(x) !== JSON.stringify(set))));
+      this.update((w) => {
+        w.sets = w.sets.filter((x) => JSON.stringify(x) !== JSON.stringify(set));
+        w.records = [...(w.records ?? []), ...records];
+      });
     });
     for (const ws of set.workspaceIds) this.f.projects.dropHints(ws);
     this.publish({ type: "data.purged", workspaceIds: set.workspaceIds, topicIds: set.topicIds, taskIds: set.taskIds, sessionIds: set.sessionIds });
-    return { items, attachments: attachments.size };
+    return { items, attachments: attachments.size, records: records.length };
+  }
+
+  /** The CLIs' records that go with these sessions, the newest first: Codex keeps a thread another was forked from. */
+  private recordsOf(set: PurgeSet): CliRecord[] {
+    if (!readRetention(this.store).records) return [];
+    return set.sessionIds
+      .flatMap((id) => this.store.getSession(id) ?? [])
+      .filter((s) => FORGETS.has(s.runtime) && s.runtimeRef)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((s) => ({ runtime: s.runtime, ref: s.runtimeRef!, profileId: s.profileId }));
+  }
+
+  private forgetting: Promise<void> = Promise.resolve();
+  /** Has the CLIs delete the records still to go; what cannot go now waits for the next deletion or 保留时间's next look. */
+  forgetRecords(): Promise<void> {
+    this.forgetting = this.forgetting.then(() => this.forget()).catch((err: unknown) => this.log(`data: records of deleted sessions: ${String(err)}`));
+    return this.forgetting;
+  }
+
+  private async forget(): Promise<void> {
+    const down = new Map<string, string>();
+    let gone = 0;
+    let kept = 0;
+    for (const r of this.work().records ?? []) {
+      // Another session of Studio has it still (none should): not ours to delete.
+      const ours = !this.store.findSessionByRuntimeRef(r.runtime, r.ref);
+      let done = true;
+      if (ours && !down.has(r.runtime)) {
+        try {
+          await this.runtime.forget?.(r);
+          gone++;
+        } catch (err) {
+          done = false;
+          if (!(err instanceof RecordInUse)) down.set(r.runtime, String(err));
+        }
+      } else if (ours) done = false;
+      if (!done) kept++;
+      // One that failed goes last, so that it does not hold the others back next time.
+      this.update((w) => (w.records = [...(w.records ?? []).filter((x) => x.runtime !== r.runtime || x.ref !== r.ref), ...(done ? [] : [r])]));
+    }
+    if (gone || down.size) this.log(`data: deleted ${gone} records at Codex, agy or DSH; ${kept} wait${down.size ? ` (${[...down].map(([k, v]) => `${k}: ${v}`).join("; ")})` : ""}`);
   }
 
   /** Removes the deleted conversations' pictures and files that nothing mentions any more. */
@@ -167,8 +221,8 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     }
   }
 
-  private summary(kind: DataKind, id: Id, set: PurgeSet, items: number, attachments: number): PurgeSummary {
-    return { kind, id, title: set.title, workspaces: set.workspaceIds.length, topics: set.topicIds.length, tasks: set.taskIds.length, sessions: set.sessionIds.length, items, attachments };
+  private summary(kind: DataKind, id: Id, set: PurgeSet, items: number, attachments: number, records: number): PurgeSummary {
+    return { kind, id, title: set.title, workspaces: set.workspaceIds.length, topics: set.topicIds.length, tasks: set.taskIds.length, sessions: set.sessionIds.length, items, attachments, records };
   }
 
   /** The ids a deletion takes, after checking it is archived and nothing live depends on it. */

@@ -1,7 +1,15 @@
-import type { AutoArchived } from "@amo-studio/protocol";
+import { RETENTION_DEFAULTS, type AutoArchived, type RetentionSettings } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 
-// 自动归档's notice (R4-19): written by features/retention, part of the settings the windows hold (features/config).
+// 保留时间 (R4-19), written by features/retention: its settings, which 彻底删除 reads (features/datamgmt), and 自动归档's
+// notice, part of the settings the windows hold (features/config).
+
+export const RETENTION_KEY = "retention.settings";
+
+export function readRetention(store: Store): RetentionSettings {
+  const raw = store.getKv(RETENTION_KEY)?.value;
+  return { ...RETENTION_DEFAULTS, ...(raw ? (JSON.parse(raw) as Partial<RetentionSettings>) : {}) };
+}
 
 export const AUTO_ARCHIVED_KEY = "retention.auto-archived";
 

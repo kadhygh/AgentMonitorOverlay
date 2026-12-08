@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { TurnDecode } from "@amo-studio/protocol";
@@ -43,6 +43,14 @@ export function dshLogFile(home: string, sessionId: string): string | null {
     if (best) return join(dir, best);
   }
   return null;
+}
+
+/** Deletes a session from a DSH home; a ref that is not DSH's own id (a subagent not seen yet) is left alone. */
+export function forgetDshSession(home: string, sessionId: string): void {
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) return;
+  const root = join(home, "sessions");
+  for (const cwd of existsSync(root) ? readdirSync(root) : []) rmSync(join(root, cwd, sessionId), { recursive: true, force: true });
+  rmSync(join(home, "storages", "session_projcache", "sessions", `${sessionId}.json`), { force: true });
 }
 
 /** The latest turn of a DSH session (the one running, or the one just ended), from its log; null when unreadable. */

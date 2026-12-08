@@ -2,7 +2,7 @@ import type { Id, Timestamp } from "./entities.js";
 
 // 设置 → 数据管理 (2026-10-14): what is archived, and deleting it for good. Only archived things can be deleted, and a
 // deletion takes everything that belongs only to them (see Store.purge). Files in projects, and the CLIs' own records
-// (Codex threads, Claude Code sessions in the person's home folder), are never touched.
+// (Codex threads, Claude Code sessions in the person's home folder), are not touched, unless RetentionSettings.records.
 
 export type DataKind = "workspace" | "topic" | "task" | "session";
 
@@ -34,6 +34,8 @@ export interface PurgeSummary {
   items: number;
   /** Pasted images in them. After the deletion, those nothing else uses are removed in the background. */
   attachments: number;
+  /** Their records at Codex, Gemini and DeepSeek that go too (RetentionSettings.records; 0 when that is off). */
+  records: number;
 }
 
 // ---- Host routes (declared here, part of api.ts's HostRoutes) --------------------------------------------------

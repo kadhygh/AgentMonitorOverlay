@@ -1,6 +1,6 @@
 # 对话保留时间、自动归档、自动删除（R4-19，2026-12-08）
 
-> 状态：做完（2026-12-08）。代码：`packages/host/src/features/retention/`、`runtime/claude/cleanup-setting.ts`，界面 `ui/src/settings/RetentionSection.tsx`。「别家的记录」一起删的开关另外提交。
+> 状态：做完（2026-12-08）。代码：`packages/host/src/features/retention/`、`runtime/claude/cleanup-setting.ts`，界面 `ui/src/settings/RetentionSection.tsx`。
 
 ## 用户定的（12-08）
 
@@ -11,12 +11,13 @@
 
 ## 设置页
 
-设置 → 数据管理，最上面加「保留时间」。三个开关各管各的，升级后都是关的，什么都不会变。
+设置 → 数据管理，最上面加「保留时间」。四个开关各管各的，升级后都是关的，什么都不会变。
 
 1. **自动归档**：N 天没动静的任务自动归档。归档能恢复。
 2. **对话保留 N 天**，一个数字，管下面两个开关：
    - **Claude Code 也保留这么久**：写进 Claude 的 `cleanupPeriodDays`。
    - **自动删除**：归档满 N 天的任务和会话彻底删除，找不回来。
+3. **彻底删除时，连 Codex、Gemini、DeepSeek 那边的记录一起删**（见「别家的记录」）。
 
 改完点「保存」才生效。打开自动归档、自动删除，或者把天数改短时，先列出这次会归档、删除哪些（个数、大小、名字），确认了才保存。
 
@@ -57,11 +58,16 @@
 |---|---|---|
 | Codex 0.173.0 | 没有 | `codex delete`，app-server 的 `thread/delete` |
 | Gemini（agy） | 没有自动的 | `agy conversations clean [id…]`，有 `--older-than`、`--dry-run`、`--yes` |
-| DeepSeek（DSH） | 没有；它的 `cleanupPeriodDays` 管的是工具输出的临时文件 | 没验证 |
+| DeepSeek（DSH） | 没有；它的 `cleanupPeriodDays` 管的是工具输出的临时文件 | 没有命令；会话在 Studio 自己的 DSH 目录里，一个会话一个文件夹 |
 
-所以「同步保留时间」只有 Claude 能做。页面上写明：自动删除只删 Studio 里的，不删各家自己保存的记录。
+所以「同步保留时间」只有 Claude 能做。
 
-用户 12-08 定：「studio删除时，对应的三家的会话也直接删除」。做成一个开关，默认关；自动删除和手动「彻底删除」都算，只删 Studio 自己开的会话。
+用户 12-08 定：「studio删除时，对应的三家的会话也直接删除」。做成一个开关，默认关；自动删除和手动「彻底删除」都算，只删 Studio 自己开的会话。Claude Code 的记录不归它管，按天数自己清理。
+
+- 要删的编号和彻底删除在同一次提交里记下（`data.purging` 的 `records`），删掉一个划掉一个；没删成的等下一次彻底删除，或者每天那次检查再试。
+- Codex：`thread/delete`。还有分支引用着的会话它拒绝删（12-08 用真的 app-server 试过，分支照常能聊），所以先删新的、再删旧的，被拒的留着下次再试。
+- agy：`agy conversations clean --yes <编号>`，一次一个。没给编号、编号不认识时它报错、什么都不删。它会留下 `brain/<编号>`，由 Studio 删。
+- DSH：删会话的文件夹和 `session_projcache` 里的缓存。
 
 ## 现在打开会怎样（12-08 真实库，只读统计）
 
