@@ -76,6 +76,7 @@ describe("relays (传话)", () => {
     const delivered = await service.relays.deliver(yes.id);
     expect(delivered).toMatchObject({ state: "delivered", sessionId: asking.id });
     const text = userTexts(delivered.sessionId!)[0]!;
+    expect(store.listItems(delivered.sessionId!).filter((i) => i.type === "user").every((i) => i.type === "user" && (i.origin || i.by?.kind === "session"))).toBe(true);
     expect(text).toMatch(/^【传话 #\d+ · 事项 \d+「先迁数据表，界面等我通知」】来自任务「迁移主控」/);
     expect(text).toContain("先迁数据表，界面等我通知");
     expect(text).toContain("mailbox_send 带 replyTo");

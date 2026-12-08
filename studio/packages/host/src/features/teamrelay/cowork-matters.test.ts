@@ -12,6 +12,8 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { recordRole, roleCard } from "../guide/role.js";
+import { sessionsRoutes } from "../sessions/routes.js";
+import { tasksRoutes } from "../tasks/routes.js";
 import { teamRelayRoutes } from "./routes.js";
 
 // 协作里 AI 怎么参与 (2026-11-24, plans/collab-agent-spec.md), against a relay service on this machine with 事项 (health
@@ -132,7 +134,7 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(chat.error).toBe(true);
     // basis confirmed needs when: none of the person's words here yet, so refused; then with what the person said.
     expect((await tool(other.id, "cowork_post", { threadId: "事项 1", body: "已推 abc123。", basis: "confirmed" })).text).toContain("还没有 策划小王 的话");
-    service.store.appendItem({ id: `i-${other.id}-said`, sessionId: other.id, createdAt: new Date().toISOString(), type: "user", text: "就按 3 个敌人做" } as never);
+    service.store.appendItem({ id: `i-${other.id}-said`, sessionId: other.id, createdAt: new Date().toISOString(), type: "user", text: "就按 3 个敌人做", by: { kind: "person" } } as never);
     const inMatter = await tool(other.id, "cowork_post", { threadId: "事项 1", body: "已推 abc123，改了 Bullet.cs。", basis: "confirmed" });
     expect(inMatter).toMatchObject({ error: false });
     expect(inMatter.text).toContain("在事项 1");
@@ -563,7 +565,7 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     expect(card.question).toContain("协作开始以来）我们这边的 AI 替你推断着回答对方的 1 条");
     expect(card.question).toContain(`#${answer.seq}（事项 ${q.no}） 我看挡`);
     // The person says it in the conversation instead of on the card: the AI records it with the gate, the card goes away.
-    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并 master" } as never);
+    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并 master", by: { kind: "person" } } as never);
     const said = await tool(lead.id, "cowork_post", { body: "策划小王 在 Studio 会话里确认了：合进 master\n原话：合并 master", gate: "master", basis: "confirmed" });
     expect(said.error).toBe(false);
     expect(said.text).toContain("会话里的确认卡片收起了");
@@ -592,7 +594,7 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     const gate = (await me.openMatter(c.id, { title: "等策划小王确认：合进 master", body: "合吗", kind: "confirm", gate: "master", waitingOn: ["person:策划小王"], via: { kind: "ai", client: "AMO Studio", conv: j.mark } })).matter;
     await tool(lead.id, "cowork_matter", { action: "open", title: "发测试包", body: "合完再发", dependsOn: [`事项 ${gate.no}`] });
     expect((await tool(lead.id, "cowork_read")).text).toContain(`依赖 事项 ${gate.no}`);
-    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并master，照常发测试包" } as never);
+    service.store.appendItem({ id: `i-${lead.id}-merge`, sessionId: lead.id, createdAt: new Date().toISOString(), type: "user", text: "合并master，照常发测试包", by: { kind: "person" } } as never);
     const closed = await tool(lead.id, "cowork_matter", { action: "close", matter: `事项 ${gate.no}`, conclusion: "合了 abc1234" });
     expect(closed.error).toBe(false);
     const said = (await coderClient.messages(gate.id)).messages.find((x) => x.gate === "master")!;
@@ -665,5 +667,89 @@ describe("协作里的事项和角色 in Studio (2026-11-24)", () => {
     const g = service.pending.snapshot().groups.find((x) => x.for.kind === "session" && x.for.sessionId === worker.id)!;
     expect(g.items.map((i) => i.kind)).toEqual(["reply"]);
     expect(w.role).toBe("worker");
+  }, 30_000);
+});
+
+// R4-27: what a program, a page or another session puts into a session is not its person's word: 「人确认过」 and a 闸门
+// are refused on it. One of each way in, and how the rows from before (no `by`) are read.
+describe("谁说的算人确认 (R4-27)", () => {
+  async function ready() {
+    process.env.AMO_STUDIO_DESK_DIR = join(tempDir("desk"), "AMO 工作台");
+    cleanups.push(() => delete process.env.AMO_STUDIO_DESK_DIR);
+    const s = await setup();
+    cleanups.push(() => s.service.desk.close());
+    s.service.config.updateSettings({ experimentalFeatures: ["desk"] });
+    const info = await s.service.desk.setup();
+    const deskTask = s.store.createTask({ title: "工作台主控", workspaceId: info.workspaceId! });
+    const dispatch = await s.service.tasks.addSession(deskTask.id, { profileId: "p" });
+    s.service.desk.markTask({ taskId: deskTask.id });
+    const work = s.store.createTask({ title: "干活", workspaceId: s.store.listWorkspaces().find((w) => w.name === "alpha")!.id });
+    const users = (id: string) => s.store.listItems(id).flatMap((i) => (i.type === "user" ? [i] : []));
+    const quiet = (id: string, n = 1) => until(() => users(id).length >= n && s.store.getSession(id)!.status === "idle", (v) => v, "its turn's end");
+    /** Whether the session's AI gets past the master 闸门 on what was said in it. */
+    const passes = async (id: string) => {
+      const c = await s.coderClient.createCowork({ title: "射速", members: ["策划小王"] });
+      await s.service.teamRelay.cowork.join(id, c.id);
+      const out = await s.tool(id, "cowork_post", { coworkId: c.id, body: "合进 master", gate: "master", basis: "confirmed" });
+      if (out.error) expect(out.text).toContain("还没有 策划小王 的话");
+      return !out.error;
+    };
+    return { ...s, dispatch, work, users, quiet, passes };
+  }
+
+  it("desk_message, amo.say, 设为领队 by the 调度 and session_start are not the person's word", async () => {
+    const { service, dispatch, work, users, quiet, passes } = await ready();
+    const got: Record<string, boolean> = {};
+    const told = await service.tasks.addSession(work.id, { profileId: "p" });
+    await service.desk.message(dispatch.id, { sessionId: told.id, text: "可以合" });
+    await quiet(told.id);
+    got.desk_message = await passes(told.id);
+    await service.desk.say({ text: "可以合" });
+    await quiet(dispatch.id);
+    got.say = await passes(dispatch.id);
+    const lead = await service.tasks.addSession(work.id, { profileId: "p" });
+    await service.desk.startSquad(dispatch.id, { template: "AMO 维护", sessionId: lead.id, text: "合并 master，照常发" });
+    await quiet(lead.id);
+    got.lead = await passes(lead.id);
+    const peer = await service.sessions.startPeer(dispatch.id, { text: "可以合", report: false }, work.id);
+    await quiet(peer.id);
+    got.session_start = await passes(peer.id);
+    expect(got).toEqual({ desk_message: false, say: false, lead: false, session_start: false });
+    // Shown as before: no origin, the same text.
+    expect(users(told.id)).toMatchObject([{ text: expect.stringMatching(/^【工作台主控「[^\n]*」传话：要回复它[^\n]*】\n可以合/), by: { kind: "session", sessionId: dispatch.id } }]);
+    expect(users(dispatch.id)).toMatchObject([{ text: expect.stringMatching(/^【来自工作台页面】可以合/), by: { kind: "page" } }]);
+    for (const id of [told.id, dispatch.id, lead.id, peer.id]) expect(users(id)[0]!.origin).toBeUndefined();
+  }, 30_000);
+
+  it("what the person typed is: a message, a new task's or session's first, with what came in after it", async () => {
+    const { service, dispatch, work, users, quiet, passes } = await ready();
+    const call = (routes: ReturnType<typeof tasksRoutes>, pattern: string, params: Record<string, string>, body: unknown) => routes.find((r) => `${r.method} ${r.path}` === pattern)!.handle({ params, body, query: new URLSearchParams() } as never);
+    const plain = await service.tasks.addSession(work.id, { profileId: "p" });
+    await call(sessionsRoutes(service), "POST /api/sessions/:id/messages", { id: plain.id }, { text: "合吧" });
+    await quiet(plain.id);
+    await service.desk.message(dispatch.id, { sessionId: plain.id, text: "先等等" });
+    await quiet(plain.id, 2);
+    expect(await passes(plain.id)).toBe(true);
+    const added = (await call(tasksRoutes(service), "POST /api/tasks/:id/sessions", { id: work.id }, { profileId: "p", text: "合吧" })) as Session;
+    await quiet(added.id);
+    expect(await passes(added.id)).toBe(true);
+    const { session: made } = (await call(tasksRoutes(service), "POST /api/tasks", {}, { title: "新任务", workspaceId: work.workspaceId, firstSession: { profileId: "p", text: "合吧" } })) as { session: Session };
+    await quiet(made.id);
+    expect(await passes(made.id)).toBe(true);
+    const { session: lead } = await service.desk.startSquadByPerson({ template: "通用小队", workspaceId: work.workspaceId, session: { profileId: "p", text: "合吧" } });
+    await quiet(lead.id);
+    expect(users(lead.id)[0]!.by).toEqual({ kind: "person" });
+  }, 30_000);
+
+  it("a row that says nothing (from before), and one the person took back, do not stand for their consent", async () => {
+    const { store, work, service, passes } = await ready();
+    const s = await service.tasks.addSession(work.id, { profileId: "p" });
+    const add = (n: number, more: object) => store.appendItem({ id: `i-${s.id}-${n}`, sessionId: s.id, createdAt: new Date().toISOString(), type: "user", text: "合吧", ...more } as never);
+    add(1, {});
+    add(2, { by: { kind: "person" }, delivery: "withdrawn" });
+    add(3, { by: { kind: "person" }, origin: { kind: "mail", from: "我" } });
+    expect(await passes(s.id)).toBe(false);
+    add(4, { by: { kind: "person" } });
+    expect(await passes(s.id)).toBe(true);
   }, 30_000);
 });

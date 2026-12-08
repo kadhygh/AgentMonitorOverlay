@@ -155,6 +155,7 @@ describe("DSH runtime", () => {
     const list = await items(host, s.id);
     expect(list.map((i) => i.type)).toEqual(["user", "turn", "reasoning", "agent"]);
     expect(replies(list)).toEqual(["MOCK-DSH: 你好 [[context: 4321]]"]);
+    expect(list[0]).toMatchObject({ by: { kind: "person" } });
     expect(list.find((i) => i.type === "turn")).toMatchObject({ state: "completed", usage: { context: 4321, contextWindow: 1_000_000 } });
     // Tokens and speed from DSH's own log (ACP has only the context size): 400 output tokens over 2 s.
     await until(() => items(host, s.id), (l) => l.some((i) => i.type === "turn" && !!i.decode));

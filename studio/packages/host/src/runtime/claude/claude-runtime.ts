@@ -3,13 +3,13 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { createSdkMcpServer, deleteSession, forkSession, getSessionInfo, getSessionMessages, query, renameSession, tool, type HookCallbackMatcher, type HookEvent, type SDKMessage, type SDKSessionInfo, type SDKUserMessage, type SlashCommand as SdkSlashCommand } from "@anthropic-ai/claude-agent-sdk";
-import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountStaying, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview } from "@amo-studio/protocol";
+import { inTurn, titleFromText, parseSlashCommand, type ApprovalDecision, type Attachment, type ChatSettings, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionItem, type SessionOptions, type UserDelivery, type SlashCommandList, type SlashCommandResult, type Workspace, type AccountStaying, type AccountUsage, type McpApply, type OutsideSessionList, type OutsideSessionPreview, type MessageSender } from "@amo-studio/protocol";
 import { step } from "../../core/stalls.js";
 import { readChatSettings } from "../chat-settings.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_DEFAULT_PERMISSION, CLAUDE_PERMISSIONS, claudePermissionMode } from "../choices.js";
 import type { Store } from "../../store/store.js";
 import type { CredentialReader } from "../credentials.js";
-import { RuntimeBase, STARTED_OVER, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { PERSON, RuntimeBase, STARTED_OVER, STOP_GRACE_MS, type AskOnceRequest, type ForkSpec, type NewItemBody, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { claudeEnv, type ClaudeHome, type ClaudeProviderDef } from "./claude-env.js";
 import { claudeAutoCompactEnv } from "../compact.js";
@@ -185,7 +185,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       homeOf: (id) => this.homeOf(id),
       cwdOf: (id) => this.cwdOf(id),
       ensureLive: (s) => this.ensureLive(s),
-      sendMessage: (id, text) => this.sendMessage(id, text),
+      sendMessage: (id, text, by) => this.sendMessage(id, text, [], { by }),
       close: (id) => this.close(id),
       clearIdle: (live) => this.clearIdle(live),
       leaveOldAccount: (id) => this.leaveOldAccount(id),
@@ -256,7 +256,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; by?: MessageSender; options?: SessionOptions; resumeFrom?: string }): Promise<Session> {
     const profile = this.profile(input.profileId);
     if (input.resumeFrom) return this.resumeOutside(input, profile, input.resumeFrom);
     // Fail early (missing provider, key or login) rather than on the first message.
@@ -276,7 +276,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       options: input.options ?? {},
     });
     rememberSessionLogin(this.store, session.id, home.login);
-    if (input.text) await this.sendFirst(session.id, input.text);
+    if (input.text) await this.sendFirst(session.id, input.text, input.by);
     return this.store.getSession(session.id)!;
   }
 
@@ -334,7 +334,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
    * sits beside the original (its folder is the original's); the CLI finds it by id from the project folder Studio runs
    * it in (checked 2026-11-05). The conversation since its last compaction is imported, as the model will see it.
    */
-  private async resumeOutside(input: { taskId: Id | null; topicId: Id | null; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }, profile: ModelProfile, ref: string): Promise<Session> {
+  private async resumeOutside(input: { taskId: Id | null; topicId: Id | null; workspace: Workspace; title?: string; text?: string; by?: MessageSender; options?: SessionOptions }, profile: ModelProfile, ref: string): Promise<Session> {
     const { home, info } = await this.outsideSource(profile.id, ref);
     const original = (info.customTitle || info.summary || info.firstPrompt || "").trim().slice(0, 100);
     const title = (input.title?.trim() || original || "接续的会话").slice(0, 100);
@@ -347,7 +347,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       if (!this.store.findSessionByRuntimeRef("claude", forked.sessionId)) await withConfigDir(home, () => deleteSession(forked.sessionId)).catch((e: unknown) => this.emit("log", `could not remove the copy ${forked.sessionId} of an outside session: ${String(e)}`));
       throw err;
     }
-    if (input.text) await this.sendFirst(session.id, input.text);
+    if (input.text) await this.sendFirst(session.id, input.text, input.by);
     return this.store.getSession(session.id)!;
   }
 
@@ -385,9 +385,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     });
   }
 
-  private async sendFirst(sessionId: Id, text: string): Promise<void> {
+  private async sendFirst(sessionId: Id, text: string, by?: MessageSender): Promise<void> {
     const first = this.options.firstMessage?.(sessionId, text);
-    await this.sendMessage(sessionId, first?.text ?? text);
+    await this.sendMessage(sessionId, first?.text ?? text, [], { by });
     first?.told();
   }
 
@@ -403,7 +403,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!session.title) this.updateSession(sessionId, { title: titleFromText(text) || "图片" });
     return this.deliver(session, content, options, (mode, delivery) => {
       const shown = images.map((a) => ({ id: a.id, path: a.path }));
-      return this.appendItem(sessionId, { type: "user", text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) }, { method: mode === "queue" ? "user/queued" : "user" }).id;
+      return this.appendItem(sessionId, { type: "user", text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}), ...(options.by ? { by: options.by } : {}) }, { method: mode === "queue" ? "user/queued" : "user" }).id;
     });
   }
 
@@ -860,7 +860,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       // Taken back meanwhile (the terminal closed as the person clicked 收回).
       if (now.writer !== "terminal-handoff") return now;
       const seen = Number(this.store.getKv(handoffKey(sessionId))?.value ?? "0") || 0;
-      const added = importTranscript(this.core, sessionId, this.cwdOf(sessionId), messages.slice(seen));
+      const added = importTranscript(this.core, sessionId, this.cwdOf(sessionId), messages.slice(seen), PERSON);
       this.store.setKv(handoffKey(sessionId), "");
       this.appendItem(sessionId, { type: "notice", level: "info", message: added ? `已从终端收回，导入了终端里新增的 ${added} 条内容。` : "已从终端收回。" });
       return this.updateSession(sessionId, { writer: "workbench" });

@@ -1,4 +1,4 @@
-import type { codex, Id, ModelProfile, QuestionPrompt, Session } from "@amo-studio/protocol";
+import type { codex, Id, ModelProfile, QuestionPrompt, Session, MessageSender } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import type { ServerRequest } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
@@ -37,10 +37,12 @@ export interface SessionState {
    * The echo (`userMessage` with that clientId) settles the row instead of adding one.
    */
   sent: Map<string, { itemId: Id; kind: "steer" | "start"; input: codex.v2.UserInput[] }>;
+  /** Whose word a message of Studio's is that started a turn and has no row yet (R4-27), by its clientUserMessageId: its echo makes the row. */
+  by: Map<string, MessageSender | undefined>;
 }
 
 export function newSessionState(): SessionState {
-  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), notices: new Map(), retrying: null, callFirstAt: null, sent: new Map() };
+  return { activeTurnId: null, items: new Map(), text: new Map(), turns: new Map(), reasoning: new Map(), reviewTurns: new Set(), notices: new Map(), retrying: null, callFirstAt: null, sent: new Map(), by: new Map() };
 }
 
 export interface PendingApproval {

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inTurn, titleFromText, type AccountUsage, type ApprovalDecision, type Attachment, type DshCheck, type FolderAccessStatus, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type UserDelivery, type Workspace, type McpApply, type McpServerSpec } from "@amo-studio/protocol";
+import { inTurn, titleFromText, type AccountUsage, type ApprovalDecision, type Attachment, type DshCheck, type FolderAccessStatus, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type UserDelivery, type Workspace, type McpApply, type McpServerSpec, type MessageSender } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
@@ -280,7 +280,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; by?: MessageSender; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
@@ -322,7 +322,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     await this.applyOptions(session.id, live);
     if (input.text) {
       const first = this.options.firstMessage?.(session.id, input.text);
-      await this.sendMessage(session.id, first?.text ?? input.text);
+      await this.sendMessage(session.id, first?.text ?? input.text, [], { by: input.by });
       first?.told();
     }
     return this.store.getSession(session.id)!;
@@ -335,7 +335,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!session.title) this.updateSession(sessionId, { title: titleFromText(text) || "图片" });
     const shown = images.map((a) => ({ id: a.id, path: a.path }));
     return this.deliver(session, blocks, text, options, (mode, live, delivery) => {
-      const item = { type: "user" as const, text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) };
+      const item = { type: "user" as const, text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}), ...(options.by ? { by: options.by } : {}) };
       // Queued: shown in the running turn (as Claude's queued messages are), so that turn still reads as running.
       return this.appendItem(sessionId, item, mode === "queue" ? { method: "user/queued", ...live.transcript.turnRef() } : { method: "user" }).id;
     });

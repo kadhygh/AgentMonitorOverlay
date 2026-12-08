@@ -5,6 +5,7 @@ import { HostError } from "../../core/shared.js";
 import { mcpForPeer, type RemoteContext, type RemoteGrants } from "./grants.js";
 import type { TaskRequests } from "./requests.js";
 import { claimedText, heldOf, type Claimed } from "./uploads.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 // 远程创建 on A (plans/done/remote-page-and-new-task.md 4.1, 2026-10-29): a paired device creates a task on this computer from
 // its new-task page. The user (10-29): nobody here says yes — 远程设置 limits it instead: 远端允许的项目 (kv
@@ -62,7 +63,7 @@ export async function startGrantedTask(ctx: RemoteContext, grants: RemoteGrants,
   try {
     // 远程 Reviewer (2026-11-02): its first turn is the device's — what the agent opens for the person shows there.
     grants.expectFirst(task.id, to);
-    const session = await host.tasks.addSession(task.id, { profileId: input.profileId, text: input.text, ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(options ? { options } : {}) });
+    const session = await host.tasks.addSession(task.id, { profileId: input.profileId, text: input.text, ...(input.attachments?.length ? { attachments: input.attachments } : {}), ...(options ? { options } : {}) }, PERSON);
     grants.markTurn(session.id, to);
     return { task, session };
   } catch (err) {

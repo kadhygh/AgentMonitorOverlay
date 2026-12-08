@@ -2,6 +2,7 @@ import type { HostService } from "../../service.js";
 import { route, type Route, str, obj } from "../../http/route.js";
 import { HostError } from "../../core/shared.js";
 import { checkSetups } from "./setups.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 /** 立即发送 / 重新发送 after the person was told the model remembers nothing (memory_gone, R4-16). */
 const startsOver = (body: unknown) => ({ startOver: (body as { startOver?: unknown } | null | undefined)?.startOver === true });
@@ -31,7 +32,7 @@ export function sessionsRoutes(service: HostService): Route[] {
       // 子会话设定 named in the message (2026-11-05): kept for this session's session_start before it reads the message.
       const setups = checkSetups(b.subsessions);
       if (setups.length) service.sessions.rememberSetups(params.id!, setups);
-      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { now: b.now === true, startOver });
+      return service.sessions.sendMessage(params.id!, b.text === undefined && (attachments.length || annotations.length) ? "" : str(b.text, "text"), attachments as string[], annotations as string[], { now: b.now === true, startOver, by: PERSON });
     }, { remoteCopy: "forward" }),
     // 立即发送 / 重新发送 (2026-11-02): on a copy, done on A, like a message.
     route("POST /api/sessions/:id/items/:itemId/send-now", async ({ params, body }) => (await service.sessions.sendNow(params.id!, params.itemId!, startsOver(body)), { ok: true }), { remoteCopy: "forward" }),

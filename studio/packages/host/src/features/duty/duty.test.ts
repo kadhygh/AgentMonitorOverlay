@@ -150,7 +150,7 @@ describe("值守", { timeout: 30_000 }, () => {
     writeFileSync(found, "新问题：#1 输入栏没缓存");
     const run = await once("a finding");
     expect(run).toMatchObject({ ok: true, summary: "会话这一轮结束了" });
-    expect(store.listItems(run!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: "照模板做\n\n值守检查发现：\n新问题：#1 输入栏没缓存" });
+    expect(store.listItems(run!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: "照模板做\n\n值守检查发现：\n新问题：#1 输入栏没缓存", by: { kind: "studio" } });
     expect(await once("the same finding")).toMatchObject({ ok: true, skipped: true, summary: "检查结果和上次开会话时一样，不再开" });
 
     writeFileSync(found, "fail");
@@ -240,7 +240,7 @@ describe("值守", { timeout: 30_000 }, () => {
     duty.runNow(there.id);
     const r2 = await until(() => lastRun(duty.runs(), there.id), (r) => !!r?.sessionId, "the session in beta");
     expect(store.getSession(r2!.sessionId!)).toMatchObject({ taskId: task.id, workspaceId: beta.id });
-    expect(store.listItems(r2!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: expect.stringContaining("你在项目「beta（值守目录）」的文件夹") });
+    expect(store.listItems(r2!.sessionId!).find((i) => i.type === "user")).toMatchObject({ text: expect.stringContaining("你在项目「beta（值守目录）」的文件夹"), by: { kind: "studio" } });
   });
 
   it("a finding names its session, which is shown under the one that set the item up; an answer goes on in the session that took it", async () => {

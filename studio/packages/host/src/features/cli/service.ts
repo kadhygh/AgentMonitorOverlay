@@ -3,6 +3,7 @@ import { BACKGROUND_OUTPUT_LIMIT, type BackgroundOutput, type ChatSettings, type
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { readChatSettings, writeChatSettings } from "../../runtime/chat-settings.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 /** Studio's own `/` commands, offered for every session (before the runtime's). */
 const STUDIO_COMMANDS: readonly SlashCommand[] = [
@@ -37,7 +38,7 @@ export class CliFeature extends Feature<"gitReview"> {
     if (args.length > 20_000) throw new HostError("bad_request", "args are too long");
     if (name === REVIEW_COMMAND.name) throw new HostError("bad_request", "/review opens the Git Review window in the UI");
     if (!this.runtime.runCommand) throw new HostError("bad_request", "this Host cannot run commands");
-    return this.wrap(() => this.runtime.runCommand!(sessionId, name, args, { startOver: b.startOver === true }), "conflict");
+    return this.wrap(() => this.runtime.runCommand!(sessionId, name, args, { startOver: b.startOver === true, by: PERSON }), "conflict");
   }
 
   async stopBackground(sessionId: Id, taskId: string): Promise<void> {

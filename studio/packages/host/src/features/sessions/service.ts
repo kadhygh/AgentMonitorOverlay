@@ -22,6 +22,7 @@ import { forkTurns, itemsThrough } from "./fork.js";
 import { newId, type SessionItemInput, type Store } from "../../store/store.js";
 import { FOR_PERSON_KEY } from "../collab/matters.js";
 import { HANDOFF_ONLY, isGroup, TOOL_GROUPS } from "../../mcp/groups.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 /** Options with some changed (model, effort, permission: a value, or null / "" back to the default; fast: a boolean or null). */
 function patchOptions(base: SessionOptions, patch: unknown): SessionOptions {
@@ -484,7 +485,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     await this.wrap(() => this.runtime.answerQuestion(sessionId, itemId, reply), "conflict");
     referenced?.markSent();
     // Codex's async questions: the answer is the person's next message (the turn did not wait for it).
-    if (item.source === "codex-async" && reply.action === "answer") await this.sendMessage(sessionId, asyncAnswerText(item.questions ?? [], reply.answers));
+    if (item.source === "codex-async" && reply.action === "answer") await this.sendMessage(sessionId, asyncAnswerText(item.questions ?? [], reply.answers), [], [], { by: PERSON });
   }
 
   /**
@@ -696,7 +697,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // its first message as it sends it (Codex) could do so after the rename — the 11-25 run's 执行 kept 「【由本任务的会话…」.
     let started: Session;
     try {
-      started = await this.f.tasks.startSession({ taskId, topicId: null, ...(squadId ? { squadId } : {}) }, workspace, { profileId, text: message, ...(title ? { title } : {}), ...(options ? { options } : {}) });
+      started = await this.f.tasks.startSession({ taskId, topicId: null, ...(squadId ? { squadId } : {}) }, workspace, { profileId, text: message, ...(title ? { title } : {}), ...(options ? { options } : {}) }, { kind: "session", sessionId: from.id });
     } catch (err) {
       if (matter && !existing) matters.close(matter.id, sessionParty(from.id), "会话没开起来");
       throw err;

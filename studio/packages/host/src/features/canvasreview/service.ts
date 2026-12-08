@@ -2,6 +2,7 @@ import { addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, fi
 import { newId } from "../../store/store.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { PERSON, STUDIO } from "../../runtime/runtime.js";
 
 /** At most this many items in one canvas_items_post. */
 export const ITEMS_PER_POST = 40;
@@ -135,7 +136,7 @@ export class CanvasReviewFeature extends Feature<"canvases" | "sessions" | "task
     const text = boundedText(input.text, "text", CALLOUT_DETAIL_MAX);
     const session = current.sessionId ? this.store.getSession(current.sessionId) : undefined;
     let sent: NonNullable<CanvasCallout["answer"]>["sent"] = "none";
-    if (session && !session.archivedAt) sent = (await this.f.sessions.sendMessage(session.id, this.answerMessage(current, text))).mode;
+    if (session && !session.archivedAt) sent = (await this.f.sessions.sendMessage(session.id, this.answerMessage(current, text), [], [], { by: PERSON })).mode;
     const next: CanvasCallout = { ...this.getCallout(id), state: "answered", answer: { text, at: new Date().toISOString(), sent }, updatedAt: new Date().toISOString() };
     this.store.putCallout(next);
     this.publish({ type: "callout.upserted", callout: next });
@@ -217,7 +218,7 @@ export class CanvasReviewFeature extends Feature<"canvases" | "sessions" | "task
       "",
       `先用几句话说说你对这一条的理解和需要人确认的点，然后等人说话。聊出结论后，用 canvas_item_update（item: "#${item.num}"）写回结论、改状态${poster ? `；要告诉原来的会话什么，用 mailbox_send 给会话 ${poster.id}` : ""}。`,
     ].join("\n");
-    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null }, this.requireLiveWorkspace(task.workspaceId), { profileId, text });
+    const started = await this.f.tasks.startSession({ taskId: task.id, topicId: null }, this.requireLiveWorkspace(task.workspaceId), { profileId, text }, STUDIO);
     const session = await this.f.sessions.renameSession(started.id, `#${item.num} ${item.title}`.slice(0, 100)).catch(() => started);
     this.f.canvases.mutateCanvas(topicId, (doc) => ({ ...doc, nodes: doc.nodes.map((n) => (n.id === item.id && n.kind === "item" ? { ...n, threads: [...(n.threads ?? []), session.id] } : n)) }));
     return session;

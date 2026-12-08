@@ -4,6 +4,7 @@ import { Feature, type FeatureHost } from "../../core/feature.js";
 import type { SendOptions } from "../../runtime/runtime.js";
 import type { SessionsFeature } from "./service.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
+import { STUDIO } from "../../runtime/runtime.js";
 
 // 会话收件箱 (2026-11-04, plans/done/message-delivery.md): messages from agents and from Studio itself — a 中转 reply, 值守
 // going on in a session, 传话 (task_message), a forwarded mail, session_send, session_start's report — go into the
@@ -187,7 +188,8 @@ export class SessionInbox extends Feature {
     if (s.kind === "sub") throw new HostError("read_only", "子 agent 不能单独接收消息");
     if (!text.trim()) throw new HostError("bad_request", "text is required");
     if (isRemoteCopy(s)) {
-      await this.sessions.sendMessage(sessionId, text);
+      // Its row is made on A, without this origin: A is told it is not the person's (R4-27).
+      await this.sessions.sendMessage(sessionId, text, [], [], { by: origin?.sessionId ? { kind: "session", sessionId: origin.sessionId } : STUDIO });
       return { delivered: true, waiting: 0 };
     }
     const role = this.sessions.roleUpdate(sessionId, text);

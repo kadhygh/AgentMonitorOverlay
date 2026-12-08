@@ -423,6 +423,18 @@ export interface MessageOrigin {
 }
 
 /**
+ * Whose word a message is (R4-27, 2026-12-08), set by whoever sends it. Beside `origin`, which says how a row is drawn: a
+ * 传话 (desk_message) or the 工作台 page's amo.say goes in and shows as the person's messages do, and 协作 took it for their
+ * confirmation. `person`: typed or clicked by them, here or on a device of theirs; `session`: another session; `page`: a
+ * page's script; `studio`: Studio itself (自动继续, 值守…). Absent: from before, or a sender that does not say. Read with
+ * `whoSaid` (origin.ts), never by itself; an unknown kind is not the person.
+ */
+export interface MessageSender {
+  kind: "person" | "session" | "page" | "studio";
+  sessionId?: Id;
+}
+
+/**
  * What a notice offers to do (2026-10-23). `folder-access`: DSH's write sandbox cannot be set up on the session's
  * folder for want of the person's full control of it; POST /api/sessions/:id/folder-access gives it. `state` follows
  * the fix (the row is updated in place).
@@ -469,7 +481,7 @@ export type SessionItem =
    * person's own turn; the user: 「留言的立即发送 触发了 打断重发」). `origin` (2026-11-15): not the person's — who put it
    * there (see MessageOrigin).
    */
-  | (ItemBase & { type: "user"; text: string; images?: MessageImage[]; delivery?: UserDelivery; withPerson?: true; origin?: MessageOrigin; /** When the model got it, of one that had to wait (R4-14): which turn read it. */ readAt?: Timestamp })
+  | (ItemBase & { type: "user"; text: string; images?: MessageImage[]; delivery?: UserDelivery; withPerson?: true; origin?: MessageOrigin; /** Whose word it is (R4-27). */ by?: MessageSender; /** When the model got it, of one that had to wait (R4-14): which turn read it. */ readAt?: Timestamp })
   | (ItemBase & { type: "agent"; markdown: string; streaming: boolean })
   /** The model's thinking before or between steps. */
   | (ItemBase & { type: "reasoning"; text: string; streaming: boolean; durationMs?: number })

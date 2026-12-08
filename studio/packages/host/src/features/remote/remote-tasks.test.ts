@@ -13,7 +13,7 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { Backoff } from "./link.js";
-import { fitItem } from "./grants.js";
+import { fitItem, senderOf } from "./grants.js";
 import { amoToolsFor } from "../../mcp/tools.js";
 import { FEATURES } from "../index.js";
 import { untypedRoute } from "../../http/route.js";
@@ -1087,6 +1087,27 @@ describe("远程立即发送 between two Hosts (2026-11-12)", () => {
     const { sendNow: _sendNow, ...older } = b.store.getTask(task.id)!.remote!;
     b.store.updateTask(task.id, { remote: older });
     await expect(b.service.sessions.sendNow(session.id, row!.id)).rejects.toThrow(`A-PC 上的 Studio 要更新到 ${REMOTE_SEND_NOW_SINCE} 或更新的版本，才能从这台电脑立即发送`);
+  }, 60_000);
+});
+
+describe("whose word a message from B is (R4-27, 2026-12-08)", () => {
+  it("the person's on B is the person's on A; what B's sessions and Studio put into the copy is not", async () => {
+    const { a, b, toB } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active", "B's copy");
+    await until(() => agentTexts(b, session.id), (t) => t.includes("FAKE: 第一句"), "B has A's items");
+    const kindOf = (text: string) => until(() => items(a, session.id).find((i) => i.type === "user" && i.text.startsWith(text)), Boolean, text).then((i) => (i as { by?: { kind: string } }).by?.kind);
+    await b.service.sessions.sendMessage(session.id, "人打的", [], [], { by: { kind: "person" } });
+    expect(await kindOf("人打的")).toBe("person");
+    await b.service.sessions.inbox.put(session.id, "B 的会话说的", { kind: "send", from: "主控", sessionId: "s-b" });
+    expect(await kindOf("B 的会话说的")).toBe("session");
+    await b.service.sessions.sendMessage(session.id, "页面说的", [], [], { by: { kind: "page" } });
+    expect(await kindOf("页面说的")).toBe("page");
+    // An older B says nothing: by how it begins.
+    expect(senderOf(undefined, "合吧")).toEqual({ kind: "person" });
+    expect(senderOf(undefined, "【工作台主控「工作台」传话：要回复它，用 mailbox_send 给会话 s-1】\n可以合")).toEqual({ kind: "studio" });
+    expect(senderOf({ kind: "later" }, "合吧")).toEqual({ kind: "studio" });
   }, 60_000);
 });
 

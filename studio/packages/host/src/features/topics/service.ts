@@ -1,4 +1,4 @@
-import type { Id, NewSessionInput, Session, Task, Topic } from "@amo-studio/protocol";
+import type { Id, NewSessionInput, Session, Task, Topic, MessageSender } from "@amo-studio/protocol";
 import { isCommon, topicWorkspaceIds } from "@amo-studio/protocol";
 import { HostError, boundedText } from "../../core/shared.js";
 import { notPurging, purging } from "../../core/purging.js";
@@ -56,7 +56,7 @@ export class TopicsFeature extends Feature<"tasks"> {
   }
 
   /** A topic session: runs in one of the topic's projects, or in the common space when none is named. */
-  async addTopicSession(topicId: Id, input: NewSessionInput): Promise<Session> {
+  async addTopicSession(topicId: Id, input: NewSessionInput, by?: MessageSender): Promise<Session> {
     const topic = this.requireLiveTopic(topicId);
     this.requireProfile(input.profileId);
     let workspace = this.commonWorkspace();
@@ -66,7 +66,7 @@ export class TopicsFeature extends Feature<"tasks"> {
       }
       workspace = this.requireLiveWorkspace(input.workspaceId);
     }
-    return this.f.tasks.startSession({ taskId: null, topicId: topic.id }, workspace, input);
+    return this.f.tasks.startSession({ taskId: null, topicId: topic.id }, workspace, input, by);
   }
 
   /** The topic a session works for: its own (topic session), or its task's. */

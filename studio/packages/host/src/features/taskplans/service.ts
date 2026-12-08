@@ -3,6 +3,7 @@ import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { roleFacts } from "../../core/role.js";
+import { STUDIO } from "../../runtime/runtime.js";
 
 const SUMMARY_MAX = 2000;
 const FIRST_MESSAGE_MAX = 20_000;
@@ -105,7 +106,7 @@ export class TaskPlansFeature extends Feature<"canvases" | "collab" | "sessions"
         workspaceId: t.workspaceId,
         topicId,
         ...(run && t.profileId ? { firstSession: { profileId: t.profileId, ...(t.firstMessage ? { text: t.firstMessage } : {}), ...(t.options ? { options: t.options } : {}) } } : { column: "todo" as const, ...(t.firstMessage ? { firstMessage: t.firstMessage } : {}) }),
-      });
+      }, STUDIO);
       const described = t.description ? this.f.tasks.updateTask(task.id, { description: t.description }) : task;
       if (topicId) this.f.canvases.canvasPlaceTask(task.id, groups.get(t.workspaceId) ?? null);
       made.push({ key: t.key, task: described });

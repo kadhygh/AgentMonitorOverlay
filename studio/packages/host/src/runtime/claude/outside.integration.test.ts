@@ -133,6 +133,8 @@ describe("接续已有会话 (Claude)", () => {
     expect(items(s.id)[0]).toMatchObject({ type: "notice", level: "info" });
     expect((items(s.id)[0] as { message: string }).message).toContain("原来在");
     expect(userTexts(s.id)).toEqual(["记住暗号 PINEAPPLE-42", "接下来做什么", "暗号是什么？"]);
+    // Its old messages may be a script's: nobody says whose (R4-27).
+    expect(items(s.id).flatMap((i) => (i.type === "user" ? [i.by?.kind] : []))).toEqual([undefined, undefined, undefined]);
     expect(agentTexts(s.id).slice(0, 2)).toEqual(["记住了。", "等你吩咐。"]);
     const sent = JSON.stringify(mock.requests.at(-1)!.body.messages);
     expect(sent).toContain("PINEAPPLE-42");

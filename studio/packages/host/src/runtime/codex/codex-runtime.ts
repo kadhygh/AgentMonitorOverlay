@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { inTurn, titleFromText, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex } from "@amo-studio/protocol";
+import { inTurn, titleFromText, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex, type MessageSender } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { codexThreadParams, profileGone, type CodexConfig } from "../profiles.js";
 import { McpIdentities } from "../../mcp/identity.js";
@@ -136,7 +136,7 @@ export class CodexRuntime extends RuntimeBase {
   // ---- operations -------------------------------------------------------------------------------------------------
 
   /** Creates a main session in a task and starts its Codex thread; sends `text` as the first turn when given. */
-  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; by?: MessageSender; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const handle = await this.handleFor(profile.id);
     const options = input.options ?? {};
@@ -168,7 +168,7 @@ export class CodexRuntime extends RuntimeBase {
     // MCP servers that are on but Codex cannot take (SSE) are left out of its config: say so instead of nothing (2026-11-09).
     const skipped = existing ? [] : (this.options.servers.unsupportedMcp?.() ?? []);
     if (skipped.length) this.appendItem(session.id, { type: "notice", level: "warning", message: mcpSkippedNotice(skipped, "Codex") });
-    if (input.text) await this.sendMessage(session.id, input.text);
+    if (input.text) await this.sendMessage(session.id, input.text, [], { by: input.by });
     return this.store.getSession(session.id)!;
   }
 
@@ -198,7 +198,7 @@ export class CodexRuntime extends RuntimeBase {
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting" }, { method: "user/steer", turnId: st.activeTurnId }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting", ...(options.by ? { by: options.by } : {}) }, { method: "user/steer", turnId: st.activeTurnId }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
@@ -222,18 +222,20 @@ export class CodexRuntime extends RuntimeBase {
     }
     // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the turn (plans/mcp-size.md).
     await this.reloadForAmoTools(session, handle);
-    // A row shown already goes with an id, so its echo settles it rather than adding another.
-    const clientId = row ? randomUUID() : undefined;
-    if (row && clientId) {
+    // A row shown already goes with an id, so its echo settles it rather than adding another; else the echo's row says whose it is.
+    const clientId = randomUUID();
+    if (!row) st.by.set(clientId, options.by);
+    else {
       setDelivery(row, undefined);
       st.sent.set(clientId, { itemId: row, kind: "start", input });
     }
     // Status and the active turn come from turn/started and turn/completed: a short turn can finish before this
     // response arrives, so setting them here would leave the session stuck in "running".
     try {
-      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, ...(clientId ? { clientUserMessageId: clientId } : {}), ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
     } catch (err) {
-      if (row && clientId) {
+      st.by.delete(clientId);
+      if (row) {
         st.sent.delete(clientId);
         setDelivery(row, "unsent");
       }
@@ -559,14 +561,14 @@ export class CodexRuntime extends RuntimeBase {
    * (the text says `$name args`, as the Codex TUI writes it). Compaction and review start turns of their own, so they
    * wait for the running turn to end.
    */
-  async runCommand(sessionId: Id, name: string, args: string): Promise<SlashCommandResult> {
+  async runCommand(sessionId: Id, name: string, args: string, options: SendOptions = {}): Promise<SlashCommandResult> {
     const session = this.writable(sessionId);
     const st = this.sessionState(sessionId);
     if (name === "compact" || name === "code-review") {
       if (st.activeTurnId) throw Object.assign(new Error("回复还在生成，这一轮结束后再运行这个命令"), { code: "conflict" });
       const handle = await this.threadReady(session);
       // The person's command opens the turn in the conversation (Codex writes no message of its own for it).
-      this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}` }, { method: "command" });
+      this.appendItem(sessionId, { type: "user", text: `/${name}${args ? ` ${args}` : ""}`, ...(options.by ? { by: options.by } : {}) }, { method: "command" });
       if (name === "compact") {
         await handle.client.request("thread/compact/start", { threadId: session.runtimeRef! });
       } else {
@@ -577,7 +579,7 @@ export class CodexRuntime extends RuntimeBase {
     }
     const skill = (await this.skills(session)).find((s) => s.name === name);
     if (!skill) throw Object.assign(new Error(`Codex 没有 /${name} 这个命令`), { code: "bad_request" });
-    const sent = await this.send(sessionId, `$${skill.name}${args ? ` ${args}` : ""}`, [], [{ type: "skill", name: skill.name, path: skill.path }]);
+    const sent = await this.send(sessionId, `$${skill.name}${args ? ` ${args}` : ""}`, [], [{ type: "skill", name: skill.name, path: skill.path }], { by: options.by });
     return { mode: sent.mode };
   }
 

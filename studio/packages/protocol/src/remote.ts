@@ -3,7 +3,7 @@
 // Needs the AMO platform's login (%APPDATA%\AMO\account.json): Studio has no login of its own.
 
 import type { ApprovalDecision } from "./api.js";
-import type { AccountUsage, Id, Session, SessionItem, SessionRuntime, TaskColumn, Timestamp } from "./entities.js";
+import type { AccountUsage, Id, MessageSender, Session, SessionItem, SessionRuntime, TaskColumn, Timestamp } from "./entities.js";
 import type { ChannelBalance } from "./channels.js";
 import type { QuestionReply } from "./questions.js";
 import type { McpChoices, McpOffer, McpOfferEntry } from "./mcp.js";
@@ -515,12 +515,13 @@ export interface RemoteCommandBodies {
   "rt.list": Record<string, never>;
   "rt.task": { taskId: Id };
   "rt.items": { sessionId: Id; since: number };
-  "rt.send": { sessionId: Id; text: string; uploads?: RemoteUpload[] };
+  /** `by` (R4-27): whose word it is when not the person's; absent: theirs (or an older B). */
+  "rt.send": { sessionId: Id; text: string; uploads?: RemoteUpload[]; by?: MessageSender };
   "rt.approve": { sessionId: Id; approvalId: string; decision: ApprovalDecision };
   "rt.answer": { sessionId: Id; itemId: Id; reply: QuestionReply };
   "rt.interrupt": { sessionId: Id };
   /** `mcp` (2026-11-17): the new session's MCP choices, names of A's list only. */
-  "rt.start": { taskId: Id; profileId: Id; text?: string; uploads?: RemoteUpload[]; mcp?: Record<string, boolean>; /** The session's name (2026-11-17, RemoteTaskSnapshot.sessionTitle). */ title?: string };
+  "rt.start": { taskId: Id; profileId: Id; text?: string; uploads?: RemoteUpload[]; mcp?: Record<string, boolean>; /** The session's name (2026-11-17, RemoteTaskSnapshot.sessionTitle). */ title?: string; /** As rt.send's. */ by?: MessageSender };
   "rt.fork": RemoteForkAsk;
   "rt.mcp": { sessionId: Id } | { taskId: Id; profileId: Id };
   "rt.mcp-set": { sessionId: Id; choices: McpChoices };

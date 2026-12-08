@@ -1,9 +1,10 @@
-import type { Id, TodoItem, Session, Task, ScheduleProposal } from "@amo-studio/protocol";
+import type { Id, TodoItem, Session, Task, ScheduleProposal, MessageSender } from "@amo-studio/protocol";
 import { workspacesActivity, isCommon } from "@amo-studio/protocol";
 import { newId } from "../../store/store.js";
 import { schedulerBrief } from "../../scheduler/brief.js";
 import { HostError, boundedText, MAX_NOTE_CHARS, MAX_QUESTION_CHARS, PROPOSALS_PER_ROUND, SCHEDULER_TASK_KEY } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { STUDIO } from "../../runtime/runtime.js";
 
 /** Whole-picture todos, the scheduler and its proposals (stage 7). */
 export class PlanningFeature extends Feature<"canvases" | "tasks"> {
@@ -45,7 +46,7 @@ export class PlanningFeature extends Feature<"canvases" | "tasks"> {
    * no first message (no model call). Converted on a topic's canvas, the task joins that topic and is placed on it, in
    * the group bound to its workspace if there is one (else ungrouped). The todo is done and points at it.
    */
-  async convertTodo(id: Id, input: { workspaceId?: unknown; profileId?: unknown; text?: unknown; topicId?: unknown }): Promise<{ todo: TodoItem; task: Task; session: Session }> {
+  async convertTodo(id: Id, input: { workspaceId?: unknown; profileId?: unknown; text?: unknown; topicId?: unknown }, by?: MessageSender): Promise<{ todo: TodoItem; task: Task; session: Session }> {
     const todo = this.store.getTodo(id);
     if (!todo) throw new HostError("not_found", `todo ${id} not found`);
     if (todo.taskId) throw new HostError("conflict", "this todo is already a task");
@@ -56,20 +57,20 @@ export class PlanningFeature extends Feature<"canvases" | "tasks"> {
     if (this.converting.has(id)) throw new HostError("conflict", "this todo is being turned into a task");
     this.converting.add(id);
     try {
-      return await this.convertTodoNow(todo, workspaceId, input.profileId, input.text, topicId);
+      return await this.convertTodoNow(todo, workspaceId, input.profileId, input.text, topicId, by);
     } finally {
       this.converting.delete(id);
     }
   }
 
-  private async convertTodoNow(todo: TodoItem, workspaceId: Id, profileId: string, textIn: unknown, topicId: Id | null = null): Promise<{ todo: TodoItem; task: Task; session: Session }> {
+  private async convertTodoNow(todo: TodoItem, workspaceId: Id, profileId: string, textIn: unknown, topicId: Id | null = null, by?: MessageSender): Promise<{ todo: TodoItem; task: Task; session: Session }> {
     const text = typeof textIn === "string" && textIn.trim() ? textIn.trim() : undefined;
     const { task, session } = await this.f.tasks.createTask({
       title: todo.text.slice(0, 100),
       workspaceId,
       topicId,
       firstSession: { profileId, ...(text ? { text } : {}) },
-    });
+    }, by);
     // Created on the canvas: always shown there.
     const group = topicId ? this.f.canvases.canvas(topicId).groups.find((g) => g.workspaceId === workspaceId) : undefined;
     if (topicId) this.f.canvases.canvasPlaceTask(task.id, group?.id ?? null);
@@ -150,7 +151,7 @@ export class PlanningFeature extends Feature<"canvases" | "tasks"> {
       this.decideProposal(p, "expired");
       throw new HostError("conflict", "the todo is gone or already handled; the proposal expired");
     }
-    const { task, session } = await this.convertTodo(todo.id, { workspaceId: p.workspaceId, profileId, text: prompt });
+    const { task, session } = await this.convertTodo(todo.id, { workspaceId: p.workspaceId, profileId, text: prompt }, STUDIO);
     const proposal = this.decideProposal({ ...p, prompt, profileId, taskId: task.id }, "approved");
     return { proposal, task, session };
   }

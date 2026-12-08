@@ -117,6 +117,23 @@ describe("CodexRuntime", () => {
     expect(session(s.id).options).toEqual({ fast: true, model: "fake-slow" });
   });
 
+  it("keeps whose word a message is on its row: one that starts a turn, a steered one, one typed in the attached terminal (R4-27)", async () => {
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[busy: 1500]]", by: { kind: "session", sessionId: "s-lead" } });
+    await until(() => items(s.id).some((i) => i.type === "tool" && i.status === "running"), "the command");
+    await runtime.sendMessage(s.id, "插一句", [], { by: { kind: "person" } });
+    await until(() => items(s.id).some((i) => i.type === "user" && i.text === "插一句" && !i.delivery) && idle(s.id)(), "idle");
+    await runtime.sendMessage(s.id, "没说是谁");
+    await until(() => items(s.id).some((i) => i.type === "user" && i.text === "没说是谁") && idle(s.id)(), "idle 2");
+    // Studio's own messages stay what they are while a terminal shares the session; only the terminal's are the person's.
+    runtime.setWriter(s.id, "terminal-shared");
+    const { url, token, threadId } = await runtime.attachInfo(s.id);
+    const tui = await CodexRpcClient.connect({ url, token });
+    await tui.request("turn/start", { threadId, input: [{ type: "text", text: "终端里打的", text_elements: [] }] });
+    await until(() => items(s.id).some((i) => i.type === "user" && i.text === "终端里打的") && idle(s.id)(), "the terminal's turn");
+    tui.close();
+    expect(items(s.id).flatMap((i) => (i.type === "user" ? [[i.text, i.by?.kind]] : []))).toEqual([["[[busy: 1500]]", "session"], ["插一句", "person"], ["没说是谁", undefined], ["终端里打的", "person"]]);
+  });
+
   it("never sends a speed tier on a profile whose models have none (DeepSeek)", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "one", options: { fast: true } });
     await until(idle(s.id), "idle");

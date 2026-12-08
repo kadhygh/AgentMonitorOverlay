@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
-import type { Id } from "@amo-studio/protocol";
+import type { Id, MessageSender } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import { tail } from "../items.js";
 import type { ClaudeHome } from "./claude-env.js";
@@ -67,8 +67,8 @@ export function lookForTranscript(ref: string, configDir: string): "here" | "non
   }
 }
 
-/** Turns transcript messages (written by a terminal) into items; returns how many were added. In the caller's transaction: all of them or none. */
-export function importTranscript(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>): number {
+/** Turns transcript messages (written by a terminal) into items (`by`: whose its messages are, when known: an outside session may be a script's); returns how many were added. In the caller's transaction: all of them or none. */
+export function importTranscript(core: RuntimeCore, sessionId: Id, cwd: string | undefined, messages: Array<{ type: string; message: unknown }>, by?: MessageSender): number {
   let added = 0;
   const tools = new Map<string, Id>();
   for (const m of messages) {
@@ -76,7 +76,7 @@ export function importTranscript(core: RuntimeCore, sessionId: Id, cwd: string |
     const blocks: Array<Record<string, unknown>> = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     for (const b of blocks) {
       if (m.type === "user" && b.type === "text" && typeof b.text === "string" && !/^\s*(<[a-z-]+>|\[Request interrupted|\[Image: source:)/.test(b.text)) {
-        core.appendItem(sessionId, { type: "user", text: b.text }, { method: "transcript" });
+        core.appendItem(sessionId, { type: "user", text: b.text, ...(by ? { by } : {}) }, { method: "transcript" });
         added++;
       } else if (m.type === "user" && b.type === "tool_result") {
         const itemId = tools.get(String(b.tool_use_id));

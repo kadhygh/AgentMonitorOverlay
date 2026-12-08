@@ -122,6 +122,7 @@ describe("画布审阅", () => {
     expect(answered.answer!.sent).not.toBe("none");
     await until(() => userTexts(caller.id).some((t) => t.includes("【画布回答】")));
     const message = userTexts(caller.id).find((t) => t.includes("【画布回答】"))!;
+    expect(store.listItems(caller.id).find((i) => i.type === "user" && i.text === message)).toMatchObject({ by: { kind: "person" } });
     expect(message).toContain("#1「协议改了」");
     expect(message).toContain("你写的：要不要兼容旧客户端？");
     expect(message).toContain("人的回答：兼容一个版本");
@@ -153,6 +154,7 @@ describe("画布审阅", () => {
     await until(() => userTexts(session.id).length > 0);
     const first = userTexts(session.id)[0]!;
     expect(first).toContain("【就这条展开聊】");
+    expect(store.listItems(session.id).find((i) => i.type === "user")).toMatchObject({ by: { kind: "studio" } });
     expect(first).toContain("客户端要一起升");
     expect(first).toContain("packages/relay/src/protocol.ts");
     expect(first).toContain(`canvas_item_update（item: "#1"）`);

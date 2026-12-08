@@ -549,7 +549,7 @@ describe("Host API", () => {
     const approved = await ok<{ proposal: { state: string; taskId: string; prompt: string }; task: Task; session: Session }>("POST", `/api/proposals/${p.id}/approve`, { prompt: "统一 drops.json 的字段，先别改 skills" });
     expect(approved.proposal).toMatchObject({ state: "approved", taskId: approved.task.id, prompt: "统一 drops.json 的字段，先别改 skills" });
     expect(approved.task.title).toBe("统一掉落表格式");
-    await until(async () => (await ok<SessionItem[]>("GET", `/api/sessions/${approved.session.id}/items`)).some((i) => i.type === "user"), "first message");
+    await until(async () => (await ok<SessionItem[]>("GET", `/api/sessions/${approved.session.id}/items`)).some((i) => i.type === "user" && i.by?.kind === "studio"), "first message");
     expect((await ok<Array<{ taskId: string | null; done: boolean }>>("GET", "/api/todos")).find((t) => t.taskId === approved.task.id)?.done).toBe(true);
     expect((await api("POST", `/api/proposals/${p.id}/approve`, {})).status).toBe(409);
 

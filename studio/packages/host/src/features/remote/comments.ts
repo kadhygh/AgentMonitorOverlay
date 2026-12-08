@@ -2,6 +2,7 @@ import { composeRemoteReviewMessage, sortComments, type GitReviewComment, type I
 import type { FeatureHost } from "../../core/feature.js";
 import type { RemoteUses } from "./service.js";
 import { HostError } from "../../core/shared.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 // 远程 Reviewer 的批注 (plans/done/remote-reviewer.md step 3, 2026-11-02, the user): B's comments on a remote task's files
 // and changes stay on B — the task's computer never sees them as comments. B has no project of A's (review_comments
@@ -101,7 +102,7 @@ export class RemoteComments {
         if (!session || session.taskId !== task.id) throw new HostError("bad_request", "只能发到这个远程任务自己的对话里");
         if (session.archivedAt) throw new HostError("read_only", "这个对话已经归档了");
         const drafts = this.drafts(list, b.ids, "no comments to send");
-        const result = await this.host().sessions.sendMessage(session.id, composeRemoteReviewMessage(drafts, task.remote?.name ?? "", false));
+        const result = await this.host().sessions.sendMessage(session.id, composeRemoteReviewMessage(drafts, task.remote?.name ?? "", false), [], [], { by: PERSON });
         // Read again: comments written while it was on its way stay.
         return { mode: result.mode, sent: this.markSent(task.id, this.list(task.id), drafts, session.id) };
       }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { NO_REMOTE_ALLOWED, REMOTE_KINDS, isCommon, REMOTE_PERMISSIONS, RUNTIME_LABELS, type HostEvent, type Id, type McpEntry, type ModelProfile, type RemoteAllowed, type RemoteGrant, type RemoteItemsAnswer, type RemoteFileAsk, type RemoteMcpEntry, type RemoteMcpList, type RemotePermission, type RemoteProfileView, type RemotePush, type RemoteTaskSnapshot, type RemoteTaskView, type RemoteViewAsk, type ReviewOpenTarget, type Session, type SessionItem, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { whoSaid, NO_REMOTE_ALLOWED, REMOTE_KINDS, isCommon, REMOTE_PERMISSIONS, RUNTIME_LABELS, type HostEvent, type Id, type McpEntry, type ModelProfile, type RemoteAllowed, type RemoteGrant, type RemoteItemsAnswer, type RemoteFileAsk, type RemoteMcpEntry, type RemoteMcpList, type RemotePermission, type RemoteProfileView, type RemotePush, type RemoteTaskSnapshot, type RemoteTaskView, type RemoteViewAsk, type ReviewOpenTarget, type Session, type SessionItem, type SessionOptions, type Task, type MessageSender } from "@amo-studio/protocol";
 import type { DeviceRef } from "@amo-studio/relay";
 import type { FeatureHost } from "../../core/feature.js";
 import type { RemoteUses } from "./service.js";
@@ -9,6 +9,7 @@ import { attachedFiles, itemForPeer, readRemoteFile, type FileRoots } from "./fi
 import { claimedText, type UploadInbox } from "./uploads.js";
 import { answerView, ViewAnswers } from "./views.js";
 import { offerEntries } from "../mcp/service.js";
+import { PERSON, STUDIO } from "../../runtime/runtime.js";
 
 // 远程, step 2 on A (plans/done/remote-session.md, 2026-10-29): the tasks this computer granted to paired devices, what such
 // a device may ask of them, and what A tells it unasked as they change. The grant is the whole task: every session in
@@ -47,6 +48,16 @@ export type Answer = { kind: string; body: unknown };
 
 const same = (a: DeviceRef, b: DeviceRef) => a.account === b.account && a.device === b.device;
 const ok = (body: unknown): Answer => ({ kind: REMOTE_KINDS.ok, body });
+/**
+ * Whose word a device's message is (R4-27): the person's, unless the device says it is not. One from before says nothing:
+ * then by how the text begins (what its sessions and its Studio put into a copy).
+ */
+export function senderOf(by: unknown, text: string): MessageSender {
+  if (!by || typeof by !== "object") return whoSaid({ text }) === "other" ? STUDIO : PERSON;
+  const b = by as { kind?: unknown; sessionId?: unknown };
+  if (b.kind === "person") return PERSON;
+  return b.kind === "session" || b.kind === "page" ? { kind: b.kind, ...(typeof b.sessionId === "string" ? { sessionId: b.sessionId } : {}) } : STUDIO;
+}
 const fail = (code: string, message: string): Answer => ({ kind: "error", body: { code, message } });
 const id = (v: unknown, name: string): string => {
   if (typeof v !== "string" || !v || v.length > 200) throw new HostError("bad_request", `${name} 不对`);
@@ -429,7 +440,7 @@ export class RemoteGrants {
           // Its user item (appended as it goes in) marks the turn as this device's (onHostEvent).
           this.sending.set(s.id, { account: from.account, device: from.device });
           try {
-            return ok(await sessions.sendMessage(s.id, claimedText(plain, claimed), claimed.images.map((a) => a.id), [], { now: b.now === true, startOver: b.startOver === true }));
+            return ok(await sessions.sendMessage(s.id, claimedText(plain, claimed), claimed.images.map((a) => a.id), [], { now: b.now === true, startOver: b.startOver === true, by: senderOf(b.by, plain) }));
           } catch (err) {
             this.sending.delete(s.id);
             this.ctx.inbox().drop(claimed);
@@ -522,7 +533,7 @@ export class RemoteGrants {
           const text = claimedText(plain, claimed);
           try {
             if (text) this.sending.set(taskId, { account: from.account, device: from.device });
-            const session = await this.ctx.host.tasks.addSession(taskId, { profileId, ...(title ? { title } : {}), ...(text ? { text } : {}), ...(claimed.images.length ? { attachments: claimed.images.map((a) => a.id) } : {}), ...(options ? { options } : {}) });
+            const session = await this.ctx.host.tasks.addSession(taskId, { profileId, ...(title ? { title } : {}), ...(text ? { text } : {}), ...(claimed.images.length ? { attachments: claimed.images.map((a) => a.id) } : {}), ...(options ? { options } : {}) }, senderOf(b.by, plain));
             if (text) this.markTurn(session.id, from);
             return ok({ session: this.store.getSession(session.id) ?? session });
           } catch (err) {

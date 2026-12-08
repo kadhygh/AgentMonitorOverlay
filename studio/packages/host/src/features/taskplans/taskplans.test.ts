@@ -132,6 +132,8 @@ describe("task plans (拆任务提案)", () => {
     expect(started("慢慢查")).toMatchObject({ profileId: "p-plain", options: { model: "fake-slow" } });
     expect(started("认真改")).toMatchObject({ profileId: "p-plain", options: { effort: "low" } });
     expect(started("换个账号").profileId).toBe("p-gpt");
+    // Written by the AI that proposed it (R4-27).
+    await expect.poll(() => store.listItems(started("慢慢查").id).some((i) => i.type === "user" && i.by?.kind === "studio")).toBe(true);
     expect(started("换个账号").options.effort).toBeUndefined();
   });
 

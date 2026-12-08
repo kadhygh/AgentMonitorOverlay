@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode } from "@amo-studio/protocol";
+import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -114,12 +114,11 @@ export function squadPlace(store: Store, sessionId: Id): { role: "lead"; squad: 
 }
 
 /**
- * What the person typed in a message, as stored (R3-4 第二批 a), or null: a user item with no origin (another
- * session's, a report, mail all have one), and not one the 调度 or a 领队 put in by desk_message or 设为领队 (sent as
- * plain messages, marked by their head: 【…传话：…】, 【调度把你设为…】).
+ * What the person typed in a message, as stored (R3-4 第二批 a), or null when it is not theirs (whoSaid): another
+ * session's, a report, mail, a 传话, Studio's own 自动继续. A row from before `by` counts as theirs.
  */
 export function personTyped(item: SessionItem): string | null {
-  if (item.type !== "user" || item.origin || /^【[^】\n]*(传话|把你设为)/.test(item.text)) return null;
+  if (item.type !== "user" || whoSaid(item) === "other") return null;
   // What Studio added to it (a role card's change, 背景更新…) is not theirs.
   const text = splitRoleUpdate(item.text).text.trim();
   return text || null;

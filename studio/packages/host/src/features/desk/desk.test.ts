@@ -217,6 +217,7 @@ describe("工作台文件夹", () => {
     expect(next).toMatchObject({ taskId: deskTask.id, profileId: "p-ds", workspaceId: info.workspaceId });
     const first = store.listItems(next.id).find((i) => i.type === "user");
     expect(first && first.type === "user" ? first.text : "").toContain("【工作台搬家】");
+    expect(first).toMatchObject({ by: { kind: "studio" } });
     // Back to the default: moved again, nothing remembered.
     delete process.env.AMO_STUDIO_DESK_DIR;
     await until(() => !["running"].includes(store.getSession(next.id)!.status));

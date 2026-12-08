@@ -3,6 +3,7 @@ import type { ClaudeCore } from "./core.js";
 import type { Live } from "./live.js";
 import { firstLine } from "./tool-use.js";
 import { loopFromScheduleWakeup, studioWakeDue, WAKE_MIN_GAP_MS } from "./wake.js";
+import { STUDIO } from "../runtime.js";
 
 // The agent's /loop and usage limits (stage 15; stage 16 split out of claude-runtime.ts): the session's wake as the
 // turns set it, and Studio's own timer that goes on when the CLI has not (see wake.ts).
@@ -142,7 +143,7 @@ export class ClaudeWake {
       await this.core.leaveOldAccount(sessionId);
       const live = this.core.ensureLive(this.core.requireSession(sessionId));
       live.sendingForStudio = true;
-      await this.core.sendMessage(sessionId, due.text);
+      await this.core.sendMessage(sessionId, due.text, STUDIO);
     } catch (err) {
       this.core.log(`Studio could not wake ${sessionId}: ${firstLine(err)}`);
       // Nobody is there to ask (R4-16): it does not try again by itself, and the session shows 出错 until the person comes.

@@ -1,4 +1,4 @@
-import { inTurn, nameLine, refId, sessionRefText, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
+import { inTurn, nameLine, refId, sessionRefText, splitRoleUpdate, whoSaid, type CoworkChoice, type CoworkHandoff, type CoworkJoin, type CoworkRoleChoices, type DecisionQuestion, type DecisionRequest, type Id, type MessageOrigin, type NewSessionInput, type NewSessionTarget, type Session } from "@amo-studio/protocol";
 import { AGENT_REPORT_MS, AGENT_STATE_LABEL, agentParty, basisText, personParty, BOARD_AI_MAX_CARDS, COWORK_ASK_VERSION, COWORK_ATTENTION_VERSION, COWORK_GATES_VERSION, COWORK_MATTERS_VERSION, COWORK_RETRACT_VERSION, filesAsText, GATE_LABEL, MATTER_STATUS_LABEL, matterDecided, otherSideText, otherSideWorkerText, pendingItemKey, RelayClientError, seenByAgents, threadAsText, type AgentReport, type AgentRole, type BoardItem, type BoardOp, type Cowork, type CoworkDelivery, type CoworkInbox, type CoworkInboxItem, type GateKind, type Matter, type MatterKind, type MatterPatch, type Message, type MessageBasis, type Party, type PendingItem, type RelayClient, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { noteCoworkKnown } from "../../core/role.js";
@@ -1037,10 +1037,13 @@ export class TeamCowork extends Feature<"config" | "sessions" | "attachments" | 
     return this.personSaid(sessionId)?.at ?? null;
   }
 
-  /** The person's last words in the session themselves, and when. */
+  /**
+   * The person's last words in the session themselves, and when: they stand for their consent, so only what is surely
+   * theirs (whoSaid, R4-27) — not a 传话, a page's word, 自动继续, a session's first message from another — and not taken back.
+   */
   private personSaid(sessionId: Id): { at: number; text: string } | null {
-    const mine = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 50 }).find((i) => i.type === "user" && !i.origin);
-    return mine && mine.type === "user" ? { at: Date.parse(mine.createdAt), text: mine.text } : null;
+    const mine = this.store.findItems(sessionId, "user", {}, { newest: true, limit: 50 }).find((i) => i.type === "user" && i.delivery !== "withdrawn" && whoSaid(i) === "person");
+    return mine && mine.type === "user" ? { at: Date.parse(mine.createdAt), text: splitRoleUpdate(mine.text).text } : null;
   }
 
   /** Into a 「等人确认」 being closed: the person's latest words in this conversation, as their confirmation (cowork_matter close). */

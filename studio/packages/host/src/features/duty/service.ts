@@ -5,6 +5,7 @@ import { HostError, sessionMoving } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { withoutHostEnv } from "../../runtime/agent-env.js";
 import { lowerAgentPriority } from "../../runtime/priority.js";
+import { STUDIO } from "../../runtime/runtime.js";
 
 // 值守 (duty, 2026-10-31, plans/issues.md): items that run at set times — every so many seconds, or once a day — and do
 // one thing: start a session with a set prompt (in a task, or a new task each time), run a command line, or run one of
@@ -563,8 +564,8 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
         return started({ ok: true, summary: `在「${task.title}」的会话「${older.title || "未命名会话"}」里接着做`, sessionId: older.id, taskId: task.id, repliesBefore });
       }
       const session = other
-        ? await this.f.tasks.startSession({ taskId: task.id, topicId: null }, other, { ...first, text: `（你在项目「${other.name}」的文件夹 ${other.path} 里工作，和任务本身的项目不同。）\n${first.text}` })
-        : await this.f.tasks.addSession(task.id, first);
+        ? await this.f.tasks.startSession({ taskId: task.id, topicId: null }, other, { ...first, text: `（你在项目「${other.name}」的文件夹 ${other.path} 里工作，和任务本身的项目不同。）\n${first.text}` }, STUDIO)
+        : await this.f.tasks.addSession(task.id, first, STUDIO);
       // Shown under the session that set the item up, like one it started with session_start (the user, 2026-10-31:
       // "要使用子session的那种方式，挂在值守父任务上"), and named after what it is for.
       const parent = item.setBy ? this.store.getSession(item.setBy) : undefined;
@@ -576,7 +577,7 @@ export class DutyFeature extends Feature<"sessions" | "tasks"> {
     const stamp = new Date(this.now());
     const pad = (n: number) => String(n).padStart(2, "0");
     const titleText = `${a.taskTitle || item.title} · ${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} ${pad(stamp.getHours())}:${pad(stamp.getMinutes())}`;
-    const made = await this.f.tasks.createTask({ title: titleText, ...(a.workspaceId ? { workspaceId: a.workspaceId } : {}), firstSession: first });
+    const made = await this.f.tasks.createTask({ title: titleText, ...(a.workspaceId ? { workspaceId: a.workspaceId } : {}), firstSession: first }, STUDIO);
     if (made.session && sessionTitle) await this.f.sessions.renameSession(made.session.id, sessionTitle).catch(() => undefined);
     return started({ ok: true, summary: `新建任务「${titleText}」${note}`, ...(made.session ? { sessionId: made.session.id } : {}), taskId: made.task.id });
   }

@@ -697,6 +697,12 @@ describe("小队 第二批", () => {
     await service.desk.message(lead.id, { sessionId: member.id, text: "先别动接口" });
     await answered(member.id);
     expect((await tool(member.id, "decision_request", { question: "接口呢？", options: [] })).error).toBe(true);
+    // Nor is Studio's own 自动继续 the person talking to it (R4-27).
+    const people = reportLines(folder, squad.id).filter((l) => l.type === "person").length;
+    await service.sessions.sendMessage(member.id, "接着循环", [], [], { by: { kind: "studio" } });
+    await answered(member.id);
+    expect((await tool(member.id, "decision_request", { question: "继续吗？", options: [] })).error).toBe(true);
+    expect(reportLines(folder, squad.id).filter((l) => l.type === "person")).toHaveLength(people);
     // The 领队 and one back on 半自动 ask as ever; without a 领队 there is nobody else to ask.
     expect((await tool(lead.id, "decision_request", { question: "接口改不改？", options: [] })).error).toBe(false);
     service.desk.updateMember(member.id, { mode: "semi" });

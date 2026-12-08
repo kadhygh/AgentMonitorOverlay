@@ -31,6 +31,7 @@ import type { SendMode } from "../../runtime/runtime.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { GitError, mergeBase, readChanges, readCommit, readCommitFileDiff, readFileDiff, readLog, readStatus, resolveCommit } from "./git.js";
+import { PERSON } from "../../runtime/runtime.js";
 
 const NOTE_MAX = 10_000;
 const LINE_TEXT_MAX = 2_000;
@@ -307,7 +308,7 @@ export class GitReviewFeature extends Feature<"projects" | "remote" | "sessions"
     const wanted = ids ? new Set(ids as string[]) : null;
     const drafts = sortComments(this.store.listReviewComments(workspaceId).filter((c) => c.state === "draft" && (!wanted || wanted.has(c.id))));
     if (!drafts.length) throw new HostError("bad_request", "no comments to send");
-    const result = await this.f.sessions.sendMessage(session.id, composeGitReviewMessage(drafts, ws.name));
+    const result = await this.f.sessions.sendMessage(session.id, composeGitReviewMessage(drafts, ws.name), [], [], { by: PERSON });
     const at = new Date().toISOString();
     const sent = drafts.map((c) => {
       const next: GitReviewComment = { ...c, state: "sent", sessionId: session.id, sentAt: at, updatedAt: at };

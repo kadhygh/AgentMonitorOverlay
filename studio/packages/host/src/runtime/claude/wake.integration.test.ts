@@ -131,6 +131,7 @@ describe("ClaudeRuntime: loop and usage limits", () => {
     feed(s.id, result(true));
     expect(session(s.id).wake?.limit).toMatchObject({ resetsAt: new Date(resetsAt * 1000).toISOString(), autoContinue: true });
     await until(() => agentTexts(s.id).includes(`MOCK: ${LIMIT_CONTINUE_TEXT}`) && session(s.id).status === "idle", "continuation");
+    expect(store.listItems(s.id).find((i) => i.type === "user" && i.text === LIMIT_CONTINUE_TEXT)).toMatchObject({ by: { kind: "studio" } });
     expect(session(s.id).wake).toBeUndefined();
     // The limit again (its reset time was off): the person's choice holds, but Studio does not go on again right away.
     feed(s.id, { type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt } });

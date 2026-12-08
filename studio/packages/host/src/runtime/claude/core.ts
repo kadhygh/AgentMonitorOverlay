@@ -1,4 +1,4 @@
-import type { Id, Session } from "@amo-studio/protocol";
+import type { Id, Session, MessageSender } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import type { ClaudeHome } from "./claude-env.js";
 import type { Live } from "./live.js";
@@ -18,7 +18,7 @@ export interface ClaudeCore extends RuntimeCore {
   cwdOf(sessionId: Id): string | undefined;
   /** Throws `memory_gone` when the model would remember nothing of the conversation (ClaudeRuntime.lostMemory). */
   ensureLive(session: Session): Live;
-  sendMessage(sessionId: Id, text: string): Promise<unknown>;
+  sendMessage(sessionId: Id, text: string, by: MessageSender): Promise<unknown>;
   close(sessionId: Id): Promise<void>;
   clearIdle(live: Live): void;
   /** 多账号: closes the session's process when it is on another account than the one in use and nothing is under way in it. */

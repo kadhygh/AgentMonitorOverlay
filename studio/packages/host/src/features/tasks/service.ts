@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { CanvasDoc, Id, NewSessionInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, Workspace } from "@amo-studio/protocol";
+import type { CanvasDoc, Id, NewSessionInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, Workspace, MessageSender } from "@amo-studio/protocol";
 import { inTurn, isCommon, titleFromText, MAIN_CANVAS_ID, removeTask, sessionSiblings, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
 import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, COMMON_NAME, SCHEDULER_TASK_KEY } from "../../core/shared.js";
 import { notPurging, purging } from "../../core/purging.js";
@@ -144,7 +144,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     firstSession?: NewSessionInput;
     /** Filed without a session: the sentence its first session will take (2026-11-05). */
     firstMessage?: string;
-  }): Promise<{ task: Task; session: Session | null }> {
+  }, by?: MessageSender): Promise<{ task: Task; session: Session | null }> {
     const workspace = input.workspaceId ? this.requireLiveWorkspace(input.workspaceId) : this.commonWorkspace();
     const topic = input.topicId ? this.requireLiveTopic(input.topicId) : null;
     if (input.firstSession) {
@@ -166,7 +166,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     const task = this.store.createTask({ title, workspaceId: workspace.id, topicId: topic?.id ?? null, column, lead: input.lead === true, ...(firstMessage ? { firstMessage } : {}) });
     this.publish({ type: "task.upserted", task });
     const { subsessions: _setups, ...first } = input.firstSession ?? { profileId: "" };
-    const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first) : null;
+    const session = input.firstSession ? await this.startSession({ taskId: task.id, topicId: null }, workspace, first, by) : null;
     if (session && setups.length) this.f.sessions.rememberSetups(session.id, setups);
     return { task: this.store.getTask(task.id)!, session };
   }
@@ -289,15 +289,16 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     return changed;
   }
 
-  async addSession(taskId: Id, input: NewSessionInput): Promise<Session> {
+  /** `by`: whose word the first message is (R4-27), as startSession's and createTask's. */
+  async addSession(taskId: Id, input: NewSessionInput, by?: MessageSender): Promise<Session> {
     const task = this.requireTask(taskId);
     if (task.archivedAt) throw new HostError("read_only", "archived tasks cannot get new sessions");
     // A copy of a remote task (远程 step 2): the session starts where the task runs, on a model allowed there.
-    if (task.remote) return this.f.remote.startCopySession(task, input);
+    if (task.remote) return this.f.remote.startCopySession(task, input, by);
     if (input.workspaceId && input.workspaceId !== task.workspaceId) throw new HostError("bad_request", "a task's sessions run in the task's own workspace");
     this.requireProfile(input.profileId);
     this.firstImages(input);
-    return this.startSession({ taskId: task.id, topicId: null }, this.requireWorkspace(task.workspaceId), input);
+    return this.startSession({ taskId: task.id, topicId: null }, this.requireWorkspace(task.workspaceId), input, by);
   }
 
   /** The images the first message carries, checked before anything is created; DSH sessions take none. */
@@ -330,7 +331,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     for (const s of sessions.filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= since && !going.has(x.id))) await this.wrap(() => this.runtime.unarchive(s.id));
   }
 
-  async startSession(owner: { taskId: Id | null; topicId: Id | null; squadId?: Id }, workspace: Workspace, input: NewSessionInput): Promise<Session> {
+  async startSession(owner: { taskId: Id | null; topicId: Id | null; squadId?: Id }, workspace: Workspace, input: NewSessionInput, by?: MessageSender): Promise<Session> {
     const options = await this.withDefaults(input.profileId, sessionOptions(input.options));
     // 新会话 / 新任务 (2026-11-17): MCP picked for the session — only names its project offers, none for Codex — checked
     // here, the one path every new session takes (the dialog, the new-task page, a paired device, session_start).
@@ -348,11 +349,11 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
     // A first message with images goes as an ordinary message once the session exists (the runtimes start with text only).
     const resumeFrom = this.resumeFrom(input);
     if (input.askFirst !== undefined && typeof input.askFirst !== "boolean") throw new HostError("bad_request", "askFirst must be true or false");
-    const started = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, ...(title ? { title } : {}), ...(input.text && !images.length ? { text: input.text } : {}), options, ...(resumeFrom ? { resumeFrom } : {}) }));
+    const started = await this.wrap(() => this.runtime.startSession({ ...owner, profileId: input.profileId, workspace, ...(title ? { title } : {}), ...(input.text && !images.length ? { text: input.text, ...(by ? { by } : {}) } : {}), options, ...(resumeFrom ? { resumeFrom } : {}) }));
     // 先问 (2026-11-25, plans/mail-release.md): set as it is made, before anyone can send it a message.
     const session = input.askFirst === true ? this.store.setSessionAskFirst(started.id, true) : started;
     if (session !== started) this.publish({ type: "session.upserted", session });
-    if (images.length) await this.f.sessions.sendMessage(session.id, input.text ?? "", images);
+    if (images.length) await this.f.sessions.sendMessage(session.id, input.text ?? "", images, [], { by });
     // The owner's updatedAt moves with its sessions so the board can sort by activity.
     if (owner.taskId) this.publish({ type: "task.upserted", task: this.store.updateTask(owner.taskId, {}) });
     else if (owner.topicId) this.publish({ type: "topic.upserted", topic: this.store.updateTopic(owner.topicId, {}) });

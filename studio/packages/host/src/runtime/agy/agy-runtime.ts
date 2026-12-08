@@ -2,7 +2,7 @@ import { execFile, spawn as spawnChild } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { inTurn, titleFromText, type AccountStaying, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace } from "@amo-studio/protocol";
+import { inTurn, titleFromText, type AccountStaying, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace, type MessageSender } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
@@ -11,7 +11,7 @@ import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
 import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../choices.js";
 import type { CliRecord } from "../../core/purging.js";
 import { forgetAgyConversation } from "./forget.js";
-import { RuntimeBase, STOP_GRACE_MS, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
+import { RuntimeBase, STOP_GRACE_MS, STUDIO, type SendMode, type SendOptions, type SessionRuntimeApi } from "../runtime.js";
 import { withDelivery } from "../items.js";
 import { AcpConnection, AcpError } from "../acp.js";
 import { AccountMoves, inUseText } from "../account-moves.js";
@@ -158,7 +158,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       updateSession: (id, patch) => void this.updateSession(id, patch),
       notice: (id, message) => void this.appendItem(id, { type: "notice", level: "warning", message }, { method: "agy/wake" }),
       busy: (id) => !!this.live.get(id)?.inflight,
-      send: (id, text) => this.sendMessage(id, text),
+      send: (id, text) => this.sendMessage(id, text, [], { by: STUDIO }),
       log: (line) => this.emit("log", line),
     });
     this.moves = new AccountMoves({
@@ -192,7 +192,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   // ---- operations -------------------------------------------------------------------------------------------------
 
-  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions }): Promise<Session> {
+  async startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; by?: MessageSender; options?: SessionOptions }): Promise<Session> {
     const profile = this.profile(input.profileId);
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
     // As DSH: the token stands for the session until it exists (McpIdentities.issue). Whether agy too lists AMO's tools
@@ -236,7 +236,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     this.tellSkippedMcp(session.id, skipped);
     this.starting.set(session.id, Promise.resolve(live));
     await this.applyOptions(session.id, live).finally(() => this.starting.delete(session.id));
-    if (input.text) await this.sendMessage(session.id, input.text);
+    if (input.text) await this.sendMessage(session.id, input.text, [], { by: input.by });
     return this.store.getSession(session.id)!;
   }
 
@@ -246,7 +246,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!session.title) this.updateSession(sessionId, { title: titleFromText(text) || "图片" });
     const shown = images.map((a) => ({ id: a.id, path: a.path }));
     return this.deliver(session, blocks, text, options, (mode, live, delivery) => {
-      const item = { type: "user" as const, text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}) };
+      const item = { type: "user" as const, text, ...(shown.length ? { images: shown } : {}), ...(delivery ? { delivery } : {}), ...(options.by ? { by: options.by } : {}) };
       return this.appendItem(sessionId, item, mode === "queue" ? { method: "user/queued", ...live.transcript.turnRef() } : { method: "user" }).id;
     });
   }

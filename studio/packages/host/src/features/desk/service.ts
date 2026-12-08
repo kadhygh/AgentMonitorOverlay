@@ -15,6 +15,7 @@ import { leadCard, memberCard, squadLedBy, squadPlace, type SquadRecord } from "
 import { newId } from "../../store/store.js";
 import { recordRole } from "../../core/role.js";
 import { isGroup, noteLoaded } from "../../mcp/groups.js";
+import { PERSON, STUDIO } from "../../runtime/runtime.js";
 
 /** The 调度's own tools (R3-4): starting a 小队 and changing one. Never a 领队's. */
 export const DISPATCH_TOOLS = ["desk_squad_start", "desk_squad_update"] as const;
@@ -239,7 +240,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
         `之前的主控会话是在旧位置里开的，换了位置接不上，已经归档（在任务页还能看）：${archived.filter((x) => x.taskId === taskId).map((x) => `「${x.title || x.id}」`).join("、")}。`,
         "先读这个文件夹里的 AGENTS.md 和 README.md，看看各区域的记录，接着做；做完告诉人你接上了哪些事。",
       ].join("\n");
-      const started = await this.f.tasks.addSession(taskId, { profileId: last.profileId, options, ...(last.title ? { title: last.title } : {}), text: said });
+      const started = await this.f.tasks.addSession(taskId, { profileId: last.profileId, options, ...(last.title ? { title: last.title } : {}), text: said }, STUDIO);
       sessionId = started.id;
     }
     this.publish({ type: "desk.changed", paths: [] });
@@ -341,7 +342,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
   }
 
-  /** The page's 「对主控说」: into the 工作台 task's latest main session, marked as from the page. */
+  /** The page's 「对主控说」: into the 工作台 task's latest main session, marked as from the page (a click and a script of its own look the same: not the person's consent, R4-27). */
   async say(input: { text?: unknown }): Promise<{ sessionId: Id }> {
     this.requireEnabled();
     const text = typeof input.text === "string" ? input.text.trim() : "";
@@ -351,7 +352,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (!taskId) throw new HostError("conflict", "还没有工作台主控：在新建任务页的「工作台」选项卡里建一个");
     const session = this.latestMain(taskId);
     if (!session) throw new HostError("conflict", "工作台主控还没有会话：在它的任务里开一个");
-    await this.f.sessions.sendMessage(session.id, `【来自工作台页面】${text}`);
+    await this.f.sessions.sendMessage(session.id, `【来自工作台页面】${text}`, [], [], { by: { kind: "page" } });
     return { sessionId: session.id };
   }
 
@@ -500,7 +501,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (target.id === from.id) throw new HostError("bad_request", "不用给自己传话");
     const next = this.itemFor(from.id, target.id, input.item);
     if (input.item && !next) throw new HostError("bad_request", `会话「${target.title}」不是你的队员，不能带 item：去掉它再发`);
-    const { mode } = await this.f.sessions.sendMessage(target.id, `【${squad ? `小队「${squad.name}」的领队` : "工作台主控"}「${from.title || "工作台"}」传话：要回复它，用 mailbox_send 给会话 ${from.id}】\n${next ? `这件事：${next.item}\n` : ""}${text}`);
+    const { mode } = await this.f.sessions.sendMessage(target.id, `【${squad ? `小队「${squad.name}」的领队` : "工作台主控"}「${from.title || "工作台"}」传话：要回复它，用 mailbox_send 给会话 ${from.id}】\n${next ? `这件事：${next.item}\n` : ""}${text}`, [], [], { by: { kind: "session", sessionId: from.id } });
     next?.note(mode === "queue");
     return { sessionId: target.id, mode };
   }
@@ -618,7 +619,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     const title = typeof asked.title === "string" && asked.title.trim() ? asked.title.trim() : titleFromText(first) || `${spec.name} · 领队`;
     this.requireProfile(asked.profileId);
     const squadId = newId("sq");
-    const session = await this.f.tasks.startSession({ taskId: null, topicId: null, squadId }, workspace, { ...asked, title, text: `${leadCard(this.squads.draft({ ...spec, id: squadId }))}\n\n---\n\n${first}` });
+    const session = await this.f.tasks.startSession({ taskId: null, topicId: null, squadId }, workspace, { ...asked, title, text: `${leadCard(this.squads.draft({ ...spec, id: squadId }))}\n\n---\n\n${first}` }, PERSON);
     const squad = this.squadStarted(null, session.id, spec, true, squadId);
     return { squad: view(squad.id), session: this.store.getSession(session.id) ?? session };
   }
@@ -653,7 +654,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (led) throw new HostError("conflict", `会话「${s.title}」已经是小队「${led.name}」的领队`);
     const squad = this.squadStarted(by?.id ?? null, s.id, spec, false);
     // Its card's 小队 part comes with the next message (the role update), and on every compaction after.
-    if (text) await this.f.sessions.sendMessage(s.id, text);
+    if (text) await this.f.sessions.sendMessage(s.id, text, [], [], { by: by ? { kind: "session", sessionId: by.id } : PERSON });
     return { squad, session: this.store.getSession(s.id)! };
   }
 

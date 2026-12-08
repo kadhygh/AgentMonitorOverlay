@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview } from "@amo-studio/protocol";
+import type { ApprovalDecision, Attachment, ChatSettings, HostEvent, Id, ModelProfile, ProfileChoices, QuestionReply, Session, SessionItem, SessionOptions, SessionRuntime, SessionStatus, SlashCommandList, SlashCommandResult, Workspace, AccountUsage, McpApply, OutsideSessionList, OutsideSessionPreview, MessageSender } from "@amo-studio/protocol";
 import { parseRemoteProfileId } from "@amo-studio/protocol";
 import { newId, type HostEventInput, type SessionItemInput, type Store } from "../store/store.js";
 import type { CliRecord } from "../core/purging.js";
@@ -32,7 +32,13 @@ export interface SendOptions {
   now?: boolean;
   /** The person was told the model remembers nothing of the conversation, and sends anyway (lostMemory). */
   startOver?: boolean;
+  /** Whose word it is, kept on its row (R4-27): whoever sends says so; left out, it is not taken for the person's consent. */
+  by?: MessageSender;
 }
+
+/** The person's own word: what their windows and devices send. */
+export const PERSON: MessageSender = { kind: "person" };
+export const STUDIO: MessageSender = { kind: "studio" };
 
 /** raw.method of the notice a Claude session starts over with: its record was gone (R4-16, ClaudeRuntime.startOver). */
 export const STARTED_OVER = "claude/started-over";
@@ -45,7 +51,7 @@ export interface RuntimeEvents {
 
 export interface SessionRuntimeApi {
   /** `resumeFrom` (Claude only, 接续已有会话 2026-11-05): an outside Claude session the new one goes on from (a copy of it). */
-  startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; options?: SessionOptions; resumeFrom?: string }): Promise<Session>;
+  startSession(input: { taskId: Id | null; topicId: Id | null; squadId?: Id; profileId: Id; workspace: Workspace; title?: string; text?: string; /** Whose word `text` is. */ by?: MessageSender; options?: SessionOptions; resumeFrom?: string }): Promise<Session>;
   /** Claude only (接续已有会话, 2026-11-05): sessions started outside Studio that a new task can go on from. */
   outsideSessions?(): Promise<OutsideSessionList>;
   /** Claude only: the end of one of those, to recognise it; null when it has no conversation. */

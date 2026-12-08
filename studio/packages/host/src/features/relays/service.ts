@@ -118,7 +118,7 @@ export class RelaysFeature extends Feature<"collab" | "sessions" | "tasks"> {
       } else {
         const workspace = this.requireWorkspace(target.workspaceId);
         const profileId = from?.profileId ?? this.profiles[0]!.id;
-        sessionId = (await this.f.tasks.startSession({ taskId: target.id, topicId: null }, workspace, { profileId, text: message })).id;
+        sessionId = (await this.f.tasks.startSession({ taskId: target.id, topicId: null }, workspace, { profileId, text: message }, { kind: "session", sessionId: relay.fromSessionId })).id;
         if (mail) matters.startedWith(mail, sessionId);
       }
       if (mail) {
