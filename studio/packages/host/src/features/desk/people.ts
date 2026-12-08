@@ -10,7 +10,7 @@ import { openedForPersonBy } from "../sessions/service.js";
 export interface Pass {
   store: Store;
   members: Record<Id, SquadMemberRecord>;
-  /** Sessions with a decision_request nobody answered. */
+  /** Sessions with a decision_request nobody answered (a 知会 waits for no answer). */
   asking: Set<Id>;
   /** Live sessions (subagents left out). */
   live: Session[];
@@ -20,7 +20,7 @@ export function readPass(store: Store): Pass {
   return {
     store,
     members: readMembers(store),
-    asking: new Set(store.listDecisions({ state: "open" }).map((d) => d.sessionId)),
+    asking: new Set(store.listDecisions({ state: "open" }).flatMap((d) => (d.notice ? [] : [d.sessionId]))),
     live: store.listSessions().filter((s) => !s.archivedAt && s.kind !== "sub"),
   };
 }

@@ -589,6 +589,11 @@
           "anchor": "export function LeadDock"
         },
         {
+          "label": "知会：只要人知道、点「知道了」不发消息的卡片（R4-23，decision_request 的 notice）",
+          "path": "studio/packages/ui/src/collab/Notices.tsx",
+          "anchor": "export function Notices"
+        },
+        {
           "label": "领队对话分流：哪一轮放聊天、哪一轮放小队动态（R4-14）",
           "path": "studio/packages/protocol/src/lead-talk.ts",
           "anchor": "export function splitLeadTalk"

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
 import type { FilterWorld } from "../shell/filter.js";
 import { filterSquads } from "./ListSquads.js";
-import { lasted, leadAsks, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
+import { lasted, leadAsks, noticeAbout, noticesFor, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
 
@@ -71,6 +71,18 @@ describe("leadAsks (R4-14)", () => {
       ["d3", "kid", false, true],
       ["ask", "ask", false, false],
     ]);
+  });
+});
+
+describe("noticesFor (R4-23)", () => {
+  it("a session's own; over a 领队's composer the whole 小队's, oldest first, without who is archived", () => {
+    const card = (id: string, sessionId: string, h: number, item?: string) => ({ id, sessionId, notice: true, question: id, options: [], state: "open", taskId: null, answer: null, answeredAt: null, createdAt: ago(h), ...(item ? { squad: { id: "q1", name: "x", item, role: "队员" as const } } : {}) }) satisfies DecisionRequest;
+    const q = squad([lead, p("a", "idle", { item: "R1 · 列表" }), p("b", "idle"), p("gone", "idle")]);
+    const all = [card("n2", "a", 1), card("n1", "b", 2, "R3 · 导入"), card("n3", "gone", 3), card("n4", "elsewhere", 4)];
+    const sessions = [s("lead"), s("a"), s("b"), s("gone", "idle", { archivedAt: ago(0) }), s("elsewhere")];
+    const got = noticesFor("lead", q, sessions, all);
+    expect(got.map((d) => [d.id, noticeAbout(d, q)])).toEqual([["n1", "R3 · 导入"], ["n2", "R1 · 列表"]]);
+    expect(noticesFor("a", null, sessions, all).map((d) => d.id)).toEqual(["n2"]);
   });
 });
 

@@ -14,7 +14,10 @@ import { FileLinks, type PreviewTarget } from "../files/FileLinks.js";
 import type { DeliveryAction } from "../chat/Transcript.js";
 import type { CopyStatus } from "../remote/remote.js";
 import { mainSessionId } from "../viewer/owner.js";
+import { useNotices } from "../collab/DecisionPanel.js";
+import { Notices } from "../collab/Notices.js";
 import { LeadDock } from "../squads/LeadDock.js";
+import { noticeAbout, noticesFor } from "../squads/model.js";
 import { useLeadTalk } from "../squads/LeadFeed.js";
 import { readRecap, useBeingThere, useRecaps } from "../squads/leadHere.js";
 import { RecapCard } from "../squads/LeadWords.js";
@@ -101,6 +104,7 @@ interface SessionThreadProps {
 
 export function SessionThread({ link, task, session, sessions, tasks, workspaces, topics, profiles, settings, copy, data, decisions, squads, onSquadJump, busy, run, onError, onJump, onForkTurn, onPreview, cover, composerAway, shortView = false, initialScroll, atPassage = false }: SessionThreadProps) {
   const { items, annotations, annotationRefs } = data;
+  const notices = useNotices(link);
   const profile = (id: string) => profiles.find((p) => p.id === id);
   // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
   const { choices } = useProfileChoices(link, session?.profileId);
@@ -219,6 +223,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotations={annotations}
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
+        notices={session && <Notices key={session.id} link={link} notices={noticesFor(session.id, led, sessions, notices)} {...(led ? { about: (d) => noticeAbout(d, led) } : {})} />}
         {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={squadJump} />, leadTalk, onSquadJump: squadJump, afterChat: recap && <RecapCard got={recap} squad={led} sessions={sessions} decisions={decisions} /> } : {})}
       />
       {startOverDialog}

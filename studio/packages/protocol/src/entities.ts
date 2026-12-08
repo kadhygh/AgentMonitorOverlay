@@ -1067,6 +1067,12 @@ export interface DecisionRequest {
    * client) and `options` the first one's. Missing: one question, `question` with `options`.
    */
   questions?: DecisionQuestion[];
+  /**
+   * 知会 (R4-23, 2026-12-08, the user: 「需要我知会的问题，我点确定后，不消耗token不发给你」): nothing to answer, no options —
+   * 知道了 puts it away (state "answered", `answer` null, no mail) and the session hears nothing; what the person writes
+   * on it goes back as an answer does. Never counted as a question.
+   */
+  notice?: true;
   /** With `questions`: the answer to each, in order (`answer` is them as text). */
   answers?: string[];
   /**

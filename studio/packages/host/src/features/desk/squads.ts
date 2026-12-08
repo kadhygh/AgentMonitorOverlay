@@ -442,9 +442,9 @@ export class SquadKeeper {
     const now = d.state === "open" ? "asked" : d.state;
     const s = this.store.getSession(d.sessionId);
     const task = d.taskId ? this.store.getTask(d.taskId) : undefined;
-    const base = { squad: d.squad.id, session: { id: d.sessionId, title: s?.title ?? null, role: d.squad.role, ...(d.squad.item ? { item: d.squad.item } : {}) }, task: task ? { id: task.id, title: task.title } : null, decision: d.id };
+    const base = { squad: d.squad.id, session: { id: d.sessionId, title: s?.title ?? null, role: d.squad.role, ...(d.squad.item ? { item: d.squad.item } : {}) }, task: task ? { id: task.id, title: task.title } : null, decision: d.id, ...(d.notice ? { notice: true } : {}) };
     if (now === "asked") this.write(d.squad.id, { type: "asked", at: d.createdAt, ...base, question: cut(d.question, PERSON_MAX), options: d.options });
-    else this.write(d.squad.id, { type: "answered", at: d.answeredAt ?? d.withdrawnAt ?? new Date().toISOString(), ...base, question: cut(d.question.split("\n")[0] ?? "", 200), state: d.state, ...(d.answer ? { answer: cut(d.answer, PERSON_MAX) } : {}), ...(d.declineReason ? { reason: d.declineReason } : {}) });
+    else this.write(d.squad.id, { type: "answered", at: d.answeredAt ?? d.withdrawnAt ?? new Date().toISOString(), ...base, question: cut(d.question.split("\n")[0] ?? "", 200), state: d.notice && d.state === "answered" && !d.answer ? "seen" : d.state, ...(d.answer ? { answer: cut(d.answer, PERSON_MAX) } : {}), ...(d.declineReason ? { reason: d.declineReason } : {}) });
   }
 
   /**

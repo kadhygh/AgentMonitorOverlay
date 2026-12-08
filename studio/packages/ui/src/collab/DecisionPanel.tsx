@@ -4,8 +4,19 @@ import { call, type HostLink } from "../host/client.js";
 import { keepWhere, useLiveResource } from "../host/live.js";
 import { PromptCard } from "../chat/questions/QuestionCard.js";
 
-/** Open decision requests across all tasks, kept live. */
-export function useOpenDecisions(link: HostLink) {
+/** The questions open across all tasks, kept live: what is counted as 等你回答. A 知会 (R4-23) is not one of them. */
+export function useOpenDecisions(link: HostLink): readonly DecisionRequest[] {
+  const open = useOpenCards(link);
+  return useMemo(() => open.filter((d) => !d.notice), [open]);
+}
+
+/** The 知会 nobody has put away (Notices.tsx, Focus). */
+export function useNotices(link: HostLink): readonly DecisionRequest[] {
+  const open = useOpenCards(link);
+  return useMemo(() => open.filter((d) => d.notice), [open]);
+}
+
+function useOpenCards(link: HostLink) {
   const [open] = useLiveResource<readonly DecisionRequest[]>(
     {
       load: () => call(link, "GET /api/decisions", {}, undefined, { state: "open" }),

@@ -154,6 +154,8 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 | `mode` | 人在小队页改了队员的档位（R4-14） | `squad`、`session`、`task`、`project`、`by`、`before`、`after` |
 | `answered` | 人答了、不答了，或者它自己撤回 | `squad`、`session`、`task`、`project`、`decision`、`state`（`answered` / `declined` / `withdrawn`）、`answer?`、`reason?` |
 
+知会（`decision_request` 带 `notice`，R4-23）也写这两行，带 `notice: true`；人点「知道了」时 `state` 是 `seen`，写了字是 `answered` 带 `answer`。
+
 模型用自带的工具提问（AskUserQuestion、Codex 的 request_user_input，R4-14）写同样的 `asked` / `answered`，用 `questionItem`（对话里那一条的 id）代替 `decision`；计划审阅和表单不写。
 
 读的一方遇到不认识的 `type` 跳过。`asked` / `answered` 都不叫醒领队（`woke` 不写）。

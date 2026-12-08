@@ -4,7 +4,7 @@ import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
 import { hangsUnderOf, interruptedSince, leadsTalking, noteSeen, runningSubs, subsByParent, unseenSessions, useSessionSeen, withGrants } from "../lib/sessionSeen.js";
-import { DecisionCard, useOpenDecisions } from "../collab/DecisionPanel.js";
+import { DecisionCard, squadLabel, useNotices, useOpenDecisions } from "../collab/DecisionPanel.js";
 import { liveDecisions } from "../lib/decisions.js";
 import { usePendingProposals } from "../planning/ProposalsPanel.js";
 import { useTaskPlans } from "../taskplans/TaskPlans.js";
@@ -23,6 +23,7 @@ import { usePetSkin } from "./petSkin.js";
 import { FocusEntry, isToReview, summary, TO_REVIEW } from "./FocusEntry.js";
 import { PinButton, PinnedEntry, WAITING_SUBS, WorkingEntry } from "./FocusWorking.js";
 import { StatusWord } from "./StatusWord.js";
+import { FocusNotice } from "./FocusNotice.js";
 import { FocusFew, FocusLeadWords, FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
 import { useStuckAcks } from "../squads/ack.js";
 import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
@@ -98,6 +99,7 @@ export function FocusApp() {
   const [passthrough, setPassthrough] = useState(readFocusPassthrough);
   const [seen, setSeen] = useState<ReadonlySet<string>>(() => new Set());
   const decisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
+  const openNotices = useNotices(host.kind === "ready" ? host.link : NO_LINK);
   const pending = usePendingProposals(host.kind === "ready" ? host.link : NO_LINK);
   const settings = useSettings(host.kind === "ready" ? host.link : NO_LINK);
   // Scheduler proposals belong to the planning feature (设置 → 功能).
@@ -204,6 +206,8 @@ export function FocusApp() {
   // title folded it). Opening it here no longer counts as seeing it.
   const list = [...waiting, ...finished];
   const asks = live ? liveDecisions(decisions, live.sessions) : [];
+  // 知会 (R4-23): listed, not counted as 需要你, and the robot does not call for them; the folded tile has a dot.
+  const notices = live ? liveDecisions(openNotices, live.sessions) : [];
   // A 传话 for a task since archived cannot go in: not counted, not listed (2026-11-25).
   const relays = live ? pendingRelays.filter((r) => live.tasks.some((t) => t.id === r.toTaskId && !t.archivedAt)) : [];
   // The waiting messages with an entry of their own here (a 传话's is its card).
@@ -513,8 +517,8 @@ export function FocusApp() {
           type="button"
           className={alerting && things > 0 ? "focus-mini alerting" : "focus-mini"}
           data-tone={mini.tone}
-          aria-label={`展开 Focus：${mini.title}`}
-          title={`${mini.title}（点一下展开，右键是 Focus 设置）`}
+          aria-label={`展开 Focus：${mini.title}${notices.length ? ` · 知会 ${notices.length}` : ""}`}
+          title={`${mini.title}${notices.length ? ` · 知会 ${notices.length}` : ""}（点一下展开，右键是 Focus 设置）`}
           onClick={() => setCollapsed(false)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -525,6 +529,7 @@ export function FocusApp() {
         >
           <span className="focus-mini-face">
             <img src="./icon.svg" alt="" aria-hidden="true" />
+            {notices.length > 0 && <i className="focus-mini-dot" data-testid="focus-mini-dot" />}
           </span>
           <span className="focus-mini-foot" data-testid="focus-mini-foot">
             {mini.text}
@@ -586,7 +591,7 @@ export function FocusApp() {
             </button>
           </div>
         )}
-        {(needs > 0 || working.length > 0 || pinned.length > 0 || blocks.length > 0) && (
+        {(needs > 0 || working.length > 0 || pinned.length > 0 || blocks.length > 0 || notices.length > 0) && (
           <div className="focus-list" onClickCapture={acknowledge} onClick={(e) => revealOpened(e.currentTarget, e.target)} data-testid="focus-list">
             {/* A click here acknowledges the alert, on click rather than on press: the robot going away lets the panel
                 grow, which moved the buttons between press and release and lost the click (2026-10-20). */}
@@ -636,6 +641,15 @@ export function FocusApp() {
                     goTo={goTo}
                   />
                 ))}
+              </div>
+            )}
+            {notices.length > 0 && (
+              <div className="focus-group" data-testid="focus-notices">
+                <div className="focus-group-head">知会 {notices.length}</div>
+                {notices.map((d) => {
+                  const s = state.sessions.find((x) => x.id === d.sessionId)!;
+                  return <FocusNotice key={d.id} link={link} notice={d} from={squadLabel(d) ?? title(s)} onOpen={() => goTo(d.sessionId, d.taskId)} />;
+                })}
               </div>
             )}
             {blocks.map((b) => {

@@ -48,3 +48,21 @@
 .check-row input { margin-top: 3px; }
 .check-row.done .check-text { color: var(--text-dim); text-decoration: line-through; }
 .check-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* 知会 (R4-23, Notices.tsx): over the composer, quieter than a question. */
+.notices { width: 100%; max-width: var(--chat-width); display: flex; flex-direction: column; min-width: 0; max-height: min(34vh, 300px); overflow-y: auto; scrollbar-width: thin; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel); font-size: var(--fs-sm); }
+.notices > * { flex: none; }
+.notice { min-width: 0; padding: 3px 5px 3px 10px; }
+.notice + .notice { border-top: 1px solid var(--border); }
+.notice-line { display: flex; align-items: flex-start; gap: 4px; }
+.notice-line > .btn-ghost, .notice-own > .btn-ghost { flex: none; }
+.notice-text { flex: 1; min-width: 0; padding: 3px 0; border: none; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.notice-text[data-open] { display: block; white-space: pre-wrap; }
+.notice-text > * { margin-right: 8px; }
+.notice-text > b { color: var(--text-dim); font-weight: 600; }
+.notice-tag { color: var(--text-dim); font-size: var(--fs-cap); }
+.notice-detail { display: block; margin-top: 4px; color: var(--text-dim); }
+.notice-own { display: flex; align-items: flex-end; gap: 4px; padding: 2px 0 3px; }
+.notice-own .field { flex: 1; min-width: 0; field-sizing: content; max-height: 120px; resize: none; }
+.notice-more { align-self: flex-start; padding: 2px 10px 4px; border: none; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
+.notice-more:hover { color: var(--text); }

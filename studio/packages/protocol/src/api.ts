@@ -1297,6 +1297,8 @@ export interface HostRoutes
   "POST /api/decisions/:id/answer": { req: { answer?: string; answers?: string[] }; res: DecisionRequest };
   /** 不答了 (2026-11-27): the card goes; the AI gets 「我没答：原因」 as it would an answer (a 协作's is recorded there too). */
   "POST /api/decisions/:id/decline": { req: { reason?: string }; res: DecisionRequest };
+  /** 知道了 on a 知会 (DecisionRequest.notice): put away, nothing goes to the session. Put away already: as it is. */
+  "POST /api/decisions/:id/seen": { req: void; res: DecisionRequest };
   /** Checklist items, `?taskId=` for one task; ordered by task, then position. */
   "GET /api/checklist": { req: void; res: ChecklistItem[] };
   "PATCH /api/checklist/:id": { req: { done: boolean }; res: ChecklistItem };

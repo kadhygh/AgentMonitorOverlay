@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { DecisionQuestion, Id } from "@amo-studio/protocol";
-import { asksLeadFirst, askPersonNow } from "../../core/squads.js";
+import { asksLeadFirst, askPersonNow, squadPlace } from "../../core/squads.js";
 import { HostError } from "../../core/shared.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
@@ -17,6 +17,11 @@ function askedWith(args: Record<string, unknown>): { options: unknown; questions
   const options = given.length ? given : recommend ? [recommend] : [];
   if (recommend && !options.includes(recommend)) throw new HostError("bad_request", "recommend 要和 options 里的一个写得一样");
   return { options, questions: [{ text: text(args.question), options, ...(recommend ? { recommend } : {}), ...(detail ? { detail } : {}) }] };
+}
+
+/** A 知会 (R4-23) has nothing to pick: options given with one are refused, not dropped — they may be a real question's. */
+function noOptions(args: Record<string, unknown>, why: string): void {
+  if ((Array.isArray(args.options) && args.options.length) || args.recommend) throw new HostError("bad_request", why);
 }
 
 /** The AMO MCP tools of this feature (gathered in mcp/tools.ts). */
@@ -105,8 +110,8 @@ export function collabTools({ service, caller }: ToolContext): AmoTool[] {
       name: "decision_request",
       title: "请求决策",
       description:
-        "Ask the person to decide what you should not decide alone (short options if you can). Shown in Studio and Focus; it does not block your turn: the answer comes into this conversation as a message once your turn is over. A subagent of yours (Claude's Task / Agent) does not ask: it hands back what needs the person's word, and you ask. Things changed before they answered: withdraw (the id) takes the card back, edit (the id, with question and options) replaces it. recommend: your pick, as in options; background: a line or two; item: which work.",
-      inputSchema: { question: z.string().optional(), options: z.array(z.string()).optional(), recommend: z.string().optional(), background: z.string().optional(), item: z.string().optional(), withdraw: z.string().optional(), edit: z.string().optional() },
+        "Ask the person to decide what you should not decide alone (short options if you can). The answer comes in as a message once your turn is over. Your subagents (Claude's Task / Agent) hand back what needs the person's word, and you ask. Things changed: withdraw (the id) takes the card back, edit (the id, question, options) replaces it. recommend: your pick; background: a line or two; item: which work. notice: true (no options): they must know it but need not answer, not for reports; only what they write comes back.",
+      inputSchema: { question: z.string().optional(), options: z.array(z.string()).optional(), recommend: z.string().optional(), background: z.string().optional(), item: z.string().optional(), notice: z.boolean().optional(), withdraw: z.string().optional(), edit: z.string().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
@@ -122,14 +127,20 @@ export function collabTools({ service, caller }: ToolContext): AmoTool[] {
           if (args.edit) {
             const d = service.collab.ownOpenDecision(c.sessionId, args.edit);
             if (d.cowork) throw new HostError("bad_request", `${d.id} 是协作里的卡片：用 cowork_ask 的 edit 改`);
+            if (args.notice === true && !d.notice) throw new HostError("bad_request", `${d.id} 是问题，改不成知会：撤回它，再发一张知会`);
+            if (d.notice) noOptions(args, `${d.id} 是知会，没有选项：要问就撤回它，再问一张`);
             const { options, questions } = askedWith(args);
             const next = service.collab.editDecision(d.id, args.question, options, questions, undefined, args.item as string | undefined);
-            return { id: next.id, state: next.state, note: "Changed in place (the card says 改过); the answer comes as before." };
+            return { id: next.id, state: next.state, note: d.notice ? "Changed in place (the card says 改过)." : "Changed in place (the card says 改过); the answer comes as before." };
           }
+          const notice = args.notice === true;
+          if (notice && squadPlace(service.store, c.sessionId)?.role === "lead") throw new HostError("bad_request", "你是领队：要人知道的事用 desk_tell");
           const toLead = asksLeadFirst(service.store, c.sessionId);
           if (toLead) throw new HostError("bad_request", toLead);
+          if (notice) noOptions(args, "知会没有选项：要人选就不带 notice");
           const { options, questions } = askedWith(args);
-          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, options, undefined, questions, args.item as string | undefined);
+          const d = service.collab.requestDecisionFromSession(c.sessionId, args.question, options, undefined, questions, args.item as string | undefined, notice);
+          if (notice) return { id: d.id, state: d.state, note: "Shown to the person. Go on: nothing comes back unless they write something." };
           return { id: d.id, state: d.state, note: "The answer comes into this conversation as a message once your turn is over." };
         }),
     },

@@ -138,6 +138,8 @@ interface ThreadProps {
   decisions?: readonly DecisionRequest[];
   /** Over the composer, with `decisions` among what it lists (a 领队's, squads/LeadDock): they do not pop up over the conversation then. */
   askDock?: ReactNode;
+  /** Over the composer, after the questions: the 知会 (collab/Notices). */
+  notices?: ReactNode;
   /** A 领队's: its 队员's turns are in 小队动态 over the conversation (squads/LeadFeed), unless 全部按时间看. */
   leadTalk?: LeadTalkView | null;
   onSquadJump?(sessionId: string): void;
@@ -154,7 +156,7 @@ interface ThreadProps {
 const NO_DECISIONS: readonly DecisionRequest[] = [];
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
   const told = leadTalk?.squad.lead.told;
@@ -892,6 +894,7 @@ ${d}` : back));
             />
           )}
           {!readOnly && askDock}
+          {!readOnly && notices}
           <BackgroundTasks link={link} sessionId={session.id} items={items} readOnly={readOnly || isRemote} onError={(text) => onError?.(text)} />
           {!readOnly && !isRemote && <WakeBar link={link} session={session} />}
           {!readOnly && !isRemote && <ContextHint link={link} session={session} context={stats.context} items={items} busy={generating || compacting} onCompact={() => void runCommand(COMPACT, "")} />}

@@ -382,3 +382,80 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await box.press("Enter");
   await expect(recap).toHaveCount(0, { timeout: 15_000 });
 });
+
+test("知会 (R4-23): over the 队员's and the 领队's composer and in Focus, below the questions and not counted; 知道了 sends nothing, a line written goes in", async () => {
+  test.setTimeout(240_000);
+  const { s, squad, lead, idle, texts, items, tool, member } = await withSquad();
+  const { page, app } = s;
+  const squadPage = page.getByTestId("squad-page");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const r1 = await member("R1 · 列表的筛选", "先看看");
+  const notices = squadPage.getByTestId("notices");
+  const notice = notices.getByTestId("notice");
+  await tool(r1, "decision_request", { notice: true, question: "旧的筛选接口这周五停用，名字还叫 filterLegacy 的两处调用我已经换掉了。要是你自己的脚本里还有用到它的地方，周五之前要改成新的写法，不然会报错。改法和以前一样，只是多传一个排序的参数，默认按时间排。", background: "换掉的两处：列表页、导出。" });
+  await expect(notice).toHaveCount(1, { timeout: 30_000 });
+  await idle(r1);
+  await tool(r1, "decision_request", { notice: true, question: "测试数据挪到了 fixtures/list。" });
+  await expect(notice).toHaveCount(2, { timeout: 30_000 });
+  await expect(notice.first()).toContainText("R1 · 列表的筛选");
+  await expect(squadPage.getByTestId("lead-dock")).toHaveCount(0);
+
+  // A question stands over them, and is the only thing counted.
+  await tool(lead.id, "decision_request", { question: "今天发还是明天发？", options: ["今天发", "明天发"], item: "R9 · 发版" });
+  const dock = squadPage.getByTestId("lead-dock");
+  await expect(dock.getByTestId("lead-asks-fold")).toContainText("等你回答 1", { timeout: 30_000 });
+  expect((await dock.boundingBox())!.y).toBeLessThan((await notices.boundingBox())!.y);
+  await screenshot(app, "studio", "notice-lead", page);
+  await dark(page, () => screenshot(app, "studio", "notice-lead-dark", page));
+  await dock.getByTestId("lead-opt").first().click();
+  await expect(dock).toHaveCount(0);
+
+  // Focus: a group of its own; nothing 需要你 for them.
+  const focusOpening = app.waitForEvent("window", { predicate: (w) => w.url().endsWith("#focus") });
+  await page.getByTestId("focus-toggle").click();
+  const focus = await focusOpening;
+  const rows = focus.getByTestId("focus-notice");
+  await expect(rows).toHaveCount(2);
+  await expect(focus.getByTestId("focus-decision")).toHaveCount(0);
+  await screenshot(app, "studio", "notice-focus", focus, "focus");
+  await dark(focus, () => screenshot(app, "studio", "notice-focus-dark", focus, "focus"));
+  // Folded, the tile's number stays what needs the person; a dot says there is something to read.
+  await focus.getByTestId("focus-compact").click();
+  await expect(focus.getByTestId("focus-mini-dot")).toBeVisible();
+  await screenshot(app, "studio", "notice-focus-tile", focus, "focus");
+  await focus.getByTestId("focus-mini").click();
+
+  // 知道了 in Focus: gone everywhere, and neither the 队员 nor the 领队 hears of it.
+  await idle(r1);
+  await idle(lead.id);
+  const had = [(await items(r1)).length, (await texts(lead.id)).length];
+  await rows.filter({ hasText: "fixtures/list" }).getByTestId("focus-notice-seen").click();
+  await expect(rows).toHaveCount(1);
+  await expect(notice).toHaveCount(1);
+  await page.waitForTimeout(1500);
+  expect([(await items(r1)).length, (await texts(lead.id)).length]).toEqual(had);
+
+  // Its own window, narrow: the whole text opens, and what is written goes into its conversation.
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
+  await page.evaluate((id) => void (window as unknown as { amo: { openInWorkbench(x: unknown): Promise<unknown> } }).amo.openInWorkbench({ sessionId: id }), r1);
+  await expect(squadPage.getByTestId("notice")).toHaveCount(1);
+  await expect(squadPage.getByTestId("notice")).not.toContainText("R1 · 列表的筛选");
+  await squadPage.getByTestId("squad-window").click();
+  const win = await opening;
+  await win.setViewportSize({ width: 420, height: 640 }).catch(() => undefined);
+  const own = win.getByTestId("notice");
+  await expect(own).toHaveCount(1, { timeout: 30_000 });
+  await screenshot(app, "studio", "notice-narrow", win, "desk-win");
+  await own.getByTestId("notice-text").click();
+  await expect(own).toContainText("换掉的两处：列表页、导出。");
+  await own.getByTestId("notice-write").click();
+  await own.getByLabel("回一句").fill("我的脚本里有一处，你一起改了");
+  await expect(own.getByTestId("notice-seen")).toHaveCount(0);
+  await screenshot(app, "studio", "notice-narrow-open", win, "desk-win");
+  await dark(win, () => screenshot(app, "studio", "notice-narrow-open-dark", win, "desk-win"));
+  await own.getByTestId("notice-send").click();
+  await expect(own).toHaveCount(0);
+  await expect.poll(async () => (await texts(r1)).at(-1), { timeout: 30_000 }).toContain("我回一句：我的脚本里有一处，你一起改了");
+  await clickClosing(win, win.getByTestId("desk-win-close"));
+});

@@ -180,11 +180,11 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
    * `cowork`: a 协作 主控's question to its own person (teamrelay/cowork.ts ask, 2026-11-26). `questions`: a card of several
    * (DecisionRequest.questions; at most 10, the rest is the AI's to ask later).
    */
-  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[], itemIn?: string): DecisionRequest {
+  requestDecisionFromSession(sessionId: Id, questionIn: unknown, optionsIn: unknown, cowork?: DecisionCowork, questionsIn?: DecisionQuestion[], itemIn?: string, notice = false): DecisionRequest {
     const s = this.requireSession(sessionId);
     // 小队 (R3-4 A4): which 小队 and 哪件事, copied now (the session may leave it before the person answers).
     const squad = onItem(squadTag(this.store, sessionId), itemIn);
-    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(cowork ? { cowork } : {}), ...(squad ? { squad } : {}) };
+    const d: DecisionRequest = { id: newId("dec"), sessionId, taskId: s.taskId, topicId: s.topicId, ...decisionCard(questionIn, optionsIn, questionsIn), state: "open", answer: null, createdAt: new Date().toISOString(), answeredAt: null, ...(notice ? { notice: true as const } : {}), ...(cowork ? { cowork } : {}), ...(squad ? { squad } : {}) };
     this.store.putDecision(d);
     this.publish({ type: "decision.upserted", decision: d });
     return d;
@@ -200,6 +200,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (!d || d.sessionId !== sessionId) throw new HostError("not_found", `这个会话没有问过 ${id || "（没写编号）"} 这张卡片：写 decision_request 返回的 id（dec-…）`);
     if (d.state === "open") return d;
     const again = "情况变了就再问一张。";
+    if (d.notice && d.state === "answered" && !d.answer) throw new HostError("conflict", `${d.id} 人已经点了「知道了」，撤不回也改不了。情况变了、人必须知道时再发一张。`);
     if (d.state === "answered") throw new HostError("conflict", `${d.id} 已经答了，撤不回也改不了（答案进你的对话）。${again}`);
     if (d.state === "declined") throw new HostError("conflict", `${d.id} 人已经不答了${d.declineReason ? `（${d.declineReason}）` : ""}。${again}`);
     throw new HostError("conflict", `${d.id} 已经撤回了。`);
@@ -237,6 +238,8 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (!d) throw new HostError("not_found", `decision ${id} not found`);
     if (d.state !== "open") throw new HostError("conflict", d.state === "withdrawn" ? "这个问题已经收起了" : "this decision was already answered");
     const reason = typeof reasonIn === "string" ? reasonIn.trim().slice(0, 500) : "";
+    // A window that does not know 知会 draws it as a question: its 不答了 is 知道了, with a reason it is what they wrote.
+    if (d.notice) return reason ? this.answerDecision(id, reason) : this.seeNotice(id);
     const c = d.cowork;
     const why = reason ? `：${reason}` : "（没写原因）";
     const said = c
@@ -247,6 +250,21 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     this.store.putDecision(next);
     this.publish({ type: "decision.upserted", decision: next });
     this.deliverAnswer(next);
+    return next;
+  }
+
+  /**
+   * 知道了 on a 知会 (R4-23, 2026-12-08): put away everywhere and kept as seen. No mail is made, so there is nothing to put
+   * into the conversation now, after its turn, or by the next Host (watchAnswers goes by mailId).
+   */
+  seeNotice(id: Id): DecisionRequest {
+    const d = this.store.getDecision(id);
+    if (!d) throw new HostError("not_found", `decision ${id} not found`);
+    if (!d.notice) throw new HostError("bad_request", "这是要回答的问题，不是知会");
+    if (d.state !== "open") return d;
+    const next: DecisionRequest = { ...d, state: "answered", answeredAt: new Date().toISOString() };
+    this.store.putDecision(next);
+    this.publish({ type: "decision.upserted", decision: next });
     return next;
   }
 
@@ -268,7 +286,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     // A 协作 gate's card repeats the whole question (the 推断回答 listed too): the answer names it by its title, and says Studio
     // records it in the 协作 itself (cowork.ts recordDecision) so the AI does not post it again.
     const c = d.cowork;
-    const said = c ? `针对协作「${c.coworkTitle}」的${c.gate ? "确认" : "提问"}「${c.title}」（${c.gateLabel}），我的回答：${answers && answers.length > 1 ? "\n" : ""}${answer}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发一遍；是确认就照做，不是就按我说的改。）` : `针对你的问题「${d.question}」，我的决定：${answer}`;
+    const said = c ? `针对协作「${c.coworkTitle}」的${c.gate ? "确认" : "提问"}「${c.title}」（${c.gateLabel}），我的回答：${answers && answers.length > 1 ? "\n" : ""}${answer}\n（Studio 会把这句记回协作的${c.matterNo ? `事项 ${c.matterNo}` : "群聊"}，你不用再发一遍；是确认就照做，不是就按我说的改。）` : d.notice ? `你知会我的「${d.question.split("\n")[0]}」，我回一句：${answer}` : `针对你的问题「${d.question}」，我的决定：${answer}`;
     const mail = this.sendMail(null, { kind: "session", sessionId: d.sessionId }, said, { via: "answer", hold: true });
     const next: DecisionRequest = { ...d, state: "answered", answer, answeredAt: new Date().toISOString(), mailId: mail.id, ...(answers ? { answers } : {}) };
     this.store.putDecision(next);

@@ -707,6 +707,67 @@ describe("小队 第二批", () => {
     expect((await tool(member.id, "decision_request", { question: "领队不在了", options: [] })).error).toBe(false);
   }, 30_000);
 
+  it("知会 (R4-23): 知道了 sends nothing, now or from the next Host; what is written goes in; no question of the 小队's; 自动 and the 领队 are kept from it", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const member = await service.desk.startSession(lead.id, { text: "修列表", mode: "semi", item: "R4-2 · 列表" });
+    await answered(member.id);
+    const notice = async (args: Record<string, unknown>) => {
+      const out = await tool(member.id, "decision_request", { notice: true, ...args });
+      expect(out.error, out.text).toBe(false);
+      return (JSON.parse(out.text) as { id: string }).id;
+    };
+    const standing = () => service.desk.squadsView().squads.find((q) => q.id === squad.id)!.sessions.find((x) => x.sessionId === member.id)!.state;
+    const before = standing();
+    const [toMember, toLead] = [userTexts(member.id).length, userTexts(lead.id).length];
+    const turns = () => servers.fakes.get("p-ds")!.calls.filter((c) => c.method === "turn/start").length;
+    const started = turns();
+
+    const seen = await notice({ question: "旧接口下周停", background: "两处还在用" });
+    expect(store.getDecision(seen)).toMatchObject({ notice: true, state: "open", options: [], questions: [{ detail: "两处还在用" }], squad: { item: "R4-2 · 列表" } });
+    expect(standing()).toBe(before);
+    expect(before).not.toBe("asking");
+    // Its own to change; with options it would be a question.
+    expect(await tool(member.id, "decision_request", { notice: true, question: "x", options: ["知道了"] })).toMatchObject({ error: true });
+    expect(await tool(member.id, "decision_request", { edit: seen, question: "x", options: ["a"] })).toMatchObject({ error: true });
+    expect((await tool(member.id, "decision_request", { edit: seen, question: "旧接口这周五停" })).error).toBe(false);
+    expect(store.getDecision(seen)).toMatchObject({ notice: true, question: "旧接口这周五停", editedAt: expect.any(String) });
+
+    expect(service.collab.seeNotice(seen)).toMatchObject({ state: "answered", answer: null, answeredAt: expect.any(String) });
+    // Pressed in two windows; and an older window's 不答了.
+    expect(service.collab.seeNotice(seen)).toEqual(store.getDecision(seen));
+    const old = await notice({ question: "日志挪了地方" });
+    expect(service.collab.declineDecision(old, undefined)).toMatchObject({ state: "answered", answer: null });
+    const back = await notice({ question: "发错了" });
+    expect((await tool(member.id, "decision_request", { withdraw: back })).error).toBe(false);
+    expect((await tool(member.id, "decision_request", { withdraw: seen })).text).toContain("知道了");
+    const next = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+    await new Promise((r) => setTimeout(r, 300));
+    next.desk.close();
+    expect([userTexts(member.id).length, userTexts(lead.id).length, turns()]).toEqual([toMember, toLead, started]);
+    expect(store.listMail({ states: ["unread"] })).toEqual([]);
+    expect(reportLines(folder, squad.id).filter((l) => l.decision === seen)).toMatchObject([{ type: "asked", notice: true }, { type: "answered", notice: true, state: "seen" }]);
+
+    // Written on: as an answer. A question is not put away by 知道了.
+    service.collab.answerDecision(await notice({ question: "下周一发版" }), "改成周二");
+    await until(() => userTexts(member.id).some((t) => t.includes("你知会我的「下周一发版」，我回一句：改成周二")));
+    await answered(member.id);
+    const asked = JSON.parse((await tool(member.id, "decision_request", { question: "发吗？", options: ["知道了"] })).text) as { id: string };
+    expect(store.getDecision(asked.id)!.notice).toBeUndefined();
+    expect(() => service.collab.seeNotice(asked.id)).toThrow(/不是知会/);
+    expect(standing()).toBe("asking");
+    expect(await tool(member.id, "decision_request", { edit: asked.id, notice: true, question: "发了" })).toMatchObject({ error: true });
+
+    const kept = await tool(lead.id, "decision_request", { notice: true, question: "x" });
+    expect(kept).toMatchObject({ error: true, text: expect.stringContaining("desk_tell") });
+    service.desk.updateMember(member.id, { mode: "auto" });
+    expect(await tool(member.id, "decision_request", { notice: true, question: "x" })).toMatchObject({ error: true, text: expect.stringContaining(lead.id) });
+    await service.sessions.sendMessage(member.id, "有事直接告诉我");
+    await answered(member.id);
+    await notice({ question: "那我直接说" });
+  }, 30_000);
+
   it("小队动态 (R4-14): what the 领队 told a 队员 is there whole, without Studio's card; what had to wait says when it was read", async () => {
     const { dispatch } = await ready();
     const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });

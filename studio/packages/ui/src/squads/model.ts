@@ -1,4 +1,5 @@
 import { nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type StateSnapshot } from "@amo-studio/protocol";
+import { liveDecisions } from "../lib/decisions.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): how a 小队 is drawn — on its page, in the left column, the task
 // list and Focus — out of StateSnapshot.squads (who, their 事项, how they stand) and the live sessions. Pure, so all of
@@ -135,6 +136,20 @@ export function leadAsks(now: Pick<SquadNow, "people">, decisions: readonly Deci
     });
   const stopped = now.people.filter((x) => x.p.role !== "lead" && x.s?.status === "awaiting-answer").map((x): LeadAsk => ({ key: x.p.sessionId, x, own: false, card: null, about: personName(x.p).main }));
   return [...cards, ...stopped];
+}
+
+/** The 知会 (R4-23) over a session's composer, oldest first: its own; over a 领队's, those of its whole 小队. */
+export function noticesFor(sessionId: string, led: SquadView | null | undefined, sessions: readonly Session[], notices: readonly DecisionRequest[]): DecisionRequest[] {
+  const from = new Set([sessionId, ...(led?.sessions ?? []).map((p) => p.sessionId)]);
+  return liveDecisions(notices, sessions)
+    .filter((d) => from.has(d.sessionId))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** Which work of the 小队 a 知会 is about, else whose it is. */
+export function noticeAbout(d: DecisionRequest, led: SquadView): string {
+  const p = led.sessions.find((x) => x.sessionId === d.sessionId);
+  return d.squad?.item ? nameLine(d.squad.item) : p ? personName(p).main : "队员";
 }
 
 /** 「6 个队员 · 2 在跑 · 1 等后台 · 1 要你」; `brief` leaves out how many there are. */
