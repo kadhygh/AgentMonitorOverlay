@@ -141,6 +141,17 @@ test("问题页: sign in, report with a screenshot, the AI asks, answer, 发布�
   await look(page);
   await expect(page.getByTestId("issues-build")).toContainText("上次打包停在「打包」", { timeout: 15_000 });
   await expect(page.locator("#stages .st-bad .stage-name")).toHaveText("! 打包");
+  // Master moved during the next build (R4-33, 2026-12-08): nothing sent and nothing wrong — said so, no step marked as
+  // failed, and its row in the table is neither 成功 nor 失败.
+  await ai(me.key, "POST", "/api/issues/release/build", { start: { label: "AMO Studio 0.9.19", steps: ["类型检查", "单测", "提交版本", "打包", "发布"] } });
+  await ai(me.key, "POST", "/api/issues/release/build", { step: 2 });
+  await ai(me.key, "POST", "/api/issues/release/build", { end: { ok: null, message: "master 在打包途中往前走了（1f974cb → f5278db），这次不发，下一次重来" } });
+  await look(page);
+  await expect(page.getByTestId("issues-build")).toContainText("上次没发", { timeout: 15_000 });
+  await expect(page.getByTestId("issues-build")).toContainText("下一次重来");
+  await expect(page.locator("#stages .st-bad")).toHaveCount(0);
+  await expect(page.getByTestId("issues-build-row").first()).toContainText("○ 没发");
+  await page.screenshot({ path: join(shots, "I12-build-skipped.png") });
   await page.locator("#history summary").click();
 
   // A longer issue folds the entries between the report and the last few; 展开 shows them.
