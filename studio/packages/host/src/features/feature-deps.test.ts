@@ -32,6 +32,8 @@ const GRAPH: Record<string, string[]> = {
   projects: ["tasks"],
   relays: ["collab", "sessions", "tasks"],
   remote: ["attachments", "channels", "chatfiles", "gitreview", "mcp", "openin", "prompttemplates", "sessions", "tasks", "viewpacks"],
+  // 保留时间 (R4-19, 2026-12-08): asks each what it still uses before a task is archived or deleted.
+  retention: ["config", "datamgmt", "desk", "duty", "sessions", "tasks", "teamrelay"],
   review: ["sessions"],
   scratchpad: ["attachments"],
   sessions: ["attachments", "collab", "config", "guide", "mcp", "remote", "review", "tasks"],

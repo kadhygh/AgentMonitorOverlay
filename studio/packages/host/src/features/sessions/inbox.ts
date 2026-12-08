@@ -350,6 +350,11 @@ export class SessionInbox extends Feature {
     return this.known;
   }
 
+  /** The sessions with messages still waiting to go in. */
+  waiting(): Id[] {
+    return [...this.ids()];
+  }
+
   private remember(sessionId: Id): void {
     const ids = this.ids();
     if (ids.has(sessionId)) return;

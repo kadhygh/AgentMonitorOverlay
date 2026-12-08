@@ -10,6 +10,7 @@ import { DevUiSection } from "./DevUi.js";
 import { EXPERIMENTAL_PAGES, ExperimentalPage, ExperimentalSection, shortLabel, useExperimental } from "./ExperimentalSection.js";
 import { ScratchpadSettings } from "../scratchpad/ScratchpadSettings.js";
 import { DataPage } from "./DataPage.js";
+import { RetentionSection } from "./RetentionSection.js";
 import { TasksPage } from "./TasksPage.js";
 import { QuotaPage } from "./QuotaPage.js";
 import { StatsPage } from "./StatsPage.js";
@@ -330,6 +331,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
             )}
             {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
             {page === "tasks" && <TasksPage link={link} settings={settings} />}
+            {page === "data" && <RetentionSection link={link} />}
             {page === "data" && <DataPage link={link} state={state} settings={settings} />}
             {page === "duty" && <DutyPage link={link} state={state} />}
             {page === "mcp" && <McpPage link={link} />}

@@ -322,6 +322,17 @@ export function TaskList({
           <ArchivedTasks tasks={state.tasks} sessions={state.sessions} workspaces={state.workspaces} topics={state.topics} projectGroups={projectGroups} onOpen={onOpen} />
         </div>
       </div>
+      {!undo && settings?.autoArchived && (
+        <div className="tl-undo" role="status" data-testid="auto-archived-bar">
+          自动归档了 {settings.autoArchived.taskIds.length} 个任务
+          <button type="button" className="link-btn primary" onClick={() => void call(link, "POST /api/retention/notice", {}, { undo: true }).catch(fail)} data-testid="auto-archived-undo">
+            撤销
+          </button>
+          <button type="button" className="link-btn" aria-label="关掉" onClick={() => void call(link, "POST /api/retention/notice", {}, { undo: false }).catch(fail)}>
+            ×
+          </button>
+        </div>
+      )}
       {undo && (
         <div className="tl-undo" role="status" data-testid="list-undo-bar">
           已归档 {undo.ids.length} 个任务

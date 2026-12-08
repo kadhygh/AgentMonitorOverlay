@@ -38,3 +38,8 @@ export function writeSessionDraft(sessionId: string | null | undefined, text: st
     // an entry from an older version that does not sort: not kept this time
   }
 }
+
+/** The sessions with a kept draft, for 自动归档 and 自动删除 to leave alone (R4-19). */
+export function sessionsWithDraft(): string[] {
+  return Object.keys(readAll()).sort();
+}

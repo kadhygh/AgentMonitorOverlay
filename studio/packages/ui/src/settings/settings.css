@@ -291,3 +291,11 @@
 .settings-heading.data-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .settings-heading.data-heading .btn-ghost { font-family: var(--font-ui); font-weight: 400; }
 .auto-title-extra textarea { flex: 1; min-height: 52px; padding: 6px 10px; height: auto; resize: vertical; font: inherit; font-size: var(--fs-sm); }
+/* 数据管理 → 保留时间 (R4-19). */
+.settings-label .field.retention-days { display: inline-block; width: 72px; height: var(--ctl-s, 26px); margin: 0 4px; padding: 2px 8px; }
+.retention-days[aria-invalid="true"] { border-color: var(--error); }
+.retention-sub { padding-left: 22px; }
+.retention-names { margin-top: 4px; }
+.retention-names summary { cursor: pointer; color: var(--text-dim); }
+.retention-names ul { max-height: 200px; overflow: auto; margin: 4px 0 0; padding-left: 16px; }
+.retention-names .data-meta { margin-left: 6px; }

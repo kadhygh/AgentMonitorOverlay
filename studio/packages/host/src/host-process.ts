@@ -428,6 +428,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
       launcher: options.launcher ?? new WindowsTerminalLauncher(),
       credentials,
       localClaudeHome,
+      claudeHome: paths.claudeHome,
       claudeConfigFile: options.claudeConfigFile ?? personClaudeConfig(localClaudeHome, !!options.localClaudeHome || !!(options.claudeBaseEnv ?? process.env).CLAUDE_CONFIG_DIR?.trim()),
       ...(options.codexEnv?.CODEX_HOME ? { codexHome: options.codexEnv.CODEX_HOME } : {}),
       claudeAccounts,
@@ -478,6 +479,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
     if (options.remote) service.remote.start(options.remote);
     // 值守 (2026-10-31): its clock runs in every Host; without items it does nothing.
     service.duty.start();
+    service.retention.start();
     // 待我处理's patrol (2026-11-24): every 2 minutes; without sources it does nothing.
     service.pending.start();
     const info: HostInfo = { url: http.url, port: http.port, pid: process.pid, startedAt: new Date().toISOString() };
@@ -518,6 +520,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
         stopped = true;
         clearInterval(pruning);
         service.duty.stop();
+        service.retention.stop();
         service.pending.stop();
         service.teamRelay.stop();
         service.remote.stop();

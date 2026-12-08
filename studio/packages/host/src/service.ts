@@ -46,6 +46,7 @@ import { TitlesFeature } from "./features/titles/service.js";
 import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
+import { RetentionFeature } from "./features/retention/service.js";
 import { StatsFeature } from "./features/stats/service.js";
 import { AccountsFeature } from "./features/accounts/service.js";
 import { ChannelsFeature } from "./features/channels/service.js";
@@ -96,6 +97,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly chatFiles: ChatFilesFeature = new ChatFilesFeature(this);
   readonly cli: CliFeature = new CliFeature(this);
   readonly data: DataFeature = new DataFeature(this);
+  /** 保留时间 (R4-19): 自动归档, 自动删除, Claude's own days. */
+  readonly retention: RetentionFeature = new RetentionFeature(this);
   readonly stats: StatsFeature = new StatsFeature(this);
   readonly channels: ChannelsFeature = new ChannelsFeature(this);
   readonly dsh: DshFeature = new DshFeature(this);
@@ -136,6 +139,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
       commonDir?: string;
       /** The person's Claude Code config dir (设置 → 模型 shows whether it holds a login); default theirs, ~/.claude. */
       localClaudeHome?: string;
+      /** Studio's own Claude config dir (third-party channels run on it). */
+      claudeHome?: string;
       /** The person's Claude Code config file (~/.claude.json, or in their CLAUDE_CONFIG_DIR): MCP 设置 reads their servers there. */
       claudeConfigFile?: string;
       /** The Codex home its app-servers run with (tests: a stand-in); default CODEX_HOME or ~/.codex. 设置 → 模型 reads GPT's address there. */

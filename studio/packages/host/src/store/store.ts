@@ -541,6 +541,11 @@ export class Store extends DocumentStore {
     return { count: rows.length, last: rows.length ? Number(rows.at(-1)!.seq) : null, attachmentIds: attachmentsIn(rows.map((r) => r.body)) };
   }
 
+  /** How big a session's conversation is, without reading it. */
+  itemBytes(sessionId: Id): number {
+    return Number((this.db.prepare("SELECT COALESCE(SUM(octet_length(body)), 0) AS n FROM items WHERE session_id = ?").get(sessionId) as Row).n);
+  }
+
   /** Deletes a session's items up to `seq` (itemBatch's `last`). */
   deleteItemsThrough(sessionId: Id, seq: number): void {
     this.db.prepare("DELETE FROM items WHERE session_id = ? AND seq <= ?").run(sessionId, seq);

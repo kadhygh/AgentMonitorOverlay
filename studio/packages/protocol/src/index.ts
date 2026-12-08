@@ -21,6 +21,7 @@ export * from "./chatfiles.js";
 export * from "./questions.js";
 export * from "./cli.js";
 export * from "./datamgmt.js";
+export * from "./retention.js";
 export * from "./channels.js";
 export * from "./maintenance.js";
 export * from "./viewpacks.js";

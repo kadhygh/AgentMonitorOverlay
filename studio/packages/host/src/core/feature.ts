@@ -37,6 +37,7 @@ export type FeatureName =
   | "chatFiles"
   | "cli"
   | "data"
+  | "retention"
   | "stats"
   | "channels"
   | "dsh"

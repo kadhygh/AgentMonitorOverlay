@@ -6,6 +6,7 @@ import type { ChannelRoutes } from "./channels.js";
 import type { ChatFileRoutes } from "./chatfiles.js";
 import type { CliRoutes } from "./cli.js";
 import type { DataRoutes } from "./datamgmt.js";
+import type { AutoArchived, RetentionRoutes } from "./retention.js";
 import type { DutyRoutes } from "./duty.js";
 import type { LocalMailRoutes } from "./localmail.js";
 import type { FileRoutes } from "./files.js";
@@ -478,6 +479,8 @@ export interface StudioSettings {
   pinnedTasks: Id[];
   /** 自动命名 (设置 → 任务). */
   autoTitle: AutoTitleSettings;
+  /** 自动归档 (R4-19): what it took, for the task list's 撤销; null or absent: nothing to show. */
+  autoArchived?: AutoArchived | null;
 }
 
 /**
@@ -951,6 +954,7 @@ export interface HostRoutes
     PromptTemplateRoutes,
     QuestionRoutes,
     RemoteRoutes,
+    RetentionRoutes,
     ViewPackRoutes {
   "GET /api/state": { req: void; res: StateSnapshot };
   /**

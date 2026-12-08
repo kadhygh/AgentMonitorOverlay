@@ -21,6 +21,7 @@ import { setQuickModels } from "./lib/recents.js";
 import { TopBar, useFocusToggle, ViewBar } from "./shell/TopBar.js";
 import { HOME, withOrigin, type View, type ViewContext, type ViewDef } from "./shell/views.js";
 import { setListFilter, useListFilter } from "./board/listPrefs.js";
+import { useDraftReport } from "./shell/draftReport.js";
 import { scopeOfChips } from "./shell/filter.js";
 import { readPlace, savePlace } from "./shell/lastPlace.js";
 import { SearchBox } from "./shell/SearchBox.js";
@@ -141,6 +142,7 @@ export function App() {
   // 远程 (2026-10-29): the top bar's button — 「远程 · N 在线」, a dot while something waits.
   const remoteState = useRemote(host.kind === "ready" ? host.link : null);
   // 值守 (2026-10-31): kept live for the top bar, its dialog and the marks on tasks and sessions.
+  useDraftReport(host.kind === "ready" ? host.link : null);
   useDutyWatch(host.kind === "ready" ? host.link : null);
   const duty = useDuty();
   const [dutyOpen, setDutyOpen] = useState(false);
