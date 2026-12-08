@@ -42,7 +42,7 @@
         { "label": "数据目录怎么定", "path": "studio/packages/app/src/paths.ts", "anchor": "export function resolveDataDir" }
       ],
       "related": ["host.structure", "studio.settingsMisc"],
-      "next": ["studio/packages/host/src/store/kv-keys.test.ts"]
+      "next": ["studio/packages/host/src/store/kv-keys.test.ts", "studio/plans/session-storage.md"]
     },
     {
       "id": "host.agentMcp",
