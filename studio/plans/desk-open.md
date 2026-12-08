@@ -1,6 +1,6 @@
 # 工作台开放：自己写角色，服务能推动流程（R4-26）
 
-> 状态：**待确认**（2026-12-08 出的方案，没写产品代码）。要用户定的 4 条在「要你定的」。给人看的版本是旁边的 `desk-open.html`（不进 git）。工作台本身见 `plans/desk.md`，小队见 `plans/desk-squads.md`，服务见 `plans/done/desk-components.md`。
+> 状态：**待确认，先不做**（2026-12-08 出的方案，没写产品代码；用户当天看到要定的 4 条后说「先不做，我再想想」）。4 条都没定，在「要你定的」，重新谈时从那里接着。给人看的版本是旁边的 `desk-open.html`（不进 git）。工作台本身见 `plans/desk.md`，小队见 `plans/desk-squads.md`，服务见 `plans/done/desk-components.md`。
 
 ## 用户说的（12-08）
 
