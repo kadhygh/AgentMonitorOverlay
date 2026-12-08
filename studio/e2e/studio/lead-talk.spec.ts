@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { selectAndRelease } from "../support/selection.js";
-import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { clickClosing, launchStudio, screenshot, turnOver, type Studio } from "../support/studio.js";
 
 let studio: Studio | undefined;
 
@@ -54,7 +54,7 @@ async function withSquad() {
 
 test("领队输入框上面: its questions and its 队员's as cards answered in place, 卡住 as a red line; a 队员's 档位 shown and changed", async () => {
   test.setTimeout(300_000);
-  const { s, squad, lead, idle, who, send, texts, tool, member } = await withSquad();
+  const { s, squad, lead, idle, who, send, items, texts, tool, member } = await withSquad();
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
   await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
@@ -94,9 +94,11 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   await expect(asks).toHaveCount(3, { timeout: 60_000 });
   await expect(asks.filter({ hasText: "R3 · 导入器重试" })).toContainText("导入失败时要怎么重试");
   await idle(lead.id);
+  // Each once the turn before is over: right after a send the 领队 can still read as idle, and the next one would go into that turn.
+  let replies = (await items(lead.id)).filter((i) => i.type === "agent" && !i.streaming).length;
   for (const n of [4, 5]) {
     await tool(lead.id, "decision_request", { question: `第 ${n} 件要不要一起做？`, options: ["做", "不做"], item: `R${n} · 小修` });
-    await idle(lead.id);
+    await turnOver(s, lead.id, ++replies);
   }
   await expect(dock.getByTestId("lead-asks-fold")).toContainText("等你回答 5", { timeout: 30_000 });
   await expect(asks).toHaveCount(3);
