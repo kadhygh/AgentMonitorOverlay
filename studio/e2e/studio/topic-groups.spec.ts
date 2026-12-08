@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import type { Session, SessionItem, Topic, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import type { Session, Topic, Workspace } from "@amo-studio/protocol";
+import { launchStudio, screenshot, turnOver, type Studio } from "../support/studio.js";
 
 // 专题分组 (2026-10-27): topics go into groups the way projects do — from their right-click menu or by dragging onto a
 // group's heading; a folded group shows a dot when a question waits on one of its canvases. Project groups stay apart.
@@ -58,10 +58,9 @@ test("topics go into groups from their menu or by dragging; a folded group shows
     // A topic's 执行 loads 画布审阅 first (AMO MCP 瘦身, 2026-11-26; Codex: listed from its next turn).
     firstSession: { profileId: "codex-mock", text: `[[mcp: amo_tools {"load":["canvasreview"]}]]` },
   });
-  const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length;
-  await expect.poll(replies, { timeout: 60_000 }).toBe(1);
+  await turnOver(studio, session.id, 1);
   await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_items_post ${JSON.stringify({ items: [{ title: "一条" }] })}]]` });
-  await expect.poll(replies, { timeout: 60_000 }).toBe(2);
+  await turnOver(studio, session.id, 2);
   await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_callout ${JSON.stringify(ask)}]]` });
   await expect(nav.getByTestId("topic-group-Studio").getByTestId("group-alert")).toBeVisible({ timeout: 60_000 });
   await nav.getByTestId("topic-group-Studio").click();

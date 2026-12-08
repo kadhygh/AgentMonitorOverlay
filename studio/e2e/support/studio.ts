@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
+import type { SessionItem, StateSnapshot } from "@amo-studio/protocol";
 import { programLaunch } from "./packed.js";
 import { fakeAcpAgent, fakeAgyAgent, keepStudioPort, MOCK_MODEL_CATALOG, removeTempDir, startMockAnthropic, startMockModel, type ClaudeMockServer, type MockModelServer } from "@amo-studio/testkit";
 
@@ -316,4 +317,18 @@ export async function confirmBookmarkNote(page: Page, note = ""): Promise<void> 
   if (note) await dialog.getByTestId("bookmark-note-text").fill(note);
   await dialog.getByTestId("bookmark-note-ok").click();
   await expect(dialog).toHaveCount(0);
+}
+
+/**
+ * Waits for the session's turn to be over, with `replies` replies in all. Its reply shows a moment before the turn ends: a
+ * message sent on seeing it goes into that turn, where Codex does not have the tools amo_tools just loaded (it lists them
+ * from the next one) — topic-groups' question never came (R4-36, 2026-12-09: 11 of 12 when sent at once).
+ */
+export async function turnOver(studio: Studio, sessionId: string, replies: number): Promise<void> {
+  const now = async () => {
+    const session = (await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === sessionId);
+    const items = await studio.api<SessionItem[]>("GET", `/api/sessions/${sessionId}/items`);
+    return { running: session?.status === "running", replies: items.filter((i) => i.type === "agent" && !i.streaming).length };
+  };
+  await expect.poll(now, { timeout: 60_000 }).toEqual({ running: false, replies });
 }

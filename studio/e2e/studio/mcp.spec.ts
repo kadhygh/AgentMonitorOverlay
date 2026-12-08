@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasDoc, Session, SessionItem, Task, Workspace, Topic } from "@amo-studio/protocol";
-import { launchStudio, screenshot, type Studio } from "../support/studio.js";
+import { launchStudio, screenshot, turnOver, type Studio } from "../support/studio.js";
 
 // Managed sessions get the AMO MCP automatically: a Codex session (over HTTP with an MCP-only token) and a Claude
 // session (in-process) each read the canvas and quote it in their reply. Mock models only.
@@ -85,8 +85,7 @@ test("canvas changes from Codex and Claude sessions wait for the person's approv
       workspaceId: ws.id, topicId: topic.id,
       firstSession: { profileId, text: `[[mcp: amo_tools {"load":["canvas"]}]]` },
     });
-    const replies = async () => (await studio!.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent" && !i.streaming).length;
-    await expect.poll(replies, { timeout: 60_000 }).toBe(1);
+    await turnOver(studio, session.id, 1);
     await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_group_create {"title":"${title}"}]]` });
     const back = page.getByRole("button", { name: "返回看板" });
     if (await back.isVisible()) await back.click();
@@ -97,7 +96,7 @@ test("canvas changes from Codex and Claude sessions wait for the person's approv
     await expect(card).toContainText("canvas_group_create");
     expect(await groups()).not.toContain(title);
     await card.getByRole("button", { name: "批准" }).click();
-    await expect.poll(replies, { timeout: 60_000 }).toBe(2);
+    await turnOver(studio, session.id, 2);
     await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-MCP:", { timeout: 60_000 });
     expect(await groups()).toContain(title);
   }

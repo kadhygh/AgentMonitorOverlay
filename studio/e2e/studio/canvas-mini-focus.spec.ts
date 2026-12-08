@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { CanvasCallout, Session, SessionItem, Task, Topic, Workspace } from "@amo-studio/protocol";
-import { launchStudio, screenshot, windowState, type Studio } from "../support/studio.js";
+import { launchStudio, screenshot, turnOver, windowState, type Studio } from "../support/studio.js";
 
 // 画布审阅 stage 3 (2026-10-27): Focus lists a canvas's waiting questions and opens the workbench on that canvas with
 // the question open; the 画布小窗 keeps a topic's canvas on top, where a question is answered too. Mock models only.
@@ -26,9 +26,9 @@ test("Focus lists a canvas question and opens it in the workbench; the 画布小
     firstSession: { profileId: "codex-mock", text: `[[mcp: amo_tools {"load":["canvasreview"]}]]` },
   });
   const agentReplies = async () => (await s.api<SessionItem[]>("GET", `/api/sessions/${session.id}/items`)).filter((i) => i.type === "agent").length;
-  await expect.poll(agentReplies, { timeout: 60_000 }).toBe(1);
+  await turnOver(s, session.id, 1);
   await s.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_items_post ${JSON.stringify({ group: "本周", items: [{ title: "协议加了 seq" }, { title: "重连退避" }] })}]]` });
-  await expect.poll(agentReplies, { timeout: 60_000 }).toBe(2);
+  await turnOver(s, session.id, 2);
   await s.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[mcp: canvas_callout ${JSON.stringify({ target: "#2", kind: "question", text: "退避上限定多少？", options: ["30 秒", "60 秒"] })}]]` });
   await expect.poll(async () => (await s.api<CanvasCallout[]>("GET", `/api/topics/${topic.id}/callouts`)).length, { timeout: 60_000 }).toBe(1);
   await expect.poll(agentReplies, { timeout: 60_000 }).toBe(3);
