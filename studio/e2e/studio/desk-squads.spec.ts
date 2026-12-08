@@ -194,7 +194,7 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   const made = (await squads()).squads.find((q) => q.name === "待办小队")!;
   expect(made.lead).toMatchObject({ title: "把 alpha 的待办理一遍", taskId: null, project: "alpha" });
   // Its page, on the 领队 (R4-2; its window before).
-  const side = page.getByTestId("squad-side-head");
+  const side = page.getByTestId("thread-head");
   await expect(side).toContainText("把 alpha 的待办理一遍", { timeout: 15_000 });
 
   // The new-task page's 「小队」 row: 不起 by default; a template picked starts a 小队 and no task.

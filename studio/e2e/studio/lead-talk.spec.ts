@@ -1,4 +1,5 @@
 // AMO Studio — e2e of 领队对话分流 (R4-14, 2026-12-08, plans/done/lead-talk.md).
+import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -108,7 +109,8 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   await asks.filter({ hasText: "R9" }).getByTestId("lead-ask-open").click();
   await expect(asks.filter({ hasText: "R9" }).getByLabel("自己写回答")).toHaveValue("下周一");
   const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await expect(win.getByTestId("lead-ask")).toHaveCount(3, { timeout: 30_000 });
   await win.getByTestId("lead-ask-open").filter({ hasText: "R9" }).click();
@@ -151,7 +153,7 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
 
   // One that stopped to ask is answered in its own conversation.
   await asks.getByTestId("lead-ask-go").click();
-  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R3 · 导入器重试");
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R3 · 导入器重试");
   await expect(squadPage.getByTestId("question-card")).toBeVisible();
   await squadPage.getByTestId("question-card").getByRole("button", { name: /不答了/ }).click();
   await page.keyboard.press("Enter");
@@ -261,7 +263,8 @@ test("小队动态: what a 队员 sends and the 领队's reply to it leave the c
   await screenshot(app, "studio", "lead-talk-feed-running", page);
   await idle(lead.id);
   const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await win.getByTestId("lead-feed-toggle").click({ timeout: 30_000 });
   await win.getByTestId("lead-feed-row").first().click();
@@ -364,7 +367,8 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await expect(feed.locator('[data-testid="lead-feed-row"][data-open]')).toContainText("R1 · 列表的筛选");
   await page.keyboard.press("Escape");
   const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await expect(win.getByTestId("lead-recap")).toContainText("做完 1", { timeout: 30_000 });
   await screenshot(app, "studio", "lead-talk-recap-window", win, "desk-win");
@@ -442,7 +446,8 @@ test("知会 (R4-23): over the 队员's and the 领队's composer and in Focus, 
   await page.evaluate((id) => void (window as unknown as { amo: { openInWorkbench(x: unknown): Promise<unknown> } }).amo.openInWorkbench({ sessionId: id }), r1);
   await expect(squadPage.getByTestId("notice")).toHaveCount(1);
   await expect(squadPage.getByTestId("notice")).not.toContainText("R1 · 列表的筛选");
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await win.setViewportSize({ width: 420, height: 640 }).catch(() => undefined);
   const own = win.getByTestId("notice");
@@ -542,7 +547,8 @@ test("侧栏 (R4-28): the 批注 of the session picked, sent ones too; one in a 
 
   // Its own window: the same column, over the conversation where both do not fit; remembered apart from the page's.
   const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await expect(win.getByTestId("sidebar-toggle")).toHaveText(/侧栏\s*1/, { timeout: 30_000 });
   await win.getByTestId("sidebar-toggle").click();
@@ -703,4 +709,110 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   await s.api("POST", `/api/sessions/${r1}/archive`);
   await expect(tracked(r1)).toHaveCount(0, { timeout: 15_000 });
   await expect.poll(() => focus.evaluate(() => localStorage.getItem("amo.focusTracked"))).toBe(JSON.stringify([r2]));
+});
+
+test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终端, 先问 for a session without a task; 书签 goes to its text, 后退 to where it was read", async () => {
+  test.setTimeout(300_000);
+  const { s, squad, lead, alpha, idle, who, send, items, member } = await withSquad();
+  const { page, app } = s;
+  execFileSync("git", ["init", "-q"], { cwd: alpha.path, windowsHide: true });
+  const squadPage = page.getByTestId("squad-page");
+  const long = Array.from({ length: 120 }, (_, i) => `第${i}句话用来把对话撑长。`).join("");
+  const r1 = await member("R1 · 列表的筛选", long, { model: "Mock Claude" });
+  await idle(r1);
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  const bar = squadPage.getByTestId("thread-head");
+  const menu = page.getByTestId("session-menu");
+  const more = () => bar.getByTestId("session-more").click();
+
+  // The 领队 goes with its 小队; what goes by a task is not there.
+  await expect(bar).toContainText("领队");
+  await more();
+  await expect(menu.getByTestId("session-archive-off")).toContainText("领队不能单独归档");
+  await expect(menu.getByTestId("session-archive")).toHaveCount(0);
+  await expect(menu.getByTestId("session-bind-todo")).toHaveCount(0);
+  await expect(menu.getByTestId("session-task-lead")).toHaveCount(0);
+  await expect(menu.getByTestId("squad-task")).toHaveCount(0);
+  for (const id of ["squad-window", "session-fork", "session-explorer", "session-terminal", "session-marks", "session-cowork", "session-auto-title", "session-copy-ref", "session-ask-first", "session-copy-id"]) await expect(menu.getByTestId(id)).toBeVisible();
+  await screenshot(app, "studio", "squad-bar-menu", page);
+  await page.keyboard.press("Escape");
+
+  // A 队员: its 事项 first, its own name after it, changed there.
+  await squadPage.locator(`[data-testid="squad-row"][data-session="${r1}"]`).click();
+  await expect(bar).toContainText("R1 · 列表的筛选");
+  await expect(bar.getByTestId("squad-mode")).toHaveText("Semi");
+  await screenshot(app, "studio", "squad-bar", page);
+  await dark(page, () => screenshot(app, "studio", "squad-bar-dark", page));
+  await bar.getByRole("button", { name: "R1 的会话" }).click();
+  await bar.getByLabel("会话名").fill("筛选框");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await who("R1 · 列表的筛选")).title, { timeout: 15_000 }).toBe("筛选框");
+  await more();
+  await menu.getByTestId("session-ask-first").click();
+  await expect(bar.getByTestId("head-ask-first")).toBeVisible();
+
+  // Its folder's Git Review, its comments for it.
+  const reviewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#review?") });
+  await bar.getByTestId("session-review").click();
+  expect((await reviewing).url()).toContain(`#review?workspace=${alpha.id}&session=${r1}`);
+
+  // To a terminal (recorded in tests) and back.
+  await more();
+  await menu.getByTestId("session-terminal").click();
+  const banner = squadPage.getByTestId("handoff-banner");
+  await expect(banner).toContainText("工作台暂时只读");
+  await screenshot(app, "studio", "squad-bar-terminal", page);
+  await banner.getByRole("button", { name: "立即收回" }).click();
+  await expect(banner).toHaveCount(0);
+
+  // 后退: where it was read. 书签: the text itself, flashed.
+  const thread = squadPage.getByTestId("thread");
+  await expect(thread).toContainText("第119句");
+  await thread.evaluate((el) => (el.scrollTop = 300));
+  await expect.poll(() => thread.evaluate((el) => Math.round(el.scrollTop))).toBe(300);
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await expect(squadPage).toHaveCount(0);
+  await page.keyboard.press("Alt+ArrowLeft");
+  await expect(bar).toContainText("R1 · 列表的筛选");
+  await expect.poll(() => thread.evaluate((el) => Math.round(el.scrollTop))).toBe(300);
+  const reply = (await items(r1)).find((i) => i.type === "agent")!;
+  const quote = "第60句话";
+  const at = (reply as Extract<SessionItem, { type: "agent" }>).markdown.indexOf(quote);
+  await s.api("POST", "/api/chat-marks", { sessionId: r1, itemId: reply.id, start: at, end: at + quote.length, quote, prefix: "", suffix: "", note: "看这里" });
+  await squadPage.locator(`[data-testid="squad-row"][data-session="${lead.id}"]`).click();
+  await expect(bar).toContainText("领队");
+  const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#marks") });
+  await more();
+  await menu.getByTestId("session-marks").click();
+  const marks = await opening;
+  await marks.locator('[data-testid="mark-row"][data-kind="chat"]').getByTestId("mark-open-passage").click();
+  await expect(bar).toContainText("R1 · 列表的筛选");
+  await expect.poll(() => page.evaluate(() => [...((CSS as unknown as { highlights: Map<string, Iterable<Range>> }).highlights.get("amo-annotation-flash") ?? [])].map((r) => String(r)).join("|")), { timeout: 10_000 }).toContain(quote);
+  // Asked for again with it in front: gone to again.
+  await thread.evaluate((el) => (el.scrollTop = 0));
+  await page.waitForTimeout(2500);
+  await thread.evaluate((el) => (el.scrollTop = 0));
+  await marks.locator('[data-testid="mark-row"][data-kind="chat"]').getByTestId("mark-open-passage").click();
+  await expect.poll(() => thread.evaluate((el) => el.scrollTop)).toBeGreaterThan(50);
+
+  // Narrow: the words go, the buttons stay in the bar.
+  await app.evaluate(({ BrowserWindow }) => {
+    const w = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().includes("#"))!;
+    w.setMinimumSize(400, 400);
+    w.setSize(960, 720);
+  });
+  await page.waitForTimeout(300);
+  await screenshot(app, "studio", "squad-bar-narrow", page);
+  const box = await bar.evaluate((el) => ({ right: el.getBoundingClientRect().right, more: el.querySelector('[data-testid="session-more"]')!.getBoundingClientRect().right, height: el.getBoundingClientRect().height }));
+  expect(box.more).toBeLessThanOrEqual(box.right);
+  expect(box.height).toBeLessThan(50);
+
+  // 从最新一轮分支 asks first.
+  await send(r1, "好");
+  await idle(r1);
+  await more();
+  await menu.getByTestId("session-fork").click();
+  await expect(page.getByRole("dialog").last()).toContainText("分支");
+  await page.keyboard.press("Escape");
 });

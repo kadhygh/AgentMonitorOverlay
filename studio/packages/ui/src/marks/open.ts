@@ -91,10 +91,9 @@ export async function bookmarkPassage(link: HostLink, sessionId: string, anchor:
   return call(link, "POST /api/chat-marks", {}, { sessionId, itemId: anchor.itemId, start: anchor.start, end: anchor.end, quote: anchor.quote, prefix: anchor.prefix, suffix: anchor.suffix, ...(note ? { note } : {}) });
 }
 
-/** Opens the conversation a passage is in, in the workbench, scrolled to the passage and flashing it. */
+/** Opens the conversation a passage is in, in the workbench, scrolled to the passage and flashing it (no task: a 小队's, on its page). */
 export function openPassage(m: ChatMark): void {
-  if (!m.taskId) return;
-  void window.amo?.openInWorkbench?.({ taskId: m.taskId, sessionId: m.sessionId, passage: { itemId: m.itemId, start: m.start, end: m.end, quote: m.quote } });
+  void window.amo?.openInWorkbench?.({ ...(m.taskId ? { taskId: m.taskId } : {}), sessionId: m.sessionId, passage: { itemId: m.itemId, start: m.start, end: m.end, quote: m.quote } });
 }
 
 /** markFile, said in a line ("已标记 a.ts", "a.ts 已经标记过", or the error). */

@@ -1,7 +1,9 @@
-import type { Annotation } from "@amo-studio/protocol";
+import { useEffect, useRef } from "react";
+import type { Annotation, SessionItem } from "@amo-studio/protocol";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
+import type { Passage } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
-import { flashAnnotation, scrollToBox } from "../review/highlights.js";
+import { annotationRange, flashAnnotation, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
 import { flash } from "./ReplyNav.js";
 
 /**
@@ -23,6 +25,35 @@ export function locateAnnotation(a: Annotation, tries = 8): void {
     blocks.find((b) => Number(b.dataset.srcStart) < a.end && Number(b.dataset.srcEnd) > a.start) ??
     blocks.find((b) => b.textContent?.includes(a.quote)) ??
     reply;
+  scrollToBox(target, () => target.getBoundingClientRect());
+  flash(target);
+}
+
+/** Opened at a bookmarked passage (书签): scrolled to and flashed, once, when its reply has come in. */
+export function usePassage(passage: Passage | null | undefined, items: readonly SessionItem[]): void {
+  const shown = useRef<Passage | null>(null);
+  useEffect(() => {
+    if (!passage || shown.current === passage || !items.some((i) => i.id === passage.itemId)) return;
+    shown.current = passage;
+    requestAnimationFrame(() => locatePassage(passage, items, 8));
+  }, [passage, items]);
+}
+
+/** Scrolls to a bookmarked passage and flashes just its text (its block, where highlights are not available). */
+function locatePassage(p: Passage, items: readonly SessionItem[], tries: number): void {
+  const reply = document.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(p.itemId)}"]`);
+  if (!reply) {
+    // In a folded turn: unfold it, then look again once it has rendered.
+    if (tries <= 0) return;
+    window.dispatchEvent(new CustomEvent(REVEAL_ITEM_EVENT, { detail: p.itemId }));
+    requestAnimationFrame(() => requestAnimationFrame(() => locatePassage(p, items, tries - 1)));
+    return;
+  }
+  const item = items.find((i) => i.id === p.itemId);
+  const source = item?.type === "agent" ? item.markdown : null;
+  const range = source !== null && highlightsSupported() ? annotationRange(reply, p, source) : null;
+  if (range) return flashRange(range);
+  const target = [...reply.querySelectorAll<HTMLElement>("[data-src-start]")].find((b) => Number(b.dataset.srcStart) < p.end && Number(b.dataset.srcEnd) > p.start) ?? reply;
   scrollToBox(target, () => target.getBoundingClientRect());
   flash(target);
 }

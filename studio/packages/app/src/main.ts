@@ -552,7 +552,7 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
     if (t?.settings === "remote") mainWindow.webContents.send("amo:navigate", { taskId: "", settings: "remote" });
     else if (t?.show !== true) {
       const taskId = typeof t?.taskId === "string" ? t.taskId : "";
-      const passage = taskId && typeof t?.sessionId === "string" ? passageOf(t.passage) : null;
+      const passage = typeof t?.sessionId === "string" ? passageOf(t.passage) : null;
       // 画布审阅 (2026-10-27): a topic's canvas, with a question there to open.
       const topic = !taskId && typeof t?.topicId === "string" && t.topicId ? { topicId: t.topicId, ...(typeof t.calloutId === "string" && t.calloutId ? { calloutId: t.calloutId } : {}) } : {};
       // A session without a task (R3-25): the workbench opens its window.

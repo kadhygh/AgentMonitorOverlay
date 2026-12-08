@@ -52,10 +52,19 @@
 .squad-archived { padding: 0 8px; }
 .squad-archived-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-archived .desk-squads-tnote { flex: none; }
-.squad-side { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
-.squad-side-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; box-sizing: border-box; padding: 5px 12px; border-bottom: 1px solid var(--border); background: var(--bg-header); }
-.squad-side-head > .btn-ghost { flex: none; }
-.squad-side-head .sq-name { flex: 0 1 auto; }
+.squad-side { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; container: squad-side / inline-size; }
+/* The task page's bar (R4-32): 当前事项 first, the session's own name small after it; narrow, the icons without their words. */
+.thread-head.compact { flex: none; gap: 8px; min-height: 40px; padding: 4px 12px; background: var(--bg-header); }
+.thread-head.compact > :is(.btn-ghost, .sq-tag, .sq-stand) { flex: none; }
+.thread-head.compact .thread-title { flex: 0 1 auto; }
+.thread-head:where(.compact) .thread-title :where(*) { font-weight: 600; }
+.squad-head-item { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.squad-head-item ~ .thread-title, .squad-head-item ~ .thread-title * { font-size: var(--fs-cap); font-weight: 400; color: var(--text-dim); }
+.squad-head-item ~ .thread-title { flex-shrink: 4; }
+@container squad-side (max-width: 720px) {
+  .thread-head.compact .bar-label { display: none; }
+  .thread-head.compact .bar-btn.labeled { padding: 0 7px; }
+}
 .squad-thread { min-height: 0; }
 .squad-to-list { display: none; }
 .squad-details { flex: none; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 0; padding: 10px 14px; max-height: 40%; overflow-y: auto; border-bottom: 1px solid var(--border); background: var(--bg); font-size: var(--fs-sm); }

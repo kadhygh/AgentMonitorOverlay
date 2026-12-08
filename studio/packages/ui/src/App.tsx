@@ -4,6 +4,7 @@ import type { Session } from "@amo-studio/protocol";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { useHostState } from "./host/useHostState.js";
+import type { Passage } from "./host/client.js";
 import { QuickStart } from "./newtask/QuickStart.js";
 import { CoworkHandoffs } from "./teamrelay/Cowork.js";
 import { CoworkStarts } from "./teamrelay/CoworkStart.js";
@@ -84,7 +85,7 @@ export function App() {
     restoring.current = true;
     setScope(place.scope);
     // A task page opens again (nav), on that session, read to where it was.
-    setShownView(place.view.kind === "task" ? { ...place.view, nav: Date.now(), ...(place.scroll !== undefined ? { scroll: place.scroll } : {}) } : { ...place.view });
+    setShownView(place.view.kind === "task" ? { ...place.view, nav: Date.now(), ...(place.scroll !== undefined ? { scroll: place.scroll } : {}) } : place.view.kind === "squad" && place.scroll !== undefined ? { kind: "squad", squadId: place.view.squadId, ...(place.view.sessionId ? { sessionId: place.view.sessionId } : {}), scroll: place.scroll } : { ...place.view });
   };
   const goRef = useRef(go);
   goRef.current = go;
@@ -240,11 +241,11 @@ export function App() {
   sessionsNow.current = host.kind === "ready" ? host.state.sessions : [];
   // 小队 (R4-2, 2026-12-07): a session of one opens on its 小队's page, from Focus, 「需要你」 and 搜索 alike; false when it
   // is in none (or 工作台 is off).
-  const openInSquad = useRef((_sessionId: string): boolean => false);
-  openInSquad.current = (sessionId) => {
+  const openInSquad = useRef((_sessionId: string, _passage?: Passage): boolean => false);
+  openInSquad.current = (sessionId, passage) => {
     const squadId = squadOfSession(host.kind === "ready" ? host.state.squads : undefined, sessionId);
     if (!squadId) return false;
-    setView({ kind: "squad", squadId, sessionId, nav: Date.now() });
+    setView({ kind: "squad", squadId, sessionId, nav: Date.now(), ...(passage ? { passage } : {}) });
     return true;
   };
   useEffect(
@@ -275,7 +276,7 @@ export function App() {
           return;
         }
         // Focus names a 小队's session without its task, also one that has one: its 小队's page.
-        if (!taskId && sessionId && openInSquad.current(sessionId)) return;
+        if (!taskId && sessionId && openInSquad.current(sessionId, passage)) return;
         // A session without a task (R3-25): its window, the workbench staying where it is. A topic's own: home, as before.
         const alone = !taskId && sessionId ? sessionsNow.current.find((s) => s.id === sessionId) : undefined;
         if (alone && !alone.topicId) return alone.taskId ? setView({ kind: "task", taskId: alone.taskId, sessionId: alone.id, nav: Date.now() }) : openSessionWindow(alone.id);

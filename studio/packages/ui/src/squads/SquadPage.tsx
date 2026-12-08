@@ -11,7 +11,6 @@ import type { View, ViewContext } from "../shell/views.js";
 import { useTracked } from "../focus/pins.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
-import { TrackButton } from "../task/SessionHead.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
@@ -111,6 +110,11 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
     else if (!s.topicId) openSessionWindow(s.id);
   };
   const { shown, rest } = splitPeople(now.people, clock, { keep: (x) => x === picked || (!!x.s && tracking.has(x.s)) });
+  const toList = (
+    <button type="button" className="btn-ghost small squad-to-list" onClick={() => setPane("list")} data-testid="squad-to-list">
+      ‹ 队员
+    </button>
+  );
   const own = now.people.filter((x) => !x.p.taskId).length;
   const row = (x: Person) => (
     <li key={x.p.sessionId} style={{ paddingLeft: Math.min(x.depth, 4) * 16 }} data-depth={x.depth}>
@@ -205,41 +209,12 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
         </div>
         {col.handle("小队名单的宽度")}
         <div className="squad-side">
-          {picked && (
-            <div className="squad-side-head" data-testid="squad-side-head">
-              <button type="button" className="btn-ghost small squad-to-list" onClick={() => setPane("list")} data-testid="squad-to-list">
-                ‹ 队员
-              </button>
+          {picked && !picked.s && (
+            <div className="thread-head compact">
+              {toList}
               <PersonName p={picked.p} />
-              <StandWord x={picked} />
-              <ModeButton link={link} p={picked.p} />
-              <span className="spacer" />
-              {picked.s && <TrackButton on={tracking.has(picked.s)} what={picked.s.taskId ? "它的任务" : "这个会话"} onToggle={() => tracking.toggle(picked.s!)} />}
-              <button type="button" className="btn-ghost small" aria-expanded={details} onClick={() => setDetails(!details)} title="做过的事项、档位、所在目录、在跑的后台命令" data-testid="squad-details-toggle">
-                详情 {details ? "▴" : "▾"}
-              </button>
-              {picked.p.taskId && (
-                <button type="button" className="btn-ghost small" onClick={() => setView({ kind: "task", taskId: picked.p.taskId!, sessionId: picked.p.sessionId, nav: Date.now() })} title="这个会话还在一个任务里：打开那个任务" data-testid="squad-task">
-                  任务页
-                </button>
-              )}
-              <button type="button" className="btn-ghost small" onClick={() => openSessionWindow(picked.p.sessionId)} title="在单独的窗口里打开这个对话" data-testid="squad-window">
-                单独窗口
-              </button>
-              {picked.s && (
-                <SideToggle
-                  on={side}
-                  count={unsent}
-                  what={picked.p.taskId ? "批注，和它任务的进度、清单" : "这个会话的批注，发过的也在"}
-                  onToggle={(on) => {
-                    setSide(on);
-                    setPane("thread");
-                  }}
-                />
-              )}
             </div>
           )}
-          {picked && details && <Details link={link} x={picked} clock={clock} />}
           <div className="squad-thread thread-col">
             {picked?.s ? (
               <PopThread
@@ -253,7 +228,54 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                   if (to) goTo(to);
                 }}
                 onForked={goTo}
+                passage={view.sessionId === picked.p.sessionId ? view.passage : undefined}
+                restoreScroll={view.scroll}
                 side={{ open: side, onCount: setUnsent }}
+                head={{
+                  compact: true,
+                  tracked: tracking.has(picked.s),
+                  onTrack: () => tracking.toggle(picked.s!),
+                  trackWhat: picked.s.taskId ? "它的任务" : "这个会话",
+                  before: (
+                    <>
+                      {toList}
+                      {picked.p.role === "lead" && <span className="sq-tag">领队</span>}
+                      {personName(picked.p).small && (
+                        <span className="squad-head-item" title={personName(picked.p).main}>
+                          {personName(picked.p).main}
+                        </span>
+                      )}
+                    </>
+                  ),
+                  after: (
+                    <>
+                      <StandWord x={picked} />
+                      <ModeButton link={link} p={picked.p} />
+                    </>
+                  ),
+                  actions: (
+                    <>
+                      <button type="button" className="btn-ghost small" aria-expanded={details} onClick={() => setDetails(!details)} title="做过的事项、档位、所在目录、在跑的后台命令" data-testid="squad-details-toggle">
+                        详情 {details ? "▴" : "▾"}
+                      </button>
+                      <SideToggle
+                        on={side}
+                        count={unsent}
+                        what={picked.p.taskId ? "批注，和它任务的进度、清单" : "这个会话的批注，发过的也在"}
+                        onToggle={(on) => {
+                          setSide(on);
+                          setPane("thread");
+                        }}
+                      />
+                    </>
+                  ),
+                  menu: [
+                    { label: "在单独的窗口打开", title: "在单独的窗口里打开这个对话", testId: "squad-window", run: () => openSessionWindow(picked.p.sessionId) },
+                    ...(picked.p.taskId ? [{ label: "打开任务页", title: "这个会话还在一个任务里：打开那个任务", testId: "squad-task", run: () => setView({ kind: "task", taskId: picked.p.taskId!, sessionId: picked.p.sessionId, nav: Date.now() }) }] : []),
+                  ],
+                  ...(picked.p.role === "lead" ? { archiveOff: "领队不能单独归档：它跟着小队走，用小队页右上角的「归档…」" } : inTurn(picked.s.status) ? { archiveOff: "这一轮还没结束，停下来才能归档" } : {}),
+                  under: details && <Details link={link} x={picked} clock={clock} />,
+                }}
               />
             ) : (
               <div className="placeholder">{picked ? "正在读取会话…" : "这个小队现在没有会话。"}</div>
@@ -301,12 +323,10 @@ function Archived({ list, busy, open = false, onRestore }: { list: readonly Arch
   );
 }
 
-/** What is only looked up now and then: 做过的事项, 档位, 目录, the commands still running; a 队员 done with is archived here. */
+/** What is only looked up now and then: 做过的事项, 档位, 目录, the commands still running. */
 function Details({ link, x, clock }: { link: HostLink; x: Person; clock: number }) {
-  const [busy, setBusy] = useState(false);
   const { p } = x;
   const at = (iso: string) => new Date(iso).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-  const working = !!x.s && inTurn(x.s.status);
   return (
     <dl className="squad-details" data-testid="squad-details">
       {p.mode && p.role === "member" && (
@@ -346,28 +366,6 @@ function Details({ link, x, clock }: { link: HostLink; x: Person; clock: number 
                   </div>
                 ))
               : "没有记事项"}
-          </dd>
-        </>
-      )}
-      {p.role !== "lead" && !p.taskId && (
-        <>
-          <dt />
-          <dd>
-            <button
-              type="button"
-              className="btn-ghost small soft-danger"
-              disabled={busy || working}
-              title={working ? "这一轮还没结束，停下来再归档" : "归档这个会话；以后在 设置 → 数据管理 里能恢复"}
-              onClick={() => {
-                setBusy(true);
-                call(link, "POST /api/sessions/:id/archive", { id: p.sessionId })
-                  .then(() => showToast(`「${personName(p).main}」归档了`), fail)
-                  .finally(() => setBusy(false));
-              }}
-              data-testid="squad-archive-session"
-            >
-              归档这个会话
-            </button>
           </dd>
         </>
       )}

@@ -20,7 +20,7 @@ export type View =
   /** 工作台 (设置 → 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's page and conversation. */
   | { kind: "desk" }
   /** 小队页 (R4-2, 2026-12-07): `sessionId` the one whose conversation shows, else the 领队; "" when there is none yet. */
-  | { kind: "squad"; squadId: string; sessionId?: string; nav?: number }
+  | { kind: "squad"; squadId: string; sessionId?: string; nav?: number; passage?: Passage; scroll?: ReadPlace }
   /** `remote` (远程创建, 2026-10-29): opened in 「在别的设备上」 with that device picked. `desk`: opened in its 「工作台」 tab. `squad`: with 「小队」 picked. */
   | { kind: "new"; topicId?: string; back?: View; remote?: { account: string; device: string }; desk?: boolean; squad?: boolean }
   /**

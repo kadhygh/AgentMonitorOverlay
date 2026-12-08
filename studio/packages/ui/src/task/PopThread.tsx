@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Session, StateSnapshot, Task } from "@amo-studio/protocol";
-import { HostApiError, type HostLink } from "../host/client.js";
+import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
 import { useOpenDecisions } from "../collab/DecisionPanel.js";
 import { AskCard } from "../collab/MailAsk.js";
@@ -14,6 +14,10 @@ import type { PreviewTarget } from "../files/FileLinks.js";
 import { SessionSide, TaskSide } from "./SessionSide.js";
 import { SessionThread, sessionRuntime, useSessionData } from "./SessionThread.js";
 import { ForkDialog } from "./ForkDialog.js";
+import { usePassage } from "./locate.js";
+import type { ReadPlace } from "./readPlace.js";
+import { SessionBar, type SessionBarPage } from "./SessionBar.js";
+import { SessionBanners } from "./SessionHead.js";
 
 /** 在侧栏预览 has no side in a pop-up: the viewer shows the file (its changes, when the link was to a diff). */
 export function previewInViewer(t: PreviewTarget, workspaceId: string, sessionId: string): void {
@@ -34,7 +38,9 @@ export function PopThread({
   session,
   onJump,
   onForked,
-  atPassage,
+  passage,
+  restoreScroll,
+  head,
   side,
 }: {
   link: HostLink;
@@ -44,7 +50,12 @@ export function PopThread({
   session: Session;
   onJump(sessionId: string): void;
   onForked(session: Session): void;
-  atPassage?: boolean;
+  /** Opened at a bookmarked passage of it (书签). */
+  passage?: Passage | undefined;
+  /** 后退 back to it: where it had been read. */
+  restoreScroll?: ReadPlace | undefined;
+  /** The task page's bar over it (the 小队页, R4-32); `under`: right below the bar. Without it, the window has a title bar of its own. */
+  head?: Omit<SessionBarPage, "onArchive"> & { under?: ReactNode };
   /** The right column (R4-28): whether it shows; `onCount` is told how many annotations are not sent yet. The same shape while mounted. */
   side?: { open: boolean; onCount(unsent: number): void };
 }) {
@@ -69,8 +80,10 @@ export function PopThread({
       setBusy(false);
     }
   }
-  const [forking, setForking] = useState<string | null>(null);
+  usePassage(passage, data.items);
+  const [forking, setForking] = useState<{ turnId?: string } | null>(null);
   const forkRuntime = sessionRuntime(task, session);
+  const { under, ...bar } = head ?? {};
   const unsent = data.annotations.filter((a) => !a.sentAt).length;
   const onCount = side?.onCount;
   useEffect(() => onCount?.(unsent), [onCount, unsent]);
@@ -93,14 +106,37 @@ export function PopThread({
       run={run}
       onError={showError}
       onJump={onJump}
-      onForkTurn={(_sessionId, turnId) => setForking(turnId)}
+      onForkTurn={(_sessionId, turnId) => setForking({ turnId })}
       onPreview={(t) => previewInViewer(t, session.workspaceId, mainSessionId(state.sessions, session.id))}
       shortView
-      atPassage={!!atPassage}
+      {...(restoreScroll !== undefined ? { initialScroll: restoreScroll } : {})}
+      atPassage={!!passage}
     />
   );
   return (
     <>
+      {head ? (
+        <>
+          <SessionBar
+            {...bar}
+            link={link}
+            task={task}
+            session={session}
+            sessions={state.sessions}
+            workspaces={state.workspaces}
+            profiles={state.profiles}
+            copy={copy}
+            busy={busy}
+            run={run}
+            onError={showError}
+            onFork={() => setForking({})}
+            {...(head.archiveOff ? {} : { onArchive: () => void run(() => call(link, "POST /api/sessions/:id/archive", { id: session.id }).then(() => showToast(`「${session.title || "会话"}」归档了`))) })}
+          />
+          {under}
+        </>
+      ) : (
+        <SessionBanners session={session} taskArchived={!!task?.archivedAt} busy={busy} onRestore={() => void run(() => call(link, "POST /api/sessions/:id/unarchive", { id: session.id }))} onReclaim={() => void run(() => call(link, "POST /api/sessions/:id/reclaim", { id: session.id }))} />
+      )}
       {/* What the person is to send or let in (R4-32), as on the task page, where a 留言 is in the side column. */}
       <TeamRelayBanner link={link} sends={sends} threads={threads} sessions={[session]} />
       {held.length > 0 && (
@@ -125,7 +161,7 @@ export function PopThread({
           link={link}
           session={session}
           profile={state.profiles.find((p) => p.id === session.profileId)}
-          turnId={forking}
+          {...(forking.turnId ? { turnId: forking.turnId } : {})}
           {...(copy ? { remote: { name: copy.name, ...(forkRuntime ? { runtime: forkRuntime } : {}), mcp: !!task?.remote?.mcp } } : {})}
           onClose={() => setForking(null)}
           onForked={(s) => {

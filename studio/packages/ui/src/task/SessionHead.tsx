@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Session } from "@amo-studio/protocol";
-import { call, HostApiError, type HostLink } from "../host/client.js";
+import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
 import { showToast } from "../lib/toast.js";
 import { openMarks } from "../marks/open.js";
@@ -70,6 +70,14 @@ export function SessionHead({
   taskLead,
   squad,
   onAskFirst,
+  onReview,
+  trackWhat = "这个任务",
+  archiveOff,
+  compact = false,
+  before,
+  after,
+  actions,
+  menu = [],
 }: {
   link: HostLink;
   session: Session;
@@ -95,7 +103,9 @@ export function SessionHead({
   /** 远程分支 (2026-11-12): a copy's runtime on the computer it runs on, and why 分支 is greyed (that Studio is too old). */
   forkRuntime?: Session["runtime"];
   forkOff?: string;
-  onArchive(): void;
+  /** Absent: not archived from here; `archiveOff` says why, in ⋯. */
+  onArchive?(): void;
+  archiveOff?: string;
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
   onBindTodo?(): void;
@@ -109,6 +119,18 @@ export function SessionHead({
   squad?: { lead?(): void; start?(): void };
   /** 先问 (2026-11-25, Session.askFirst): absent where it cannot be switched (archived, a subagent, a remote copy). */
   onAskFirst?(on: boolean): void;
+  /** Git Review of the session's own folder (the 小队页, R4-32). */
+  onReview?(): void;
+  /** What 追踪 puts on top. */
+  trackWhat?: string;
+  /** The 小队页 (R4-32, the user's 领队: 常用的露在外面：追踪、侧栏、详情、档位): no model, project and 编号 on the bar; 归档 and the 编号 in ⋯. */
+  compact?: boolean;
+  /** Before the name, right after it, and among the buttons, left of ⋯. */
+  before?: ReactNode;
+  after?: ReactNode;
+  actions?: ReactNode;
+  /** First in ⋯. */
+  menu?: ReadonlyArray<{ label: string; title: string; testId: string; run(): void }>;
 }) {
   const [sessionMenu, setSessionMenu] = useState<Anchor | null>(null);
   const writer = WRITER[session.writer];
@@ -138,7 +160,8 @@ export function SessionHead({
     f();
   };
   return (
-    <div className="thread-head" data-testid="thread-head">
+    <div className={compact ? "thread-head compact" : "thread-head"} data-testid="thread-head">
+      {before}
       <span className="thread-title">
         <EditableName
           value={session.title}
@@ -148,10 +171,13 @@ export function SessionHead({
           onSave={onRename}
         />
       </span>
-      <span className="thread-model" data-testid="thread-model">
-        {model}
-      </span>
-      {project !== undefined && (
+      {after}
+      {!compact && (
+        <span className="thread-model" data-testid="thread-model">
+          {model}
+        </span>
+      )}
+      {!compact && project !== undefined && (
         <span className="thread-project" title={project ? `项目：${project}${remote ? "（在那台电脑上）" : ""}${dir ? `
 ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testid="session-project">
           {folderIcon}
@@ -163,7 +189,7 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
           先问
         </span>
       )}
-      <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />
+      {!compact && <CopyId id={session.id} label="会话" className="thread-id" testId="session-id" />}
       {/* 仅工作台 is the usual case and says nothing; the other writers matter. */}
       {writer && !session.archivedAt && session.writer !== "workbench" && (
         <span className="writer" style={{ color: writer.color }} data-testid="writer">
@@ -173,10 +199,20 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
       <span className="spacer" />
       {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
           is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
-      {onTrack && <TrackButton on={!!tracked} what="这个任务" onToggle={onTrack} />}
+      {onTrack && <TrackButton on={!!tracked} what={trackWhat} onToggle={onTrack} />}
+      {onReview && (
+        <button type="button" className="bar-btn labeled" aria-label="Git Review" title="Git Review：查看这个会话所在目录的改动并逐行批注，批注发回这个会话" onClick={onReview} data-testid="session-review">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 2.5h7l3 3v8H3z" />
+            <path d="M6 7.5h4M8 5.5v4M6 11.5h4" />
+          </svg>
+          <span className="bar-label">Review</span>
+        </button>
+      )}
+      {actions}
       {/* 归档 out of ⋯ (2026-10-28; 分支 went into ⋯ 2026-11-10); an archived session is restored from its banner below. */}
       {/* A remote task's session is archived on its own computer too (2026-10-30). */}
-      {!session.archivedAt && (
+      {!compact && !session.archivedAt && onArchive && (
         <button type="button" className="bar-btn labeled soft-danger" aria-label="归档会话" title="归档会话：变成只读，从它开出的分支一起归档；之后可以恢复" disabled={busy} onClick={onArchive} data-testid="session-archive">
           <ArchiveIcon />
           <span className="bar-label">归档</span>
@@ -186,7 +222,7 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
         type="button"
         className="bar-btn"
         aria-label="会话的更多操作"
-        title={["更多", [canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作", onAskFirst && "先问"].filter(Boolean).join("、")].join("：")}
+        title={["更多", [...menu.map((m) => m.label), canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作", onAskFirst && "先问"].filter(Boolean).join("、")].join("：")}
         onClick={(e) => setSessionMenu(below(e.currentTarget))}
         data-testid="session-more"
       >
@@ -198,6 +234,12 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
       </button>
       {sessionMenu && (
         <PopMenu at={sessionMenu} label="会话" onClose={() => setSessionMenu(null)} testId="session-menu">
+          {menu.map((m) => (
+            <button key={m.testId} type="button" role="menuitem" title={m.title} onClick={pick(m.run)} data-testid={m.testId}>
+              {m.label}
+            </button>
+          ))}
+          {menu.length > 0 && <div className="menu-sep" role="separator" />}
           {/* 分支 (on the bar until 2026-11-10): from the latest turn; each turn has its own under its reply. */}
           {canFork && (
             <>
@@ -315,6 +357,23 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
               {session.askFirst ? "✓ " : ""}
               {ASK_FIRST_LABEL}
             </button>
+          )}
+          {compact && (
+            <>
+              <button type="button" role="menuitem" title={`复制会话编号 ${session.id}`} onClick={pick(() => void copyText(session.id).then(() => showToast(`已复制会话编号：${session.id}`), fail))} data-testid="session-copy-id">
+                复制会话编号
+              </button>
+              <div className="menu-sep" role="separator" />
+              {onArchive ? (
+                <button type="button" role="menuitem" className="soft-danger" title="归档会话：变成只读，从它开出的分支一起归档；之后在 设置 → 数据管理 里能恢复" disabled={busy} onClick={pick(onArchive)} data-testid="session-archive">
+                  归档会话
+                </button>
+              ) : (
+                <span className="menu-note" data-testid="session-archive-off">
+                  {archiveOff}
+                </span>
+              )}
+            </>
           )}
         </PopMenu>
       )}

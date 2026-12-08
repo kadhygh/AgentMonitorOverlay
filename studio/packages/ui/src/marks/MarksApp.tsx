@@ -674,6 +674,8 @@ function ChatRow({ mark, link, state, focus }: { mark: ChatMark; link: HostLink;
   const sessionTitle = session?.title || mark.sessionTitle || "会话";
   const from = task ? `${task.title} · ${sessionTitle}` : sessionTitle;
   const gone = !mark.exists;
+  // A 小队's session without a task has the 小队页 (R4-32).
+  const opens = !!task || !!session?.squadId;
   const long = mark.quote.length > 280 || mark.quote.split("\n").length > 6;
 
   return (
@@ -722,8 +724,8 @@ function ChatRow({ mark, link, state, focus }: { mark: ChatMark; link: HostLink;
           <button
             type="button"
             className="mk-link"
-            disabled={gone || !task}
-            title={gone ? "原来的回复已经不在了" : task ? "在主窗口打开这段对话，定位到这段话" : "这是专题会话，到专题页里打开"}
+            disabled={gone || !opens}
+            title={gone ? "原来的回复已经不在了" : opens ? "在主窗口打开这段对话，定位到这段话" : "这是专题会话，到专题页里打开"}
             onClick={() => openPassage(mark)}
             data-testid="mark-open-passage"
           >

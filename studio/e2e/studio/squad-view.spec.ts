@@ -104,7 +104,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
 
   // Approved right there; the one selected is R2's conversation.
   await needs.filter({ hasText: "R2" }).click();
-  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R2 · 打包前检查");
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R2 · 打包前检查");
   await squadPage.getByTestId("squad-details-toggle").click();
   await expect(squadPage.getByTestId("squad-details")).toContainText("Semi");
   await expect(squadPage.getByTestId("squad-item")).toContainText("R2 · 打包前检查");
@@ -117,7 +117,8 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
 
   // Its own window still opens.
   const opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
-  await squadPage.getByTestId("squad-window").click();
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("squad-window").click();
   const win = await opening;
   await expect(win.getByTestId("desk-win-title")).toHaveText("R2 的会话");
   await clickClosing(win, win.getByTestId("desk-win-close"));
@@ -132,7 +133,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await screenshot(app, "studio", "squad-page-narrow-thread", page);
   await squadPage.getByTestId("squad-to-list").click();
   await expect(squadPage.getByTestId("squad-list")).toBeVisible();
-  await expect(squadPage.getByTestId("squad-side-head")).toBeHidden();
+  await expect(squadPage.getByTestId("thread-head")).toBeHidden();
   await screenshot(app, "studio", "squad-page-narrow-list", page);
   await page.getByRole("button", { name: "列表", exact: true }).click();
   await screenshot(app, "studio", "squad-list-narrow", page);
@@ -174,7 +175,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await dark(focus, () => screenshot(app, "studio", "squad-focus-dark", focus, "focus"));
   // From Focus: the 小队's page, on that session. 知道了 takes it off the count everywhere.
   await fb.getByTestId("focus-squad-stuck").getByRole("button", { name: /R4/ }).click();
-  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R4 · 旧数据迁移");
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R4 · 旧数据迁移");
   await fb.getByTestId("focus-squad-ack").click();
   await expect(needs).toHaveCount(1);
   await expect(navRow.getByTestId("nav-squad-needs")).toHaveText("! 1");
@@ -183,7 +184,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   // 「需要你」 (only the 小队 waits) and 搜索 open it there too; the question is answered there.
   await page.getByRole("button", { name: "列表", exact: true }).click();
   await page.getByTestId("needs-you").click();
-  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R3 · 列表的筛选");
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R3 · 列表的筛选");
   const ask = squadPage.getByTestId("question-card");
   await ask.getByRole("radio", { name: /列表/ }).first().click();
   await ask.getByRole("button", { name: "提交", exact: true }).click();
@@ -191,11 +192,11 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await page.keyboard.press("Control+k");
   await page.getByTestId("search-input").fill("R7 的会话");
   await page.getByTestId("search-row").first().click();
-  await expect(squadPage.getByTestId("squad-side-head")).toContainText("R7 · 小修 7");
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R7 · 小修 7");
 
-  // A 队员 done with is archived from its details; the 小队 whole from its head, and back.
-  await squadPage.getByTestId("squad-details-toggle").click();
-  await squadPage.getByTestId("squad-archive-session").click();
+  // A 队员 done with is archived from its ⋯; the 小队 whole from its head, and back.
+  await squadPage.getByTestId("session-more").click();
+  await page.getByTestId("session-archive").click();
   await expect(squadPage.getByTestId("squad-row")).toHaveCount(12, { timeout: 15_000 });
   await expect.poll(async () => (await people()).every((s) => s.state !== "running"), { timeout: 30_000 }).toBe(true);
   await squadPage.getByTestId("squad-end").click();

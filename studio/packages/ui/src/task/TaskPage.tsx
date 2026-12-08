@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, isCommon, remoteHeldTasks, taskLeadIn, taskRefText, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, remoteHeldTasks, taskRefText, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { rememberSession } from "../shell/lastPlace.js";
 import { navHistory } from "../shell/navHistory.js";
 import { shortModel } from "../lib/profiles.js";
 import { StartingCover } from "../lib/StartingCover.js";
-import { sessionModelName, useProfileChoices } from "../lib/choices.js";
 import { SessionTree } from "./SessionTree.js";
 import { forkOffOf, SessionThread, sessionRuntime, useSessionData } from "./SessionThread.js";
 import { revealRow } from "./revealRow.js";
@@ -14,9 +13,7 @@ import { ForkDialog } from "./ForkDialog.js";
 import { NewSessionDialog } from "./NewSessionDialog.js";
 import { MakeLeadDialog, SquadSessionDialog } from "../desk/SquadStart.js";
 import { useDesk } from "../desk/useDesk.js";
-import { flash } from "./ReplyNav.js";
-import { annotationRange, flashRange, highlightsSupported, scrollToBox } from "../review/highlights.js";
-import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
+import { usePassage } from "./locate.js";
 import { useSettings } from "../settings/useSettings.js";
 import { showToast } from "../lib/toast.js";
 import { useLocalPending, useTaskMail } from "../collab/useInbox.js";
@@ -37,7 +34,7 @@ import { FilePreview } from "../files/FilePreview.js";
 import { ArchiveIcon, formatDay, TaskArchivedDialog } from "./Archived.js";
 import { BackButton } from "../shell/BackButton.js";
 import { PopMenu, StatusMenu, TaskMeta, TopicPicker, below, useGitBranch, type Anchor } from "./TaskHead.js";
-import { SessionBanners, SessionHead } from "./SessionHead.js";
+import { SessionBar } from "./SessionBar.js";
 import { DescriptionDialog } from "./DescriptionDialog.js";
 import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } from "./TodoBindDialog.js";
 import { PlanBanner, useTaskPlans } from "../taskplans/TaskPlans.js";
@@ -45,7 +42,6 @@ import { RelayBanner, useRelays } from "../relays/Relays.js";
 import { TeamRelayBanner, useTeamSends, useTeamThreads } from "../teamrelay/TeamRelay.js";
 import { MattersPanel } from "../tracks/MattersPanel.js";
 import { useWhiteboardMarks, WhiteboardView } from "../whiteboard/WhiteboardView.js";
-import { CoworkBar, CoworkJoinDialog, useCoworkJoined } from "../teamrelay/Cowork.js";
 import { TowerSwitch, TowerView, useTracksOn, type TowerPickTarget } from "../tracks/TowerView.js";
 import { cardWindowOpen, composerInWindow, roundChatTarget, useRoundWindows } from "../tracks/rounds.js";
 import { experimentalOn } from "../lib/features.js";
@@ -59,7 +55,7 @@ import { useStoredIds } from "../lib/storedIds.js";
 import { ALSO_MINE_KEY, PINNED_KEY } from "../focus/pins.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { writeSessionDraft } from "./sessionDraft.js";
-import { copySessionRef, copyTaskRef } from "../lib/copyRef.js";
+import { copyTaskRef } from "../lib/copyRef.js";
 
 /** Whether the right column (进度、批注、留言…) shows; off by default, remembered per window. */
 const SIDEBAR_KEY = "amo.taskSidebar";
@@ -126,9 +122,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const settings = useSettings(link);
   const sessionData = useSessionData(link, session?.id ?? null);
   const { items, annotations } = sessionData;
-  // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
-  const { choices: sessionChoices } = useProfileChoices(link, session?.profileId);
-  const modelText = session ? sessionModelName(sessionChoices, session.options) : null;
   const profile = (id: string) => profiles.find((p) => p.id === id);
   // 远程 (step 2, 2026-10-29): a copy of a task another computer granted this one (it runs there: no Git Review,
   // terminal, files or changes to the task here), or a task of this computer granted to other devices.
@@ -151,9 +144,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const [picking, setPicking] = useState<"topic" | null>(null);
   const [taskMenu, setTaskMenu] = useState<Anchor | null>(null);
   const [describing, setDescribing] = useState(false);
-  // 拉进协作 (2026-11-23): the session whose dialog is open.
-  const [coworking, setCoworking] = useState<string | null>(null);
-  /** 绑定到待办 (问题 #10): the 便签's 待办 to pick from, for the task or one of its sessions. */
+  /** 绑定到待办 (问题 #10): the 便签's 待办 to pick from, for the task (a session's: SessionBar). */
   const [todoBind, setTodoBind] = useState<{ view: TodoView; target: TodoBindTarget } | null>(null);
   const bindTodo = (target: TodoBindTarget) => void loadTodoForBind().then((view) => view && setTodoBind({ view, target }));
   // 拆任务提案 this task (a 主控) made, while they wait for the person (also on its topic's canvas).
@@ -163,7 +154,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // 会话里用中转 (2026-10-30): what its sessions ask to send through 中转, and whom they wait on there.
   const teamSends = useTeamSends(link);
   const teamThreads = useTeamThreads(link);
-  const coworkJoined = useCoworkJoined(link);
   // 脉络的楼 (2026-11-15, behind 测试功能「脉络」): a 脉络会话 opens as its building; the switch above the conversation goes
   // to the other view for now (kept per session while the page is open). Not for a remote task's copy.
   // A copy (远程, 2026-11-15, the user: 我是远端操控好像看不到): its building comes from the computer it runs on (rt.tracks),
@@ -289,15 +279,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     setSelected(s.id);
     setSessionsHiddenState(false);
   };
-  const openTerminal = (s: Session) =>
-    run(() => call(link, "POST /api/sessions/:id/terminal", { id: s.id }, { launch: true }), (r) =>
-      setToast(
-        s.runtime === "claude"
-          ? { text: "已交给新终端窗口里的 Claude。工作台暂时只读，关闭终端后会自动收回。" }
-          : { text: "已在新终端窗口接入同一会话。两边实时同步，都可以输入。", command: r.command },
-      ),
-    );
-  const reclaim = (id: string) => run(() => call(link, "POST /api/sessions/:id/reclaim", { id }));
   const mail = useTaskMail(link, task, sessions);
   const decisions = useOpenDecisions(link);
   const notes = useTaskNotes(link, task.id);
@@ -315,13 +296,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // Shown on 会话 while the list is hidden, when there is more than the one in front to choose from.
   const liveCount = own.filter((s) => !s.archivedAt).length;
 
-  // Opened at a bookmarked passage (书签): once, when its reply has come in.
-  const passageShown = useRef(false);
-  useEffect(() => {
-    if (!passage || passageShown.current || session?.id !== initialSessionId || !items.some((i) => i.id === passage.itemId)) return;
-    passageShown.current = true;
-    requestAnimationFrame(() => locatePassage(passage, 8));
-  }, [passage, session?.id, items]);
+  usePassage(passage && session?.id === initialSessionId ? passage : null, items);
 
   /** From the building: 「在对话里看这一轮」 (a row of this session) or 「打开子会话」 (another session, maybe a row of it). */
   function openFromTower(target: { sessionId?: string; itemId?: string }) {
@@ -357,30 +332,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
     [task.id],
   );
 
-  /** Scrolls to a bookmarked passage and flashes just its text (its block, where highlights are not available). */
-  function locatePassage(p: Passage, tries: number) {
-    const reply = document.querySelector<HTMLElement>(`[data-item-id="${CSS.escape(p.itemId)}"]`);
-    if (!reply) {
-      // In a folded turn: unfold it, then look again once it has rendered.
-      if (tries <= 0) return;
-      window.dispatchEvent(new CustomEvent(REVEAL_ITEM_EVENT, { detail: p.itemId }));
-      requestAnimationFrame(() => requestAnimationFrame(() => locatePassage(p, tries - 1)));
-      return;
-    }
-    const item = items.find((i) => i.id === p.itemId);
-    const source = item?.type === "agent" ? item.markdown : null;
-    const range = source !== null && highlightsSupported() ? annotationRange(reply, p, source) : null;
-    if (range) return flashRange(range);
-    const target = [...reply.querySelectorAll<HTMLElement>("[data-src-start]")].find((b) => Number(b.dataset.srcStart) < p.end && Number(b.dataset.srcEnd) > p.start) ?? reply;
-    scrollToBox(target, () => target.getBoundingClientRect());
-    flash(target);
-  }
-
   const head = session;
-  const headWorkspace = head ? workspaces.find((w) => w.id === head.workspaceId) : undefined;
-  const workdir = headWorkspace?.path;
-  // The session's project (2026-11-09): a copy's as its own computer names it (its workspace here is the common folder).
-  const sessionProject: string | null | undefined = !head ? undefined : task.remote ? (task.remote.sessionProjects?.[head.id] !== undefined ? task.remote.sessionProjects[head.id] : task.remote.project) : headWorkspace && !isCommon(headWorkspace) ? headWorkspace.name : null;
   const showError = (text: string) => setToast({ text, error: true });
 
   return (
@@ -656,19 +608,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         />
       )}
       {describing && <DescriptionDialog link={link} task={task} onClose={() => setDescribing(false)} />}
-      {coworking && own.some((s) => s.id === coworking) && (
-        <CoworkJoinDialog
-          link={link}
-          session={own.find((s) => s.id === coworking)!}
-          taskTitle={task.title}
-          joined={coworkJoined}
-          onClose={() => setCoworking(null)}
-          onJoined={(j) => {
-            setCoworking(null);
-            setToast({ text: `已拉进协作「${j.coworkTitle}」，在里面叫「${j.name}」` });
-          }}
-        />
-      )}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
       <PlanBanner link={link} plans={plans} tasks={tasks} workspaces={workspaces} profiles={profiles} />
       <RelayBanner link={link} relays={relays} tasks={tasks} />
@@ -709,32 +648,23 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         )}
         <div className="thread-col">
           {head && (
-            <SessionHead
+            <SessionBar
               link={link}
+              task={task}
               session={head}
-              topicId={task.topicId}
-              model={[shortModel(profile(head.profileId)), modelText].filter(Boolean).join(" · ")}
-              {...(sessionProject !== undefined ? { project: sessionProject } : {})}
-              workdir={workdir}
+              sessions={sessions}
+              workspaces={workspaces}
+              profiles={profiles}
+              copy={copy}
               busy={busy}
-              {...(!task.archivedAt ? { tracked: focusPins.has(task.id), onTrack: () => focusPins.toggle(task.id) } : {})}
-              onRename={(title) => void run(() => call(link, "PATCH /api/sessions/:id", { id: head.id }, { title }))}
-              onTerminal={() => void openTerminal(head)}
-              onFork={() => setForking({ sessionId: head.id })}
-              {...(forkRuntime ? { forkRuntime } : {})}
-              {...(forkOff || copy?.blocked ? { forkOff: forkOff ?? copy!.blocked! } : {})}
-              onArchive={() => void archive(head.id)}
+              run={run}
               onError={showError}
-              {...(!copy && canBindTodo() ? { onBindTodo: () => bindTodo({ taskId: task.id, taskTitle: task.title, sessionId: head.id, sessionTitle: head.title }) } : {})}
-              {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onCowork: () => setCoworking(head.id) } : {})}
-              {...(!copy && !head.archivedAt && head.kind !== "sub" ? { onAskFirst: (askFirst: boolean) => void run(() => call(link, "PATCH /api/sessions/:id", { id: head.id }, { askFirst })) } : {})}
-              {...(!copy ? { onCopyRef: () => void copySessionRef(link, head.id) } : {})}
+              {...(!task.archivedAt ? { tracked: focusPins.has(task.id), onTrack: () => focusPins.toggle(task.id) } : {})}
+              onFork={() => setForking({ sessionId: head.id })}
+              onArchive={() => void archive(head.id)}
               {...(deskEnabled && !copy && !task.archivedAt && head.kind === "main" && !head.archivedAt ? { squad: { lead: () => setSquading({ lead: head.id }), start: () => setSquading("new") } } : {})}
-              {...(!copy && head.kind === "main" && !head.archivedAt ? { taskLead: { is: taskLeadIn(task, sessions) === head.id, ...(!task.archivedAt ? { set: () => void run(() => call(link, "PATCH /api/tasks/:id", { id: task.id }, { leadSessionId: head.id })) } : {}) } } : {})}
             />
           )}
-          {head && <SessionBanners session={head} taskArchived={!!task.archivedAt} busy={busy} onRestore={() => void restore(head.id)} onReclaim={() => void reclaim(head.id)} />}
-          {head && !copy && <CoworkBar link={link} session={head} joined={coworkJoined} onError={showError} />}
           {head && (tracksEnabled || boardEnabled) && (
             <TowerSwitch
               {...(tracksOff ? { off: tracksOff } : {})}
