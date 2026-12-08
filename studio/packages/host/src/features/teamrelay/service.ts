@@ -2,9 +2,10 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { RELAY_TEXT_MAX, TEAM_SEND_FILES_MAX, type Id, type MessageOrigin, type TeamSend, type TeamThread } from "@amo-studio/protocol";
 import { RelayClient, RelayClientError, downloadFile, listedOthers, dueForAi, filesAsText, newRepliesText, takeSession, threadAsText, type Downloaded, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
-import { newId, type Store } from "../../store/store.js";
+import { newId } from "../../store/store.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { readTeamSends, TEAM_SENDS_KEY } from "../../core/waits.js";
 import { TeamCowork } from "./cowork.js";
 import { CoworkStarts } from "./cowork-start.js";
 import { CoworkPendingSource } from "./cowork-pending.js";
@@ -16,7 +17,6 @@ import { CoworkPendingSource } from "./cowork-pending.js";
 // `studio:<device>:<session>`): when the session comes back, this computer takes the new part and sends it into that
 // session (its inbox: in once its turn is over), so the conversation goes on by itself.
 
-const SENDS_KEY = "teamrelay.sends";
 const THREADS_KEY = "teamrelay.threads";
 /** How long a decided send stays listed. */
 const DECIDED_SHOWN_MS = 24 * 3600_000;
@@ -29,15 +29,6 @@ const FILES_HOW = { download: "team_file_get（threadId, fileId）" };
 const FILE_ID = /^[\w-]{1,64}$/;
 
 type Questions = TeamSend["questions"];
-
-/** What sessions asked to send, decided ones too. */
-export function readTeamSends(store: Pick<Store, "getKv">): TeamSend[] {
-  try {
-    return JSON.parse(store.getKv(SENDS_KEY)?.value ?? "[]") as TeamSend[];
-  } catch {
-    return [];
-  }
-}
 
 export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab"> {
   /** 协作 (2026-11-23, cowork.ts): this computer's sessions in coworks, their state, what comes for them, cowork_*. */
@@ -103,7 +94,7 @@ export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachmen
 
   private saveSend(send: TeamSend): TeamSend {
     const rest = this.allSends().filter((s) => s.id !== send.id);
-    this.store.setKv(SENDS_KEY, JSON.stringify([...rest, send].slice(-200)));
+    this.store.setKv(TEAM_SENDS_KEY, JSON.stringify([...rest, send].slice(-200)));
     this.publish({ type: "teamsend.upserted", send });
     return send;
   }

@@ -1,9 +1,8 @@
 import { isCommon, type Id, type Session, type SquadSession, type SquadState, type SquadWait } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { itemsOf, readMembers, SQUAD_HANDOFF_KEY, type SquadHandoff, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
-import { waitsForPerson } from "../collab/matters.js";
+import { readTeamSends, waitsForPerson } from "../../core/waits.js";
 import { openedForPersonBy } from "../sessions/service.js";
-import { readTeamSends } from "../teamrelay/service.js";
 
 // The sessions of a 小队 as they stand (R3-25 第 2 批, 2026-12-07, plans/squad-view.md): who opened whom, the 事项 each is on,
 // and a state finer than the session's own — for the 小队 panel, the state the windows get and _amo/squads.json.

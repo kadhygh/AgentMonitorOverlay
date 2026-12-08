@@ -32,6 +32,7 @@ import { newId } from "../../store/store.js";
 import { HostError, MAX_NOTE_CHARS } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { ownerOf, type Owned } from "../../core/owner.js";
+import { waitsForPerson } from "../../core/waits.js";
 
 // 本机的事项和消息 (2026-11-25, protocol/src/localmail.ts, plans/collab-framework.md「留言和主控的来往也在本轮改」): the
 // Host's own 事项 table and the messages in them. Every 留言 (mailbox_send), 传话 (task_message), session_start's first
@@ -71,9 +72,6 @@ export interface PostInput {
 }
 
 const ts = () => new Date().toISOString();
-
-/** An unread message the person lets in or drops (等你放行): a 先问 one, or an agent's that did not go in by itself. */
-export const waitsForPerson = (m: MailMessage): boolean => (!!m.ask || m.fromSessionId !== null) && m.withdrawnAt === undefined && m.via !== "background";
 
 export class LocalMatters extends Feature<"sessions"> {
   /** inbox row → mail, for the rows still queued (filled on start and as messages are put in). */
