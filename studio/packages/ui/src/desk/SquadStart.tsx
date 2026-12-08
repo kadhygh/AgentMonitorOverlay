@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_MODE_LABEL, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type ModelProfile, type NewSessionInput, type Session, type SquadStartInput, type SquadView, type Task } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type ModelProfile, type NewSessionInput, type Session, type SquadStartInput, type SquadView, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { SessionSetupFields, useSessionSetup } from "../sessionpick/SessionSetup.js";
+import { ModeMark } from "../squads/ModeMark.js";
 import { useSquads } from "./SquadsPanel.js";
 
 // 人起小队 (R3-4 第二批, 2026-12-04, plans/desk-squads.md): before, only the 调度 could (desk_squad_start); now the person
@@ -73,7 +74,7 @@ export function SquadFields({ picker, busy, compact }: { picker: SquadPicker; bu
               </label>
             ))}
           </div>
-          {template && <span className="settings-hint">按模板勾好了；队员默认{SQUAD_MODE_LABEL[template.mode ?? "semi"]}。以后在工作台的「小队」里也能改。</span>}
+          {template && <span className="settings-hint">按模板勾好了；队员默认 <ModeMark mode={template.mode ?? "semi"} />。以后在工作台的「小队」里也能改。</span>}
         </div>
       </div>
     </>

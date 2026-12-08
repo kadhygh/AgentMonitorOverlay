@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_MODE_LABEL, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type SquadSession, type SquadState, type SquadView } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type SquadSession, type SquadState, type SquadView } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent, onHostReconnect } from "../host/events.js";
 import { Modal } from "../lib/Modal.js";
+import { ModeMark } from "../squads/ModeMark.js";
 
 // 小队面板 (R3-4 第一批, 2026-12-03, plans/desk-squads.md). The user (批注 10): AMO 的小队面板保持最简，只做必须由 AMO 管的事
 // — tick what each 领队 may do, 归档 and 恢复, see which 小队 there are, a broken 小队模板 in red. Their turns and the
@@ -154,7 +155,7 @@ export function SquadsDialog({ link, data, onData, onOpen, onClose }: { link: Ho
                 </button>
                 {s.lead.archived && <span className="desk-squad-warn">（已归档）</span>}
                 <span className="desk-squad-meta">
-                  {[s.lead.project, s.lead.task].filter(Boolean).join(" · ")} · 队员默认{SQUAD_MODE_LABEL[s.mode]} · {s.members} 个队员
+                  {[s.lead.project, s.lead.task].filter(Boolean).join(" · ")} · 队员默认 <ModeMark mode={s.mode} /> · {s.members} 个队员
                 </span>
               </div>
               <SquadMembers sessions={s.sessions} onOpen={(id) => onOpen(s.id, id)} />

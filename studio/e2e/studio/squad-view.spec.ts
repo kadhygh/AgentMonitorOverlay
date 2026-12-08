@@ -106,7 +106,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await needs.filter({ hasText: "R2" }).click();
   await expect(squadPage.getByTestId("squad-side-head")).toContainText("R2 · 打包前检查");
   await squadPage.getByTestId("squad-details-toggle").click();
-  await expect(squadPage.getByTestId("squad-details")).toContainText("半自动");
+  await expect(squadPage.getByTestId("squad-details")).toContainText("Semi");
   await expect(squadPage.getByTestId("squad-item")).toContainText("R2 · 打包前检查");
   await screenshot(app, "studio", "squad-page-member", page);
   await squadPage.getByRole("button", { name: "批准", exact: true }).first().click();

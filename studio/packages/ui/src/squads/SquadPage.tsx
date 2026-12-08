@@ -120,9 +120,9 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
           <span className="squad-row-top">
             <PersonName p={x.p} />
             {x.s && tracking.has(x.s) && <TrackedMark />}
-            {/* Room for the 档位 beside it (a button in a button is not allowed). */}
             <span className="sq-time">{relativeTime(x.at)}</span>
           </span>
+          {/* Keeps room for the 档位 over its end (a button in a button is not allowed). */}
           <span className="squad-row-sub">
             <span className="squad-row-state" data-needs={x.needs || undefined}>{lookOf(x).label}</span>
             <span className="squad-row-doing">{doingText(x, latest.get(x.p.sessionId), clock, asked)}</span>

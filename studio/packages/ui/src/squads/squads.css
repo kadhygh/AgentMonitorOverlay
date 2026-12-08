@@ -78,12 +78,21 @@
   .squad-page[data-side] .squad-list { max-width: 260px; }
 }
 
-/* 档位 beside a 队员's name (R4-14): over the row, which keeps room for it. */
-.sq-mode { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--r-m); background: var(--panel); color: var(--text-dim); font: inherit; font-size: 11.5px; line-height: 18px; white-space: nowrap; cursor: pointer; }
-.sq-mode:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); }
+/* 档位 (R4-14; R4-31: an icon's cell and a four-letter word's, the same width for all three so that they line up). In the
+   list it is over the row's second line, under the time, and the line keeps room for it. */
+.sq-mode { position: relative; flex: none; display: inline-flex; align-items: stretch; box-sizing: border-box; height: 18px; padding: 0; border: 1px solid color-mix(in srgb, var(--text) 20%, transparent); border-radius: var(--r-m); background: none; color: var(--text-dim); font: 500 11.5px/16px var(--font-ui); white-space: nowrap; vertical-align: -2px; }
+.sq-mode-icon { display: flex; align-items: center; justify-content: center; width: 19px; border-right: 1px solid color-mix(in srgb, var(--text) 20%, transparent); border-radius: 2px 0 0 2px; background: color-mix(in srgb, var(--text) 10%, transparent); }
+.sq-mode-word { width: 36px; text-align: center; }
+button.sq-mode { cursor: pointer; }
+button.sq-mode::after { content: ""; position: absolute; inset: -5px -7px; }
+button.sq-mode:hover, button.sq-mode[aria-expanded="true"] { border-color: color-mix(in srgb, var(--text) 50%, transparent); color: var(--text); }
 .squad-tree > li { position: relative; }
-.squad-tree > li > .sq-mode { position: absolute; top: 5px; right: 8px; }
-.squad-tree > li:has(> .sq-mode) .squad-row-top { padding-right: 56px; }
+.squad-tree > li > .sq-mode { position: absolute; bottom: 6px; right: 9px; }
+.squad-tree > li:has(> .sq-mode) .squad-row-sub { padding-right: 65px; }
+.sq-mode-menu button { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.sq-mode-menu svg { flex: none; }
+.sq-mode-menu b { width: 36px; font-weight: 600; }
+.sq-mode-menu .sq-mode-what { color: var(--text-dim); font-size: var(--fs-cap); }
 
 /* 领队输入框上面的卡片区 (R4-14, plans/done/lead-talk.md): as wide as the composer. */
 .lead-dock { width: 100%; max-width: var(--chat-width); display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: var(--fs-sm); }

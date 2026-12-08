@@ -159,15 +159,15 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
 
   // 档位: by each 队员's name; changed there, it counts at once and wakes nobody.
   const row = squadPage.locator(".squad-tree > li").filter({ has: page.locator(`[data-session="${r1}"]`) });
-  await expect(row.getByTestId("squad-mode")).toHaveText("半自动");
+  await expect(row.getByTestId("squad-mode")).toHaveText("Semi");
   await expect(squadPage.locator(".squad-tree > li").first().getByTestId("squad-mode")).toHaveCount(0);
   await idle(lead.id);
   await idle(r1);
   const [leadTold, r1Told] = [(await texts(lead.id)).length, (await texts(r1)).length];
   await row.getByTestId("squad-mode").click();
   await screenshot(app, "studio", "lead-talk-mode", page);
-  await page.getByTestId("squad-mode-menu").getByRole("menuitem", { name: /^自动/ }).click();
-  await expect(row.getByTestId("squad-mode")).toHaveText("自动", { timeout: 15_000 });
+  await page.getByTestId("squad-mode-menu").getByRole("menuitemradio", { name: /Auto/ }).click();
+  await expect(row.getByTestId("squad-mode")).toHaveText("Auto", { timeout: 15_000 });
   expect((await who("R1 · 列表的筛选")).mode).toBe("auto");
   expect([(await texts(lead.id)).length, (await texts(r1)).length]).toEqual([leadTold, r1Told]);
   await expect(dock).toHaveCount(0);
