@@ -3,6 +3,9 @@ import type { Session, StateSnapshot, Task } from "@amo-studio/protocol";
 import { HostApiError, type HostLink } from "../host/client.js";
 import { useSettings } from "../settings/useSettings.js";
 import { useOpenDecisions } from "../collab/DecisionPanel.js";
+import { AskCard } from "../collab/MailAsk.js";
+import { useLocalPending } from "../collab/useInbox.js";
+import { TeamRelayBanner, useTeamSends, useTeamThreads } from "../teamrelay/TeamRelay.js";
 import { copyStatus, useRemote } from "../remote/remote.js";
 import { showToast } from "../lib/toast.js";
 import { openViewer } from "../viewer/open.js";
@@ -50,6 +53,10 @@ export function PopThread({
   const copy = task ? copyStatus(task, remote) : null;
   const decisions = useOpenDecisions(link);
   const data = useSessionData(link, session.id);
+  const sends = useTeamSends(link);
+  const threads = useTeamThreads(link);
+  // For this session, with a task or without; what is for its task is in the right column (TaskSide).
+  const held = useLocalPending(link, task?.id).asks.filter((m) => !m.relayId && m.to.kind === "session" && m.to.sessionId === session.id);
   const [busy, setBusy] = useState(false);
   const showError = (text: string) => showToast({ text, error: true });
   async function run<T>(fn: () => Promise<T>): Promise<void> {
@@ -94,6 +101,15 @@ export function PopThread({
   );
   return (
     <>
+      {/* What the person is to send or let in (R4-32), as on the task page, where a 留言 is in the side column. */}
+      <TeamRelayBanner link={link} sends={sends} threads={threads} sessions={[session]} />
+      {held.length > 0 && (
+        <section className="pop-held" aria-label="等你放行" data-testid="pop-held">
+          {held.map((m) => (
+            <AskCard key={m.id} link={link} names={state} mail={m} />
+          ))}
+        </section>
+      )}
       {side ? (
         <div className="pop-body">
           <div className="pop-main">

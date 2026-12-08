@@ -851,6 +851,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     this.host.on("event", (e: HostEvent) => {
       if (e.type === "settings.updated") return this.startWatching();
       if (e.type === "task.upserted" || e.type === "session.upserted" || e.type === "workspace.upserted" || e.type === "topic.upserted" || e.type === "workspace.removed") this.scheduleSnapshot();
+      // What waits for the person beside how a session stands (R4-32).
+      if (e.type === "teamsend.upserted" || e.type === "mail.upserted") this.scheduleSnapshot();
       // A command left running ended, or began (how its session stands).
       if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "background") this.scheduleSnapshot();
       if ((e.type === "item.appended" || e.type === "item.updated") && e.item.type === "question" && this.enabled()) {

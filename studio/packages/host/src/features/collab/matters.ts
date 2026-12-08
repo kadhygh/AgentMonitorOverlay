@@ -72,6 +72,9 @@ export interface PostInput {
 
 const ts = () => new Date().toISOString();
 
+/** An unread message the person lets in or drops (等你放行): a 先问 one, or an agent's that did not go in by itself. */
+export const waitsForPerson = (m: MailMessage): boolean => (!!m.ask || m.fromSessionId !== null) && m.withdrawnAt === undefined && m.via !== "background";
+
 export class LocalMatters extends Feature<"sessions"> {
   /** inbox row → mail, for the rows still queued (filled on start and as messages are put in). */
   private readonly byRow = new Map<Id, Id>();
@@ -706,7 +709,7 @@ export class LocalMatters extends Feature<"sessions"> {
     // Nor, while its recipient is archived or gone, one with nowhere to go in (2026-11-25): the message is left as it is.
     const asks = this.store
       .listMail({ states: ["unread"] })
-      .filter((m) => (m.ask || m.fromSessionId !== null) && m.withdrawnAt === undefined && m.via !== "background" && concerns(m) && !this.recipientGone(m.to));
+      .filter((m) => waitsForPerson(m) && concerns(m) && !this.recipientGone(m.to));
     const threads: LocalThread[] = [];
     for (const m of this.store.listMatters({ open: true })) {
       const messages = this.store.listMailInMatter(m.id);

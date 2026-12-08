@@ -4,7 +4,7 @@ import { call, HostApiError, type HostLink } from "../host/client.js";
 import { noteSeen } from "../lib/sessionSeen.js";
 import { SESSION_LOOK } from "../lib/status.js";
 import { ackStuck } from "../squads/ack.js";
-import { personName, STAND_LABEL, STAND_TONE, stuckKey, type Person } from "../squads/model.js";
+import { isStuck, personName, STAND_LABEL, STAND_TONE, stuckKey, type Person } from "../squads/model.js";
 import { FocusDetail, TO_REVIEW } from "./FocusEntry.js";
 import { Row } from "./FocusWorking.js";
 import { sessionWord, type Tone } from "./StatusWord.js";
@@ -83,7 +83,7 @@ export function TrackedEntry({
           </button>
         }
       />
-      {stuck && x.needs && (
+      {stuck && isStuck(x) && (
         <div className="focus-row-line focus-tracked-stuck">
           <span>{x.p.stuck || "它卡住了"}</span>
           <button type="button" className="focus-subs-toggle" onClick={() => ackStuck(stuckKey(x))} title="不算在要你处理的里了；它再卡住时会再出现" data-testid="focus-squad-ack">

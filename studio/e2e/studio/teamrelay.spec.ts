@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "@playwright/test";
-import type { Session, SessionItem, Task, TeamSend, Workspace } from "@amo-studio/protocol";
+import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, TeamSend, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
@@ -150,4 +150,72 @@ test("会话里用中转: the session asks 程序老李, the person sends it, th
   await auto.check();
   await expect.poll(async () => (await studio!.api<{ teamAutoSend: boolean }>("GET", "/api/settings")).teamAutoSend).toBe(true);
   await screenshot(app, "teamrelay", "T4-auto-send-setting", page);
+});
+
+test("小队页 (R4-32): a 队员 asks someone through 中转 and is sent a 留言; both are dealt with over its conversation, and its 领队's composer names it", async () => {
+  test.setTimeout(240_000);
+  root = mkdtempSync(join(tmpdir(), "amo-teamrelay-e2e-"));
+  store = new relay.RelayStore(join(root, "relay", "relay.db"));
+  server = await relay.startRelayServer({ store, filesDir: join(root, "relay", "files"), host: "127.0.0.1", port: 0, name: "测试组" });
+  const plannerKey = store.register("策划小王", "pw-aaaa").key;
+  const coder = new relay.RelayClient(server.url, store.register("程序老李", "pw-bbbb").key);
+  const home = join(root, "home");
+  await account.saveAccount({ server: server.url, name: "策划小王", key: plannerKey }, { env: { AMO_HOME: home } });
+  const s = (studio = await launchStudio({ home: "list", env: { AMO_HOME: home, AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } }));
+  const { page, app } = s;
+  const alpha = await s.api<Workspace>("POST", "/api/workspaces", { path: s.workspace("alpha") });
+  await s.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  const info = await s.api<DeskInfo>("POST", "/api/desk/setup");
+  const { task } = await s.api<{ task: Task }>("POST", "/api/tasks", { title: "工作台主控", workspaceId: info.workspaceId, firstSession: { profileId: "codex-mock", text: "你好" } });
+  await s.api("POST", "/api/desk/task", { taskId: task.id });
+  const { squad, session: lead } = await s.api<{ squad: { id: string }; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "管 AMO 的维护" } });
+  const idle = (id: string) => expect.poll(async () => (await s.api<StateSnapshot>("GET", "/api/state")).sessions.find((x) => x.id === id)!.status, { timeout: 45_000 }).toBe("idle");
+  const say = async (id: string, text: string) => {
+    await idle(id);
+    await s.api("POST", `/api/sessions/${id}/messages`, { text });
+  };
+  const member = async () => (await s.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!.sessions.find((p) => p.item === "R1 · 背包扩容")?.sessionId;
+  await say(lead.id, `[[mcp: desk_session_start ${JSON.stringify({ text: "先看看", item: "R1 · 背包扩容", title: "背包" })}]]`);
+  await expect.poll(async () => !!(await member()), { timeout: 45_000 }).toBe(true);
+  const r1 = (await member())!;
+  const ask = { to: "程序老李", title: "背包上限存哪", body: "打算把上限写死在客户端常量里，每升 10 级 +5 格。", questions: [{ text: "上限放哪", options: ["客户端常量", "服务端配置表"] }] };
+  await say(r1, `[[mcp: amo_tools ${JSON.stringify({ call: "team_ask", args: ask })}]]`);
+
+  // Over the 领队's composer: who waits and with what; among 「要你做的」, the left column's count and 「需要你」.
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  const squadPage = page.getByTestId("squad-page");
+  const row = squadPage.getByTestId("lead-dock").locator('[data-wait="relay"]');
+  await expect(row).toContainText("R1 · 背包扩容", { timeout: 60_000 });
+  await expect(row).toContainText("想用中转找 程序老李：背包上限存哪");
+  const need = squadPage.getByTestId("squad-need");
+  await expect(need).toContainText("等你点头");
+  await expect(page.getByRole("button", { name: /需要你/ }).first()).toContainText("1");
+  await expect(squadPage.getByTestId("teamsend-card")).toHaveCount(0);
+  await screenshot(app, "studio", "squad-relay-lead", page);
+
+  // 去看: the same card as on the task page, over its conversation; 发送 sends it.
+  await row.getByTestId("lead-ask-go").click();
+  const card = squadPage.getByTestId("teamsend-card");
+  await expect(card).toContainText("上限放哪（客户端常量 / 服务端配置表）");
+  expect(await coder.threads()).toEqual([]);
+  await screenshot(app, "studio", "squad-relay", page);
+  await card.getByTestId("teamsend-send").click();
+  await expect(card).toHaveCount(0);
+  await expect.poll(async () => (await coder.threads()).length).toBe(1);
+  expect((await coder.threads())[0]!.request).toMatchObject({ from: "策划小王", to: "程序老李", byAi: true });
+  await expect(squadPage.getByTestId("team-wait")).toContainText("等 程序老李 回复（中转）");
+  await expect(need).toHaveCount(0, { timeout: 15_000 });
+
+  // A 留言 for a session that says 先问, without a task: let in from the same place.
+  await s.api("PATCH", `/api/sessions/${r1}`, { askFirst: true });
+  const other = await s.api<{ session: Session }>("POST", "/api/tasks", { title: "别的任务", workspaceId: alpha.id, firstSession: { profileId: "codex-mock", text: `[[mcp: mailbox_send ${JSON.stringify({ toSessionId: r1, text: "图标改成 64×64 了" })}]]` } });
+  expect(other.session.id).toBeTruthy();
+  const held = squadPage.getByTestId("pop-held");
+  await expect(held).toContainText("图标改成 64×64 了", { timeout: 60_000 });
+  await expect(need).toContainText("等你放行", { timeout: 15_000 });
+  await screenshot(app, "studio", "squad-held", page);
+  await held.getByRole("button", { name: "送进去" }).click();
+  await expect(held).toHaveCount(0);
+  await expect(squadPage.getByTestId("thread")).toContainText("图标改成 64×64 了", { timeout: 60_000 });
+  await expect(need).toHaveCount(0, { timeout: 15_000 });
 });

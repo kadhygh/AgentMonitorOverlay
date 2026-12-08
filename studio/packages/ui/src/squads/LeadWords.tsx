@@ -3,7 +3,7 @@ import { Markdown } from "../lib/markdown.js";
 import { useStuckAcks } from "./ack.js";
 import { readRecap, type Recap } from "./leadHere.js";
 import { rowKey, toldRow } from "./leadTalk.js";
-import { leadAsks, squadNow } from "./model.js";
+import { isStuck, leadAsks, squadNow } from "./model.js";
 
 // 领队告诉你 and 小结 in the 领队's conversation (R4-14 第 3 步, plans/done/lead-talk.md).
 
@@ -41,8 +41,10 @@ export function ToldCard({ told, leadId }: { told: SquadTold; leadId: string }) 
 export function RecapCard({ got, squad, sessions, decisions }: { got: Recap; squad: SquadView; sessions: readonly Session[]; decisions: readonly DecisionRequest[] }) {
   const acked = useStuckAcks();
   const now = squadNow(squad, sessions, acked);
-  const stuck = now.people.filter((x) => x.stand === "stuck" && x.needs && x.p.role !== "lead").length;
-  const asks = leadAsks(now, decisions).length;
+  const stuck = now.people.filter((x) => isStuck(x) && x.p.role !== "lead").length;
+  const all = leadAsks(now, decisions);
+  const waits = all.filter((a) => a.wait).length;
+  const asks = all.length - waits;
   const leadId = squad.lead.sessionId;
   const lines = (list: readonly SquadRecapLine[]) =>
     list.map((l) => (
@@ -76,7 +78,7 @@ export function RecapCard({ got, squad, sessions, decisions }: { got: Recap; squ
           </>
         )}
       </dl>
-      {stuck + asks > 0 && <p>{[stuck ? `卡住 ${stuck} 件` : "", asks ? `${asks} 个问题等你回答` : ""].filter(Boolean).join("、")}，在输入框上面。</p>}
+      {stuck + all.length > 0 && <p>{[stuck ? `卡住 ${stuck} 件` : "", asks ? `${asks} 个问题等你回答` : "", waits ? `${waits} 条消息等你点头` : ""].filter(Boolean).join("、")}，在输入框上面。</p>}
     </section>
   );
 }

@@ -56,14 +56,14 @@ export function SessionSide({ link, session, data, busy, run, header }: { link: 
   );
 }
 
-/** What is the task's, over the annotations away from its page; what waits for an answer is over the composer there. */
+/** What is the task's, over the annotations away from its page; what waits for an answer is over the composer there, a 留言 for this very session over the conversation. */
 export function TaskSide({ link, state, task, session }: { link: HostLink; state: StateSnapshot; task: Task; session: Session }) {
   const pending = useLocalPending(link, task.id);
   const checklist = useChecklist(link);
   const notes = useTaskNotes(link, task.id);
   return (
     <>
-      <AskPanel link={link} names={state} view={pending} current={session} />
+      <AskPanel link={link} names={state} view={{ ...pending, asks: pending.asks.filter((m) => m.to.kind !== "session" || m.to.sessionId !== session.id) }} current={session} />
       <ChecklistPanel link={link} items={checklist.filter((i) => i.taskId === task.id)} sessions={state.sessions} />
       <NotesPanel link={link} taskId={task.id} notes={notes} sessions={state.sessions} />
     </>

@@ -5,7 +5,7 @@ import { DecisionPrompt } from "../collab/DecisionPanel.js";
 import { call, type HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
-import { leadAsks, personName, squadNow, stuckKey, type LeadAsk } from "./model.js";
+import { isStuck, leadAsks, personName, squadNow, stuckKey, type LeadAsk } from "./model.js";
 
 // 领队输入框上面的卡片区 (R4-14 第 1 步, 2026-12-08, plans/done/lead-talk.md; the user: 回来看到的是领队回了好几件别的事，还反复说
 // 「3 个问题在等你」): what the 小队 waits for the person with, kept in place over the 领队's composer instead of told again in
@@ -26,9 +26,9 @@ const foldedLeads = (): string[] => {
 export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: HostLink; squad: SquadView; sessions: readonly Session[]; decisions: readonly DecisionRequest[]; onJump(sessionId: string): void }) {
   const acked = useStuckAcks();
   const now = squadNow(squad, sessions, acked);
-  const stuck = now.people.filter((x) => x.stand === "stuck" && x.needs && x.p.role !== "lead");
+  const stuck = now.people.filter((x) => isStuck(x) && x.p.role !== "lead");
   const asks = leadAsks(now, decisions);
-  const latest = useSessionLatest(link, asks.flatMap((a) => (!a.card && a.x.s ? [a.x.s] : [])));
+  const latest = useSessionLatest(link, asks.flatMap((a) => (!a.card && !a.wait && a.x.s ? [a.x.s] : [])));
   const leadId = squad.lead.sessionId;
   const [folded, setFolded] = useState(() => foldedLeads().includes(leadId));
   // undefined: not chosen yet — the only question stands open, several are a row each.
@@ -42,6 +42,7 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
     setFolded(next);
     writeStoredJson(FOLDED, [...foldedLeads().filter((id) => id !== leadId), ...(next ? [leadId] : [])].slice(-100));
   };
+  const title = asks.some((a) => a.wait) ? "等你处理" : "等你回答";
   const pickedHere = asks.some((a) => a.key === picked) ? picked : undefined;
   const openKey = pickedHere ?? (asks.length === 1 && picked !== null ? asks[0]!.key : null);
   // The open one is never among 「还有 N 个」.
@@ -68,9 +69,11 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
         </button>
       )}
       {asks.length > 0 && (
-        <section className="lead-asks" aria-label="等你回答" data-testid="lead-asks" data-folded={folded || undefined}>
+        <section className="lead-asks" aria-label={title} data-testid="lead-asks" data-folded={folded || undefined}>
           <button type="button" className="lead-asks-head" aria-expanded={!folded} onClick={fold} data-testid="lead-asks-fold">
-            <span>等你回答 {asks.length}</span>
+            <span>
+              {title} {asks.length}
+            </span>
             <small>{folded ? asks.map((a) => a.about).join("、") : ""}</small>
             <span aria-hidden="true">{folded ? "▸" : "▾"}</span>
           </button>
@@ -80,13 +83,13 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
                 a.card ? (
                   <Ask key={`${a.key}:${a.card.editedAt ?? ""}`} link={link} a={a} card={a.card} open={a.key === openKey} onOpen={(open) => setPicked(open ? a.key : null)} />
                 ) : (
-                  <div key={a.key} className="lead-ask lead-ask-row" data-testid="lead-ask" data-session={a.x.p.sessionId}>
+                  <div key={a.key} className="lead-ask lead-ask-row" data-testid="lead-ask" data-session={a.x.p.sessionId} data-wait={a.wait?.kind}>
                     <span className="lead-ask-line">
                       <From a={a} />
-                      <span className="lead-ask-text">{latest.get(a.x.p.sessionId)?.text || "停下来等你回答"}</span>
+                      <span className="lead-ask-text">{a.wait?.text ?? (latest.get(a.x.p.sessionId)?.text || "停下来等你回答")}</span>
                     </span>
-                    <button type="button" className="lead-quick" onClick={() => onJump(a.x.p.sessionId)} title="它停下来等着：到它的对话里回答" data-testid="lead-ask-go">
-                      去回答
+                    <button type="button" className="lead-quick" onClick={() => onJump(a.x.p.sessionId)} title={a.wait ? (a.wait.kind === "relay" ? "到它的对话里看全文，决定发不发" : "到它的对话里看全文，决定送不送进去") : "它停下来等着：到它的对话里回答"} data-testid="lead-ask-go">
+                      {a.wait ? "去看" : "去回答"}
                     </button>
                   </div>
                 ),
@@ -107,7 +110,7 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
 /** Whose question and about what: 「队员」 marks one its 领队 did not ask. */
 function From({ a }: { a: LeadAsk }) {
   return (
-    <span className="lead-ask-from" title={a.own ? `领队在问你：${a.about}` : `队员自己在问你：${a.about}\n回答直接发给它，不经过领队`}>
+    <span className="lead-ask-from" title={a.own ? `领队在问你：${a.about}` : `${a.wait ? "队员在等你" : "队员自己在问你"}：${a.about}${a.wait ? "" : "\n回答直接发给它，不经过领队"}`}>
       {!a.own && <span className="sq-tag">队员</span>}
       <b>{a.about}</b>
     </span>

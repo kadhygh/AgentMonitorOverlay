@@ -15,7 +15,7 @@ import { TrackButton } from "../task/SessionHead.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
-import { lasted, personName, splitPeople, squadNow, squadOfSession, STAND_LABEL, stuckKey, type Person } from "./model.js";
+import { isStuck, lasted, lookOf, personName, splitPeople, squadNow, squadOfSession, stuckKey, type Person } from "./model.js";
 import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, TrackedMark, useNow } from "./parts.js";
 
 // 小队页 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批; the user: 按 调度 → 领队 → 队员 → 子会话 的层级看, 一眼看清谁在做什么、
@@ -124,7 +124,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
             <span className="sq-time">{relativeTime(x.at)}</span>
           </span>
           <span className="squad-row-sub">
-            <span className="squad-row-state" data-needs={x.needs || undefined}>{STAND_LABEL[x.stand]}</span>
+            <span className="squad-row-state" data-needs={x.needs || undefined}>{lookOf(x).label}</span>
             <span className="squad-row-doing">{doingText(x, latest.get(x.p.sessionId), clock, asked)}</span>
           </span>
         </span>
@@ -178,7 +178,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                     </span>
                     <span className="squad-need-what">{doingText(x, latest.get(x.p.sessionId), clock, asked)}</span>
                   </button>
-                  {x.stand === "stuck" && (
+                  {isStuck(x) && (
                     <button type="button" className="link-btn boxed" onClick={() => ackStuck(stuckKey(x))} title="不算在「要你做的」里了；它再卡住时会再出现" data-testid="squad-ack">
                       知道了
                     </button>

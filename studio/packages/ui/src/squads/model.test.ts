@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
 import type { FilterWorld } from "../shell/filter.js";
 import { filterSquads } from "./ListSquads.js";
-import { lasted, leadAsks, noticeAbout, noticesFor, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
+import { isStuck, lasted, leadAsks, lookOf, noticeAbout, noticesFor, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
 
@@ -91,6 +91,27 @@ describe("追踪 (R4-30)", () => {
     const q = squad([lead, p("run", "running"), p("boss", "idle"), p("kid", "idle", { role: "sub", parentId: "boss" }), p("quiet", "idle")]);
     const sessions = [s("lead"), s("run", "running"), s("boss", "idle", { createdAt: ago(60) }), s("kid"), s("quiet", "idle", { createdAt: ago(90) })];
     expect(ids(squadNow(q, sessions, undefined, (x) => x.id === "quiet" || x.id === "kid").people)).toEqual(["lead", "boss", "kid", "quiet", "run"]);
+  });
+});
+
+describe("R4-32: a message to send through 中转, or to let in", () => {
+  const relay = { kind: "relay" as const, text: "想用中转找 程序老李：背包上限存哪" };
+  const mail = { kind: "mail" as const, text: "留言：先别改" };
+  it("needs the person whatever its session does, and is said instead of how it stands", () => {
+    const n = squadNow(squad([lead, p("runs", "running", { waits: [relay, mail] }), p("asks", "asking", { waits: [mail] }), p("rests", "idle")]), [s("lead"), s("runs", "running"), s("asks"), s("rests")]);
+    expect(ids(n.needs).sort()).toEqual(["asks", "runs"]);
+    const of = (id: string) => n.people.find((x) => x.p.sessionId === id)!;
+    expect(of("runs").stand).toBe("running");
+    expect(lookOf(of("runs"))).toEqual({ label: "等你点头", mark: "!", tone: "att" });
+    expect(lookOf(of("asks")).label).toBe("在问你");
+    expect(leadAsks(n, []).map((a) => [a.about, a.wait?.kind])).toEqual([["runs", "relay"], ["runs", "mail"], ["asks", "mail"]]);
+  });
+  it("after 知道了 on its 卡住 it still needs the person, and is not stuck again", () => {
+    const q = squad([lead, p("a", "stuck", { waits: [mail] })]);
+    const before = squadNow(q, [s("lead"), s("a")]).needs[0]!;
+    expect([isStuck(before), lookOf(before).label]).toEqual([true, "卡住"]);
+    const after = squadNow(q, [s("lead"), s("a")], new Set([stuckKey(before)])).needs[0]!;
+    expect([isStuck(after), lookOf(after).label]).toEqual([false, "等你放行"]);
   });
 });
 

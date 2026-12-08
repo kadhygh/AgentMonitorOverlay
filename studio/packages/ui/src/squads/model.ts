@@ -1,9 +1,10 @@
-import { nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type StateSnapshot } from "@amo-studio/protocol";
+import { nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type SquadWait, type StateSnapshot } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): how a 小队 is drawn — on its page, in the left column, the task
 // list and Focus — out of StateSnapshot.squads (who, their 事项, how they stand) and the live sessions. Pure, so all of
-// them say the same. 「要你」 is the same everywhere: 等你批准, 在问你, and 卡住 until the person says 知道了 (ack.ts).
+// them say the same. 「要你」 is the same everywhere: 等你批准, 在问你, 卡住 until the person says 知道了 (ack.ts), and a message
+// to send through 中转 or to let in (R4-32).
 
 /** `subs`: its turn is over and subagents of its own still run (the Host's states do not tell it). */
 export type Stand = SquadState | "subs";
@@ -20,9 +21,18 @@ export interface Person {
   /** When it last replied (in a turn: now). */
   at: string;
   needs: boolean;
+  /** What it needs the person for when that is not how it stands (it may run on meanwhile); null: nothing like that. */
+  wait: SquadWait | null;
   /** 领队 0, 队员 1, what they opened 2 and on. */
   depth: number;
 }
+
+const WAIT_LABEL: Record<SquadWait["kind"], string> = { relay: "等你点头", mail: "等你放行" };
+/** How it is shown: what it needs the person for, else how it stands. */
+export const lookOf = (x: Pick<Person, "stand" | "wait">): { label: string; mark: string; tone: StandTone } =>
+  x.wait ? { label: WAIT_LABEL[x.wait.kind], mark: "!", tone: "att" } : { label: STAND_LABEL[x.stand], mark: STAND_MARK[x.stand], tone: STAND_TONE[x.stand] };
+/** 卡住, and not 知道了 yet. */
+export const isStuck = (x: Pick<Person, "stand" | "needs" | "wait">): boolean => x.stand === "stuck" && x.needs && !x.wait;
 
 export interface SquadNow {
   squad: SquadView;
@@ -66,8 +76,10 @@ export function squadNow(squad: SquadView, sessions: readonly Session[], acked: 
     .map((p): Person => {
       const s = byId.get(p.sessionId) ?? null;
       const stand = standOf(p, s, subs.has(p.sessionId));
-      const x: Person = { p, s, stand, at: lastAt(s, squad.createdAt), needs: false, depth: 0 };
-      x.needs = stand === "approval" || stand === "asking" || (stand === "stuck" && !acked.has(stuckKey(x)));
+      const x: Person = { p, s, stand, at: lastAt(s, squad.createdAt), needs: false, wait: null, depth: 0 };
+      const stands = stand === "approval" || stand === "asking" || (stand === "stuck" && !acked.has(stuckKey(x)));
+      x.wait = stands ? null : (p.waits?.[0] ?? null);
+      x.needs = stands || !!x.wait;
       return x;
     });
   const here = new Set(all.map((x) => x.p.sessionId));
@@ -117,13 +129,16 @@ export interface LeadAsk {
   about: string;
   /** The 领队's own; else a 队员's (or what one opened), answered without the 领队. */
   own: boolean;
-  /** null: the session itself stopped to ask (AskUserQuestion and the like), answered in its conversation. */
+  /** null: dealt with in its conversation — it stopped to ask by itself (AskUserQuestion and the like), or `wait`. */
   card: DecisionRequest | null;
+  /** A message of it to send through 中转, or one to let in (R4-32). */
+  wait?: SquadWait;
 }
 
 /**
  * What waits for the person's answer in a 小队: its open cards, oldest first, then the sessions stopped at a question of
- * their own — not the 领队's, whose popup is in this very conversation; nor approvals and plans (「要你做的」).
+ * their own, then what is to be sent or let in — not the 领队's, whose popup is in this very conversation; nor approvals
+ * and plans (「要你做的」).
  */
 export function leadAsks(now: Pick<SquadNow, "people">, decisions: readonly DecisionRequest[]): LeadAsk[] {
   const byId = new Map(now.people.map((x) => [x.p.sessionId, x]));
@@ -136,7 +151,8 @@ export function leadAsks(now: Pick<SquadNow, "people">, decisions: readonly Deci
       return { key: card.id, x, own, card, about: card.squad?.item ? nameLine(card.squad.item) : own ? "领队" : personName(x.p).main };
     });
   const stopped = now.people.filter((x) => x.p.role !== "lead" && x.s?.status === "awaiting-answer").map((x): LeadAsk => ({ key: x.p.sessionId, x, own: false, card: null, about: personName(x.p).main }));
-  return [...cards, ...stopped];
+  const waits = now.people.filter((x) => x.p.role !== "lead").flatMap((x) => (x.p.waits ?? []).map((wait, i): LeadAsk => ({ key: `${x.p.sessionId}:wait${i}`, x, own: false, card: null, wait, about: personName(x.p).main })));
+  return [...cards, ...stopped, ...waits];
 }
 
 /** The 知会 (R4-23) over a session's composer, oldest first: its own; over a 领队's, those of its whole 小队. */

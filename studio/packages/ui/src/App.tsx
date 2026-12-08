@@ -48,7 +48,7 @@ import { useDesk } from "./desk/useDesk.js";
 import { useDeskLead } from "./desk/LeadPop.js";
 import { openSessionWindow, withoutTaskWaiting } from "./desk/windows/openSession.js";
 import { useStuckAcks } from "./squads/ack.js";
-import { squadOfSession, squadsNow } from "./squads/model.js";
+import { isStuck, squadOfSession, squadsNow } from "./squads/model.js";
 import { NavSquads } from "./squads/NavSquads.js";
 import { renameSquad } from "./squads/parts.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
@@ -326,10 +326,10 @@ export function App() {
   // A task needs the person when a session waits for approval or review, or an agent asked for a decision.
   // Pending scheduler proposals wait for the person too (one each: they are not tasks yet).
   // A session without a task (a 小队's, R3-25) is on no list: counted by itself.
-  // With its 卡住 ones (R4-2), as its 小队 counts them.
+  // With its 卡住 ones (R4-2) and those with a message to send or let in (R4-32), as its 小队 counts them.
   const asksNow = withoutTaskWaiting(state.sessions, openDecisions);
-  const aloneStuck = squadsNow(state, stuckAcks).flatMap((q) => q.needs.flatMap((x) => (x.stand === "stuck" && x.s && !x.s.taskId ? [x.s] : [])));
-  const aloneWaiting = [...asksNow, ...aloneStuck.filter((s) => !asksNow.includes(s))];
+  const aloneNeeds = squadsNow(state, stuckAcks).flatMap((q) => q.needs.flatMap((x) => ((isStuck(x) || x.wait) && x.s && !x.s.taskId ? [x.s] : [])));
+  const aloneWaiting = [...asksNow, ...aloneNeeds.filter((s) => !asksNow.includes(s))];
   const otherNeeds =
     state.tasks.filter((t) => !t.archivedAt).filter((t) => needsPerson(taskStatus(taskSessions(t, state.sessions))) || decisionsByTask.has(t.id)).length +
     (planning ? proposals.length : 0);

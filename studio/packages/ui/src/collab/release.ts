@@ -97,6 +97,6 @@ export const DROP_HINT = "不送进去：这条就此作罢（传话会告诉发
 
 /** The switch that makes messages wait, wherever a session is made (and, shorter, in its ⋯ menu). */
 export const ASK_FIRST_LABEL = "先问：别的会话发来的留言先给我看";
-export const ASK_FIRST_HINT = "勾上后，别的会话发给它的留言和传话先在任务页侧栏和 Focus 里等你送进去；不勾就直接进它的对话。之后在会话的 ⋯ 菜单里随时可以改。";
+export const ASK_FIRST_HINT = "勾上后，别的会话发给它的留言和传话先在任务页侧栏（小队的会话在小队页的对话上面）和 Focus 里等你送进去；不勾就直接进它的对话。之后在会话的 ⋯ 菜单里随时可以改。";
 /** The mark on a session that says 先问. */
-export const ASK_FIRST_ON = "先问：别的会话发给它的留言等你在任务页侧栏或 Focus 里送进去（⋯ 菜单里可以关掉）";
+export const ASK_FIRST_ON = "先问：别的会话发给它的留言等你在任务页侧栏、小队页或 Focus 里送进去（⋯ 菜单里可以关掉）";

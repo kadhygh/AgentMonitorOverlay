@@ -1,7 +1,9 @@
-import { isCommon, type Id, type Session, type SquadSession, type SquadState } from "@amo-studio/protocol";
+import { isCommon, type Id, type Session, type SquadSession, type SquadState, type SquadWait } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { itemsOf, readMembers, SQUAD_HANDOFF_KEY, type SquadHandoff, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
+import { waitsForPerson } from "../collab/matters.js";
 import { openedForPersonBy } from "../sessions/service.js";
+import { readTeamSends } from "../teamrelay/service.js";
 
 // The sessions of a 小队 as they stand (R3-25 第 2 批, 2026-12-07, plans/squad-view.md): who opened whom, the 事项 each is on,
 // and a state finer than the session's own — for the 小队 panel, the state the windows get and _amo/squads.json.
@@ -12,8 +14,21 @@ export interface Pass {
   members: Record<Id, SquadMemberRecord>;
   /** Sessions with a decision_request nobody answered (a 知会 waits for no answer). */
   asking: Set<Id>;
+  /** What else of a session waits for the person, 中转 first. */
+  waits: Map<Id, SquadWait[]>;
   /** Live sessions (subagents left out). */
   live: Session[];
+}
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 200);
+
+/** The messages to send through 中转 and the 留言 to let in, by session (a 传话 waiting has its own card). */
+function readWaits(store: Store): Map<Id, SquadWait[]> {
+  const out = new Map<Id, SquadWait[]>();
+  const add = (id: Id, wait: SquadWait) => out.set(id, [...(out.get(id) ?? []), wait]);
+  for (const s of readTeamSends(store)) if (s.state === "pending") add(s.sessionId, { kind: "relay", text: `想用中转${s.kind === "ask" ? "找" : "追问"} ${s.to}：${oneLine(s.title)}` });
+  for (const m of store.listMail({ states: ["unread"] })) if (m.to.kind === "session" && !m.relayId && waitsForPerson(m)) add(m.to.sessionId, { kind: "mail", text: `留言：${oneLine(m.text)}` });
+  return out;
 }
 
 export function readPass(store: Store): Pass {
@@ -21,6 +36,7 @@ export function readPass(store: Store): Pass {
     store,
     members: readMembers(store),
     asking: new Set(store.listDecisions({ state: "open" }).flatMap((d) => (d.notice ? [] : [d.sessionId]))),
+    waits: readWaits(store),
     live: store.listSessions().filter((s) => !s.archivedAt && s.kind !== "sub"),
   };
 }
@@ -105,6 +121,7 @@ export function personOf(pass: Pass, s: Session, role: SquadSession["role"], par
   const background = runningCommands(pass.store, s.id);
   const state = stateOf(pass, s, background);
   const stuck = state === "stuck" ? stuckText(pass, s) : "";
+  const waits = pass.waits.get(s.id);
   return {
     sessionId: s.id,
     title: s.title,
@@ -115,6 +132,7 @@ export function personOf(pass: Pass, s: Session, role: SquadSession["role"], par
     items: m ? itemsOf(m) : [],
     state,
     ...(stuck ? { stuck } : {}),
+    ...(waits ? { waits } : {}),
     background,
     folder: ws?.path ?? null,
     project: ws ? (isCommon(ws) ? "公共" : ws.name) : null,

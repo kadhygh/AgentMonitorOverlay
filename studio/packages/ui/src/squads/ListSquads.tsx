@@ -4,7 +4,7 @@ import { useSessionLatest } from "../board/sessionLatest.js";
 import { factsMatch, hasFilter, type FilterWorld, type TaskFacts } from "../shell/filter.js";
 import { relativeTime } from "../lib/status.js";
 import { useStoredIds } from "../lib/storedIds.js";
-import { isActive, isWorking, personName, splitPeople, STAND_LABEL, type Person, type SquadNow } from "./model.js";
+import { isActive, isWorking, lookOf, personName, splitPeople, type Person, type SquadNow } from "./model.js";
 import { doingText, PersonName, SquadWords, StandWord, useNow } from "./parts.js";
 
 // 小队 in the task list (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): one block each, under 钉住. A 小队's sessions still in
@@ -80,7 +80,7 @@ export function ListSquads({ link, squads, asked, filtering, onOpen }: { link: H
               <PersonName p={x.p} />
               <span className="tl-squad-doing">
                 <span className={isActive(x) ? "tl-squad-state on" : "tl-squad-state"} data-needs={x.needs || undefined}>
-                  {STAND_LABEL[x.stand]}
+                  {lookOf(x).label}
                 </span>
                 {doingText(x, latest.get(x.p.sessionId), clock, asked)}
               </span>

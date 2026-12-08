@@ -27,7 +27,7 @@ import { FocusNotice } from "./FocusNotice.js";
 import { FocusFew, FocusLeadWords, FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
 import { useStuckAcks } from "../squads/ack.js";
 import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
-import { isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
+import { isStuck, isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
 import { TrackedEntry } from "./FocusTracked.js";
 import { ALSO_MINE_KEY, pinnedSession, SUBS_OPEN_KEY, TRACKED_FOLDED_KEY, useTracked } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
@@ -261,7 +261,7 @@ export function FocusApp() {
   const squadsOpen = useStoredIds(SQUADS_OPEN_KEY);
   const squads = live ? squadsNow(live, acked) : [];
   const squadOf = (sessionId: string) => squadOfSession(live?.squads, sessionId);
-  const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => x.stand === "stuck" && x.s && squadOf(x.s.id) === id && mine(x.s) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
+  const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => isStuck(x) && x.s && squadOf(x.s.id) === id && mine(x.s) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
   const stuck = squads.reduce((n, q) => n + stuckOf(q.squad.id).length, 0);
   const alerting = shouldAlert(keys, seen);
   const toReview = [...waiting, ...finished].filter((s) => isToReview(s, waiting));
@@ -757,10 +757,11 @@ export function FocusApp() {
               </div>
             ))}
             {teamSends.map((s) => {
-              const taskId = state.sessions.find((x) => x.id === s.sessionId)?.taskId;
+              const from = state.sessions.find((x) => x.id === s.sessionId);
+              const person = squads.flatMap((q) => q.people).find((x) => x.p.sessionId === s.sessionId);
               return (
                 <div key={s.id} className="focus-entry open" data-tone="att" data-testid="focus-teamsend">
-                  <TeamSendCard link={link} send={s} from={state.tasks.find((t) => t.id === taskId)?.title || undefined} className="focus-detail focus-teamsend teamsend-card" />
+                  <TeamSendCard link={link} send={s} from={state.tasks.find((t) => t.id === from?.taskId)?.title || (person && personName(person.p).main)} className="focus-detail focus-teamsend teamsend-card" />
                 </div>
               );
             })}

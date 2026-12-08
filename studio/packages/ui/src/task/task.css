@@ -118,6 +118,9 @@
 .pop-body { flex: 1; min-height: 0; display: flex; container: pop-body / inline-size; }
 .pop-main { flex: 1; min-width: 0; display: flex; }
 .pop-main > .thread-col { min-height: 0; }
+/* What is to be sent or let in, over such a conversation (R4-32): the conversation keeps most of the height. */
+.thread-col > :is(.teamsend-banner, .pop-held) { flex: none; max-height: 40%; overflow-y: auto; margin: 8px 12px 0; }
+.pop-held { display: flex; flex-direction: column; gap: 6px; }
 @container pop-body (max-width: 600px) {
   .pop-main { flex-direction: column; }
   .pop-main > .anno-panel { order: -1; flex: none; max-width: none; max-height: 34%; box-sizing: border-box; border-left: none; border-bottom: 1px solid var(--border); }

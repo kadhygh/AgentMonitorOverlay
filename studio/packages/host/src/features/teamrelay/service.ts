@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { RELAY_TEXT_MAX, TEAM_SEND_FILES_MAX, type Id, type MessageOrigin, type TeamSend, type TeamThread } from "@amo-studio/protocol";
 import { RelayClient, RelayClientError, downloadFile, listedOthers, dueForAi, filesAsText, newRepliesText, takeSession, threadAsText, type Downloaded, type RelayFile, type Thread, type Via } from "@amo-studio/relay/light";
-import { newId } from "../../store/store.js";
+import { newId, type Store } from "../../store/store.js";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { TeamCowork } from "./cowork.js";
@@ -29,6 +29,15 @@ const FILES_HOW = { download: "team_file_get（threadId, fileId）" };
 const FILE_ID = /^[\w-]{1,64}$/;
 
 type Questions = TeamSend["questions"];
+
+/** What sessions asked to send, decided ones too. */
+export function readTeamSends(store: Pick<Store, "getKv">): TeamSend[] {
+  try {
+    return JSON.parse(store.getKv(SENDS_KEY)?.value ?? "[]") as TeamSend[];
+  } catch {
+    return [];
+  }
+}
 
 export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachments" | "tasks" | "pending" | "collab"> {
   /** 协作 (2026-11-23, cowork.ts): this computer's sessions in coworks, their state, what comes for them, cowork_*. */
@@ -83,11 +92,7 @@ export class TeamRelayFeature extends Feature<"config" | "sessions" | "attachmen
   }
 
   private allSends(): TeamSend[] {
-    try {
-      return JSON.parse(this.store.getKv(SENDS_KEY)?.value ?? "[]") as TeamSend[];
-    } catch {
-      return [];
-    }
+    return readTeamSends(this.store);
   }
 
   private requireSend(id: Id): TeamSend {

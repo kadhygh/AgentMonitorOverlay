@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { showToast } from "../lib/toast.js";
 import type { DecisionRequest, SessionLatest, SquadSession } from "@amo-studio/protocol";
-import { lasted, personName, squadWords, STAND_LABEL, STAND_MARK, STAND_TONE, type Person, type SquadNow } from "./model.js";
+import { lasted, lookOf, personName, squadWords, STAND_LABEL, type Person, type SquadNow } from "./model.js";
 
 /** As long as a 小队's name may be (the Host cuts it there). */
 export const SQUAD_NAME_MAX = 60;
@@ -24,11 +24,11 @@ export function useNow(every = 30_000): number {
 
 /** How a session stands: a mark and its word, never the colour alone. */
 export function StandWord({ x, word = true }: { x: Person; word?: boolean }) {
-  const label = STAND_LABEL[x.stand];
+  const { label, mark, tone } = lookOf(x);
   return (
-    <span className={`sq-stand ${STAND_TONE[x.stand]}`} title={label} {...(word ? {} : { "aria-label": label, role: "img" })}>
+    <span className={`sq-stand ${tone}`} title={label} {...(word ? {} : { "aria-label": label, role: "img" })}>
       <span className="sq-mark" aria-hidden="true">
-        {STAND_MARK[x.stand]}
+        {mark}
       </span>
       {word && label}
     </span>
@@ -80,6 +80,7 @@ export const askedBy = (decisions: readonly Pick<DecisionRequest, "sessionId" | 
 export function doingText(x: Person, latest: SessionLatest | undefined, now: number, asked: ReadonlyMap<string, string>): string {
   const question = x.stand === "asking" ? asked.get(x.p.sessionId) : undefined;
   if (question) return question;
+  if (x.wait) return x.wait.text;
   if (x.stand === "stuck" && x.p.stuck) return x.p.stuck;
   const cmd = x.stand === "background" ? x.p.background.at(-1) : undefined;
   if (cmd) return `${cmd.description || cmd.command} · ${lasted(cmd.startedAt, now)}${x.p.background.length > 1 ? ` · 共 ${x.p.background.length} 个` : ""}`;

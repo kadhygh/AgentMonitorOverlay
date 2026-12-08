@@ -266,12 +266,20 @@ export interface SquadSession {
   state: SquadState;
   /** With `stuck`: where, in a line or two (R4-14); absent when nothing was said. */
   stuck?: string;
+  /** What else of it waits for the person, whatever its state (R4-32); absent: nothing. */
+  waits?: SquadWait[];
   /** The commands it left running (its last turn over or not), oldest first. */
   background: Array<{ command: string; description: string | null; startedAt: string }>;
   /** Where it works. */
   folder: string | null;
   project: string | null;
   taskId: Id | null;
+}
+
+/** relay: a message it wants to send through 中转; mail: one for it that waits to be let in (先问). `text`: in a line. */
+export interface SquadWait {
+  kind: "relay" | "mail";
+  text: string;
 }
 
 /** A 小队 as the 工作台's 小队 panel and GET /api/desk/squads show it. */

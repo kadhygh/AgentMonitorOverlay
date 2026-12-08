@@ -285,6 +285,18 @@ describe("小队", () => {
     expect(json.squads[0]!.members).toContainEqual(expect.objectContaining({ sessionId: b.id, state: "asking", stateLabel: "在问你", folder: beta.path, startedBy: lead.id, handoff: expect.objectContaining({ stuck: true }) }));
     expect(json.squads[0]!.sessions).toHaveLength(4);
 
+    // R4-32: what it wants to send through 中转, and a 留言 for it that waits (先问), whatever it does itself.
+    expect(of(a.id).waits).toBeUndefined();
+    const ask = { id: "ts1", sessionId: a.id, kind: "ask", to: "程序老李", title: "背包上限存哪", threadId: null, body: "x", questions: [], files: [], state: "pending", createdAt: new Date().toISOString(), decidedAt: null };
+    store.setKv("teamrelay.sends", JSON.stringify([ask, { ...ask, id: "ts0", state: "sent" }]));
+    store.setSessionAskFirst(a.id, true);
+    service.collab.sendMail(b.id, { kind: "session", sessionId: a.id }, "先别改\n列表");
+    expect(of(a.id).waits).toEqual([{ kind: "relay", text: "想用中转找 程序老李：背包上限存哪" }, { kind: "mail", text: "留言：先别改 列表" }]);
+    store.setKv("teamrelay.sends", "[]");
+    for (const m of store.listMail({ states: ["unread"] })) service.collab.updateMail(m.id, { state: "dismissed" });
+    expect(of(a.id).waits).toBeUndefined();
+    store.setSessionAskFirst(a.id, false);
+
     // 归档: not while one is in a turn; then its own go with it, and come back with it.
     const alone = await service.desk.startSession(lead.id, { taskId: work.id, text: "在任务里做的" });
     await idle(alone.id);
