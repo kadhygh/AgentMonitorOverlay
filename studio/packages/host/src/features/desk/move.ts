@@ -33,18 +33,32 @@ export const realFs: MoveFs = {
 };
 
 /**
+ * How long a held folder is tried before the person is told. Windows still holds the working folder of a process a few
+ * ms after its exit was told and its pid is gone (12-08: 11 of 50 stopped services, 1–4 ms; longer is not ruled out on a
+ * busy computer): the services and sessions AMO itself had just stopped were then called another program.
+ */
+const HELD_MS = 2_000;
+
+/**
  * Moves `from` (a folder) to `to`, which is not there or an empty folder. Answers where a copy of the original was left
  * when it could not be removed after a copy across drives (null: nothing left). Throws a HostError saying what to do;
  * the folder is then where it was, whole.
  */
-export function moveFolder(from: string, to: string, fs: MoveFs = realFs): { leftover: string | null } {
+export async function moveFolder(from: string, to: string, fs: MoveFs = realFs): Promise<{ leftover: string | null }> {
   const staged = `${from}.amo-moving`;
   if (existsSync(staged)) throw new HostError("conflict", `${staged} 已经在了（上一次搬家没走完？）：看一眼里面，没用就删掉再搬`);
-  try {
-    fs.rename(from, staged);
-  } catch (err) {
-    if (busy(err)) throw new HostError("conflict", `工作台文件夹正被别的程序占着（资源管理器、编辑器、终端里开着它，或者里面有文件开着）：关掉后再搬。什么都没动。（${code(err)}）`);
-    throw new HostError("internal", `搬不动工作台文件夹：${String(err)}。什么都没动。`);
+  for (const until = Date.now() + HELD_MS; ; ) {
+    try {
+      fs.rename(from, staged);
+      break;
+    } catch (err) {
+      if (busy(err) && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 50));
+        continue;
+      }
+      if (busy(err)) throw new HostError("conflict", `工作台文件夹正被别的程序占着（资源管理器、编辑器、终端里开着它，或者里面有文件开着）：关掉后再搬。什么都没动。（${code(err)}）`);
+      throw new HostError("internal", `搬不动工作台文件夹：${String(err)}。什么都没动。`);
+    }
   }
   const hadTarget = existsSync(to);
   let copied = false;

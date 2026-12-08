@@ -536,7 +536,7 @@
         {
           "label": "搬工作台文件夹",
           "path": "studio/packages/host/src/features/desk/move.ts",
-          "anchor": "export function moveFolder"
+          "anchor": "export async function moveFolder"
         },
         {
           "label": "_amo/ 快照",

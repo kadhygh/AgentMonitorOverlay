@@ -171,7 +171,8 @@ describe("工作台服务: approved once, then run", () => {
     await service.desk.services.start("one");
     expect(get("one")).toMatchObject({ state: "running", approved: true });
     await service.desk.services.stop("one");
-    renameSync(dir("one"), dir("two"));
+    // Windows lets go of a stopped process's working folder a few ms after its exit (move.ts, HELD_MS).
+    await vi.waitFor(() => renameSync(dir("one"), dir("two")), { timeout: 5_000, interval: 25 });
     put("two", {});
     expect(service.desk.services.list().map((s) => [s.name, s.approved])).toEqual([["two", false]]);
   });

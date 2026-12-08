@@ -209,7 +209,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     await this.services.pause();
     let leftover: string | null = null;
     try {
-      if (!adopt) leftover = moveFolder(from, to, this.moveFs).leftover;
+      if (!adopt) leftover = (await moveFolder(from, to, this.moveFs)).leftover;
     } catch (err) {
       for (const x of archived) await this.f.sessions.unarchive(x.id).catch(() => undefined);
       this.startWatching();

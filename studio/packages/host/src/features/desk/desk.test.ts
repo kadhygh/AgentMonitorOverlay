@@ -273,6 +273,22 @@ describe("工作台文件夹", () => {
     expect(store.getSession(lead.id)!.archivedAt).toBeFalsy();
   }, 30_000);
 
+  it("a folder held for a moment is moved: Windows lets go of a stopped process's folder a little after its exit", async () => {
+    await ready();
+    const from = service.desk.folder();
+    const to = join(root, "elsewhere");
+    let held = 3;
+    service.desk.moveFs = {
+      ...realFs,
+      rename: (a, b) => {
+        if (a === from && held-- > 0) throw Object.assign(new Error("busy"), { code: "EPERM" });
+        renameSync(a, b);
+      },
+    };
+    expect((await service.desk.setFolder({ folder: to })).moved).toMatchObject({ from, to, leftover: null });
+    expect(existsSync(from)).toBe(false);
+  }, 30_000);
+
   // The real thing on Windows: a process working in the folder (as a 主控's CLI does) holds it.
   it.runIf(process.platform === "win32")("a folder a process works in is not moved (Windows)", async () => {
     const { lead } = await ready();
