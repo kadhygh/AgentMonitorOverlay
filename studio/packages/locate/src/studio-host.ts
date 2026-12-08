@@ -59,6 +59,12 @@ export function readHostLock(dataDir: string): HostLock | null {
   }
 }
 
+/** host.json, written once the Host listens: its pid, and when that was (ms); null where it does not say. */
+export function readHostJson(dataDir: string): { pid: number | null; startedAt: number | null } {
+  const { pid, startedAt } = readJson(join(dataDir, "host.json"));
+  return { pid: typeof pid === "number" ? pid : null, startedAt: (typeof startedAt === "string" && Date.parse(startedAt)) || null };
+}
+
 /**
  * Whether a process has the database open. SQLite opens it without letting others delete or rename it, so renaming it to
  * its own name — which changes nothing — fails while one does. Windows only (elsewhere a rename always works).

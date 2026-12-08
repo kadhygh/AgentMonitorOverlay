@@ -26,8 +26,8 @@ export interface ProcessInfo {
 // list (compared: the same 107 paths) in under a second.
 const LINE = "$($_.ProcessId)|$(if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') })|$($_.Name)|$($_.ExecutablePath)";
 
-/** Runs one line of PowerShell; null when it could not be run, or took longer than `timeoutMs`. */
-function ask(script: string, timeoutMs?: number): Promise<string | null> {
+/** Runs one line of PowerShell (also for the platform's 打包日志, R4-12); null when it could not be run, or took longer than `timeoutMs`. */
+export function ask(script: string, timeoutMs?: number): Promise<string | null> {
   return new Promise((done) => {
     // One line on stdin, not an encoded command (10-28: an antivirus took encoded PowerShell in AMO for a trojan).
     // UTF-8, so folders with Chinese names come through.

@@ -77,6 +77,17 @@ const platformShell: PlatformShell = {
     }
     await shell.openPath(path);
   },
+  async pickSaveFile(title, name) {
+    if (testMode) return g.__platformPicks?.shift() ?? null;
+    const options = { title, defaultPath: join(app.getPath("desktop"), name), filters: [{ name: "zip", extensions: ["zip"] }] };
+    const r = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options);
+    return r.canceled ? null : r.filePath || null;
+  },
+  showItem(path) {
+    if (testMode) g.__platformOpened = [...(g.__platformOpened ?? []), path];
+    else shell.showItemInFolder(path);
+  },
+  crashDumps: app.getPath("crashDumps"),
   setOpenAtLogin(on, exe) {
     if (testMode) {
       g.__platformOpenAtLogin = on;
@@ -422,7 +433,7 @@ function quit(): void {
 
 // ---- the page's calls
 
-const CALLS = new Set<keyof PlatformCalls>(["login", "register", "serverInfo", "logout", "loadProfile", "saveProfile", "refresh", "install", "rollback", "uninstall", "open", "close", "setChannel", "setOpenAtLogin", "setTheme", "pickStudioDataDir", "openPath", "dismiss", "changelog", "environment", "updateEnvironment", "openDownload", "copyInstallCommand", "updateSelf", "updateSelfFull", "restartSelf", "dismissSelf", "restartStudio", "refreshStudio"]);
+const CALLS = new Set<keyof PlatformCalls>(["login", "register", "serverInfo", "logout", "loadProfile", "saveProfile", "refresh", "install", "rollback", "uninstall", "open", "close", "setChannel", "setOpenAtLogin", "setTheme", "pickStudioDataDir", "openPath", "dismiss", "changelog", "environment", "updateEnvironment", "openDownload", "copyInstallCommand", "updateSelf", "updateSelfFull", "restartSelf", "dismissSelf", "restartStudio", "refreshStudio", "stopStudioHost", "endStudioHost", "clearStudioLock", "showStudioLog", "prepareLogPack", "saveLogPack"]);
 
 function wire(): void {
   ipcMain.handle("platform:view", () => platform.view());

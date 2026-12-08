@@ -34,6 +34,48 @@ export interface StudioHealthView {
   restarting: boolean;
 }
 
+/** 后台 (R4-12, studio-host.ts): how Studio's Host stands. Null where it is not known: never shown as 0. */
+export interface StudioHostView {
+  /**
+   * no-dir: the platform has no Studio data dir. none: not running. starting. ok: it answers. waiting: it has not answered
+   * for less than half a minute. silent: for longer. foreign: gone, and its pid is another program's. unsure: no answer,
+   * and it cannot be told whether the pid is the Host's.
+   */
+  kind: "no-dir" | "none" | "starting" | "ok" | "waiting" | "silent" | "foreign" | "unsure";
+  pid: number | null;
+  /** The exe's name of what has the pid. */
+  name: string | null;
+  version: string | null;
+  /** Since when it runs (ms). */
+  since: number | null;
+  sessions: number | null;
+  dataDir: string | null;
+  /** starting: the step it said last. */
+  step: string | null;
+  /** Since when the platform gets no answer (ms). */
+  silentSince: number | null;
+  /** host.lock is there and its Host is gone. */
+  staleLock: boolean;
+  /** 强制结束 / 清掉失效的锁 can be clicked; whyNotEnd says why not for a Host that is there. */
+  canEnd: boolean;
+  whyNotEnd: string | null;
+  canClear: boolean;
+}
+
+export interface HostActionResult {
+  ok: boolean;
+  message: string;
+}
+
+/** 打包日志: a file that goes into the zip. */
+export interface LogPackFile {
+  name: string;
+  what: string;
+  /** Only its end, and how much. */
+  note: string | null;
+  size: number;
+}
+
 export interface ToolView {
   id: string;
   name: string;
@@ -144,6 +186,8 @@ export interface ProfileView {
 }
 
 export interface PlatformView {
+  /** 后台 (R4-12): there without a login too. */
+  host: StudioHostView;
   /** The platform's own version. */
   version: string;
   self: SelfView;
@@ -196,6 +240,16 @@ export interface PlatformCalls {
    * the installed Studio opens. Only when clicked (AGENTS.md, constraint 6).
    */
   restartStudio(): Promise<void>;
+  /** 后台's 停止 (R4-12): Studio's own 完全退出 while it is open, else its Host asked to stop; with sessions at work neither goes without the person. */
+  stopStudioHost(): Promise<HostActionResult>;
+  /** 强制结束: a Host that does not answer, `pid` as the person was shown it; not certain, not ended. */
+  endStudioHost(pid: number): Promise<HostActionResult>;
+  clearStudioLock(): Promise<HostActionResult>;
+  /** host.log, selected in Explorer. */
+  showStudioLog(): Promise<HostActionResult>;
+  /** 打包日志: what would go in; saveLogPack writes just that where the person picks, null when they did not. */
+  prepareLogPack(): Promise<LogPackFile[]>;
+  saveLogPack(): Promise<HostActionResult | null>;
   /** Studio's card: its Host asked again (opening 工具, every 10 s while the window is shown). */
   refreshStudio(): Promise<void>;
   setChannel(channel: Channel): Promise<void>;

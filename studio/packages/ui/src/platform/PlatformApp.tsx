@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { AccountPage, Face } from "./AccountPage.js";
 import { formatBytes } from "../lib/bytes.js";
-import { bridge, call, openTool, serverLabel, type Channel, type OpenResult, type PlatformView, type RegisterResult, type ServerCheck, type TaskView, type ToolView } from "./bridge.js";
+import { bridge, call, openTool, serverLabel, type Channel, type OpenResult, type PlatformView, type RegisterResult, type ServerCheck, type StudioHostView, type TaskView, type ToolView } from "./bridge.js";
 import { EnvironmentPage } from "./EnvironmentPage.js";
 import { ChangelogPage } from "./ChangelogPage.js";
+import { HostPage, hostText, hostTrouble } from "./HostPage.js";
 import { useMenuDismiss } from "../lib/ContextMenu.js";
 
 // AMO 平台's window (platform.html, 2026-10-28; prototype https://claude.ai/artifact/Uu4fL3bXZg1NZHXDSKBPc9): the login
@@ -28,6 +29,8 @@ export function PlatformApp() {
   const [dirNotice, setDirNotice] = useState<string | null>(null);
   /** 更新记录 open (2026-11-06): which tool's, and the page 返回 goes back to. */
   const [log, setLog] = useState<{ tool: string; back: Page } | null>(null);
+  /** 后台 open (R4-12), over the page it was opened from, or over the login page. */
+  const [host, setHost] = useState(false);
 
   useEffect(() => {
     const b = bridge();
@@ -36,6 +39,7 @@ export function PlatformApp() {
     const offView = b.onView(setView);
     const offNotice = b.onNotice((n) => {
       if (n.reason === "need-studio-dir") {
+        setHost(false);
         setPage("dirs");
         setDirNotice(n.message);
       }
@@ -52,6 +56,7 @@ export function PlatformApp() {
     if (!loggedIn) {
       setPage("tools");
       setLog(null);
+      setHost(false);
     }
   }, [loggedIn]);
 
@@ -60,11 +65,13 @@ export function PlatformApp() {
 
   const needStudioDir = (message: string) => {
     setLog(null);
+    setHost(false);
     setPage("dirs");
     setDirNotice(message);
   };
   const go = (p: Page) => {
     setLog(null);
+    setHost(false);
     setPage(p);
   };
   const openLog = (tool: string) => setLog({ tool, back: page });
@@ -87,11 +94,13 @@ export function PlatformApp() {
             </div>
           </nav>
           <main className="pf-content">
-            {log ? (
+            {host ? (
+              <HostPage view={view} backLabel={PAGES.find(([id]) => id === page)?.[1] ?? ""} onBack={() => setHost(false)} onNeedStudioDir={needStudioDir} />
+            ) : log ? (
               <ChangelogPage key={log.tool} tool={log.tool} view={view} backLabel={PAGES.find(([id]) => id === log.back)?.[1] ?? ""} onBack={() => setLog(null)} />
             ) : (
               <>
-                {page === "tools" && <ToolsPage view={view} onNeedStudioDir={needStudioDir} onChangelog={openLog} />}
+                {page === "tools" && <ToolsPage view={view} onNeedStudioDir={needStudioDir} onChangelog={openLog} onHost={() => setHost(true)} />}
                 {page === "environment" && <EnvironmentPage task={view.envTask} />}
                 {page === "dirs" && <DirsPage view={view} notice={dirNotice} onNoticeDone={() => setDirNotice(null)} />}
                 {page === "settings" && <SettingsPage view={view} onChangelog={openLog} />}
@@ -100,8 +109,12 @@ export function PlatformApp() {
             )}
           </main>
         </div>
+      ) : host ? (
+        <main className="pf-content pf-alone">
+          <HostPage view={view} backLabel="登录" onBack={() => setHost(false)} onNeedStudioDir={null} />
+        </main>
       ) : (
-        <LoginPage view={view} />
+        <LoginPage view={view} onHost={() => setHost(true)} />
       )}
     </div>
   );
@@ -204,7 +217,7 @@ function useServerCheck(server: string): { check: ServerCheck | null; recheck: (
   return { check, recheck: () => setRound((n) => n + 1) };
 }
 
-function LoginPage({ view }: { view: PlatformView }) {
+function LoginPage({ view, onHost }: { view: PlatformView; onHost: () => void }) {
   // 注册 (10-28): the platform is the only place to log in, so people without an account (a new 策划) register here,
   // on the same page; the fields and wording are the relay client's.
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -341,6 +354,10 @@ function LoginPage({ view }: { view: PlatformView }) {
               没有账号？注册一个
             </button>
           )}
+          {/* Without a login too (R4-12): a Studio that does not open, with the server away. */}
+          <button type="button" className="pf-link" onClick={onHost} data-testid="pf-login-host">
+            Studio 打不开？看后台、打包日志
+          </button>
         </div>
       </form>
     </div>
@@ -371,7 +388,7 @@ function ServerCheckLine({ check }: { check: ServerCheck | null }) {
 
 // ---- 工具
 
-function ToolsPage({ view, onNeedStudioDir, onChangelog }: { view: PlatformView; onNeedStudioDir: (message: string) => void; onChangelog: (tool: string) => void }) {
+function ToolsPage({ view, onNeedStudioDir, onChangelog, onHost }: { view: PlatformView; onNeedStudioDir: (message: string) => void; onChangelog: (tool: string) => void; onHost: () => void }) {
   const offline = view.connection.state === "offline";
   return (
     <div className="pf-page">
@@ -390,7 +407,7 @@ function ToolsPage({ view, onNeedStudioDir, onChangelog }: { view: PlatformView;
       )}
       {view.tools.length === 0 && <p className="pf-hint">{view.connection.state === "checking" ? "正在读取服务器上的工具…" : "服务器上还没有发布工具。"}</p>}
       {view.tools.map((t) => (
-        <ToolRow key={t.id} tool={t} connection={view.connection.state} writable={view.root.writable} onNeedStudioDir={onNeedStudioDir} onChangelog={() => onChangelog(t.id)} />
+        <ToolRow key={t.id} tool={t} connection={view.connection.state} writable={view.root.writable} onNeedStudioDir={onNeedStudioDir} onChangelog={() => onChangelog(t.id)} host={view.host} onHost={onHost} />
       ))}
     </div>
   );
@@ -451,11 +468,11 @@ function statusLine(t: ToolView, checking: boolean): { tone: "ok" | "warn" | "id
 }
 
 /** Studio's card (2026-10-29): whether its Host (后台) runs, with how many sessions and which version, when installed. */
-function studioLine(t: ToolView): string | null {
+function studioLine(t: ToolView, host: StudioHostView): string | null {
   const s = t.studio;
   if (!s || !t.installed) return null;
   if (s.restarting) return "◐ 正在关掉旧的 Studio 和后台，再打开已装的版本";
-  if (!s.hostUp) return "○ 后台没在运行";
+  if (!s.hostUp) return host.kind === "no-dir" || host.kind === "foreign" || host.kind === "ok" ? "○ 后台没在运行" : hostText(host);
   const sessions = s.sessions === null ? "看不到有几个会话在跑" : s.sessions === 0 ? "没有会话在跑" : `${s.sessions} 个会话进行中`;
   const version = s.version === null ? "" : s.version === "dev" ? " · 后台是开发版" : ` · 后台版本 ${s.version}`;
   return `✓ 后台在运行 · ${sessions}${version}`;
@@ -505,13 +522,14 @@ function taskLine(task: TaskView): string {
   }
 }
 
-function ToolRow({ tool: t, connection, writable, onNeedStudioDir, onChangelog }: { tool: ToolView; connection: PlatformView["connection"]["state"]; writable: boolean; onNeedStudioDir: (message: string) => void; onChangelog: () => void }) {
+function ToolRow({ tool: t, connection, writable, onNeedStudioDir, onChangelog, host, onHost }: { tool: ToolView; connection: PlatformView["connection"]["state"]; writable: boolean; onNeedStudioDir: (message: string) => void; onChangelog: () => void; host: StudioHostView; onHost: () => void }) {
   const [confirmUninstall, setConfirmUninstall] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
   const busy = t.task !== null;
   const checking = connection === "checking";
   const status = statusLine(t, checking);
-  const studio = studioLine(t);
+  const studio = studioLine(t, host);
+  const trouble = !!studio && !t.studio?.restarting && hostTrouble(host);
   const studioRestart = studioRestartLine(t);
   const short = t.name.replace(/（独立版）$/, "");
 
@@ -561,6 +579,7 @@ function ToolRow({ tool: t, connection, writable, onNeedStudioDir, onChangelog }
   // The rest in 「⋯」 (2026-10-28, the user: going back a version is not shown on the card): 换成, 回到, 卸载.
   const more: MenuItem[] = [];
   if (t.standing === "ahead") more.push({ label: `换成 ${t.available}`, note: cannot ?? "装这个通道里的版本", run: () => void call("install", t.id), disabled: !!cannot });
+  if (t.id === "studio") more.push({ label: "后台…", note: "后台怎么样了，停止、重启，打包日志", run: onHost });
   if (t.rollbackTo) more.push({ label: `回到 ${t.rollbackTo}`, note: "上一个装过的版本，还在这台电脑上，不用下载", run: () => void call("rollback", t.id) });
   if (t.installed) more.push({ label: "卸载…", note: t.running ? "正在运行，先关掉它再卸载" : "会先问一下；数据和设置不受影响", run: () => setConfirmUninstall(true), danger: true });
 
@@ -585,8 +604,15 @@ function ToolRow({ tool: t, connection, writable, onNeedStudioDir, onChangelog }
             </button>
           </div>
           {studio && (
-            <div className="pf-hint" data-testid="tool-studio-host">
-              {studio}
+            <div className="pf-status-row">
+              <div className={`pf-hint${trouble ? " pf-warn-text" : ""}`} data-testid="tool-studio-host">
+                {studio}
+              </div>
+              {trouble && (
+                <button type="button" className="pf-link pf-log-link" onClick={onHost} data-testid="tool-studio-trouble">
+                  看看怎么办
+                </button>
+              )}
             </div>
           )}
           {studioRestart && (

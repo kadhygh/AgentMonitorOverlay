@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { amoHome, AccountError, clearAccount, fetchProfile, login, logout, platformFile, programsFile, readAccount, readJsonFile, register, serverInfo, updateProfile, type Account, type Env, type Protector } from "@amo-studio/account";
 import { PlatformClient } from "./client.js";
+import { buildLogPack, zip, type PackedFile } from "./log-pack.js";
+import { hostNotSeen, StudioHostWatch, type StudioHostOptions } from "./studio-host.js";
 import { entryOldFiles, entryVersion, refreshEntry, type EntryRefresh } from "./entry.js";
 import { Installer, type InstallProgress, type ProgramsFile } from "./installer.js";
 import { packageSource, unpackedRoot, unpackZip } from "./package-install.js";
@@ -13,7 +15,7 @@ import { rootDrive, rootWritable, type RootDrive } from "./root-check.js";
 import { currentExe, entryExe, loginItemExe, restartArgs, SELF, selfPlace, selfStanding, type SelfPlace } from "./self-update.js";
 import { channelFromArgs, readSettings, updateSettings } from "./settings.js";
 import { inFolder, isStranger, isSurelyIt, Launched, logTiming, ownRunningFile, pidAlive, readOwnRunning, type RunningRecord } from "./running.js";
-import { exePaths, foldersInUse, killProcess, QUIT_SINCE, runningProcesses, runningVersions, stopStudio, studioHealth, studioHostPid, studioRestart, waitForExit, type ProcessInfo, type StudioHealth, type StudioStop } from "./system.js";
+import { exePaths, foldersInUse, killProcess, QUIT_SINCE, runningProcesses, runningVersions, stopStudio, studioHealth, studioHostPid, studioRestart, studioShellPid, waitForExit, type ProcessInfo, type StudioHealth, type StudioStop } from "./system.js";
 import { agyWingetPlan, CLAUDE_INSTALL_COMMAND, downloadUrl, EnvironmentChecker, latestVersion, runUpdate, studioSdkClaudeCodeVersion, updatePlan, type UpdatePlan, type UpdateRun } from "./environment.js";
 import type { EnvFrom, EnvironmentView, EnvItemView, EnvTaskView, EnvUpdateResult } from "./environment-view.js";
 import { claudeSources, installClaude } from "./claude-install.js";
@@ -21,7 +23,7 @@ import { codexSources, installCodex } from "./codex-install.js";
 import { agySources, installAgy } from "./agy-install.js";
 import { InstallError, SOURCE_NAME, type InstallProgress as EnvInstallProgress, type InstallRunner } from "./tool-mirror.js";
 import { firstOnPath } from "@amo-studio/locate";
-import type { Channel, ChangelogView, OpenResult, PlatformCalls, PlatformView, ProfilePatch, ProfileSaveResult, RegisterForm, RegisterResult, RootView, SelfView, ServerCheck, TaskView, ToolView } from "./view.js";
+import type { Channel, ChangelogView, HostActionResult, LogPackFile, StudioHostView, OpenResult, PlatformCalls, PlatformView, ProfilePatch, ProfileSaveResult, RegisterForm, RegisterResult, RootView, SelfView, ServerCheck, TaskView, ToolView } from "./view.js";
 
 // AMO 平台's state and actions, without Electron (main.ts wires it to the window, the tray and the dialogs; the tests
 // drive it directly). One account (the team server's), the channel's tools, and what is installed here.
@@ -47,6 +49,11 @@ export interface PlatformShell {
   /** The 环境 page's 去下载 (the system browser) and 复制; absent where nothing should open (unit tests). */
   openExternal?(url: string): Promise<void>;
   copyText?(text: string): void;
+  /** 打包日志: where to, starting from the desktop; and the file (or host.log) selected in Explorer. */
+  pickSaveFile?(title: string, name: string): Promise<string | null>;
+  showItem?(path: string): void;
+  /** This program's Crashpad folder. */
+  crashDumps?: string;
 }
 
 export interface PlatformOptions {
@@ -61,6 +68,8 @@ export interface PlatformOptions {
   runningPaths?: () => Promise<string[]>;
   /** The running processes with their pids (tests hand in their own; with only `runningPaths`, no pid is known). */
   processes?: () => Promise<ProcessInfo[]>;
+  /** 后台's times and what it asks Windows (tests). */
+  hostWatch?: StudioHostOptions;
   /** 用完整包's download: Electron's net.fetch in the app (another network stack than the update's); tests: `fetch`. */
   packageFetch?: typeof fetch;
   /** 用完整包's unpacking (default: Windows' tar). */
@@ -117,6 +126,10 @@ export class Platform implements PlatformCalls {
   private lastServerCheck = 0;
   private running: Record<string, boolean> = {};
   private studio: StudioHealth = { hostUp: false, sessions: null, version: null };
+  private readonly hostWatch: StudioHostWatch;
+  private host: StudioHostView;
+  /** 打包日志's files as they were listed, until saved. */
+  private logPack: PackedFile[] | null = null;
   /** 重启 Studio is under way. */
   private studioRestarting = false;
   private readonly tasks = new Map<string, TaskView>();
@@ -147,6 +160,10 @@ export class Platform implements PlatformCalls {
     this.place = selfPlace(options.selfExe ?? null, options.env);
     this.rootView = { path: this.place.root, writable: true, drive: "unknown" };
     this.launched = new Launched(options.env);
+    const ms = options.testMode ? Number(options.env.AMO_PLATFORM_TEST_SILENT_MS) : 0;
+    this.hostWatch = new StudioHostWatch({ ...(ms ? { silentMs: ms, startStallMs: ms } : {}), ...options.hostWatch });
+    const dataDir = readSettings(options.env).studioDataDir;
+    this.host = hostNotSeen(dataDir);
     this.installer = new Installer({
       appsDir: join(this.place.root, "apps"),
       programsFile: programsFile(options.env),
@@ -225,6 +242,7 @@ export class Platform implements PlatformCalls {
       version: this.options.version,
       self: this.selfView(channel),
       testMode: this.options.testMode,
+      host: { ...this.host },
       account: this.account ? { server: this.account.server, name: this.account.name } : null,
       profile: this.profile,
       loginError: this.loginError,
@@ -509,9 +527,8 @@ export class Platform implements PlatformCalls {
   async refresh(opts: { focus?: boolean } = {}): Promise<void> {
     const local = async () => {
       const ids = this.toolIds();
-      const [running, studio] = await Promise.all([this.quickRunning(ids), studioHealth(readSettings(this.options.env).studioDataDir, this.options.fetch)]);
+      const [running] = await Promise.all([this.quickRunning(ids), this.lookAtStudio()]);
       this.running = running;
-      this.studio = studio;
     };
     const client = this.client;
     if (!client) {
@@ -837,8 +854,95 @@ export class Platform implements PlatformCalls {
 
   /** Studio's card: its Host asked again (cheap: two small files and a local request), without the server or Windows. */
   async refreshStudio(): Promise<void> {
-    this.studio = await studioHealth(readSettings(this.options.env).studioDataDir, this.options.fetch);
+    await this.lookAtStudio(true);
     this.changed();
+  }
+
+  private looking: Promise<void> | null = null;
+
+  /** Studio's Host asked, and when it does not answer how it stands (studio-host.ts); one look at a time. `again`: one begun from now on. */
+  private async lookAtStudio(again = false): Promise<void> {
+    if (again) await this.looking?.catch(() => undefined);
+    return (this.looking ??= (async () => {
+      const dataDir = readSettings(this.options.env).studioDataDir;
+      this.studio = await studioHealth(dataDir, this.options.fetch);
+      this.host = await this.hostWatch.look(dataDir, this.studio);
+    })().finally(() => (this.looking = null)));
+  }
+
+  // ---- 后台 (R4-12, 2026-12-08)
+
+  /** One thing done to the Host: on the data dir, with what it answers now, then looked at again. */
+  private async hostAction(name: string, run: (dataDir: string, health: StudioHealth) => Promise<HostActionResult>): Promise<HostActionResult> {
+    const dataDir = readSettings(this.options.env).studioDataDir;
+    if (!dataDir) return { ok: false, message: "还没设 Studio 数据目录。" };
+    if (this.studioRestarting) return { ok: false, message: RESTARTING };
+    const r = await run(dataDir, await studioHealth(dataDir, this.options.fetch));
+    logTiming(this.options.env, `${name}：${r.message}`);
+    await this.refreshStudio();
+    return r;
+  }
+
+  async stopStudioHost(): Promise<HostActionResult> {
+    return this.hostAction("停止 Studio 后台", async (dataDir) => {
+      const shell = studioShellPid(dataDir);
+      if (shell && pidAlive(shell) && this.programs().studio) {
+        const r = await this.close("studio");
+        return r.ok ? { ok: true, message: "正在关闭 Studio 和后台。有会话在跑时，Studio 会先问你。" } : { ok: false, message: r.message };
+      }
+      const stop = await (this.options.stopStudio ?? ((dir: string) => stopStudio(dir, this.options.fetch)))(dataDir);
+      if (!stop.ok) return { ok: false, message: stop.reason === "running" ? `${stop.running} 个会话进行中，没有停止。等它们停下再试。` : stop.message };
+      const left = await (this.options.waitForExit ?? waitForExit)(stop.pids, CLOSE_WAIT_MS);
+      return left.length ? { ok: false, message: `后台答应了停止，${CLOSE_WAIT_MS / 1000} 秒后还没退出（进程 ${left.join("、")}）。` } : { ok: true, message: "后台已停止。" };
+    });
+  }
+
+  async endStudioHost(pid: number): Promise<HostActionResult> {
+    return this.hostAction("强制结束 Studio 后台", (dataDir, health) => this.hostWatch.end(dataDir, pid, health));
+  }
+
+  async clearStudioLock(): Promise<HostActionResult> {
+    return this.hostAction("清掉失效的锁", (dataDir, health) => this.hostWatch.clear(dataDir, health));
+  }
+
+  async showStudioLog(): Promise<HostActionResult> {
+    const dataDir = readSettings(this.options.env).studioDataDir;
+    const file = dataDir && join(dataDir, "host.log");
+    if (!file || !existsSync(file)) return { ok: false, message: file ? `没有找到 ${file}。` : "还没设 Studio 数据目录。" };
+    this.options.shell.showItem?.(file);
+    return { ok: true, message: "已在资源管理器里选中 host.log。" };
+  }
+
+  async prepareLogPack(): Promise<LogPackFile[]> {
+    await this.lookAtStudio(true);
+    const tools = this.installer.tools().filter((t) => t !== SELF);
+    const pack = await buildLogPack({
+      env: this.options.env,
+      dataDir: readSettings(this.options.env).studioDataDir,
+      crashDumps: this.options.shell.crashDumps ?? null,
+      host: this.host,
+      versions: [`AMO 平台 ${this.options.version}（${this.channel() === "test" ? "测试通道" : "稳定通道"}）`, ...tools.map((t) => `${this.toolName(t)} ${this.installer.currentVersion(t) ?? "没装"}`)],
+      accountName: this.account?.name ?? null,
+    });
+    this.logPack = pack;
+    this.changed();
+    return pack.map(({ text: _text, ...f }) => f);
+  }
+
+  async saveLogPack(): Promise<HostActionResult | null> {
+    const pack = this.logPack;
+    if (!pack) return { ok: false, message: "先看一眼清单再保存。" };
+    const stamp = new Date().toLocaleString("sv-SE").replace(/[-:]/g, "").replace(" ", "-").slice(0, 13);
+    const file = await this.options.shell.pickSaveFile?.("保存日志包", `AMO-日志-${stamp}.zip`);
+    if (!file) return null;
+    try {
+      writeFileSync(file, zip(pack));
+    } catch (err) {
+      return { ok: false, message: `没能保存：${message(err)}` };
+    }
+    this.logPack = null;
+    this.options.shell.showItem?.(file);
+    return { ok: true, message: `已保存到 ${file}` };
   }
 
   /**
@@ -916,7 +1020,7 @@ export class Platform implements PlatformCalls {
       if (opened.ok) void this.followStudioUp(dataDir, started);
     } finally {
       this.studioRestarting = false;
-      this.studio = await studioHealth(dataDir, this.options.fetch);
+      await this.lookAtStudio(true);
       this.changed();
       logTiming(this.options.env, `重启 Studio：${steps.join("，") || "后台没有答应关闭"}`);
     }
@@ -928,7 +1032,7 @@ export class Platform implements PlatformCalls {
       await new Promise((r) => setTimeout(r, 500).unref?.());
       const health = await studioHealth(dataDir, this.options.fetch).catch(() => null);
       if (!health?.hostUp) continue;
-      this.studio = health;
+      await this.lookAtStudio(true);
       this.changed();
       logTiming(this.options.env, `重启 Studio：新后台应答 ${Date.now() - started} ms`);
       return;
@@ -968,7 +1072,7 @@ export class Platform implements PlatformCalls {
     }
     updateSettings({ studioDataDir: resolve(dir) }, this.options.env);
     this.results.delete("studio");
-    this.studio = await studioHealth(resolve(dir), this.options.fetch);
+    await this.lookAtStudio(true);
     this.changed();
   }
 

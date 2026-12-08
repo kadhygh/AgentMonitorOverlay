@@ -178,6 +178,16 @@ body { background: var(--bg); color: var(--text); font-family: var(--font-ui); f
 .pf-log-link { height: 22px; padding: 0 6px; font-size: var(--fs-cap); }
 .pf-back { margin-left: -8px; }
 .pf-log-facts { margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); }
+/* 后台 (R4-12): the Host's state, what can be done, 打包日志. */
+dd.pf-warn-text { color: var(--attention); font-weight: 600; }
+.pf-alone { min-height: 0; }
+.pf-alone .pf-page { margin: 0 auto; }
+.pf-host-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.pf-host-pack { display: flex; flex-direction: column; gap: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
+.pf-pack-list { list-style: none; margin: 0; padding: 4px 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel-raised); font-size: var(--fs-sm); }
+.pf-pack-list li { display: grid; grid-template-columns: 150px minmax(0, 1fr) auto; gap: 12px; padding: 5px 0; align-items: baseline; }
+.pf-pack-name { font-family: var(--font-code); }
+.pf-pack-size { color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .pf-log-lead { margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--attention); }
 .pf-log-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .pf-log-entry { padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r-l); background: var(--panel); }
