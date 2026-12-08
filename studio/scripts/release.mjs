@@ -656,9 +656,9 @@ async function release(ids) {
     await report({ end: { ok: !failed.length, message: [done.length ? `已发到测试通道：${done.map((p) => `${p.t.label} ${p.to}`).join("、")}` : "", failed.length ? `没发出去：${failed.join("、")}` : ""].filter(Boolean).join("；") } });
     return !failed.length;
   } catch (err) {
-    // The step it was at stays as where it stopped. MasterMoved too, for now: the team server knows only ok and failed, so
-    // 问题页 and 值守's check still take it for a failed build (R4-33, open).
-    await report({ end: { ok: false, message: err.message } });
+    // The step it was at stays as where it stopped. null: nothing sent, nothing wrong (a 中转 service before 0.7.27 takes it
+    // for a failure, as before).
+    await report({ end: { ok: err instanceof MasterMoved ? null : false, message: err.message } });
     throw err;
   } finally {
     if (!buildGoing()) rmSync(goingFile(), { force: true });

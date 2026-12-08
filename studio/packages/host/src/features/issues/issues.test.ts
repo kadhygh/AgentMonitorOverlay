@@ -158,6 +158,10 @@ describe("问题页 tools", () => {
     await page.reportIssueBuild({ end: { ok: false, message: "单测有 1 个没过" } });
     expect(await issues.pending()).toBe("上一次打测试包没成功（AMO Studio 0.9.25，停在「单测」：单测有 1 个没过）");
     expect(await issues.pendingWork()).toMatchObject({ title: "打包没成功" });
+    // Master moved during the build (R4-33): nothing went out, but that is no failure to look into.
+    await page.reportIssueBuild({ start: { label: "AMO Studio 0.9.25", steps: ["单测", "提交版本"] } });
+    await page.reportIssueBuild({ end: { ok: null, message: "master 在打包途中往前走了" } });
+    expect(await issues.pending()).toBeNull();
     await page.reportIssueBuild({ start: { label: "AMO Studio 0.9.25", steps: ["打包"] } });
     await page.reportIssueBuild({ end: { ok: true, message: "已发到测试通道" } });
     expect(await issues.pending()).toBeNull();

@@ -123,6 +123,10 @@ export interface IssueBuild {
   /** The last word from it: a build that has not ended and says nothing for long has probably gone. */
   updatedAt: number;
   endedAt: number | null;
+  /**
+   * It went out (true) or failed (false). null: still going on (endedAt null), or ended with nothing sent and nothing wrong
+   * (R4-33, 2026-12-08: master moved during the build, the next one starts over) — no failure for 值守.
+   */
   ok: boolean | null;
   /** Why it stopped, or what went out. */
   message: string;
@@ -132,7 +136,8 @@ export interface IssueBuild {
 export interface IssueBuildReport {
   start?: { label: string; steps: string[] };
   step?: number;
-  end?: { ok: boolean; message?: string };
+  /** ok null: nothing sent, nothing wrong (a service before 0.7.27 takes it for a failure). */
+  end?: { ok: boolean | null; message?: string };
 }
 
 /** A build that has not ended and said nothing this long is shown as probably gone. */

@@ -2,7 +2,8 @@
 // The 工作台's page runs in a sandbox and can only read and write its own folder, so two files there carry the word:
 //   AMO维护/发布/请求.json  the page writes: { id, on, at } — a click (on) or its taking back
 //   AMO维护/发布/状态.json  this writes: what was handled, 已请求发布 (the team server's, shared with 问题页), what waits
-//                          to go out, the build going on or the last one
+//                          to go out, the build going on or the last one (`skipped` instead: it ended with nothing sent
+//                          and nothing wrong, R4-33; the page takes a `build` neither running nor failed for one that went out)
 // 自动打包 (`release.mjs auto --if-due`, each minute) passes a click on to 问题页's own request and goes on as before: the
 // server's request is the only one that counts. Best effort and silent: without Studio, a 工作台 or its AMO维护, and
 // whatever goes wrong here, the build goes on as if this were not there.
@@ -56,7 +57,7 @@ export function publishFiles(folder, { now = Date.now } = {}) {
   if (!existsSync(area)) return null;
   const dir = join(area, "发布");
   const file = join(dir, "状态.json");
-  const status = () => ({ version: 1, at: null, handled: null, requestedAt: null, waiting: [], build: null, error: null, ...readJson(file) });
+  const status = () => ({ version: 1, at: null, handled: null, requestedAt: null, waiting: [], build: null, skipped: null, error: null, ...readJson(file) });
   return {
     now,
     status,
@@ -139,7 +140,7 @@ export async function syncPublish(files, { waiting, server, ask }) {
     const at = Date.parse(r.at);
     const done = (error) => files.write({ ...base, handled: r.id, error });
     if (typeof r.on !== "boolean" || !Number.isFinite(at)) await done("请求的内容不对，没处理");
-    else if (now - countsFrom(at, build) > EXPIRES) await done(`${r.on ? "发布请求" : "取消"}过期了：10 分钟内没能执行`);
+    else if (now - countsFrom(at, build ?? was.skipped) > EXPIRES) await done(`${r.on ? "发布请求" : "取消"}过期了：10 分钟内没能执行`);
     // Taken back with nothing asked for (the click was never passed on: the page keeps only the newest request).
     else if (!r.on && !base.requestedAt) await done(null);
     else if (!server.signedIn) await files.write({ ...base, error: "没登录 AMO 平台" });
@@ -186,9 +187,13 @@ export function publishReporter(files, { beat = 10 * 60_000 } = {}) {
       if (report.step !== undefined) build = { ...build, step: steps[report.step] };
       if (report.end) {
         clearInterval(timer);
+        if (report.end.ok === null) {
+          await files.write({ build: null, skipped: { startedAt: build.startedAt, endedAt: at, tools: build.tools, message: oneLine(report.end.message) } });
+          return;
+        }
         build = { ...build, state: report.end.ok ? "done" : "failed", endedAt: at, error: report.end.ok ? null : `${build.step}：${oneLine(report.end.message)}` };
       }
-      await files.write({ build });
+      await files.write({ build, skipped: null });
     } catch {
       // not shown, then
     }

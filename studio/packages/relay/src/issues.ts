@@ -400,7 +400,7 @@ export class IssueStore {
     }
     if (r.end) {
       next.endedAt = now;
-      next.ok = r.end.ok === true;
+      next.ok = r.end.ok === null ? null : r.end.ok === true;
       next.message = text(r.end.message, "结果", LIMITS.buildMessage);
     }
     this.tx(() => {

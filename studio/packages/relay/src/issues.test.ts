@@ -1,8 +1,10 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { RelayClient } from "./client.js";
+import { issuesPage } from "./issues-page.js";
 import type { Issue, IssueList } from "./issues-protocol.js";
 import { startRelayServer, type RelayServer } from "./server.js";
 import { RelayStore } from "./store.js";
@@ -138,6 +140,35 @@ describe("问题页 (2026-10-31)", () => {
     const next = await client.reportIssueBuild({ start: { label: "AMO 便签 0.9.8", steps: ["打包", "发布"] } });
     expect(next.builds.map((b) => [b.ok, b.endedAt === null])).toEqual([[null, true], [false, false], [true, false], [false, false]]);
     expect(next.builds[1]!.message).toContain("没有报结束");
+    // Ended with nothing sent and nothing wrong (R4-33): neither, and not going on. Anything else that is not true failed.
+    const skipped = await client.reportIssueBuild({ end: { ok: null, message: "master 在打包途中往前走了" } });
+    expect(skipped.build).toMatchObject({ ok: null, endedAt: expect.any(Number), message: "master 在打包途中往前走了" });
+    await expect(client.reportIssueBuild({ step: 1 })).rejects.toThrow("现在没有在打包");
+    const after = await client.reportIssueBuild({ start: { label: "AMO 便签 0.9.8", steps: ["打包", "发布"] }, end: {} as never });
+    expect(after.builds.slice(0, 2)).toMatchObject([{ ok: false }, { ok: null, message: "master 在打包途中往前走了" }]);
+  });
+
+  it("the page draws a build that ended with nothing sent as neither failed nor done", () => {
+    // The page's own drawing, on a document that only keeps what is put in it.
+    const html = issuesPage("测试组");
+    const script = html.slice(html.indexOf("function stepTook"), html.indexOf("// While a build goes on"));
+    interface El { className: string; textContent: string; children: El[] }
+    const el = (_tag: string, className = "", textContent = ""): El => {
+      const children: El[] = [];
+      return Object.assign({ className, textContent, children }, { style: {}, setAttribute: () => undefined, appendChild: (c: El) => children.push(c) });
+    };
+    const draw = (ok: boolean | null, endedAt: number | null) => {
+      const byId: Record<string, El> = {};
+      const $ = (id: string) => (byId[id] ??= el(id));
+      const build = { label: "AMO Studio 0.9.128", steps: ["单测", "提交版本", "打包"], step: 1, stepAt: [0, 1000], by: "", startedAt: 0, updatedAt: Date.now(), endedAt, ok, message: "原因" };
+      runInNewContext(`${script}\ndrawRelease();`, { $, el, when: () => "12:00", QUIET_MS: 1e9, state: { release: { builds: [build] }, issues: {} } });
+      const result = byId.histTable!.children.at(-1)!.children;
+      return { now: [byId.buildNow!.className, byId.buildNow!.textContent], stages: byId.stages!.children.map((s) => s.className), row: result.map((c) => c.className).filter(Boolean), result: result.at(-1)!.textContent };
+    };
+    expect(draw(null, 2000)).toEqual({ now: ["now", "○ 上次没发（12:00）：原因"], stages: ["st-done", "st-wait", "st-wait"], row: [], result: "○ 没发" });
+    expect(draw(false, 2000)).toEqual({ now: ["now s-bad", "! 上次打包停在「提交版本」（12:00）：原因"], stages: ["st-done", "st-bad", "st-wait"], row: ["bad", "bad"], result: "! 失败" });
+    expect(draw(true, 2000)).toMatchObject({ now: ["now s-ok", expect.stringContaining("✓ 上次打包完成")], stages: ["st-done", "st-done", "st-done"], row: ["ok"], result: "✓ 成功" });
+    expect(draw(null, null)).toMatchObject({ now: ["now s-warn", expect.stringContaining("◐ 正在打包")], stages: ["st-done", "st-now", "st-wait"], row: [], result: "◐ 进行中" });
   });
 
   it("an issue keeps the Studio session that wrote on it last; 去会话讨论 is the person's", async () => {

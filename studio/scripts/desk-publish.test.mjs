@@ -50,7 +50,7 @@ describe("syncPublish", () => {
   it("passes a click on once, and its taking back", async () => {
     click({ id: "a", on: true, at: iso(T0 - 5000) });
     expect(await minute()).toBe(T0);
-    expect(readStatus()).toEqual({ version: 1, at: iso(T0), handled: "a", requestedAt: iso(T0), waiting: studio, build: null, error: null });
+    expect(readStatus()).toEqual({ version: 1, at: iso(T0), handled: "a", requestedAt: iso(T0), waiting: studio, build: null, skipped: null, error: null });
     now += MIN;
     expect(await minute()).toBe(T0);
     expect(asked).toEqual([true]);
@@ -101,6 +101,24 @@ describe("syncPublish", () => {
     await minute();
     expect(asked).toEqual([true]);
     expect(readStatus().error).toMatch("过期");
+  });
+
+  it("a build that ended with nothing sent and nothing wrong is no build in the file, failed or done (R4-33)", async () => {
+    const report = publishReporter(files());
+    const start = { start: { label: "AMO Studio 0.9.127", steps: ["类型检查"] } };
+    await report(start);
+    click({ id: "during", on: true, at: iso(T0 + MIN) });
+    now = T0 + 15 * MIN;
+    await report({ end: { ok: null, message: "master 在打包途中往前走了" } });
+    const skipped = { startedAt: iso(T0), endedAt: iso(now), tools: ["AMO Studio 0.9.127"], message: "master 在打包途中往前走了" };
+    expect(readStatus()).toMatchObject({ build: null, skipped, error: null });
+    // A click made during it counts from its end too.
+    now += MIN;
+    expect(await minute()).toBe(now);
+    expect(readStatus()).toMatchObject({ handled: "during", build: null, skipped, error: null });
+    await report(start);
+    expect(readStatus()).toMatchObject({ build: { state: "running" }, skipped: null });
+    await report({ end: { ok: true } });
   });
 
   it("nothing to go out: handled with the reason, 问题页's own request left as it is; a taking back still goes", async () => {
@@ -562,6 +580,9 @@ process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") 
       expect(git("-C", root(), "rev-parse", "HEAD")).toBe(from);
       untouched(to);
       expect(readFileSync(failedFile(), "utf8")).toBe(earlier);
+      // Neither failed nor done on 问题页 and in the 工作台.
+      expect(team.steps.at(-1)).toEqual({ end: { ok: null, message: MOVED(from, to) } });
+      expect(readStatus()).toMatchObject({ build: null, skipped: { tools: ["AMO Studio 0.1.1"], message: MOVED(from, to) } });
 
       team.onStart = undefined;
       const next = await auto({ root: root() });
@@ -592,6 +613,7 @@ process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") 
       expect(r.out).toContain("发布停下了：发布提交合不进 master（主工作区没提交的改动和它冲突），这次没发");
       expect(r.code).toBe(1);
       untouched(from);
+      expect(team.steps.at(-1).end.ok).toBe(false);
       expect(JSON.parse(readFileSync(failedFile(), "utf8")).sha).toBe(from);
     }, 60_000);
 

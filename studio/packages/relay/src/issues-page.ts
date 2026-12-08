@@ -266,6 +266,8 @@ function drawRelease() {
     now.textContent = quiet
       ? "! 打包很久没有进展了，可能中断了：" + b.label + "（停在「" + b.steps[b.step] + "」，最后一次消息在 " + when(b.updatedAt) + "）"
       : "◐ 正在打包：" + b.label + " · 第 " + (b.step + 1) + "/" + b.steps.length + " 步「" + b.steps[b.step] + "」 · 已用 " + dur(t - b.startedAt) + (known ? " · 预计还要 " + dur(left) : "");
+  } else if (b && b.ok === null) {
+    now.textContent = "○ 上次没发（" + when(b.endedAt) + "）：" + (b.message || b.label);
   } else if (b) {
     now.className = "now " + (b.ok ? "s-ok" : "s-bad");
     now.textContent = b.ok ? "✓ 上次打包完成（" + when(b.endedAt) + "，用了 " + dur(b.endedAt - b.startedAt) + "）：" + (b.message || b.label) : "! 上次打包停在「" + b.steps[b.step] + "」（" + when(b.endedAt) + "）：" + (b.message || b.label);
@@ -273,7 +275,7 @@ function drawRelease() {
   // Each step its own bar: done full, the one going on against what it usually takes, the rest waiting.
   if (b) b.steps.forEach(function (s, k) {
     var e = expected(builds, s), took = stepTook(b, k, t);
-    var st = k < b.step || (!going && b.ok) ? "done" : k === b.step ? (going ? "now" : "bad") : "wait";
+    var st = k < b.step || (!going && b.ok) ? "done" : k === b.step && going ? "now" : k === b.step && b.ok === false ? "bad" : "wait";
     var mark = { done: "✓ ", now: "◐ ", bad: "! ", wait: "○ " }[st];
     var row = el("div", "st-" + st); row.style.display = "contents"; row.setAttribute("data-testid", "issues-stage");
     row.appendChild(el("span", "stage-name", mark + s));
@@ -311,10 +313,10 @@ function drawHistory(builds) {
   builds.forEach(function (b) {
     var tr = el("tr"); tr.setAttribute("data-testid", "issues-build-row");
     tr.appendChild(el("td", "", when(b.startedAt))); tr.appendChild(el("td", "", b.label));
-    names.forEach(function (s) { var k = b.steps.indexOf(s); tr.appendChild(el("td", k === b.step && b.endedAt !== null && !b.ok ? "bad" : "", k < 0 ? "" : dur(stepTook(b, k, t)))); });
+    names.forEach(function (s) { var k = b.steps.indexOf(s); tr.appendChild(el("td", k === b.step && b.ok === false ? "bad" : "", k < 0 ? "" : dur(stepTook(b, k, t)))); });
     tr.appendChild(el("td", "", dur((b.endedAt !== null ? b.endedAt : t) - b.startedAt)));
-    var res = b.endedAt === null ? "◐ 进行中" : b.ok ? "✓ 成功" : "! 失败";
-    var td = el("td", b.endedAt === null ? "" : b.ok ? "ok" : "bad", res); if (b.message) td.title = b.message; tr.appendChild(td);
+    var res = b.endedAt === null ? "◐ 进行中" : b.ok === null ? "○ 没发" : b.ok ? "✓ 成功" : "! 失败";
+    var td = el("td", b.ok === null ? "" : b.ok ? "ok" : "bad", res); if (b.message) td.title = b.message; tr.appendChild(td);
     table.appendChild(tr);
   });
 }
