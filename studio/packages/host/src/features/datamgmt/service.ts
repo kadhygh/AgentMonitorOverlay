@@ -1,29 +1,36 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { collectSubtreeIds, isCommon, type ArchivedEntry, type DataKind, type Id, type PurgeSummary, type Session } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { sameOwner } from "../../core/owner.js";
+import { PURGING_KEY, PURGING_NOTE, purging, type PurgeWork } from "../../core/purging.js";
 import { readSquads } from "../../core/squads.js";
 
 const KINDS: readonly DataKind[] = ["workspace", "topic", "task", "session"];
 
 /** What one deletion takes: the ids by kind, plus its title. */
-interface PurgeSet {
-  title: string;
-  workspaceIds: Id[];
-  topicIds: Id[];
-  taskIds: Id[];
-  sessionIds: Id[];
-}
+type PurgeSet = PurgeWork["sets"][number];
+
+/** Items read or deleted before the event loop is let go: a few ms. */
+const BATCH = 500;
+const ATTACHMENT_ID_LENGTH = "att-".length + 36;
+const breathe = () => new Promise<void>((r) => setImmediate(r));
 
 /**
  * 设置 → 数据管理 (2026-10-14): lists what is archived and deletes it for good. Only archived things can go, with
  * everything that belongs only to them (Store.purge); nothing live may hang on them (a restored fork of a deleted
  * session, a restored task of a deleted project). Files in projects and the CLIs' own records are never touched.
+ *
+ * R4-15 (2026-12-08): each picture read the whole database once, 2 s each on the user's 879 MB, and the Host answered
+ * nobody meanwhile. Now the items go a batch at a time, then the rest in one transaction, then one pass looks for all the
+ * pictures. What is still to do is in kv (core/purging.ts): a Host that ends half way goes on at its next start. Only
+ * pictures of what was deleted are ever removed, and only when nothing mentions them.
  */
 export class DataFeature extends Feature<"attachments" | "projects"> {
   archived(): ArchivedEntry[] {
+    const going = purging(this.store);
     const workspaces = this.store.listWorkspaces();
     const topics = this.store.listTopics();
     const tasks = this.store.listTasks();
@@ -52,40 +59,114 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
       if (task?.archivedAt || topic?.archivedAt || workspaces.find((w) => w.id === s.workspaceId)?.archivedAt) continue;
       out.push({ kind: "session", id: s.id, title: s.title || "会话", context: task ? `任务 ${task.title}` : topic ? `专题 ${topic.title}` : s.squadId ? `小队 ${squads.find((q) => q.id === s.squadId)?.name ?? ""}`.trim() : "", archivedAt: s.archivedAt });
     }
-    return out.sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
+    return out.filter((e) => !going.has(e.id)).sort((a, b) => b.archivedAt.localeCompare(a.archivedAt));
   }
 
-  preview(kind: unknown, id: unknown): PurgeSummary {
+  async preview(kind: unknown, id: unknown): Promise<PurgeSummary> {
     const { k, set } = this.resolve(kind, id);
-    return this.summary(k, String(id), set);
+    let items = 0;
+    const attachments = new Set<string>();
+    for (const s of set.sessionIds) {
+      for (let seq: number | null = 0; seq !== null; ) {
+        const batch = this.store.itemBatch(s, seq, BATCH);
+        items += batch.count;
+        for (const att of batch.attachmentIds) attachments.add(att);
+        seq = batch.last;
+        await breathe();
+      }
+    }
+    return this.summary(k, String(id), set, items, attachments.size);
   }
 
-  purge(kind: unknown, id: unknown): PurgeSummary {
+  /** Answers once it is gone; its pictures follow (settled). */
+  async purge(kind: unknown, id: unknown): Promise<PurgeSummary> {
     const { k, set } = this.resolve(kind, id);
-    const summary = this.summary(k, String(id), set);
-    const { attachmentIds } = this.store.countItems(set.sessionIds);
-    this.store.purge(set);
+    this.update((w) => w.sets.push(set));
+    const { items, attachments } = await this.inTurn(() => this.take(set));
+    void this.inTurn(() => this.sweep());
+    return this.summary(k, String(id), set, items, attachments);
+  }
+
+  /** At the Host's start: what the last one was still deleting. */
+  resume(): void {
+    const { sets, attachmentIds } = this.work();
+    for (const set of sets) void this.inTurn(() => this.take(set)).catch((err: unknown) => this.log(`data: could not finish deleting ${set.title}: ${String(err)}`));
+    if (sets.length || attachmentIds.length) void this.inTurn(() => this.sweep());
+  }
+
+  /** Once nothing is being deleted any more (tests). */
+  async settled(): Promise<void> {
+    await this.last;
+  }
+
+  private last: Promise<unknown> = Promise.resolve();
+  /** One deletion at a time. */
+  private inTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.last.then(fn);
+    this.last = run.catch(() => undefined);
+    return run;
+  }
+
+  private work(): PurgeWork {
+    return JSON.parse(this.store.getKv(PURGING_KEY)?.value ?? '{"sets":[],"attachmentIds":[]}') as PurgeWork;
+  }
+
+  private update(change: (w: PurgeWork) => void): void {
+    const w = this.work();
+    change(w);
+    if (w.sets.length || w.attachmentIds.length) this.store.setKv(PURGING_KEY, JSON.stringify(w));
+    else this.store.deleteKv(PURGING_KEY);
+  }
+
+  private async take(set: PurgeSet): Promise<{ items: number; attachments: number }> {
+    let items = 0;
+    const attachments = new Set<string>();
+    for (const s of set.sessionIds) {
+      for (let more = true; more; ) {
+        this.store.transaction(() => {
+          const batch = this.store.itemBatch(s, 0, BATCH);
+          more = batch.last !== null;
+          if (batch.last === null) return;
+          this.store.deleteItemsThrough(s, batch.last);
+          items += batch.count;
+          for (const att of batch.attachmentIds) attachments.add(att);
+          if (batch.attachmentIds.length) this.update((w) => (w.attachmentIds = [...new Set([...w.attachmentIds, ...batch.attachmentIds])]));
+        });
+        await breathe();
+      }
+    }
+    this.store.transaction(() => {
+      this.store.purge(set);
+      this.update((w) => (w.sets = w.sets.filter((x) => JSON.stringify(x) !== JSON.stringify(set))));
+    });
     for (const ws of set.workspaceIds) this.f.projects.dropHints(ws);
     this.publish({ type: "data.purged", workspaceIds: set.workspaceIds, topicIds: set.topicIds, taskIds: set.taskIds, sessionIds: set.sessionIds });
-    // Pasted images nothing mentions any more.
-    let removed = 0;
-    for (const att of attachmentIds) if (!this.store.attachmentInUse(att) && this.removeAttachment(att)) removed++;
-    return { ...summary, attachments: removed };
+    return { items, attachments: attachments.size };
   }
 
-  private summary(kind: DataKind, id: Id, set: PurgeSet): PurgeSummary {
-    const { items, attachmentIds } = this.store.countItems(set.sessionIds);
-    return {
-      kind,
-      id,
-      title: set.title,
-      workspaces: set.workspaceIds.length,
-      topics: set.topicIds.length,
-      tasks: set.taskIds.length,
-      sessions: set.sessionIds.length,
-      items,
-      attachments: attachmentIds.length,
-    };
+  /** Removes the deleted conversations' pictures and files that nothing mentions any more. */
+  private async sweep(): Promise<void> {
+    try {
+      const due = this.work().attachmentIds;
+      const unused = new Set(due);
+      for (let row: number | null = 0; row !== null && unused.size; ) {
+        const batch = this.store.attachmentsInItems(row, BATCH);
+        for (const att of batch.attachmentIds) unused.delete(att);
+        row = batch.last;
+        await breathe();
+      }
+      if (unused.size) for (const att of this.store.attachmentsElsewhere(PURGING_KEY)) unused.delete(att);
+      const dir = this.f.attachments.dir();
+      // `<id>.json`, `<id>.png`, and `<id>-<name>` (a file from a paired device; until R4-15 only its .json went).
+      for (const name of unused.size && existsSync(dir) ? readdirSync(dir) : []) if (unused.has(name.slice(0, ATTACHMENT_ID_LENGTH))) await rm(join(dir, name), { force: true });
+      this.update((w) => (w.attachmentIds = w.attachmentIds.filter((att) => !due.includes(att))));
+    } catch (err) {
+      this.log(`data: attachments of what was deleted stay until the next start: ${String(err)}`);
+    }
+  }
+
+  private summary(kind: DataKind, id: Id, set: PurgeSet, items: number, attachments: number): PurgeSummary {
+    return { kind, id, title: set.title, workspaces: set.workspaceIds.length, topics: set.topicIds.length, tasks: set.taskIds.length, sessions: set.sessionIds.length, items, attachments };
   }
 
   /** The ids a deletion takes, after checking it is archived and nothing live depends on it. */
@@ -93,6 +174,7 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     if (typeof kind !== "string" || !(KINDS as readonly string[]).includes(kind)) throw new HostError("bad_request", "kind must be workspace, topic, task or session");
     if (typeof id !== "string" || !id) throw new HostError("bad_request", "id is required");
     const k = kind as DataKind;
+    if (purging(this.store).has(id)) throw new HostError("conflict", PURGING_NOTE);
     const sessions = this.store.listSessions();
     const tasks = this.store.listTasks();
     let set: PurgeSet;
@@ -129,19 +211,5 @@ export class DataFeature extends Feature<"attachments" | "projects"> {
     if (liveTask) throw new HostError("conflict", `任务「${liveTask.title}」还没归档，先归档它`);
     const child = sessions.find((s) => !ids.has(s.id) && s.parentId && ids.has(s.parentId));
     if (child) throw new HostError("conflict", `会话「${child.title || "会话"}」是从要删除的会话分出来的，先删除或移走它`);
-  }
-
-  /** Removes `<id>.<ext>` and `<id>.json` from the attachments folder. */
-  private removeAttachment(id: string): boolean {
-    const dir = this.f.attachments.dir();
-    if (!existsSync(dir)) return false;
-    let any = false;
-    for (const name of readdirSync(dir)) {
-      if (name === `${id}.json` || (name.startsWith(`${id}.`) && name.length - id.length <= 6)) {
-        rmSync(join(dir, name), { force: true });
-        any = true;
-      }
-    }
-    return any;
   }
 }

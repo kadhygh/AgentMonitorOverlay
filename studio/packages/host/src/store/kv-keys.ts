@@ -108,6 +108,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "remote.asks.hidden", scope: "global", owner: "features/remote/requests.ts", what: "藏起来的开任务请求" },
   { key: "remote.dismissed", scope: "global", owner: "features/remote/copies.ts", what: "不再显示的远程任务副本" },
   { key: "remote.images", scope: "global", owner: "features/remote/copy-images.ts", what: "远程会话里的图片 → 本机的附件" },
+  { key: "data.purging", scope: "global", owner: "core/purging.ts", what: "彻底删除还没做完的：要删的东西和要清的图片，Host 中途停了下次启动接着删（R4-15）" },
   { key: "sessions.forking", scope: "global", owner: "features/sessions/service.ts", what: "正在复制对话的分支：没复制完 Host 就停了的，下次启动时删掉（R4-11）" },
   // Per session, task, project: deleted with it (Store.purge)
   { key: "role-stamp:", scope: "session", owner: "core/role.ts", what: "会话上次看到的角色卡" },

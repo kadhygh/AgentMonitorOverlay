@@ -3,6 +3,7 @@ import { experimentalEnabled, inTurn, LATEST_ITEMS, messageOrigin, parseSlashCom
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import type { TerminalHandle } from "../../terminal/launcher.js";
 import { HostError, isRemoteCopy, optionValue, boundedText, REPORT_WHEN_KEY, TERMINAL_TOKEN_ENV } from "../../core/shared.js";
+import { notPurging } from "../../core/purging.js";
 import { Feature } from "../../core/feature.js";
 import { startedPeer } from "../../core/owner.js";
 import { acpCardDue, branchCardDue, roleUpdate, threadCardDue, wholeCardDue } from "../../core/role.js";
@@ -445,6 +446,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     this.requireSession(sessionId);
+    notPurging(this.store, sessionId);
     return this.wrap(() => this.runtime.unarchive(sessionId));
   }
 

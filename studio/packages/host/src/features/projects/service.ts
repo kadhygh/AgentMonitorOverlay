@@ -3,6 +3,7 @@ import { basename, resolve } from "node:path";
 import type { CanvasDoc, Id, Session, Task, Workspace } from "@amo-studio/protocol";
 import { isCommon } from "@amo-studio/protocol";
 import { HostError, sessionMoving } from "../../core/shared.js";
+import { notPurging, purging } from "../../core/purging.js";
 import { Feature } from "../../core/feature.js";
 import { readSquads } from "../../core/squads.js";
 
@@ -109,11 +110,12 @@ export class ProjectsFeature extends Feature<"tasks"> {
   async unarchiveWorkspace(id: Id): Promise<{ workspace: Workspace; tasks: Task[] }> {
     const ws = this.requireWorkspace(id);
     if (!ws.archivedAt) return { workspace: ws, tasks: [] };
+    notPurging(this.store, id);
     const since = ws.archivedAt;
     const workspace = this.store.setWorkspaceArchived(id, null);
     this.publish({ type: "workspace.upserted", workspace });
     const tasks: Task[] = [];
-    for (const t of this.store.listTasks().filter((x) => x.workspaceId === id && x.archivedAt && x.archivedAt >= since)) {
+    for (const t of this.store.listTasks().filter((x) => x.workspaceId === id && x.archivedAt && x.archivedAt >= since && !purging(this.store).has(x.id))) {
       // A task whose topic is archived stays archived until the topic is restored.
       if (t.topicId && this.store.getTopic(t.topicId)?.archivedAt) continue;
       tasks.push(await this.f.tasks.unarchiveTask(t.id));

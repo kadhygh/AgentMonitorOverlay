@@ -90,7 +90,7 @@ describe("a session without a task", () => {
     await service.sessions.archive(s.id);
     expect(store.getSession(other.id)?.archivedAt).toBeNull();
     expect(service.data.archived().filter((e) => e.kind === "session").map((e) => e.id)).toEqual([s.id]);
-    expect(service.data.purge("session", s.id).sessions).toBe(1);
+    expect((await service.data.purge("session", s.id)).sessions).toBe(1);
     expect(store.getSession(s.id)).toBeUndefined();
     expect(store.getSession(other.id)).toBeDefined();
   });

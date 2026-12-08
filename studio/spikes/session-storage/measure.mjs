@@ -219,14 +219,18 @@ const PARTS = {
     }
   },
 
-  /** 彻底删除: countItems twice, Store.purge, then one scan of every item left for each picture (datamgmt/service.ts). */
+  /**
+   * 彻底删除 as it was before R4-15: the bodies read twice, Store.purge, then one scan of every item left for each picture.
+   * Now features/datamgmt/purge-big.test.ts measures it.
+   */
   async purge(dir) {
     const { store, ids, taskId } = seed(join(dir, "p.db"), [{ n: 5000, attachments: 40 }, { n: 100000 }]);
-    const [count, c] = ms(() => (store.countItems([ids[0]]), store.countItems([ids[0]])));
+    const read = () => [...new Set(store.db.prepare("SELECT body FROM items WHERE session_id = ?").all(ids[0]).flatMap((r) => r.body.match(/att-[0-9a-f-]{36}/g) ?? []))];
+    const [count, pictures] = ms(() => (read(), read()));
     void taskId;
     const [del] = ms(() => store.purge({ sessionIds: [ids[0]], taskIds: [], topicIds: [], workspaceIds: [] }));
-    const [scan] = ms(() => c.attachmentIds.forEach((a) => store.attachmentInUse(a)));
-    console.log(`   a session of 5000 items with ${c.attachmentIds.length} pictures, 100000 items left (${r1(statSync(join(dir, "p.db")).size / 1e6)} MB): counting ${r1(count)}, deleting ${r1(del)}, looking whether the pictures are used ${r1(scan)} ms`);
+    const [scan] = ms(() => pictures.forEach((a) => store.db.prepare("SELECT 1 FROM items WHERE instr(body, ?) > 0 LIMIT 1").get(a)));
+    console.log(`   a session of 5000 items with ${pictures.length} pictures, 100000 items left (${r1(statSync(join(dir, "p.db")).size / 1e6)} MB): counting ${r1(count)}, deleting ${r1(del)}, looking whether the pictures are used ${r1(scan)} ms`);
     store.close();
   },
 

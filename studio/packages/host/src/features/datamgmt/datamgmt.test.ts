@@ -141,15 +141,16 @@ describe("数据管理", () => {
     }
     store.setKv(`remote.review-comments:${x.t1.id}`, "[]");
 
-    await expect(Promise.resolve().then(() => host.data.preview("task", x.t1.id))).rejects.toMatchObject({ code: "conflict" });
+    await expect(host.data.preview("task", x.t1.id)).rejects.toMatchObject({ code: "conflict" });
     await host.tasks.archiveTask(x.t1.id);
-    const preview = host.data.preview("task", x.t1.id);
+    const preview = await host.data.preview("task", x.t1.id);
     expect(preview).toMatchObject({ tasks: 1, sessions: 2, items: 2, attachments: 2 });
 
     const seen: string[] = [];
     host.on("event", (e) => seen.push(e.type));
-    const done = host.data.purge("task", x.t1.id);
-    expect(done).toMatchObject({ kind: "task", title: "掉落表", sessions: 2, attachments: 1 });
+    const done = await host.data.purge("task", x.t1.id);
+    await host.data.settled();
+    expect(done).toMatchObject({ kind: "task", title: "掉落表", sessions: 2, attachments: 2 });
     expect(seen).toContain("data.purged");
     expect(task(x.t1.id)).toBeUndefined();
     expect(store.getSession(x.s1.id)).toBeUndefined();
@@ -181,9 +182,9 @@ describe("数据管理", () => {
     await host.sessions.unarchive(x.s1f.id).catch(() => undefined);
     // A fork restored on its own keeps its parent.
     store.db.prepare("UPDATE sessions SET archived_at = NULL WHERE id = ?").run(x.s1f.id);
-    expect(() => host.data.preview("session", x.s1.id)).toThrow(/还没归档|分出来/);
-    expect(() => host.data.purge("workspace", host.commonWorkspace().id)).toThrow(/公共目录/);
-    expect(() => host.data.purge("nope", "x")).toThrow(/kind/);
+    await expect(host.data.preview("session", x.s1.id)).rejects.toThrow(/还没归档|分出来/);
+    await expect(host.data.purge("workspace", host.commonWorkspace().id)).rejects.toThrow(/公共目录/);
+    await expect(host.data.purge("nope", "x")).rejects.toThrow(/kind/);
   });
 
   it("deletes an archived project with all its tasks, topic sessions, comments and marks; the topic stays", async () => {
@@ -191,8 +192,8 @@ describe("数据管理", () => {
     host.topics.updateTopic(x.topic.id, { workspaceIds: [x.alpha.id, x.beta.id] });
     store.putFileMark({ id: "m1", path: join(root, "alpha", "a.txt"), workspaceId: x.alpha.id, startLine: null, endLine: null, note: "", order: 0, createdAt: new Date().toISOString() } as never);
     await host.projects.archiveWorkspace(x.alpha.id);
-    expect(host.data.preview("workspace", x.alpha.id)).toMatchObject({ workspaces: 1, tasks: 2, sessions: 4 });
-    host.data.purge("workspace", x.alpha.id);
+    expect(await host.data.preview("workspace", x.alpha.id)).toMatchObject({ workspaces: 1, tasks: 2, sessions: 4 });
+    await host.data.purge("workspace", x.alpha.id);
     expect(store.getWorkspace(x.alpha.id)).toBeUndefined();
     expect(task(x.t1.id)).toBeUndefined();
     expect(task(x.t2.id)).toBeUndefined();
@@ -207,8 +208,8 @@ describe("数据管理", () => {
     const x = await setup();
     store.putCanvas({ id: x.topic.id, version: 1, groups: [], nodes: [{ id: "c1", kind: "task", taskId: x.t1.id, groupId: null, pos: { x: 0, y: 0 } }], edges: [], updatedAt: new Date().toISOString() });
     await host.topics.archiveTopic(x.topic.id);
-    expect(host.data.preview("topic", x.topic.id)).toMatchObject({ topics: 1, tasks: 1, sessions: 3 });
-    host.data.purge("topic", x.topic.id);
+    expect(await host.data.preview("topic", x.topic.id)).toMatchObject({ topics: 1, tasks: 1, sessions: 3 });
+    await host.data.purge("topic", x.topic.id);
     expect(store.getTopic(x.topic.id)).toBeUndefined();
     expect(store.getCanvas(x.topic.id)).toBeUndefined();
     expect(task(x.t1.id)).toBeUndefined();

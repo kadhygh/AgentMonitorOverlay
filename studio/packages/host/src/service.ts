@@ -172,6 +172,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.titles.watchFirstTurns();
     this.duty.registerCheck(this.issues.dutyCheck());
     this.desk.watch();
+    this.data.resume();
   }
 
   /** The common space: where tasks without a project, the scheduler and topic sessions without a project run. */

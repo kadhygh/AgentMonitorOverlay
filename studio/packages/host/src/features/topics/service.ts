@@ -1,6 +1,7 @@
 import type { Id, NewSessionInput, Session, Task, Topic } from "@amo-studio/protocol";
 import { isCommon, topicWorkspaceIds } from "@amo-studio/protocol";
 import { HostError, boundedText } from "../../core/shared.js";
+import { notPurging, purging } from "../../core/purging.js";
 import { Feature } from "../../core/feature.js";
 
 /** Topics (专题): their own sessions, archiving with their tasks. */
@@ -44,12 +45,13 @@ export class TopicsFeature extends Feature<"tasks"> {
   async unarchiveTopic(id: Id): Promise<{ topic: Topic; tasks: Task[] }> {
     const current = this.requireTopic(id);
     if (!current.archivedAt) return { topic: current, tasks: [] };
+    notPurging(this.store, id);
     const since = current.archivedAt;
     const topic = this.store.updateTopic(id, { archivedAt: null });
     this.publish({ type: "topic.upserted", topic });
     await this.f.tasks.unarchiveSessions(this.store.listSessions({ topicId: id }), since);
     const tasks: Task[] = [];
-    for (const t of this.store.listTasks().filter((x) => x.topicId === id && x.archivedAt && x.archivedAt >= since)) tasks.push(await this.f.tasks.unarchiveTask(t.id));
+    for (const t of this.store.listTasks().filter((x) => x.topicId === id && x.archivedAt && x.archivedAt >= since && !purging(this.store).has(x.id))) tasks.push(await this.f.tasks.unarchiveTask(t.id));
     return { topic: this.store.getTopic(id)!, tasks };
   }
 

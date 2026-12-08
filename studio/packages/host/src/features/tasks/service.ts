@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { CanvasDoc, Id, NewSessionInput, OutsideSessionList, OutsideSessionPreview, Session, SessionOptions, Task, TaskColumn, Workspace } from "@amo-studio/protocol";
 import { inTurn, isCommon, titleFromText, MAIN_CANVAS_ID, removeTask, sessionSiblings, TASK_COLUMNS, TASK_DESCRIPTION_MAX, TASK_FIRST_MESSAGE_MAX } from "@amo-studio/protocol";
 import { HostError, sessionOptions, sessionMoving, LEGACY_COMMON_WORKSPACE_KEY, COMMON_NAME, SCHEDULER_TASK_KEY } from "../../core/shared.js";
+import { notPurging, purging } from "../../core/purging.js";
 import { Feature } from "../../core/feature.js";
 import { fillDefaults, readModelPrefs } from "../../core/model-prefs.js";
 import { checkSetups } from "../sessions/setups.js";
@@ -256,6 +257,7 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
   async unarchiveTask(id: Id): Promise<Task> {
     const task = this.requireTask(id);
     if (!task.archivedAt) return task;
+    notPurging(this.store, id);
     if (task.topicId && this.store.getTopic(task.topicId)?.archivedAt) throw new HostError("conflict", "its topic is archived; restore the topic or move the task out of it first");
     const since = task.archivedAt;
     const restored = this.store.updateTask(id, { archivedAt: null });
@@ -324,7 +326,8 @@ export class TasksFeature extends Feature<"canvases" | "config" | "mcp" | "remot
 
   /** Restores the sessions archived at or after `since` (by the cascade), root by root. */
   async unarchiveSessions(sessions: readonly Session[], since: string): Promise<void> {
-    for (const s of sessions.filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= since)) await this.wrap(() => this.runtime.unarchive(s.id));
+    const going = purging(this.store);
+    for (const s of sessions.filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= since && !going.has(x.id))) await this.wrap(() => this.runtime.unarchive(s.id));
   }
 
   async startSession(owner: { taskId: Id | null; topicId: Id | null; squadId?: Id }, workspace: Workspace, input: NewSessionInput): Promise<Session> {

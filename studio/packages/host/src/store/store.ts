@@ -32,6 +32,11 @@ export class StoreTooNewError extends Error {
  */
 export const UNFINISHED_ITEM = "(json_extract(body, '$.state') IN ('pending', 'running') OR json_extract(body, '$.streaming') = 1 OR json_extract(body, '$.status') = 'running' OR json_extract(body, '$.delivery') = 'waiting')";
 
+/** An id as newId makes it; others (a remote copy's, a test's) are looked for one by one. */
+const STUDIO_ID = /\b[a-z]+-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
+
+const attachmentsIn = (texts: readonly unknown[]): string[] => [...new Set(texts.flatMap((t) => (typeof t === "string" ? (t.match(ATTACHMENT_ID) ?? []) : [])))];
+
 export function newId(prefix: string): Id {
   return `${prefix}-${randomUUID()}`;
 }
@@ -475,19 +480,40 @@ export class Store extends DocumentStore {
   // Permanent deletion (数据管理, 2026-10-14)
 
   /**
-   * How much a deletion takes with it: messages (items) of the sessions and the attachment ids they mention. The
-   * caller has already gathered the sessions and tasks.
+   * The next `limit` items of a session after `seq`: how many, the last one's seq (null: no more) and the attachments they
+   * mention. A piece at a time (R4-15, 2026-12-08): an archived project can be hundreds of MB, and reading or deleting it
+   * in one go holds the Host.
    */
-  countItems(sessionIds: readonly Id[]): { items: number; attachmentIds: string[] } {
-    let items = 0;
-    const attachments = new Set<string>();
-    for (const id of sessionIds) {
-      for (const r of this.db.prepare("SELECT body FROM items WHERE session_id = ?").all(id) as Row[]) {
-        items++;
-        for (const m of str(r.body).matchAll(ATTACHMENT_ID)) attachments.add(m[0]);
+  itemBatch(sessionId: Id, seq: number, limit: number): { count: number; last: number | null; attachmentIds: string[] } {
+    const rows = this.db.prepare("SELECT seq, CASE WHEN instr(body, 'att-') > 0 THEN body END AS body FROM items WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?").all(sessionId, seq, limit) as Row[];
+    return { count: rows.length, last: rows.length ? Number(rows.at(-1)!.seq) : null, attachmentIds: attachmentsIn(rows.map((r) => r.body)) };
+  }
+
+  /** Deletes a session's items up to `seq` (itemBatch's `last`). */
+  deleteItemsThrough(sessionId: Id, seq: number): void {
+    this.db.prepare("DELETE FROM items WHERE session_id = ? AND seq <= ?").run(sessionId, seq);
+  }
+
+  /** The attachments the next `limit` items of all sessions mention, after the row `after`; `last` null: no more. */
+  attachmentsInItems(after: number, limit: number): { last: number | null; attachmentIds: string[] } {
+    const rows = this.db.prepare("SELECT rowid AS n, CASE WHEN instr(body, 'att-') > 0 THEN body END AS body FROM items WHERE rowid > ? ORDER BY rowid LIMIT ?").all(after, limit) as Row[];
+    return { last: rows.length ? Number(rows.at(-1)!.n) : null, attachmentIds: attachmentsIn(rows.map((r) => r.body)) };
+  }
+
+  /**
+   * The attachments everything else mentions: every text column of every table (便签, canvases, documents, mail, a task's
+   * first message…), so a table added later counts too. Not the event log, which only repeats them, nor the kv key `except`.
+   */
+  attachmentsElsewhere(except: string): string[] {
+    const found: unknown[] = [];
+    const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('items', 'events')").all() as Row[];
+    for (const t of tables) {
+      for (const c of this.db.prepare(`PRAGMA table_info("${str(t.name)}")`).all() as Row[]) {
+        const rows = this.db.prepare(`SELECT "${str(c.name)}" AS v FROM "${str(t.name)}" WHERE instr("${str(c.name)}", 'att-') > 0${t.name === "kv" ? " AND key <> ?" : ""}`);
+        found.push(...((t.name === "kv" ? rows.all(except) : rows.all()) as Row[]).map((r) => r.v));
       }
     }
-    return { items, attachmentIds: [...attachments] };
+    return attachmentsIn(found);
   }
 
   /**
@@ -557,19 +583,15 @@ export class Store extends DocumentStore {
       dropKv("task", tasks);
       dropKv("workspace", ids.workspaceIds);
       // The event log is only for catching up after a reconnect; events about what is gone would bring it back.
-      const gone = [...sessions, ...tasks, ...topics];
-      for (let i = 0; i < gone.length; i += 50) {
-        const chunk = gone.slice(i, i + 50);
-        this.db.prepare(`DELETE FROM events WHERE ${chunk.map(() => "instr(payload, ?) > 0").join(" OR ")}`).run(...chunk);
+      // One pass over it (R4-15): asking SQLite for each id took 5 s and more for a project with hundreds of sessions.
+      const gone = new Set<Id>([...sessions, ...tasks, ...topics]);
+      const odd = [...gone].filter((id) => id.match(STUDIO_ID)?.[0] !== id);
+      const drop = this.db.prepare("DELETE FROM events WHERE seq = ?");
+      for (const e of gone.size ? (this.db.prepare("SELECT seq, payload FROM events").all() as Row[]) : []) {
+        const payload = str(e.payload);
+        if (payload.match(STUDIO_ID)?.some((id) => gone.has(id)) || odd.some((id) => payload.includes(id))) drop.run(Number(e.seq));
       }
     });
-  }
-
-  /** Whether any item or kv value (the scratchpad) still mentions this attachment. */
-  attachmentInUse(id: string): boolean {
-    return !!(
-      this.db.prepare("SELECT 1 FROM items WHERE instr(body, ?) > 0 LIMIT 1").get(id) ?? this.db.prepare("SELECT 1 FROM kv WHERE instr(value, ?) > 0 LIMIT 1").get(id)
-    );
   }
 
   // Items

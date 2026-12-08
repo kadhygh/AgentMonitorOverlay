@@ -32,7 +32,7 @@ export interface PurgeSummary {
   sessions: number;
   /** Conversation records (messages, tool calls, approvals…). */
   items: number;
-  /** Pasted images in them (preview); after the deletion, the ones removed because nothing else used them. */
+  /** Pasted images in them. After the deletion, those nothing else uses are removed in the background. */
   attachments: number;
 }
 
