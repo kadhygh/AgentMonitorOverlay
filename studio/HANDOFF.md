@@ -60,7 +60,7 @@
 | 审阅进度 | 第二版在测试功能「审阅进度」后面，等用户用过再调；已知问题和没做的在 `plans/review-progress.md` |
 | 会话和文件怎么存 | 修法 A–F 和保留时间都做完（`plans/session-storage.md`、`plans/done/retention.md`）；攒几天「Host stalled」的记录，再判断要不要只读工作线程 |
 | 多账号和额度栏 | 代码做完；还差用真的 Gemini 账号验一次切换后接着原来的会话（`plans/multi-account.md` 最后） |
-| Gemini（agy） | 仍是测试功能（12-01 用户定）。真模型那一段暂停，等用户有第二个 Google 账号；待验证的在 `plans/agy.md` |
+| Gemini（agy） | 12-09 起是常规渠道（R5-18，不再在测试功能里）。真模型那一段暂停，等用户有第二个 Google 账号；待验证的在 `plans/agy.md` |
 | AMO MCP 瘦身 | 第一批（工具按组给）在 master；说明写短、界面和模板没做（`plans/mcp-size.md`） |
 | 中转「传文件」 | 做完；两台真电脑之间、大文件、断网续传没试过，等用户用（`plans/done/relay-file-transfer.md`） |
 | 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/remote-machine.md`，待确认、没开工 |

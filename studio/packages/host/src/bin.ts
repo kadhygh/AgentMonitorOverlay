@@ -13,7 +13,7 @@ import { HOST_START_FAILED, HOST_START_STEP, HOST_START_STEP_LABELS, type HostSt
 // profile with one mock profile, so end-to-end tests never reach a real model or the user's Codex home;
 // AMO_STUDIO_TEST_CLAUDE_URL adds a Claude profile routed to the mock Anthropic API; AMO_STUDIO_TEST_DSH_AGENT (a
 // script) adds a DSH profile whose sessions run that scripted ACP agent instead of a DSH clone; AMO_STUDIO_TEST_AGY_AGENT
-// (testkit's fake-agy-agent.js) adds the Gemini profile (still behind its 测试功能) running that one instead of agy.
+// (testkit's fake-agy-agent.js) adds the Gemini profile running that one instead of agy.
 
 const studioRoot = resolve(fileURLToPath(import.meta.url), "..", "..", "..", "..");
 const dataDir = process.env.AMO_STUDIO_DATA_DIR ?? join(studioRoot, ".data");

@@ -4,7 +4,8 @@ import { expect, test } from "@playwright/test";
 import type { AgyStatus, Session, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// Gemini on Antigravity (2026-11-24, plans/agy.md): a 测试功能, off by default. Its sessions run a scripted stand-in
+// Gemini on Antigravity (2026-11-24, plans/agy.md): a regular channel since 2026-12-09 (R5-18; a 测试功能 before). Its
+// sessions run a scripted stand-in
 // for `agy acp` (testkit fake-agy-agent.ts): 设置 → 模型 → Antigravity (检查, the models besides Gemini), and a session
 // with an approval card, no fork and no terminal.
 
@@ -15,23 +16,20 @@ test.afterEach(async () => {
   studio = undefined;
 });
 
-test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session with an approval, no fork or terminal", async () => {
+test("Gemini (Antigravity): there without a 测试功能, 设置's page, a session with an approval, no fork or terminal", async () => {
   // The stand-in names a plan at session/new, as agy is taken to once it has one (2026-11-25, 事项 6).
   studio = await launchStudio({ agy: true, env: { FAKE_AGY_TIER: "Google AI Pro" } });
   const { page } = studio;
   const profiles = async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).profiles.map((p) => p.id);
-  expect(await profiles()).not.toContain("agy-gemini");
+  expect(await profiles()).toContain("agy-gemini");
 
+  // 测试功能 no longer lists it; its channel is in 模型 like the others.
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("tab", { name: "总览" }).click();
-  await dialog.getByTestId("experimental-agy").check();
-  await expect.poll(profiles).toContain("agy-gemini");
-
-  // Its page links to its channel in 模型.
-  await dialog.getByRole("tab", { name: "Gemini" }).click();
-  await dialog.getByTestId("experimental-agy-models").click();
-  await expect(dialog.getByRole("tab", { name: "模型" })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByTestId("experimental-agy")).toHaveCount(0);
+  await dialog.getByRole("tab", { name: "模型" }).click();
+  await dialog.locator('[data-testid="channel-nav"][data-id="agy-gemini"]').click();
   await expect(dialog.getByTestId("auto-compact-agy")).toBeVisible();
   const section = dialog.getByTestId("agy-section");
   await expect(section.getByTestId("agy-exe")).toContainText("test");
@@ -111,7 +109,6 @@ test("Gemini (Antigravity): turned on in 测试功能, 设置's page, a session 
 test("Gemini (Antigravity): 左下角 shows Gemini's 5-hour and weekly windows from agy's /usage", async () => {
   studio = await launchStudio({ agy: true });
   const { page } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   await page.locator(".usage-toggle").click();
   const list = page.getByTestId("usage-list");
   await expect(list).toContainText("5 小时剩 91%", { timeout: 30_000 });
@@ -131,7 +128,6 @@ test("Gemini (Antigravity): 左下角 shows Gemini's 5-hour and weekly windows f
 test("Gemini (Antigravity): accounts — add, switch, an account Google will not serve", async () => {
   studio = await launchStudio({ agy: true });
   const { page } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
   await dialog.getByRole("tab", { name: "模型" }).click();
@@ -176,7 +172,6 @@ test("Gemini (Antigravity): accounts — add, switch, an account Google will not
 test("Gemini (Antigravity): a background workflow's agents as subagents", async () => {
   studio = await launchStudio({ agy: true, env: { FAKE_AGY_AGENTS_MS: "4000" } });
   const { page } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "Gemini 工作流", workspaceId: ws.id, firstSession: { profileId: "agy-gemini", text: "[[workflow-agents]]" } });
   await page.getByTestId("task-card").filter({ hasText: "Gemini 工作流" }).click();

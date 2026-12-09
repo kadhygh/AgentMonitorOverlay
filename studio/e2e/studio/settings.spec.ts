@@ -323,7 +323,6 @@ test("多账号: Claude and Gemini fold each by themselves, in a narrow column t
   writeFileSync(join(mine, ".credentials.json"), login("sk-ant-oat01-e2e-local"));
   studio = await launchStudio({ env: { CLAUDE_CONFIG_DIR: mine }, agy: true });
   const { page, app } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   await page.getByTestId("host-status").click();
   const claude = page.locator('[data-testid="usage-sub"][data-profile="claude-subscription"]');
   const gemini = page.locator('[data-testid="usage-sub"][data-profile="agy-gemini"]');
@@ -417,11 +416,11 @@ test("设置 in groups (R4-10): the arrows go through them all; 测试功能 lis
   await expect(detail).toHaveCount(0);
 
   // All on: the order agreed, whatever the order they were turned on in; light, dark, and the smallest window.
-  for (const id of ["panorama", "desk", "agy", "tracks", "review-progress", "whiteboard"]) {
+  for (const id of ["panorama", "desk", "tracks", "review-progress", "whiteboard"]) {
     await dialog.getByTestId(`experimental-${id}`).check();
     await expect(dialog.getByTestId(`experimental-${id}`)).toBeEnabled();
   }
-  await expect(tabs("测试功能")).toHaveText(["总览", "脉络", "白板", "审阅进度", "Gemini", "工作台", "全景"]);
+  await expect(tabs("测试功能")).toHaveText(["总览", "脉络", "白板", "审阅进度", "工作台", "全景"]);
   const shot = async (name: string) => {
     for (const theme of ["light", "dark"]) {
       await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);

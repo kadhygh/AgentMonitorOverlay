@@ -46,7 +46,7 @@ export async function launchStudio(
     taskSidebar?: boolean;
     /** Adds the 「Mock DSH」 model, whose sessions run the scripted ACP agent (stage 17). */
     dsh?: boolean;
-    /** Adds the Gemini (Antigravity) channel, whose sessions run the scripted stand-in for agy (2026-11-24); it shows once its 测试功能 is on. */
+    /** Adds the Gemini (Antigravity) channel, whose sessions run the scripted stand-in for agy (2026-11-24). */
     agy?: boolean;
     /** Focus starts folded to its tile, as for people (2026-11-10); the specs that work in its panel start it open. */
     focusCollapsed?: boolean;

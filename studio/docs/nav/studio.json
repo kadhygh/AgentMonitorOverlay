@@ -1129,7 +1129,7 @@
       "label": "agy runtime（Antigravity · Gemini，ACP）",
       "aliases": ["agy", "Antigravity", "Gemini", "AgyRuntime", "Google", "antigravity-cli"],
       "category": "runtime",
-      "purpose": "Gemini 会话（2026-11-24，测试功能「Gemini（Antigravity）」开着才有）：一个会话一个 `agy acp` 进程，用当前的 Gemini 账号（2026-12-01 多账号：默认 = agy 自己的登录，添加的各一个 `--gemini-dir` + 文件令牌；自动跑的 agy 绝不开浏览器，登录状态 未知 / 已登录 / 没登录 / 用不了）；权限映射到 agy 的 mode（只读 plan / 可写 accept-edits / 完全访问 --dangerously-skip-permissions）；Gemini 以外的型号要在设置里勾上才出现；不能分支、不能在终端打开；agy 自己的更新关掉（AGY_CLI_DISABLE_AUTO_UPDATE），Host 环境里的 GEMINI_* / GOOGLE_* 不传给它。测试用 testkit 的 fake-agy-agent。",
+      "purpose": "Gemini 会话（2026-11-24；12-09 R5-18 起是常规渠道，不再在测试功能后面，没装 agy 时列成用不了）：一个会话一个 `agy acp` 进程，用当前的 Gemini 账号（2026-12-01 多账号：默认 = agy 自己的登录，添加的各一个 `--gemini-dir` + 文件令牌；自动跑的 agy 绝不开浏览器，登录状态 未知 / 已登录 / 没登录 / 用不了）；权限映射到 agy 的 mode（只读 plan / 可写 accept-edits / 完全访问 --dangerously-skip-permissions）；Gemini 以外的型号要在设置里勾上才出现；不能分支、不能在终端打开；agy 自己的更新关掉（AGY_CLI_DISABLE_AUTO_UPDATE），Host 环境里的 GEMINI_* / GOOGLE_* 不传给它。测试用 testkit 的 fake-agy-agent。",
       "anchors": [
         { "label": "AgyRuntime", "path": "studio/packages/host/src/runtime/agy/agy-runtime.ts", "anchor": "export class AgyRuntime" },
         { "label": "找 agy、环境、KV", "path": "studio/packages/host/src/runtime/agy/install.ts", "anchor": "export function resolveAgy" },
@@ -1141,7 +1141,7 @@
         { "label": "账号的 HTTP 接口", "path": "studio/packages/host/src/features/agy/service.ts", "anchor": "export class AgyFeature" },
         { "label": "后台工作流的 agent → 子 agent（读 agy 的 brain/ 和会话库）", "path": "studio/packages/host/src/runtime/agy/workflow-agents.ts", "anchor": "export class AgyWorkflowAgents" },
         { "label": "权限映射", "path": "studio/packages/host/src/runtime/choices.ts", "anchor": "export function agyPermissionMode" },
-        { "label": "测试功能开关隐藏渠道", "path": "studio/packages/host/src/host-process.ts", "anchor": "AGY_PROFILE_ID" },
+        { "label": "没装 agy 时渠道列成用不了", "path": "studio/packages/host/src/host-process.ts", "anchor": "agyUnavailable(options.agyEnv)" },
         { "label": "设置 → Antigravity", "path": "studio/packages/ui/src/settings/AgySection.tsx", "anchor": "export function AgySection" },
         { "label": "假 agy", "path": "studio/packages/testkit/src/fake-agy-agent.ts" }
       ],

@@ -299,8 +299,10 @@ export const OPTIONAL_FEATURES: readonly { id: OptionalFeature; label: string; h
 /**
  * 设置 → 测试功能 (2026-11-01, the user: 设置里加个测试功能页，这个功能加个开关): features still being tried out. The
  * opposite of OPTIONAL_FEATURES: off until the person turns one on, and the settings list the ones turned on.
+ * "agy" (Gemini) left on 2026-12-09 (R5-18, the user: 比较稳定了，改成常规渠道): an "agy" still in someone's settings is
+ * dropped when read, like any id no longer listed (config service experimentalFeatures).
  */
-export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "whiteboard" | "review-progress" | "agy" | "desk";
+export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "whiteboard" | "review-progress" | "desk";
 
 /**
  * `dev` (2026-11-09, the user: 给测试功能全景加一个开发中的标记): still being built, shown as 「开发中」 beside its name —
@@ -375,15 +377,6 @@ export const EXPERIMENTAL_FEATURES: readonly {
     label: "审阅进度",
     brief: "在 AI 回复右边的竖线上标你读到哪了、哪里有问题。",
     hint: "对话里每一条 AI 回复的右边多一条竖线，用来标你读到哪了。在竖线上某一段的高度左键点一下：这条回复从头读到这一段（下面画一道线，写「读到这里」）；再点别处位置跟着走，在同一处再点一次是取消。右键点一下：这一段标一个「!」，表示有问题；再右键一次取消。什么都不会自动标，滚过去不算读过。对话右上角的「复盘」：打开后没读到的段落带底色，顶上写还有几条回复没读完、几处有问题，可以跳到下一处没读的，或者在某一条回复末尾点「到这里为止都读过」一次标完。你发下一条消息时，新标的「!」和最后一条回复读到哪（只读了一部分时）会随消息告诉 AI。进度记在这台电脑的 Studio 里，换会话、重启都在；脉络的会话弹窗里也一样。现在只做了对话，文档、查看包、Git 改动还不记。",
-    stage: "dev",
-  },
-  // Gemini (2026-11-24, plans/agy.md; the user: 增加一个完整的 gemini 渠道…先按照相关内容先接好，回头再测试登录验证): built in
-  // stages behind this switch, merged as each is done.
-  {
-    id: "agy",
-    label: "Gemini（Antigravity）",
-    brief: "用 Google 的 Antigravity CLI 跑 Gemini 会话。",
-    hint: "模型里多一个「Antigravity · Gemini」：用 Google 的 Antigravity CLI（agy）跑会话，登录用你在 agy 里登录的 Google 账号（设置 → 模型 → Antigravity 里看状态、登录）。agy 要先装好：AMO 平台的环境页，或者 winget install Google.AntigravityCLI。还在接入，真模型还没完整测过；免费账号的额度按周给、很紧。",
     stage: "dev",
   },
   // 工作台 (2026-12-02, plans/desk.md; the user: 这个整个功能也做成测试功能，要开了开关之后才能使用。不要过度耦合).

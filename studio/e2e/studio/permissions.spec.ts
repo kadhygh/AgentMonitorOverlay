@@ -74,7 +74,6 @@ test("审批规则: saved from a card, used on the next command, listed in 设�
 test("审批规则: Gemini's workflow script saved from its card; the next run goes through (R5-3)", async () => {
   studio = await launchStudio({ agy: true });
   const { page, app } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("novel") });
   const flow = `${ws.path.replace(/\\/g, "/")}/scripts/run_batch_workflow.py`;
   mkdirSync(`${ws.path}/scripts`, { recursive: true });

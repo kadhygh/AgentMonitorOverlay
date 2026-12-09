@@ -2,8 +2,9 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgyStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, SubscriptionAccounts, Task, Workspace } from "@amo-studio/protocol";
+import type { AgyStatus, ModelProfile, ProfileChoices, Session, SessionItem, StateSnapshot, StudioSettings, SubscriptionAccounts, Task, Workspace } from "@amo-studio/protocol";
 import { fakeAgyAgent, removeTempDir } from "@amo-studio/testkit";
+import { EXPERIMENTAL_FEATURES_KEY } from "../../core/shared.js";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
@@ -25,7 +26,7 @@ let root: string;
 let dataDir: string;
 const running: RunningHost[] = [];
 
-async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean; agyVersion?: string } = {}): Promise<RunningHost> {
+async function boot(extra: { env?: NodeJS.ProcessEnv; agyVersion?: string } = {}): Promise<RunningHost> {
   const servers = new FakeServers(PROFILES.filter((p) => p.runtime === "codex"));
   const host = await startHost({
     dataDir,
@@ -42,7 +43,6 @@ async function boot(extra: { env?: NodeJS.ProcessEnv; experimental?: boolean; ag
     agyEnv: { ...process.env, FAKE_AGY_HOME: join(root, "agy-home"), GEMINI_API_KEY: "from-host", Google_Cloud_Project: "p", ...extra.env },
   });
   running.push(host);
-  if (extra.experimental !== false) await call(host, "PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   return host;
 }
 
@@ -96,13 +96,14 @@ afterEach(async () => {
 });
 
 describe("agy runtime", () => {
-  it("offers Gemini only while its 测试功能 is on", async () => {
-    const host = await boot({ experimental: false });
-    expect((await state(host)).profiles.map((p) => p.id)).not.toContain(AGY_PROFILE_ID);
-    await call(host, "PUT", "/api/settings", { experimentalFeatures: ["agy"] });
+  it("always offers Gemini (R5-18: no longer a 测试功能); an \"agy\" left in the saved 测试功能 is dropped quietly", async () => {
+    const host = await boot();
     expect((await state(host)).profiles.map((p) => p.id)).toContain(AGY_PROFILE_ID);
+    // Saved by a Studio from before R5-18, with 白板 on too.
+    host.service.store.setKv(EXPERIMENTAL_FEATURES_KEY, JSON.stringify(["agy", "whiteboard"]));
+    expect((await call<StudioSettings>(host, "GET", "/api/settings")).experimentalFeatures).toEqual(["whiteboard"]);
     await call(host, "PUT", "/api/settings", { experimentalFeatures: [] });
-    expect((await state(host)).profiles.map((p) => p.id)).not.toContain(AGY_PROFILE_ID);
+    expect((await state(host)).profiles.map((p) => p.id)).toContain(AGY_PROFILE_ID);
   });
 
   it("runs a turn, keeps Google's variables from agy and turns its updater off", async () => {

@@ -31,9 +31,7 @@ import { recordRole, roleCard, roleCardFor } from "./features/guide/role.js";
 import { McpIdentities } from "./mcp/identity.js";
 import { CodexServerManager } from "./runtime/codex/server-manager.js";
 import { WindowsCredentialReader, type CredentialReader } from "./runtime/credentials.js";
-import { AGY_PROFILE_ID, BUILTIN_BALANCES, BUILTIN_PROFILES, CODEX_PROVIDERS, type CodexProviderDef } from "./runtime/profiles.js";
-import { experimentalEnabled, type ExperimentalFeature } from "@amo-studio/protocol";
-import { EXPERIMENTAL_FEATURES_KEY } from "./core/shared.js";
+import { BUILTIN_BALANCES, BUILTIN_PROFILES, CODEX_PROVIDERS, type CodexProviderDef } from "./runtime/profiles.js";
 import { ChannelRegistry } from "./runtime/channels.js";
 import { HostService } from "./service.js";
 import type { RemoteOptions } from "./features/remote/service.js";
@@ -286,8 +284,6 @@ export async function startHost(options: StartHostOptions): Promise<RunningHost>
             : p.runtime === "agy" && !options.agyAgent
               ? (agyUnavailable(options.agyEnv) ?? undefined)
               : undefined,
-      // Gemini (2026-11-24, plans/agy.md) only while its 测试功能 is on; 设置 turning it on or off refreshes the list.
-      omit: (p) => p.id === AGY_PROFILE_ID && !experimentalEnabled(readExperimental(liveKv), "agy"),
     });
     const profiles = channels.profiles;
     await step("codex");
@@ -559,12 +555,3 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
   }
 }
 
-/** 设置 → 测试功能 as the Host keeps it, read before the config feature exists (the profile list is built first). */
-function readExperimental(kv: { getKv(key: string): { value: string } | undefined }): ExperimentalFeature[] {
-  try {
-    const v = JSON.parse(kv.getKv(EXPERIMENTAL_FEATURES_KEY)?.value ?? "[]") as unknown;
-    return Array.isArray(v) ? (v as ExperimentalFeature[]) : [];
-  } catch {
-    return [];
-  }
-}

@@ -16,11 +16,11 @@ import { DeskFolderRow } from "../desk/DeskFolder.js";
 type Row = (typeof EXPERIMENTAL_FEATURES)[number];
 
 /** In 总览 and the left column (the user agreed to this order; the Host keeps its own for what it stores). One not named here comes last. */
-const ORDER: readonly ExperimentalFeature[] = ["tracks", "whiteboard", "review-progress", "agy", "desk", "panorama"];
+const ORDER: readonly ExperimentalFeature[] = ["tracks", "whiteboard", "review-progress", "desk", "panorama"];
 const place = (f: Row) => (ORDER.includes(f.id) ? ORDER.indexOf(f.id) : ORDER.length);
 export const EXPERIMENTAL_PAGES: readonly Row[] = EXPERIMENTAL_FEATURES.filter((f) => !f.parent).sort((a, b) => place(a) - place(b));
 
-/** Its name in the left column, without what stands in brackets (「Gemini（Antigravity）」). */
+/** Its name in the left column, without what stands in brackets (「Gemini（Antigravity）」 had them, a 测试功能 until R5-18). */
 export const shortLabel = (f: Row): string => f.label.replace(/（.*$/, "");
 
 /** The switches, for the pages and the left column alike: shown at once; the Host's settings event confirms it (or the error puts it back). */
@@ -102,7 +102,7 @@ export function ExperimentalSection({ switches, onOpen }: { switches: Switches; 
 }
 
 /** A feature's own page. Turned off here, it stays in front (the left column then marks 总览). */
-export function ExperimentalPage({ link, state, id, switches, onBack, onModels }: { link: HostLink; state: StateSnapshot; id: ExperimentalFeature; switches: Switches; onBack(): void; /** Gemini: its channel in 模型. */ onModels(): void }) {
+export function ExperimentalPage({ link, state, id, switches, onBack }: { link: HostLink; state: StateSnapshot; id: ExperimentalFeature; switches: Switches; onBack(): void }) {
   const f = EXPERIMENTAL_FEATURES.find((x) => x.id === id)!;
   const on = switches.shown.includes(id);
   const options = EXPERIMENTAL_FEATURES.filter((o) => o.parent === id);
@@ -119,14 +119,6 @@ export function ExperimentalPage({ link, state, id, switches, onBack, onModels }
       <span className="settings-hint">{f.hint}</span>
       {/* Once the Host has it on: before, it would not answer. */}
       {id === "desk" && <DeskFolder link={link} state={state} on={on && switches.on.includes("desk")} />}
-      {id === "agy" && on && (
-        <div className="settings-row">
-          <span className="settings-hint">账号、登录和可用的模型在「模型」页。</span>
-          <button type="button" className="link-btn" onClick={onModels} data-testid="experimental-agy-models">
-            去「模型」页 ›
-          </button>
-        </div>
-      )}
       {f.has && f.has.length > 0 && (
         <>
           <span className="settings-label feature-group">已经有的（打开「{f.label}」就有）</span>

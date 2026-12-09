@@ -3,7 +3,6 @@ import type { ExperimentalFeature, StateSnapshot, StudioSettings } from "@amo-st
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { setThemePref, THEME_LABELS, themePref, type ThemePref } from "../lib/theme.js";
 import { ModelsPage } from "./ModelsPage.js";
-import { showModelChannel } from "./model-view.js";
 import { SubsessionPage } from "./SubsessionPage.js";
 import { FeaturesSection } from "./FeaturesSection.js";
 import { DevUiSection } from "./DevUi.js";
@@ -326,10 +325,6 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
                 id={feature}
                 switches={switches}
                 onBack={() => open("experimental")}
-                onModels={() => {
-                  showModelChannel("agy-gemini");
-                  open("models");
-                }}
               />
             )}
             {page === "scratchpad" && <ScratchpadSettings link={link} settings={settings} />}
