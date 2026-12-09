@@ -161,6 +161,9 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     } = {},
   ) {
     super();
+    // Each feature that follows the Host's events listens once, for as long as the Host runs: their number grows with the
+    // features, not with use. 审批规则 (R5-3, 2026-12-09) made it 11 and Node warned of a leak in the Host's log.
+    this.setMaxListeners(30);
     // "remote" (copies of tasks paired devices granted this computer) is one more runtime of the router; a single runtime
     // (tests) gets a router around it first.
     const router = runtime instanceof RuntimeRouter ? runtime : RuntimeRouter.around(store, runtime);
