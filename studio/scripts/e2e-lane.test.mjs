@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { appendLane, cleanupPlan, dirProblem, formatRuns, ifDue, laneFile, laneLine, lastStep, lockedOut, lookAtDir, main, notDue, readLane, restoreShots, sinceMs, summarize, untrackedShots } from "./e2e-lane.mjs";
+import { accept, appendLane, cleanupPlan, commitsBetween, dirProblem, docsOnly, formatRuns, ifDue, laneFile, laneLine, laneVerdict, lastPassed, lastStep, lockedOut, lookAtDir, main, notDue, QUIET_MIN, readLane, restoreShots, shipsNothing, sinceMs, summarize, untrackedShots, verdictOf, verdictText } from "./e2e-lane.mjs";
 import { lockArgs, takeE2eLock } from "./e2e-lock.mjs";
 
 // The e2e lane (R4-33, plans/e2e-lane.md): whether to run, the line a report gives, the record, and what keeps it from
@@ -293,6 +293,8 @@ describe("the record", () => {
     expect(summarize(lines, 10)).toEqual({
       runs: 2,
       stopped: 1,
+      inherited: 0,
+      accepted: 0,
       tests: [
         { name: "a.spec.ts x", failed: 1, flaky: 1 },
         { name: "a.spec.ts y: 2 个", failed: 0, flaky: 1 },
@@ -313,5 +315,148 @@ describe("the record", () => {
     expect(said).toEqual(["最近 7d：跑完 1 次，没跑完 0 次", "  挂 1 次，重试才过 0 次  a.spec.ts x"]);
     await expect(main(["--file", file, "--since", "week"], log)).rejects.toThrow("7d");
     await expect(main(["--if-dew"], log)).rejects.toThrow();
+  });
+});
+
+// R5-16 (plans/e2e-flow.md): the lane as the gate before packaging.
+const gateLine = (sha, over = {}) => ({ sha, subject: `s ${sha}`, startedAt: 1, ms: 60_000, passed: 3, failed: [], flaky: [], skipped: 0, stopped: null, ...over });
+
+describe("the gate", () => {
+
+  it("waits 10 minutes for master to be quiet", () => {
+    expect(QUIET_MIN).toBe(10);
+  });
+
+  it("what ships nothing: documents, change notes, screenshots, release commits; a merge or an empty commit does", () => {
+    for (const p of ["studio/plans/e2e-flow.md", "AGENTS.md", "studio/packages/app/CHANGELOG.md", "studio/packages/app/changes/R5-16-x.md", "studio/docs/nav/studio.json", "studio/screenshots/studio/a.png", "studio/plans/x.html", "docs/a.png"]) expect(docsOnly(p), p).toBe(true);
+    for (const p of ["studio/packages/app/src/a.ts", "studio/e2e/studio/a.spec.ts", "studio/scripts/release.mjs", "package.json", ".github/workflows/ci.yml", "studio/package-lock.json"]) expect(docsOnly(p), p).toBe(false);
+    const docs = { subject: "docs(studio): R5-16 方案", parents: 1, files: ["studio/plans/e2e-flow.md"] };
+    const release = { subject: "chore(release): test channel — AMO Studio 0.9.90", parents: 1, files: ["studio/packages/app/package.json", "studio/package-lock.json"] };
+    const code = { subject: "fix(studio): R5-1 x", parents: 1, files: ["studio/plans/a.md", "studio/packages/app/src/a.ts"] };
+    expect(shipsNothing([docs, release])).toBe(true);
+    expect(shipsNothing([docs, code])).toBe(false);
+    expect(shipsNothing([])).toBe(false);
+    expect(shipsNothing([{ ...docs, parents: 2 }])).toBe(false);
+    expect(shipsNothing([{ ...docs, files: [] }])).toBe(false);
+  });
+
+  it("a commit's verdict: its last finished run, accepted whatever ran after, else how its runs stopped", () => {
+    expect(verdictOf([], "a")).toEqual({ state: "none", line: null });
+    expect(verdictOf([], "a", { running: true }).state).toBe("running");
+    const stop1 = gateLine("a", { stopped: "停了" });
+    expect(verdictOf([stop1], "a")).toMatchObject({ state: "stopped", times: 1 });
+    expect(verdictOf([stop1, gateLine("a", { stopped: "又停了" })], "a")).toMatchObject({ state: "broken", times: 2, line: { stopped: "又停了" } });
+    expect(verdictOf([stop1, gateLine("a")], "a").state).toBe("passed");
+    const failed = gateLine("a", { failed: ["a.spec.ts:1 x"] });
+    expect(verdictOf([gateLine("a"), failed], "a")).toMatchObject({ state: "failed", line: failed });
+    expect(verdictOf([failed, gateLine("a", { accepted: "重跑两次都过" }), failed], "a").state).toBe("accepted");
+    expect(verdictOf([gateLine("b", { failed: ["x"] })], "a").state).toBe("none");
+    expect(verdictOf([gateLine("a", { inherited: "z", failed: ["x"] })], "a").state).toBe("failed");
+  });
+
+  it("the last commit that passed before a failure", () => {
+    const lines = [gateLine("a"), gateLine("b", { failed: ["x"] }), gateLine("c", { failed: ["x"] }), gateLine("c", { accepted: "不是它" }), gateLine("d", { stopped: "停了" })];
+    expect(lastPassed(lines, "e")).toBe("c");
+    expect(lastPassed(lines, "c")).toBe("a");
+    expect(lastPassed(lines.slice(1, 3), "e")).toBeNull();
+  });
+
+  it("what it says when it does not pass", () => {
+    const sha = "0123456789abcdef";
+    const failed = { state: "failed", line: gateLine(sha, { startedAt: new Date(2026, 11, 9, 14, 58).getTime(), failed: ["a.spec.ts:1 一", "b.spec.ts:2 二", "c.spec.ts:3 三", "d.spec.ts:4 四"], from: "fedcba9876543210" }) };
+    expect(verdictText(failed, sha)).toBe("全量 e2e 在 01234567 上挂了 4 条：a.spec.ts:1 一；b.spec.ts:2 二；c.spec.ts:3 三 等（车道 12-09 14:58），上一个过了的是 fedcba98");
+    expect(verdictText({ state: "broken", times: 2, line: gateLine(sha, { startedAt: new Date(2026, 11, 9, 9, 5).getTime(), stopped: "没跑到用例：停在 npm run build（退出码 1）" }) }, sha)).toBe("车道在 01234567 上 2 次都没跑完：没跑到用例：停在 npm run build（退出码 1）（车道 12-09 09:05）");
+    expect(verdictText({ state: "running", line: null }, sha)).toBe("等车道跑完 01234567");
+    expect(verdictText({ state: "none", line: null }, sha)).toBe("等车道跑 01234567");
+  });
+
+  it("lists commits counted as passed and those that took an earlier run's result; sums them apart", () => {
+    const lines = [gateLine("aaaaaaaa1", { startedAt: 10 }), gateLine("bbbbbbbb2", { startedAt: 11, failed: ["a.spec.ts:1 x"], from: "aaaaaaaa1" }), gateLine("bbbbbbbb2", { startedAt: 12, failed: ["a.spec.ts:1 x"], accepted: "重跑两次都过" }), gateLine("cccccccc3", { startedAt: 13, inherited: "bbbbbbbb2", failed: ["a.spec.ts:1 x"], accepted: "重跑两次都过" })];
+    const out = formatRuns(lines);
+    expect(out[0]).toContain("cccccccc  没跑，照 bbbbbbbb 记：放行：重跑两次都过，用时 1.0 分钟");
+    expect(out[1]).toContain("bbbbbbbb  放行：重跑两次都过");
+    expect(out.slice(3, 5)).toEqual(["    挂：a.spec.ts:1 x", "    从上一个过了的 aaaaaaaa 到这里的提交里找"]);
+    expect(summarize(lines, 10)).toMatchObject({ runs: 2, stopped: 0, inherited: 1, accepted: 1, tests: [{ name: "a.spec.ts x", failed: 1, flaky: 0 }] });
+  });
+});
+
+describe("the gate on a real git folder", { timeout: 60_000 }, () => {
+  const commit = ({ main, git }, path, subject) => {
+    mkdirSync(join(main, path, ".."), { recursive: true });
+    writeFileSync(join(main, path), subject);
+    git(main, "add", "-A");
+    git(main, "commit", "-q", "-m", subject);
+    return git(main, "rev-parse", "HEAD").trim();
+  };
+
+  it("a master after a run with only documents and release commits takes that run's result at once; one with code waits to run", async () => {
+    const repo = repoWithWorktree("x-lane");
+    const { tree, git } = repo;
+    const first = git(tree, "rev-parse", "master").trim();
+    const gitDir = git(tree, "rev-parse", "--absolute-git-dir").trim();
+    const file = join(dir, "lane.jsonl");
+    appendLane(file, gateLine(first, { failed: ["a.spec.ts:1 x"], from: "0000" }));
+    writeFileSync(join(gitDir, "amo-e2e-lane.json"), JSON.stringify({ sha: first, at: 1 }));
+    commit(repo, "studio/plans/a.md", "docs: 方案");
+    commit(repo, "studio/packages/app/changes/R5-16-x.md", "docs: 改动说明");
+    commit(repo, "studio/packages/app/package.json", "chore(release): test channel — AMO Studio 0.1.1");
+    const tip = git(tree, "rev-parse", "master").trim();
+    expect(commitsBetween(tree, first, tip).map((c) => [c.subject, c.parents, c.files])).toEqual([
+      ["chore(release): test channel — AMO Studio 0.1.1", 1, ["studio/packages/app/package.json"]],
+      ["docs: 改动说明", 1, ["studio/packages/app/changes/R5-16-x.md"]],
+      ["docs: 方案", 1, ["studio/plans/a.md"]],
+    ]);
+    expect(commitsBetween(tree, tip, first)).toBeNull();
+    const said = [];
+    // Not quiet (just committed), and still: no waiting for that.
+    expect(await ifDue({ repo: tree, file, e2eLock: join(dir, "e2e.lock"), quietMin: 30, log: (l) => said.push(l), now: () => 5 })).toBe(0);
+    expect(said).toEqual([`车道 ${tip.slice(0, 8)}：从 ${first.slice(0, 8)} 起 3 个提交只改了文档或是发布提交，没跑，照 ${first.slice(0, 8)} 的结果记（过 3，挂 1，重试后过 0，跳过 0）`]);
+    expect(readLane(file).at(-1)).toEqual({ sha: tip, subject: "chore(release): test channel — AMO Studio 0.1.1", startedAt: 5, ms: 0, passed: 3, failed: ["a.spec.ts:1 x"], flaky: [], skipped: 0, stopped: null, inherited: first, from: "0000" });
+    expect(laneVerdict(tip, { laneDir: tree, file }).state).toBe("failed");
+    // Accepted: so is what takes its result.
+    accept({ sha: tip, why: "重跑两次都过", repo: tree, file, log: () => {}, now: 6 });
+    expect(laneVerdict(tip, { laneDir: tree, file }).state).toBe("accepted");
+    commit(repo, "README.md", "docs: 说明");
+    said.length = 0;
+    await ifDue({ repo: tree, file, e2eLock: join(dir, "e2e.lock"), quietMin: 30, log: (l) => said.push(l), now: () => 7 });
+    const next = git(tree, "rev-parse", "master").trim();
+    expect(readLane(file).at(-1)).toMatchObject({ sha: next, inherited: tip, accepted: "重跑两次都过", failed: ["a.spec.ts:1 x"] });
+    expect(laneVerdict(next, { laneDir: tree, file }).state).toBe("accepted");
+    // Code: nothing taken over, and master is not quiet: nothing at all.
+    commit(repo, "studio/packages/app/src/a.ts", "fix: 代码");
+    said.length = 0;
+    const before = readLane(file).length;
+    expect(await ifDue({ repo: tree, file, e2eLock: join(dir, "e2e.lock"), quietMin: 30, log: (l) => said.push(l), now: () => 8 })).toBe(0);
+    expect(said).toEqual([]);
+    expect(readLane(file)).toHaveLength(before);
+    expect(laneVerdict(git(tree, "rev-parse", "master").trim(), { laneDir: tree, file }).state).toBe("none");
+  });
+
+  it("a commit the lane runs now: running while its marker is there and the lane's lock held", async () => {
+    const { tree, git } = repoWithWorktree("x-lane");
+    const sha = git(tree, "rev-parse", "master").trim();
+    const gitDir = git(tree, "rev-parse", "--absolute-git-dir").trim();
+    const file = join(dir, "lane.jsonl");
+    writeFileSync(join(gitDir, "amo-e2e-lane-running.json"), JSON.stringify({ sha, subject: "first", startedAt: 5, untracked: [] }));
+    expect(laneVerdict(sha, { laneDir: tree, file }).state).toBe("none");
+    // Held by another process (this test's parent, alive), as the lane's run holds it while release.mjs reads.
+    writeFileSync(join(gitDir, "amo-e2e-lane.lock"), JSON.stringify({ dir: tree, pid: process.ppid, startedAt: new Date().toISOString() }));
+    expect(laneVerdict(sha, { laneDir: tree, file }).state).toBe("running");
+    expect(laneVerdict("other", { laneDir: tree, file }).state).toBe("none");
+    expect(() => laneVerdict(sha, { laneDir: join(dir, "nowhere"), file })).toThrow();
+  });
+
+  it("--accept needs a reason and a commit git knows", async () => {
+    const { tree, git } = repoWithWorktree("x-lane");
+    const sha = git(tree, "rev-parse", "master").trim();
+    const file = join(dir, "lane.jsonl");
+    expect(() => accept({ sha, why: " ", repo: tree, file })).toThrow("--why");
+    expect(() => accept({ sha: "f".repeat(40), why: "x", repo: tree, file })).toThrow("没有这个提交");
+    await expect(main(["--accept", sha, "--file", file], () => {})).rejects.toThrow("--why");
+    expect(existsSync(file)).toBe(false);
+    const said = [];
+    accept({ sha: sha.slice(0, 8), why: "车道目录坏了，手动跑全量过了", repo: tree, file, log: (l) => said.push(l), now: 9 });
+    expect(readLane(file)).toEqual([{ sha, subject: "first", startedAt: 9, ms: 0, passed: 0, failed: [], flaky: [], skipped: 0, stopped: null, accepted: "车道目录坏了，手动跑全量过了" }]);
+    expect(said[0]).toContain("车道上原来是：还没跑");
   });
 });
