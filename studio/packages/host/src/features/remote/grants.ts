@@ -618,7 +618,7 @@ ${from.device}
 ${taskId}`, ask, () => answerView({ host: this.ctx.host, task, root }, ask)));
         }
         default: {
-          // What another feature answers about a granted task's session (answerSession, 2026-11-15: rt.tracks).
+          // What another feature answers about a granted task's session (answerSession, 2026-11-15).
           const more = this.ctx.sessionKinds.get(kind);
           if (!more) return fail("unknown_kind", `${this.ctx.deviceName()} 的 Studio 不认识「${kind}」，可能版本不同`);
           const s = this.sessionFor(from, id(b.sessionId, "sessionId"), more.write(b));

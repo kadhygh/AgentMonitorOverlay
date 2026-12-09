@@ -416,11 +416,11 @@ test("设置 in groups (R4-10): the arrows go through them all; 测试功能 lis
   await expect(detail).toHaveCount(0);
 
   // All on: the order agreed, whatever the order they were turned on in; light, dark, and the smallest window.
-  for (const id of ["panorama", "desk", "tracks", "review-progress", "whiteboard"]) {
+  for (const id of ["desk", "review-progress", "whiteboard"]) {
     await dialog.getByTestId(`experimental-${id}`).check();
     await expect(dialog.getByTestId(`experimental-${id}`)).toBeEnabled();
   }
-  await expect(tabs("测试功能")).toHaveText(["总览", "脉络", "白板", "审阅进度", "工作台", "全景"]);
+  await expect(tabs("测试功能")).toHaveText(["总览", "白板", "审阅进度", "工作台"]);
   const shot = async (name: string) => {
     for (const theme of ["light", "dark"]) {
       await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
@@ -432,8 +432,8 @@ test("设置 in groups (R4-10): the arrows go through them all; 测试功能 lis
   await tabs("测试功能").filter({ hasText: "工作台" }).click();
   await expect(detail.getByTestId("desk-folder-path")).toBeVisible();
   await shot("desk");
-  await tabs("测试功能").filter({ hasText: "脉络" }).click();
-  await shot("tracks");
+  await tabs("测试功能").filter({ hasText: "白板" }).click();
+  await shot("whiteboard");
   await page.evaluate(() => localStorage.setItem("amo.settings.size", JSON.stringify({ w: 640, h: 420 })));
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "设置" }).click();

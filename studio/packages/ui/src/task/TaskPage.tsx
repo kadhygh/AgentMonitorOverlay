@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { REMOTE_KINDS, REMOTE_ORDER_SINCE, REMOTE_TRACKS_SINCE, remoteHeldTasks, taskRefText, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
+import { REMOTE_ORDER_SINCE, remoteHeldTasks, taskRefText, type ChecklistItem, type ModelProfile, type NewSessionInput, type Session, type SessionOptions, type SquadView, type Task, type TaskColumn, type TodoView, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink, type Passage } from "../host/client.js";
 import { rememberSession } from "../shell/lastPlace.js";
 import { navHistory } from "../shell/navHistory.js";
@@ -41,10 +41,8 @@ import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } fro
 import { PlanBanner, useTaskPlans } from "../taskplans/TaskPlans.js";
 import { RelayBanner, useRelays } from "../relays/Relays.js";
 import { TeamRelayBanner, useTeamSends, useTeamThreads } from "../teamrelay/TeamRelay.js";
-import { MattersPanel } from "../tracks/MattersPanel.js";
 import { useWhiteboardMarks, WhiteboardView } from "../whiteboard/WhiteboardView.js";
-import { TowerSwitch, TowerView, useTracksOn, type TowerPickTarget } from "../tracks/TowerView.js";
-import { cardWindowOpen, composerInWindow, roundChatTarget, useRoundWindows } from "../tracks/rounds.js";
+import { BoardSwitch } from "../whiteboard/BoardSwitch.js";
 import { experimentalOn } from "../lib/features.js";
 import type { ReadPlace } from "./readPlace.js";
 import { copyStatus, grantsOf, useRemote } from "../remote/remote.js";
@@ -155,41 +153,17 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   // 会话里用中转 (2026-10-30): what its sessions ask to send through 中转, and whom they wait on there.
   const teamSends = useTeamSends(link);
   const teamThreads = useTeamThreads(link);
-  // 脉络的楼 (2026-11-15, behind 测试功能「脉络」): a 脉络会话 opens as its building; the switch above the conversation goes
-  // to the other view for now (kept per session while the page is open). Not for a remote task's copy.
-  // A copy (远程, 2026-11-15, the user: 我是远端操控好像看不到): its building comes from the computer it runs on (rt.tracks),
-  // which an older Studio there does not answer — then the row says so instead of the switch.
-  const tracksEnabled = experimentalOn(settings?.experimentalFeatures, "tracks");
   // Not in the 工作台主控's own task: what it starts there are the 调度's 队员 (the Host refuses it too).
   const deskInfo = useDesk(link, experimentalOn(settings?.experimentalFeatures, "desk"));
   const deskEnabled = !!deskInfo && deskInfo.taskId !== task.id;
   // 拖拽排序 (2026-11-17): a copy's list is put in order on its own computer, which an older Studio there cannot do.
   const orderOff = !copy ? null : copy.state === "revoked" ? "授权已收回：不能再调整会话的顺序" : !task.remote?.order ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_ORDER_SINCE} 或更新的版本，才能在这台电脑上调整会话的顺序` : null;
-  const tracksOff = copy && !task.remote?.kinds?.includes(REMOTE_KINDS.tracks) ? `${copy.name} 上的 Studio 要更新到 ${REMOTE_TRACKS_SINCE} 或更新的版本，才能在这台电脑上看这个会话的脉络` : undefined;
-  const tracksOn = useTracksOn(link, tracksEnabled);
-  const [towerPick, setTowerPick] = useState<Record<string, boolean>>({});
   // 白板 (2026-11-16, behind 测试功能「白板」, plans/whiteboard.md): the session's whiteboard in the conversation's place, picked
-  // on the same row; it comes before the building while picked. Not for a remote task's copy yet.
+  // on the same row as the conversation. Not for a remote task's copy yet.
   const boardEnabled = experimentalOn(settings?.experimentalFeatures, "whiteboard") && !copy;
   const boardMarks = useWhiteboardMarks(link, boardEnabled);
   const [boardPick, setBoardPick] = useState<Record<string, boolean>>({});
   const showBoard = !!session && boardEnabled && !!boardPick[session.id];
-  const showTower = !!session && !showBoard && tracksEnabled && !tracksOff && (towerPick[session.id] ?? tracksOn.has(session.id));
-  // 会话弹窗 (2026-11-16, the user: 点击某个卡片时，不要用侧边栏展示应该改成会话弹窗。弹窗开启时，下面的输入栏先隐藏，且输入栏的
-  // 内容也展示到弹窗里。弹窗应该能拖动，能 pin。弹窗也能加批注。) — since 2026-11-16 a window of its own (the user: 脉络点击的弹窗
-  // 要独立弹窗，不然会被限制拖动范围; app/src/round-window.ts): a card picked in the building opens the conversation of its
-  // session (the building's, or one it started) there, at its row. The windows are the building's: the one not pinned
-  // is what the building has picked (closing it lets the card go, letting the card go closes it), and all of them go
-  // when the building does (对话 picked, 脉络会话 unticked, another session or page in front).
-  const rounds = useRoundWindows();
-  const towerId = showTower && session ? session.id : null;
-  const cardOpen = !!towerId && cardWindowOpen(rounds, towerId);
-  useEffect(() => {
-    if (!towerId) return;
-    return () => void window.amo?.round?.close({ towerFor: towerId, all: true });
-  }, [towerId]);
-  // While one shows the building's own session, the composer is there: here a line says so (and brings it forward).
-  const composerAway = !!towerId && composerInWindow(rounds, towerId);
   const [sidebar, setSidebar] = useSideShown(SIDEBAR_KEY);
   // A task just made opens with its list hidden (it has one session: nothing to choose between); otherwise the list is
   // as the person last left it. The page is keyed by task, so this is read once per task opened.
@@ -301,40 +275,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const liveCount = own.filter((s) => !s.archivedAt).length;
 
   usePassage(passage && session?.id === initialSessionId ? passage : null, items);
-
-  /** From the building: 「在对话里看这一轮」 (a row of this session) or 「打开子会话」 (another session, maybe a row of it). */
-  function openFromTower(target: { sessionId?: string; itemId?: string }) {
-    const host = session;
-    const to = target.sessionId && target.sessionId !== host?.id ? target.sessionId : null;
-    if (to) setSelected(to);
-    else if (host) setTowerPick((cur) => ({ ...cur, [host.id]: false }));
-    // The conversation is drawn (or the other session loaded) a moment later: look for the row then.
-    if (target.itemId) window.setTimeout(() => revealRow(target.itemId!, 12), to ? 400 : 60);
-  }
-
-  /** A card of the building picked (tower.pick): its session's conversation in the 会话弹窗 window, at its row. */
-  function pickFromTower(target: TowerPickTarget) {
-    if (!towerId || !own.some((s) => s.id === target.sessionId)) return;
-    void window.amo?.round?.open({ taskId: task.id, towerFor: towerId, ...target });
-  }
-  /** The building let its card go (its empty space, Esc in it): the window not pinned goes. */
-  const unpickFromTower = () => towerId && void window.amo?.round?.close({ towerFor: towerId });
-  // 到对话里看 in a window (it closes): that session as a plain conversation here, at the row read there.
-  const toChat = useRef<(t: { sessionId: string; towerFor: string; itemId?: string; offset?: number }) => void>(() => undefined);
-  toChat.current = (t) => {
-    if (t.sessionId !== t.towerFor) setSelected(t.sessionId);
-    else setTowerPick((cur) => ({ ...cur, [t.sessionId]: false }));
-    // At the distance from the top it was read at there (R3-23), else as other reveals.
-    if (t.itemId) window.setTimeout(() => revealRow(t.itemId!, 12, t.offset), t.sessionId !== session?.id ? 400 : 60);
-  };
-  useEffect(
-    () =>
-      window.amo?.round?.onChat((v) => {
-        const t = roundChatTarget(v);
-        if (t && t.taskId === task.id) toChat.current(t);
-      }),
-    [task.id],
-  );
 
   const head = session;
   const showError = (text: string) => setToast({ text, error: true });
@@ -671,28 +611,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               {...(deskEnabled && !copy && !task.archivedAt && head.kind === "main" && !head.archivedAt ? { squad: { lead: () => setSquading({ lead: head.id }), start: () => setSquading("new") } } : {})}
             />
           )}
-          {head && (tracksEnabled || boardEnabled) && (
-            <TowerSwitch
-              {...(tracksOff ? { off: tracksOff } : {})}
-              tracks={tracksEnabled}
-              {...(boardEnabled
-                ? {
-                    board: {
-                      shown: showBoard,
-                      // Its AI wrote something the person has not looked at.
-                      dot: !showBoard && (boardMarks.get(head.id)?.rev ?? 0) > (boardMarks.get(head.id)?.seenRev ?? 0),
-                      onView: () => setBoardPick((cur) => ({ ...cur, [head.id]: true })),
-                    },
-                  }
-                : {})}
-              tower={showTower}
-              on={tracksOn.has(head.id)}
-              onView={(tower) => {
-                // Back to the conversation: the windows go with the building (the effect on `towerId` above).
-                setBoardPick((cur) => ({ ...cur, [head.id]: false }));
-                setTowerPick((cur) => ({ ...cur, [head.id]: tower }));
-              }}
-              onToggle={(on) => void run(() => call(link, "PUT /api/sessions/:id/tracks", { id: head.id }, { on }), () => setTowerPick((cur) => ({ ...cur, [head.id]: on })))}
+          {head && boardEnabled && (
+            <BoardSwitch
+              shown={showBoard}
+              // Its AI wrote something the person has not looked at.
+              dot={!showBoard && (boardMarks.get(head.id)?.rev ?? 0) > (boardMarks.get(head.id)?.seenRev ?? 0)}
+              onChat={() => setBoardPick((cur) => ({ ...cur, [head.id]: false }))}
+              onBoard={() => setBoardPick((cur) => ({ ...cur, [head.id]: true }))}
             />
           )}
           <SessionThread
@@ -718,8 +643,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             onForkTurn={(sessionId, turnId) => setForking({ sessionId, turnId })}
             onPreview={setPreview}
             {...(showBoard && session ? { cover: <WhiteboardView key={session.id} link={link} sessionId={session.id} /> } : {})}
-            {...(showTower && session ? { cover: <TowerView key={session.id} link={link} sessionId={session.id} popup={cardOpen} onOpen={openFromTower} onPick={pickFromTower} onUnpick={unpickFromTower} /> } : {})}
-            {...(composerAway && session ? { composerAway: { onShow: () => void window.amo?.round?.show(session.id) } } : {})}
             {...(restoreScroll !== undefined && session?.id === initialSessionId ? { initialScroll: restoreScroll } : {})}
             atPassage={!!passage && session?.id === initialSessionId}
           />
@@ -743,10 +666,6 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
         <SessionSide
           header={
             <>
-            {/* 事项清单 (2026-11-15; 设置 → 测试功能 → 脉络): the loops the session in front has going. */}
-            {session && experimentalOn(settings?.experimentalFeatures, "tracks") && (
-              <MattersPanel session={session} sessions={sessions} threads={teamThreads} items={items} decisions={decisions} onReveal={(itemId) => revealRow(itemId, 8)} onOpen={setSelected} />
-            )}
             <DecisionPanel decisions={liveDecisions(decisions, sessions)} task={task}current={session?.id ?? null} sessionTitle={(id) => sessions.find((s) => s.id === id)?.title || "会话"} onOpen={setSelected} />
             <AskPanel link={link} names={{ sessions, tasks, topics, profiles }} view={pending} current={session ?? null} />
             <ChecklistPanel link={link} items={checklist} sessions={sessions} />

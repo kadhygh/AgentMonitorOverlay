@@ -295,7 +295,7 @@
       "steps": [
         "加一条远程副本能用的写路由：在路由上写 remoteCopy（见 workflow.newRoute）。",
         "改被控端额度：A 侧 RemoteUsageSender（usage.ts），B 侧 RemoteUsageCopies，见 flow.remoteUsage。",
-        "加一个 B→A 的命令（例：rt.fork，2026-11-12）：protocol remote.ts 的 REMOTE_KINDS（只能小写，中转按 FRAME_KIND_RE 转发、不用改中转；带大写的 rt.sendNow 就一直被挡，11-12 改成 rt.send-now，单测走真的中转服务端代码才测得出来）和 RemoteCommandBodies；A 侧 grants.ts serve 里的 case；B 侧 copies.ts 里 ask。旧版不认识的命令会回 unknown_kind，要提前让界面知道就在 RemoteTaskSnapshot / task 推送里加一个可选标记（如 fork），B 存进 TaskRemote。别的 feature 要答一条关于会话的命令（例：脉络的 rt.tracks，2026-11-15），不在 grants.ts 里加 case：它自己用 RemoteFeature.answerSession 登记（A 侧，授权照查），B 侧用 askCopy 问；A 答哪些会随任务快照的 kinds 告诉 B（TaskRemote.kinds）。这样 remote 不用依赖那个 feature。",
+        "加一个 B→A 的命令（例：rt.fork，2026-11-12）：protocol remote.ts 的 REMOTE_KINDS（只能小写，中转按 FRAME_KIND_RE 转发、不用改中转；带大写的 rt.sendNow 就一直被挡，11-12 改成 rt.send-now，单测走真的中转服务端代码才测得出来）和 RemoteCommandBodies；A 侧 grants.ts serve 里的 case；B 侧 copies.ts 里 ask。旧版不认识的命令会回 unknown_kind，要提前让界面知道就在 RemoteTaskSnapshot / task 推送里加一个可选标记（如 fork），B 存进 TaskRemote。别的 feature 要答一条关于会话的命令（例：撤回等待送达的消息的 rt.withdraw-waiting，2026-12-03），不在 grants.ts 里加 case：它自己用 RemoteFeature.answerSession 登记（A 侧，授权照查），B 侧用 askCopy 问；A 答哪些会随任务快照的 kinds 告诉 B（TaskRemote.kinds）。这样 remote 不用依赖那个 feature。",
         "B 读 A 的文件（files.ts readRemoteFile，A 侧）：只给任务文件夹里的、任务对话里发过的附件（attachedFiles：消息里的图片按附件现在的位置、用户消息「引用文件」里放在附件文件夹的文件；数据目录挪过时按附件 id 或同名文件找）。B 侧对话里没取来的图片由界面 onError 自己补取（POST /api/remote/tasks/:id/images → copy-images.ts request），A 上也没有就照 A 的原话说（2026-11-17）。",
         "远程的会话顺序（2026-11-17）：B 拖动副本的会话列表走 rt.order 在 A 上排（grants.ts case REMOTE_KINDS.order → tasks.orderSessions），A 的 session 推送带着 rank 回来；A 自己排的也这样到 B。旧 A 没有 order 标记：B 不发，列表上方写明要更新到 REMOTE_ORDER_SINCE。",
         "远程选 MCP（2026-11-17）：A 只把名字、来源、说明、默认开关发给 B（grants.ts mcpForPeer，不带 command/env/headers/url），按需取（rt.mcp、新任务页 rt.create-mcp），B 的选择随 rt.start / rt.fork / 远程新建带回，A 用 mcp.chooseFor 只认自己列表里的名字；运行中改走 rt.mcp-set。旧 A 没有 mcp 标记：界面置灰，写明要更新到 REMOTE_MCP_SINCE。A 的远程设置「允许控制端选 MCP」关掉时（RemoteAllowed.mcp false）列表带 locked、界面置灰，A 也拒绝发来的非空选择（grants.ts mcpAsked）。B 的新会话弹窗（NewSessionDialog，2026-11-17）带名称走 rt.start 的 title，旧 A 没有 sessionTitle 标记时名称置灰（REMOTE_SESSION_TITLE_SINCE）。"
@@ -404,18 +404,18 @@
     },
     {
       "id": "studio.collabFramework",
-      "label": "交流框架：消息的来源、事项清单、打字时不插队",
-      "aliases": ["交流框架", "事项", "事项清单", "MessageOrigin", "origin", "agent 交互", "折叠卡", "OriginMessage", "是哪个队员", "originWho", "跳到队员", "你的回答", "R5-8", "matters", "MattersPanel", "还开着的事", "打字时不插队", "typing", "脉络", "tracks"],
+      "label": "交流框架：消息的来源、打字时不插队",
+      "aliases": ["交流框架", "事项", "事项清单", "MessageOrigin", "origin", "agent 交互", "折叠卡", "OriginMessage", "是哪个队员", "originWho", "跳到队员", "你的回答", "R5-8", "matters", "还开着的事", "打字时不插队", "typing"],
       "category": "host",
-      "purpose": "agent 和 Studio 送进会话的消息（子会话回报、session_send、中转回复、主控传话、留言、值守）在行上带 origin（谁发的、哪一类），对话里显示成折叠的一行而不是人的气泡；旧消息按给模型看的那行【…】认。「脉络」开关（测试功能）后任务页侧栏有事项清单，由界面从中转会话、会话列表、会话的行里算出来（和 Host 2026-11-25 起的事项表 studio.localMatters 是两回事）。脉络在 设置 → 测试功能 里有自己的一页：开发中的选项是 EXPERIMENTAL_FEATURES 里 parent 为 tracks 的行，默认关，只在脉络开着时生效。其中「打字时不插队」（typing-hold，用户 11-15：先去掉）开着时，输入框有按键界面就告诉 Host，收件箱压住来信 5 分钟，随人的下一条消息一起送。",
+      "purpose": "agent 和 Studio 送进会话的消息（子会话回报、session_send、中转回复、主控传话、留言、值守）在行上带 origin（谁发的、哪一类），对话里显示成折叠的一行而不是人的气泡；旧消息按给模型看的那行【…】认。「打字时不插队」（测试功能 typing-hold，用户 11-15：先去掉）开着时，输入框有按键界面就告诉 Host，收件箱压住来信 5 分钟，随人的下一条消息一起送。",
       "steps": [
         "这句话算不算人说的（R4-27）：谁送谁写 by（sessions.sendMessage 的 options.by，tasks.startSession / addSession / createTask 的 by；人的入口写 PERSON，runtime/runtime.ts），认的时候只用 whoSaid，不要自己看有没有 origin；不写 by 的协作闸门不认。",
         "送进会话的话里有别人写的（中转、协作、值守检查结果，R4-34）：那一段用 frameOutside 包来源框，Studio 的说明写在框外，别人起的标题和名字压成一行；人自己的话、本机会话之间的留言和派活不包。显示时 messageOrigin 的 body 已经去掉框，别处用 withoutFrames。行首的 / 由收件箱和 RuntimeRouter 用 notCommand 挡。",
         "新的「往会话里送一句话」的来源：inbox.put 的第三个参数给 origin；要新的一类就在 MessageOriginKind 加一个，origin.ts 的 originLabel 写它的标题，给模型看的首行有变化时改 HEADS 和 origin.test.ts。",
         "折叠行写出是谁、点名字过去（R5-8，plans/done/lead-who.md）：本机事项的消息在 origin 上带 seq、via，人的回答带 card（matters.ts 的 originOf，回答从卡片的 mailId 找）；界面从 origin.sessionId 认人（chat/originWho.ts，小队的按小队里的叫法），名字链接经 SessionThread 给的 open 打开（小队的在小队页，别的会话 lib/goSession.ts 交给 App 打开到它所在的地方）；折起来时去掉给模型看的头尾两行（origin.ts 的 originBody），展开全文不变。认人只用 id，不要从【…】那行解析。",
-        "事项清单多一种事项：ui/src/tracks/matters.ts 的 sessionMatters 里加，matters.test.ts 里写上顺序；点它要跳到对话里的行，那一行的元素要带 data-row-id。",
         "改压住来信的时长：sessions/inbox.ts 的 TYPING_HOLD_MS；界面多久说一次在 task/Thread.tsx 的 sayTyping（要比它短）。",
-        "脉络里新的开发中选项：protocol/src/api.ts 的 ExperimentalFeature 加一个 id，EXPERIMENTAL_FEATURES 加一行带 parent: \"tracks\"；用的地方问 experimentalEnabled（Host）或 experimentalOn（界面），设置页自己会列出来。"
+        "新的测试功能：protocol/src/api.ts 的 ExperimentalFeature 加一个 id，EXPERIMENTAL_FEATURES 加一行（要挂在另一个功能的页下就写 parent）；用的地方问 experimentalEnabled（Host）或 experimentalOn（界面），设置页自己会列出来。",
+        "脉络（事项清单、脉络会话的楼）和全景 2026-12-10 起不在主线里（R5-23）：代码留在标签 archive/panorama-tracks，说明在 docs/archive/panorama-tracks.md。"
       ],
       "anchors": [
         { "label": "来源的类型", "path": "studio/packages/protocol/src/entities.ts", "anchor": "export interface MessageOrigin" },
@@ -426,46 +426,12 @@
         { "label": "对话里的折叠行", "path": "studio/packages/ui/src/chat/OriginMessage.tsx", "anchor": "export function OriginMessage" },
         { "label": "是谁、怎么打开（R5-8）", "path": "studio/packages/ui/src/chat/originWho.ts", "anchor": "export function originWho" },
         { "label": "消息带的编号、种类、回答的卡片（R5-8）", "path": "studio/packages/host/src/features/collab/matters.ts", "anchor": "originOf(mail: MailMessage): MessageOrigin" },
-        { "label": "事项怎么算", "path": "studio/packages/ui/src/tracks/matters.ts", "anchor": "export function sessionMatters" },
-        { "label": "事项清单面板", "path": "studio/packages/ui/src/tracks/MattersPanel.tsx", "anchor": "export function MattersPanel" },
         { "label": "输入框告诉 Host", "path": "studio/packages/ui/src/task/Thread.tsx", "anchor": "const sayTyping" },
         { "label": "测试功能的清单和选项", "path": "studio/packages/protocol/src/api.ts", "anchor": "export function experimentalEnabled" },
         { "label": "测试功能的总览和各自的一页", "path": "studio/packages/ui/src/settings/ExperimentalSection.tsx", "anchor": "export function ExperimentalSection" }
       ],
       "related": ["studio.sessions", "studio.teamRelay", "studio.relays", "ui.chat"],
-      "next": ["studio/plans/collab-framework.md", "studio/plans/tracks.md", "studio/plans/review-progress.md"]
-    },
-    {
-      "id": "studio.tracksTower",
-      "label": "脉络会话：把一个会话画成楼",
-      "aliases": ["脉络会话", "楼", "楼板", "tower", "TowerView", "TowerData", "track_note", "要点", "v7", "three.js", "tower.html", "脉络", "tracks", "会话弹窗", "RoundApp", "round-window", "SessionThread"],
-      "category": "host",
-      "purpose": "测试功能「脉络」开着时，会话的对话上方有「对话 | 脉络」和「脉络会话」勾选。脉络视图是一栋楼：一轮一层、子会话是开出它那层上的区域、回报是小卡、没完的事在楼顶。楼不存：Host 每次从会话的行现算（TowerData）；只有会话是不是脉络会话、AI 用 track_note 写的每轮标题和要点存在 kv `tracks:<会话 id>`。勾上后随人的下一条消息告诉 AI 一次，每次压缩后再告诉一次。楼的页面是单独的 tower.html（three.js，原型 v7 的绘制代码改的），在 iframe 里，和外面的页面用 postMessage 传数据和「去对话里看」。",
-      "steps": [
-        "楼上多显示一种东西：protocol/src/tower.ts 的 TowerData 加字段，host 的 features/tracks/tower.ts 的 buildTower 里从行或会话里算出来（tracks.test.ts 写上），ui/src/tracks/tower/main.js 的 buildNodes 里变成卡片或线。",
-        "改一轮怎么切、没有 AI 标题时用什么顶：features/tracks/tower.ts 的 splitRounds 和 word。",
-        "改告诉 AI 的话或时机：core/tracks.ts 的 tracksHint（sessions/service.ts 的 sendMessage 把它接在「AMO 更新」后面）；工具说明在 features/tracks/mcp.ts。",
-        "改楼的画法、摆放、右边栏：ui/src/tracks/tower/main.js（纯 JS，不过类型检查）和 tower.css；改完 npm run build 后用 e2e/studio/tower.spec.ts 出截图看。",
-        "远程任务的副本：features/tracks/service.ts 的 view（副本就问任务所在的电脑，rt.tracks），构造函数里登记怎么答；界面上那边版本旧时的提示在 task/TaskPage.tsx 的 tracksOff。端到端 e2e/studio/remote-tower.spec.ts。",
-        "会话页上的切换和勾选：ui/src/tracks/TowerView.tsx 的 TowerSwitch，task/TaskPage.tsx 里的 showTower；楼盖在对话上靠 Thread 的 cover。",
-        "会话弹窗（点卡片开的独立窗口，2026-11-16）：楼的页面发 tower.pick / tower.unpick（main.js 的 pickOf、select），TowerView 收下来，task/TaskPage.tsx 的 pickFromTower 让 preload 的 round.open 开窗口；窗口本身在 app/src/round-window.ts（复用和固定的规矩在 round-rules.ts 的 RoundSet，位置在 placement.ts 的 placeRound），界面是 ui/src/tracks/RoundApp.tsx（#round?task=…&session=…&tower=…&item=…，地址在 tracks/rounds.ts 解析）。",
-        "会话弹窗里的对话和主窗口是同一套接线：task/SessionThread.tsx（发送、审批、批注、分支、书签……），任务页和 RoundApp 都用它；要给对话加一种操作，加在这里两边就都有。主窗口这边：开着的窗口列表（amo:rounds，tracks/rounds.ts 的 useRoundWindows）决定楼里选中的卡片（cardWindowOpen → TowerView 的 popup）和楼下面输入栏让位（composerInWindow → Thread 的 composerAway）；楼不在了 TaskPage 的 towerId 那个 effect 把窗口全关掉。草稿两边靠 sessionDraft.ts 的 localStorage 和 Thread 里的 storage 事件对上。"
-      ],
-      "anchors": [
-        { "label": "楼的数据形状", "path": "studio/packages/protocol/src/tower.ts", "anchor": "export interface TowerData" },
-        { "label": "从会话的行算出楼", "path": "studio/packages/host/src/features/tracks/tower.ts", "anchor": "export function buildTower" },
-        { "label": "切轮", "path": "studio/packages/host/src/features/tracks/tower.ts", "anchor": "export function splitRounds" },
-        { "label": "开关、track_note", "path": "studio/packages/host/src/features/tracks/service.ts", "anchor": "export class TracksFeature" },
-        { "label": "存什么、什么时候告诉 AI", "path": "studio/packages/host/src/core/tracks.ts", "anchor": "export function tracksHint" },
-        { "label": "会话里的楼和切换", "path": "studio/packages/ui/src/tracks/TowerView.tsx", "anchor": "export function TowerView" },
-        { "label": "楼的绘制（iframe 里那一页）", "path": "studio/packages/ui/src/tracks/tower/main.js", "anchor": "function buildNodes()" },
-        { "label": "会话弹窗窗口（Electron）", "path": "studio/packages/app/src/round-window.ts", "anchor": "export function installRoundWindows" },
-        { "label": "会话弹窗界面", "path": "studio/packages/ui/src/tracks/RoundApp.tsx", "anchor": "export function RoundApp" },
-        { "label": "一个会话的对话和全部接线（两边共用）", "path": "studio/packages/ui/src/task/SessionThread.tsx", "anchor": "export function SessionThread" },
-        { "label": "端到端", "path": "studio/e2e/studio/tower.spec.ts", "anchor": "a 脉络会话 opens as its building" }
-      ],
-      "related": ["studio.collabFramework", "studio.sessions", "ui.chat"],
-      "next": ["studio/plans/tracks.md", "studio/plans/collab-framework.md"]
+      "next": ["studio/plans/collab-framework.md", "studio/plans/review-progress.md"]
     },
     {
       "id": "studio.whiteboard",
@@ -478,7 +444,7 @@
         "改告诉 AI 的话或时机（开了之后一次、压缩后一次、人新写的批注）：core/whiteboard.ts 的 whiteboardHint（sessions/service.ts 的 sendMessage 接在「AMO 更新」后面）；工具说明在 features/whiteboard/mcp.ts。",
         "改 Studio 自带的画法：features/whiteboard/template.ts 的 DEFAULT_WHITEBOARD_VIEW（一段 HTML，不能有反引号和 ${）；一页能拿到什么写在同一个文件开头和 WHITEBOARD_VIEW_CONTRACT（AI 的工具说明用它）。",
         "改页面外面那一层（主题变量、批注的图钉、选中节点、右键取位置）：ui/src/whiteboard/frame.ts 的 whiteboardShell（整段变成文本写进 iframe，只能用它自己里面的东西）；和外面说话的消息类型 WhiteboardFrameMessage。",
-        "改白板视图和批注栏：ui/src/whiteboard/WhiteboardView.tsx 和 whiteboard.css（类名 wb-）；「对话 | 白板 | 脉络」那一行在 ui/src/tracks/TowerView.tsx 的 TowerSwitch，选哪个在 task/TaskPage.tsx 的 showBoard；白板盖在对话上靠 Thread 的 cover。",
+        "改白板视图和批注栏：ui/src/whiteboard/WhiteboardView.tsx 和 whiteboard.css（类名 wb-）；「对话 | 白板」那一行在 ui/src/whiteboard/BoardSwitch.tsx，选哪个在 task/TaskPage.tsx 的 showBoard；白板盖在对话上靠 Thread 的 cover。",
         "端到端：e2e/studio/whiteboard.spec.ts（mock 模型按 [[mcp: whiteboard_update …]] 调工具）。"
       ],
       "anchors": [
@@ -491,7 +457,7 @@
         { "label": "白板视图和批注栏", "path": "studio/packages/ui/src/whiteboard/WhiteboardView.tsx", "anchor": "export function WhiteboardView" },
         { "label": "端到端", "path": "studio/e2e/studio/whiteboard.spec.ts", "anchor": "a session's 白板" }
       ],
-      "related": ["studio.tracksTower", "studio.collabFramework", "studio.sessions", "ui.chat"],
+      "related": ["studio.collabFramework", "studio.sessions", "ui.chat"],
       "next": ["studio/plans/whiteboard.md", "studio/plans/collab-framework.md"]
     },
     {
@@ -804,7 +770,7 @@
         "改竖线、「读到这里」怎么画、怎么量位置：ui/src/chat/ReviewProgress.tsx（ReadMarks、useBands、blockElements）；样式在 chat/chat.css 的「审阅进度」一段（虚线是 .thread 的背景；每一轮用 --read-edge 负边距伸到最右边，免得 content-visibility 把竖线裁掉；宽窄用容器查询 chat-thread）。",
         "读进度从哪来：task/Thread.tsx（review，传给 Transcript）；Transcript.tsx 把 ReadMarks 放进回复（AgentReply 的 reading）。",
         "改存什么、谁能写：一次改动怎么改记录在 protocol/src/reviewprogress.ts（applyReviewChange，Host 和界面共用）；Host 的检查在 features/reviewprogress/service.ts，kv 的读写和旧数据在 core/reviewprogress.ts。",
-        "改带给 AI 的话：host 的 core/reviewprogress.ts（reviewProgressHint），接在 features/sessions/service.ts 的 sendMessage 里（和 tracksHint、whiteboardHint 并排）。",
+        "改带给 AI 的话：host 的 core/reviewprogress.ts（reviewProgressHint），接在 features/sessions/service.ts 的 sendMessage 里（和 whiteboardHint 并排）。",
         "端到端：e2e/studio/review-progress.spec.ts。"
       ],
       "anchors": [
@@ -846,7 +812,6 @@
       ],
       "related": [
         "ui.chat",
-        "studio.tracksTower",
         "studio.collabFramework"
       ],
       "next": [
@@ -1256,20 +1221,6 @@
       ],
       "related": ["runtime.claude", "studio.remote", "studio.tasks"],
       "next": ["studio/plans/done/resume-cli-sessions.md", "studio/plans/done/remote-page-and-new-task.md"]
-    },
-    {
-      "id": "ui.panorama",
-      "label": "全景（userlayer）",
-      "aliases": ["全景", "panorama", "userlayer", "datalayer", "地形岛", "地铁"],
-      "category": "ui",
-      "purpose": "全景视图：把所有专题、任务、会话画成一张图（数据层 datalayer、布局、渲染器）。三层（userlayer / datalayer / agentlayer）的原型在 plans/later/userlayer/。",
-      "anchors": [
-        { "label": "全景页", "path": "studio/packages/ui/src/panorama/PanoramaPage.tsx", "anchor": "export function PanoramaPage" },
-        { "label": "数据层", "path": "studio/packages/ui/src/panorama/datalayer.ts" },
-        { "label": "布局", "path": "studio/packages/ui/src/panorama/layout.ts" }
-      ],
-      "related": ["ui.shell"],
-      "next": ["studio/plans/later/userlayer/framework.md", "studio/plans/later/userlayer/panorama.md"]
     }
   ]
 }

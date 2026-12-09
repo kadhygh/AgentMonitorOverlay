@@ -47,7 +47,6 @@ export type FeatureName =
   | "teamRelay"
   | "issues"
   | "duty"
-  | "tracks"
   | "reviewProgress"
   | "whiteboard"
   | "pending"

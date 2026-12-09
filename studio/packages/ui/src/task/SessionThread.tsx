@@ -27,7 +27,7 @@ import { useStartOver } from "./useStartOver.js";
 import type { ReadPlace } from "./readPlace.js";
 
 // One session's conversation and composer with everything they do wired (2026-11-16, split out of TaskPage.tsx): the
-// task page's conversation, and the 会话弹窗 window of 脉络's building (tracks/RoundApp.tsx), are the same thing — sending,
+// task page's conversation, and the one in a window of its own (PopThread.tsx), are the same thing — sending,
 // approving, 立即发送, 分支, annotating, bookmarking, a remote task's copy — so they share this, not a copy of it.
 
 /** The session's rows, its annotations (a plan's left out: they go with the plan window's 要修改) and which the next message refers to. */
@@ -93,17 +93,15 @@ interface SessionThreadProps {
   onForkTurn(sessionId: string, turnId: string): void;
   /** 在侧栏预览 a file named in the conversation. */
   onPreview(target: PreviewTarget): void;
-  /** Over the conversation, in its place (脉络的楼); the composer stays under it. */
+  /** Over the conversation, in its place (the 白板); the composer stays under it. */
   cover?: ReactNode;
-  /** The composer is in a 会话弹窗 window: a line in its place says so, and `onShow` brings that window forward. */
-  composerAway?: { onShow(): void };
   /** The conversation is a small window of its own (the 会话弹窗): the annotation bubble keeps itself in sight. */
   shortView?: boolean;
   initialScroll?: ReadPlace;
   atPassage?: boolean;
 }
 
-export function SessionThread({ link, task, session, sessions, tasks, workspaces, topics, profiles, settings, copy, data, decisions, squads, onSquadJump, busy, run, onError, onJump, onForkTurn, onPreview, cover, composerAway, shortView = false, initialScroll, atPassage = false }: SessionThreadProps) {
+export function SessionThread({ link, task, session, sessions, tasks, workspaces, topics, profiles, settings, copy, data, decisions, squads, onSquadJump, busy, run, onError, onJump, onForkTurn, onPreview, cover, shortView = false, initialScroll, atPassage = false }: SessionThreadProps) {
   const { items, annotations, annotationRefs } = data;
   const notices = useNotices(link);
   const profile = (id: string) => profiles.find((p) => p.id === id);
@@ -222,7 +220,6 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         typingHold={experimentalOn(settings?.experimentalFeatures, "typing-hold")}
         reviewProgress={experimentalOn(settings?.experimentalFeatures, "review-progress")}
         {...(cover ? { cover } : {})}
-        {...(composerAway ? { composerAway } : {})}
         shortView={shortView}
         {...(forkRuntime ? { forkRuntime } : {})}
         {...(forkSessionId ? { onFork: forkTurn, ...(forkOff ? { forkOff } : {}) } : {})}

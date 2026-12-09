@@ -302,7 +302,7 @@ export const OPTIONAL_FEATURES: readonly { id: OptionalFeature; label: string; h
  * "agy" (Gemini) left on 2026-12-09 (R5-18, the user: 比较稳定了，改成常规渠道): an "agy" still in someone's settings is
  * dropped when read, like any id no longer listed (config service experimentalFeatures).
  */
-export type ExperimentalFeature = "panorama" | "tracks" | "typing-hold" | "whiteboard" | "review-progress" | "desk";
+export type ExperimentalFeature = "typing-hold" | "whiteboard" | "review-progress" | "desk";
 
 /**
  * `dev` (2026-11-09, the user: 给测试功能全景加一个开发中的标记): still being built, shown as 「开发中」 beside its name —
@@ -325,33 +325,6 @@ export const EXPERIMENTAL_FEATURES: readonly {
   /** What the feature has once it is on, with no switch of its own: said on its own page. */
   has?: readonly { label: string; hint: string }[];
 }[] = [
-  {
-    id: "panorama",
-    label: "全景",
-    brief: "把所有专题和任务画成一张地图，等你处理的会话立着牌子。",
-    hint: "左边栏「全部任务」下面多一个「全景」：把所有专题画成一张地图，每个专题一块区域，每个任务一条路，会话是路上的节点，等你处理的会话立着牌子，点「N 件等你」依次飞过去。还在测试，只读不改数据，样子和内容以后会变。",
-    stage: "dev",
-  },
-  // 脉络 (2026-11-09, plans/tracks.md): one session carrying several things at once keeps where each line stands outside
-  // its context, so a compaction does not lose the quiet ones. 2026-11-15 (plans/collab-framework.md): its first piece —
-  // the list of a session's 事项 in the task page's side column.
-  {
-    id: "tracks",
-    label: "脉络",
-    brief: "把一个会话里同时推进的几件事记在会话外面，压缩了也不丢。",
-    hint: "一个会话里同时推进几件事时，把每条线做到哪、还欠什么、在等谁记在会话外面，上下文压缩了也不丢；现在做了两块（事项清单、脉络会话），在下面；再下面是还在开发、可以单独打开的选项。",
-    stage: "dev",
-    has: [
-      {
-        label: "事项清单",
-        hint: "任务页右边的侧栏（顶栏「侧栏」）最上面多一栏「还开着的事 / 已结束的事」：眼前这个会话经中转问了谁、等了多久，哪个子会话在跑，哪个审批、提问、决定在等你，还压着几条没送进去的消息；点一条跳到对话里对应的位置，或者去那个子会话。它是从 Studio 已有的记录里算出来的，不花模型的 token；你口头交代 AI 要做的事、谈定的结论不在这一栏，在脉络会话的「要点」里。",
-      },
-      {
-        label: "脉络会话（楼）",
-        hint: "每个会话的对话上方多一行「对话 | 脉络」和一个「脉络会话」勾选框。点「脉络」：这个会话画成一栋楼，一轮一层，最新的在上面；它开的子会话是开出它那一层上的一块区域，回报是收到它那一层上的小卡，还没完的事（等你审批、子会话在跑、中转没回）在楼顶；点楼层右边显示那一轮，点卡片相关的楼层竖起来，「在对话里看这一轮」跳回对话。输入框一直在下面，照常发消息。勾上「脉络会话」：这个会话以后一打开就是楼，并且从你发的下一条消息起，AI 每轮结束时给这一轮写一行标题和一句结果、把你强调的事和谈定的结论记成「要点」（多花一点 token：每轮一次很短的工具调用）；没勾、或者勾之前的轮次，标题用对话里的话顶着。楼是每次打开时从会话记录现算的，旧会话也能看。",
-      },
-    ],
-  },
   // 白板 (2026-11-16, plans/whiteboard.md; the user: 我觉得可能更需要的是一个 board，给 ai 来做数据临时存储…人只是看这个白板加批注).
   {
     id: "whiteboard",
@@ -361,12 +334,13 @@ export const EXPERIMENTAL_FEATURES: readonly {
     stage: "dev",
   },
   // 打字时不插队 (2026-11-15, plans/collab-framework.md): shipped on in 0.9.69; the same day the user: 「这个可以先去掉，
-  // 等我体验一段时间」 — off unless turned on, on 脉络's own page.
+  // 等我体验一段时间」 — off unless turned on. It was an option on 脉络's page; 脉络 went on 2026-12-10 (R5-23) and it stands
+  // as a feature of its own, with the line it never had in 总览.
   {
     id: "typing-hold",
-    parent: "tracks",
     stage: "dev",
     label: "打字时不插队",
+    brief: "你在输入框里打字时，别处送来的消息先压着，等你发出下一条时一起送。",
     hint: "你在一个会话的输入框里打字时，别处送来的消息（子会话回报、中转回复、传话、留言）先不送进去：最近 5 分钟按过输入框就压着，等你发出下一条消息时排在它后面一起送；输入框清空了、或者 5 分钟没动，就照常送。关着时和以前一样：会话一空闲，来的消息马上送进去、AI 开始处理。",
   },
   // 审阅进度 (2026-11-16, plans/review-progress.md; the user: 我再想更新需要的功能是之前说的那个审核，阅读看到哪然后标记上。我们
@@ -1159,17 +1133,9 @@ export interface HostRoutes
   /**
    * 打字时不插队 (2026-11-15): the person touched this session's composer (`active`; said at most once a minute while
    * they type) or emptied it by hand (not `active`). For five minutes after a touch, what agents and Studio send into
-   * the session is held and goes in behind the person's next message. Only with 测试功能 脉络 → 「打字时不插队」 on; else nothing.
+   * the session is held and goes in behind the person's next message. Only with 测试功能 「打字时不插队」 on; else nothing.
    */
   "POST /api/sessions/:id/typing": { req: { active: boolean }; res: { ok: true } };
-  /**
-   * 脉络的楼 (2026-11-15, tower.ts): the session as a building, put together from its rows when asked for. PUT turns the
-   * session into a 脉络会话 (it opens as its building, and its AI is asked to title its rounds) or back.
-   */
-  "GET /api/sessions/:id/tracks": { req: void; res: import("./tower.js").TowerData };
-  "PUT /api/sessions/:id/tracks": { req: { on: boolean }; res: import("./tower.js").TowerData };
-  /** The sessions that are 脉络会话. */
-  "GET /api/tracks": { req: void; res: { on: Id[] } };
   /**
    * 白板 (2026-11-16, whiteboard.ts): a session's working board — its AI writes it (whiteboard_update, whiteboard_view), the person
    * looks and pins notes. PUT: `on` tells the session's AI to keep one (with the person's next message) or stops it;
@@ -1446,8 +1412,6 @@ export type HostEvent = { seq: number } & (
   | { type: "cowork.starts.changed"; starts: import("./entities.js").CoworkStart[]; added?: string }
   /** 待我处理 changed (any source): the whole snapshot. */
   | { type: "pending.changed"; snapshot: import("./pending.js").PendingSnapshot }
-  /** A session became a 脉络会话 or stopped being one, or its AI wrote a round's title or a point (track_note). */
-  | { type: "tracks.changed"; sessionId: Id; on: boolean }
   /** A session's 白板 changed: turned on or off, its AI wrote it, the person pinned a note, their notes went to the AI. */
   | { type: "whiteboard.changed"; sessionId: Id; on: boolean; rev: number; seenRev: number }
   /** 工作台: files of its folder changed (paths relative to it), the Host wrote files of its _amo/ snapshot, or its settings or task did (no paths). */

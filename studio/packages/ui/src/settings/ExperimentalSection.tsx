@@ -16,7 +16,7 @@ import { DeskFolderRow } from "../desk/DeskFolder.js";
 type Row = (typeof EXPERIMENTAL_FEATURES)[number];
 
 /** In 总览 and the left column (the user agreed to this order; the Host keeps its own for what it stores). One not named here comes last. */
-const ORDER: readonly ExperimentalFeature[] = ["tracks", "whiteboard", "review-progress", "desk", "panorama"];
+const ORDER: readonly ExperimentalFeature[] = ["whiteboard", "review-progress", "desk", "typing-hold"];
 const place = (f: Row) => (ORDER.includes(f.id) ? ORDER.indexOf(f.id) : ORDER.length);
 export const EXPERIMENTAL_PAGES: readonly Row[] = EXPERIMENTAL_FEATURES.filter((f) => !f.parent).sort((a, b) => place(a) - place(b));
 

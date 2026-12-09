@@ -141,38 +141,12 @@ export function keptOnScreen(saved: Rect, displays: readonly DisplayInfo[]): Rec
   return saved.width <= a.width && saved.height <= a.height ? { ...saved } : clampInto(saved, a);
 }
 
-/** 会话弹窗 (2026-11-16): its size the first time, before one was remembered. */
-export const ROUND_SIZE: Size = { width: 600, height: 760 };
 const ROUND_GAP = 8;
 const ROUND_CASCADE = 28;
 
 /**
- * Where a 会话弹窗 window opens: where the last one was left (pulled back on screen as the workbench is); the first
- * time, beside the workbench's right edge when there is room on its display, else inside its right part — over the
- * building, which is on that side. `open`: the windows already open, which a new one does not cover exactly (it steps
- * down and right, as cascaded windows do).
- */
-export function placeRound(saved: Rect | null, main: Rect, displays: readonly DisplayInfo[], open: readonly Rect[] = []): Rect {
-  const a = displayFor(main, displays).workArea;
-  let r = saved ? keptOnScreen(saved, displays) : null;
-  if (!r) {
-    const width = Math.min(ROUND_SIZE.width, a.width);
-    const height = Math.min(ROUND_SIZE.height, Math.max(420, main.height - 80), a.height);
-    const beside = main.x + main.width + ROUND_GAP;
-    const x = beside + width <= a.x + a.width ? beside : main.x + main.width - width - 32;
-    r = clampInto({ x, y: main.y + 56, width, height }, a);
-  }
-  for (let i = 0; i < 10; i++) {
-    const at = r;
-    if (!open.some((o) => Math.abs(o.x - at.x) < ROUND_GAP && Math.abs(o.y - at.y) < ROUND_GAP)) break;
-    r = clampInto({ ...at, x: at.x + ROUND_CASCADE, y: at.y + ROUND_CASCADE }, displayFor(at, displays).workArea);
-  }
-  return r;
-}
-
-/**
  * Where a 工作台窗口 opens (R3-6, 2026-12-03, plans/done/desk-windows.md): where this id was left (pulled back on screen as the
- * workbench is); the first time, as a 会话弹窗 would — beside the workbench's right edge when there is room, else inside
+ * workbench is); the first time, beside the workbench's right edge when there is room, else inside
  * its right part — at `size`, stepping down and right off windows already open there. Pages give no position (a window
  * cannot be put over something or off screen).
  */

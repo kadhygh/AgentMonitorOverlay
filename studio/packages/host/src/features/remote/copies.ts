@@ -232,7 +232,7 @@ export class RemoteCopies {
       ...(snap.mcp ? { mcp: true } : {}),
       // 拖拽排序 (2026-11-17): an older A neither reorders nor sends ranks; the list says to update it.
       ...(snap.order ? { order: true } : {}),
-      // What A's other features answer about a session (2026-11-15: rt.tracks); an older A says nothing.
+      // What A's other features answer about a session (2026-11-15; since R5-23 only rt.withdraw-waiting); an older A says nothing.
       ...(Array.isArray(snap.kinds) && snap.kinds.length ? { kinds: snap.kinds.filter((k) => typeof k === "string") } : {}),
       // Where A names its projects (2026-11-09; an older A does not: what was heard before stays).
       ...projectsOf(snap.task.project !== undefined ? snap.task.project : existing?.remote?.project, snap.sessionProjects ?? existing?.remote?.sessionProjects),
@@ -581,7 +581,7 @@ export class RemoteCopies {
   }
 
   /**
-   * A session command another feature of A answers (RemoteFeature.askCopy, 2026-11-15: rt.tracks). `old`: what to say
+   * A session command another feature of A answers (RemoteFeature.askCopy, 2026-11-15). `old`: what to say
    * when A does not have it (an older Studio there), said here before anything goes.
    */
   askSession<T>(sessionId: Id, kind: string, body: Record<string, unknown>, old: (name: string) => string): Promise<T> {

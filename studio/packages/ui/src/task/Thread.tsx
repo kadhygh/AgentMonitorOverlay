@@ -114,14 +114,8 @@ interface ThreadProps {
   typingHold?: boolean;
   /** 测试功能 「审阅进度」 is on (第二版 2026-11-16): the line at each reply's right (读到这里, 「!」), and 复盘 over the conversation. */
   reviewProgress?: boolean;
-  /** Shown over the conversation, in its place (脉络的楼, 2026-11-15); the composer stays under it. */
+  /** Shown over the conversation, in its place (the 白板); the composer stays under it. */
   cover?: ReactNode;
-  /**
-   * The composer is in a 会话弹窗 window of this session (2026-11-16, the user: 弹窗开启时，下面的输入栏先隐藏，且输入栏的内容也
-   * 展示到弹窗里; a window of its own since 2026-11-16): a faint line in its place, `onShow` brings that window forward. The
-   * draft goes there and comes back through storage (sessionDraft.ts), which both windows read.
-   */
-  composerAway?: { onShow(): void };
   /** A small window of its own (the 会话弹窗): the annotation bubble scrolls the conversation to be seen whole. */
   shortView?: boolean;
   /** Annotating in place (the bubble by the selection): resolve true once saved. */
@@ -158,7 +152,7 @@ interface ThreadProps {
 const NO_DECISIONS: readonly DecisionRequest[] = [];
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, composerAway, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
   const told = leadTalk?.squad.lead.told;
@@ -227,7 +221,7 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
       }),
     [sessionId, flushDraft],
   );
-  // The same session's composer in another window (the 会话弹窗, 2026-11-16) wrote its draft: this one follows it, unless
+  // The same session's composer in another window (the 会话弹窗, 2026-11-16; now a 工作台窗口) wrote its draft: this one follows it, unless
   // something typed here is still waiting to be kept. Stepping aside for that window, what is here is kept at once.
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
@@ -238,10 +232,6 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [sessionId]);
-  const away = !!composerAway;
-  useEffect(() => {
-    if (away) flushDraft();
-  }, [away, flushDraft]);
   const view = useTranscriptView();
   const attach = useAttachments(link);
   // 找文件: the selector, opened with Ctrl+P or from the @ list (with what was typed after @).
@@ -663,10 +653,10 @@ ${d}` : back));
         },
       };
 
-  // 脉络的楼 (2026-11-16): the stage is `display: contents` without a cover, so the page lays out as it always did; with
-  // one, it puts the building where the conversation was and the composer under it (the conversation hidden behind).
-  // Always there, never added or taken away, so the building does not make the conversation's elements anew.
-  const towerMode = cover ? "under" : undefined;
+  // The stage is `display: contents` without a cover (the 白板, first the 脉络的楼 2026-11-16), so the page lays out as it always
+  // did; with one, it puts the cover where the conversation was and the composer under it (the conversation hidden behind).
+  // Always there, never added or taken away, so a cover does not make the conversation's elements anew.
+  const coverMode = cover ? "under" : undefined;
 
   // 审阅进度 (plans/review-progress.md, 测试功能; 第二版 2026-11-16): the Host's record of how far this session's replies
   // were read; each reply's line at its right is the Transcript's (ReadMarks). 复盘 was taken out on 2026-11-16 (the user: 现在的复盘我
@@ -676,7 +666,7 @@ ${d}` : back));
   const review = useMemo<ReviewView | undefined>(() => (reviewProgress && progress.loaded ? { replies: progress.replies, change: progress.change } : undefined), [reviewProgress, progress.loaded, progress.replies, progress.change]);
   return (
     <>
-      <div className="thread-stage" data-tower={towerMode}>
+      <div className="thread-stage" data-cover={coverMode}>
       {cover && (
         <div className="thread-cover" data-testid="thread-cover">
           {cover}
@@ -686,7 +676,7 @@ ${d}` : back));
         <SessionDecisions decisions={decisions} openId={!readOnly && !nativeQuestionOpen ? decision?.id ?? null : null} onOpen={readOnly ? undefined : openDecision} />
         {leadView && <LeadFeed key={leadView.squad.lead.sessionId} link={link} view={leadView} sessions={sessions} onJump={onSquadJump ?? onJump} />}
         <ReplyNav scroller={scroller} itemCount={items.length} />
-        {/* Ctrl+F finds in the conversation on the page (folded steps are not searched); not while the building covers it. */}
+        {/* Ctrl+F finds in the conversation on the page (folded steps are not searched); not while a cover (the 白板) is over it. */}
         <FindBar active={!!session && !cover} container={scroller} within=".thread-inner" />
         <div
           className="thread"
@@ -870,15 +860,7 @@ ${d}` : back));
           </div>
         )}
       </div>
-      {session && composerAway && (
-        <div className="composer-dock composer-away" data-testid="composer-away">
-          <span>输入栏在会话弹窗里</span>
-          <button type="button" className="link-btn" onClick={composerAway.onShow} title="把开着这个会话的弹窗带到前面" data-testid="composer-away-show">
-            切到弹窗
-          </button>
-        </div>
-      )}
-      {session && !composerAway && (
+      {session && (
         <div className="composer-dock" {...dropTarget}>
           {planReview && !readOnly && (
             <PlanReviewBar

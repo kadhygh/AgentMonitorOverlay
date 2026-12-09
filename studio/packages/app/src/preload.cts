@@ -161,30 +161,6 @@ electron.contextBridge.exposeInMainWorld("amo", {
   /** 开启协作窗口 (2026-11-26): an AI's cowork_start draft, for the person to change and confirm. */
   openCoworkStart: (target: { id: string }): Promise<void> => electron.ipcRenderer.invoke("amo:open-cowork-start", target),
   /**
-   * 会话弹窗 (2026-11-16): a card of 脉络's building, its session's conversation in a window of its own (the one not
-   * pinned is reused). From the workbench: open, close a building's (`all`: pinned ones too), bring one forward, and
-   * which are open; from such a window: 固定, whether it is, and 到对话里看 (the workbench shows that row; it closes).
-   */
-  round: {
-    open: (target: { taskId: string; sessionId: string; towerFor: string; itemId?: string; title?: string }): Promise<void> => electron.ipcRenderer.invoke("amo:round-open", target),
-    close: (target: { towerFor: string; all?: boolean }): Promise<void> => electron.ipcRenderer.invoke("amo:round-close", target),
-    show: (sessionId: string): Promise<void> => electron.ipcRenderer.invoke("amo:round-show", sessionId),
-    list: (): Promise<unknown> => electron.ipcRenderer.invoke("amo:rounds-get"),
-    onList: (cb: (list: unknown) => void): (() => void) => {
-      const listener = (_event: unknown, list: unknown) => cb(list);
-      electron.ipcRenderer.on("amo:rounds", listener);
-      return () => electron.ipcRenderer.removeListener("amo:rounds", listener);
-    },
-    onChat: (cb: (target: unknown) => void): (() => void) => {
-      const listener = (_event: unknown, target: unknown) => cb(target);
-      electron.ipcRenderer.on("amo:round-chat", listener);
-      return () => electron.ipcRenderer.removeListener("amo:round-chat", listener);
-    },
-    pin: (): Promise<boolean> => electron.ipcRenderer.invoke("amo:round-pin"),
-    state: (): Promise<{ pinned: boolean }> => electron.ipcRenderer.invoke("amo:round-state"),
-    toChat: (itemId?: string, offset?: number): Promise<void> => electron.ipcRenderer.invoke("amo:round-chat", itemId, offset),
-  },
-  /**
    * 工作台窗口 (R3-6, 2026-12-03): amo.window.* of the 工作台 page (the workbench) and of the pages in these windows; the
    * shell knows who asks by the window. Each call answers { ok, value } or { ok, error }. In a window: what it shows
    * (spec, onSpec) and its head's 钉住 / 置顶 (set). From the workbench: restore, pageGone, off, and the 主控对话 (lead).

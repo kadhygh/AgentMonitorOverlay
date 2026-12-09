@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { offsetDelta } from "./highlights.js";
-import { roundChatTarget } from "../tracks/rounds.js";
 
-// 到对话里看 (R3-23, 2026-12-06): the row read at the top of the 会话弹窗 window goes to the same distance from the top in
-// the workbench; when none of it would show there (a shorter view), it goes where other reveals put it.
+// 到对话里看 (R3-23, 2026-12-06, for the 会话弹窗 window that went with 脉络 in R5-23): a row read at some distance from the top of a view goes to the same distance from the top in
+// another; when none of it would show there (a shorter view), it goes where other reveals put it.
 describe("a row at the distance it was read at", () => {
   // The workbench's conversation: its view's top at 100 on the page, 416 high.
   const view = { top: 100, height: 416 };
@@ -26,15 +25,5 @@ describe("a row at the distance it was read at", () => {
     // A sliver still shows: kept.
     expect(offsetDelta({ top: 300, height: 40 }, view, -39)).toBe(300 - 100 + 39);
     expect(offsetDelta({ top: 300, height: 40 }, view, 415)).toBe(300 - 100 - 415);
-  });
-
-  it("the window's message carries the distance only with a row, and only as a number", () => {
-    const base = { taskId: "t", sessionId: "s", towerFor: "s" };
-    expect(roundChatTarget({ ...base, itemId: "i-1", offset: -364 })).toEqual({ ...base, itemId: "i-1", offset: -364 });
-    // An older window (no distance): as before.
-    expect(roundChatTarget({ ...base, itemId: "i-1" })).toEqual({ ...base, itemId: "i-1" });
-    expect(roundChatTarget({ ...base, offset: -364 })).toEqual(base);
-    expect(roundChatTarget({ ...base, itemId: "i-1", offset: "-364" })).toEqual({ ...base, itemId: "i-1" });
-    expect(roundChatTarget({ ...base, itemId: "i-1", offset: Number.NaN })).toEqual({ ...base, itemId: "i-1" });
   });
 });

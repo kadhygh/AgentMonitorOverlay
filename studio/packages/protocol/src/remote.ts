@@ -326,13 +326,6 @@ export const REMOTE_KINDS = {
   /** B → A (2026-11-12): the 分支 dialog's list of a session's turns, as A tells which can be forked. {sessionId} → {turns: ForkTurn[]} */
   forkTurns: "rt.fork-turns",
   /**
-   * B → A (远程也能看脉络, 2026-11-15, the user: 我是远端操控好像看不到): a session as its building, put together on A where
-   * its rows, its AI's titles and its 中转 are; with `on`, 脉络会话 turned on or off there first. {sessionId, on?} →
-   * {tower: TowerData}. Answered by the tracks feature (RemoteFeature.answerSession); A says it has it in
-   * RemoteTaskSnapshot.kinds.
-   */
-  tracks: "rt.tracks",
-  /**
    * B → A (撤回, R3-5, 2026-12-03): a waiting message of the person's in the session is taken back before the model reads
    * it. {sessionId, itemId} → {ok}. Answered by the sessions feature (RemoteFeature.answerSession); A says it has it in
    * RemoteTaskSnapshot.kinds, so an older A greys 撤回 on B.
@@ -480,8 +473,6 @@ export interface RemoteProfileView {
 export const REMOTE_FORK_SINCE = "0.9.66";
 /** The same for 立即发送 (rt.send-now, 2026-11-12): the first version whose 立即发送 reaches A at all. */
 export const REMOTE_SEND_NOW_SINCE = "0.9.66";
-/** The same for 脉络 of a remote task (rt.tracks, 2026-11-15). */
-export const REMOTE_TRACKS_SINCE = "0.9.72";
 /** The same for 撤回 of a waiting message (rt.withdraw-waiting, R3-5, 2026-12-03). */
 export const REMOTE_WITHDRAW_SINCE = "0.9.107";
 /** The same for the files sent along in a conversation, fetched on a device that came later (RemoteTaskSnapshot.attachedFiles, 2026-11-17). */
@@ -528,7 +519,6 @@ export interface RemoteCommandBodies {
   "rt.create-mcp": { workspaceId: Id | null; profileId: Id };
   "rt.order": { taskId: Id; order: Id[] };
   "rt.fork-turns": { sessionId: Id };
-  "rt.tracks": { sessionId: Id; on?: boolean };
   "rt.file": RemoteFileAsk;
   "rt.request": RemoteTaskRequestAsk;
   "rt.withdraw": { requestId: string };

@@ -35,7 +35,6 @@ export * from "./mcp.js";
 export * from "./origin.js";
 export * from "./outside.js";
 export * from "./runtime-capabilities.js";
-export * from "./tower.js";
 export * from "./whiteboard.js";
 export * from "./desk.js";
 export * from "./lead-talk.js";

@@ -422,7 +422,7 @@ export function App() {
             setView(lastHome.current === "board" && views.some((d) => d.kind === "board") ? { kind: "board" } : HOME);
           }}
           onSettings={() => setSettingsOpen({ at: Date.now() })}
-          // 全景 (11-04): from the left column, not a tab; a task opened from it counts as in it.
+          // 工作台 (2026-12-02): from the left column, not a tab; a task opened from it counts as in it.
           desk={views.some((d) => d.kind === "desk") ? { current: shown.kind === "desk" || ("back" in shown && shown.back?.kind === "desk"), open: () => setView({ kind: "desk" }) } : undefined}
           squads={
             state.squads && views.some((d) => d.kind === "squad")
@@ -432,7 +432,6 @@ export function App() {
                 }
               : undefined
           }
-          panorama={views.some((d) => d.kind === "panorama") ? { current: shown.kind === "panorama" || ("back" in shown && shown.back?.kind === "panorama"), open: () => setView({ kind: "panorama" }) } : undefined}
         />
         <div className="main-col">
           <ViewBar

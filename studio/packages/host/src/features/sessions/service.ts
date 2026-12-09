@@ -11,7 +11,6 @@ import { memberOfLead, personTyped, readSquads } from "../../core/squads.js";
 import { COMPACTED_LINE, coworkCompaction } from "../../core/cowork.js";
 import { roleCard } from "../guide/role.js";
 import { amoInstructions } from "../../mcp/instructions.js";
-import { tracksHint } from "../../core/tracks.js";
 import { whiteboardHint, readWhiteboard } from "../../core/whiteboard.js";
 import { readReviewProgress, reviewProgressHint } from "../../core/reviewprogress.js";
 import { coworkHint } from "../../core/cowork.js";
@@ -158,8 +157,6 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const images = this.images(attachments);
     if (!text?.trim() && !images.length) throw new HostError("bad_request", "text is required");
     const role = this.roleUpdate(sessionId, text);
-    // 脉络会话 (2026-11-15): its AI is asked to title its rounds, once after it was turned on and after each compaction.
-    const tracks = experimentalEnabled(this.f.config.experimentalFeatures(), "tracks") ? tracksHint(this.store, sessionId) : null;
     // 白板 (2026-11-16): its AI is told what the board is (once, and after each compaction), and the notes the person pinned since.
     const board = experimentalEnabled(this.f.config.experimentalFeatures(), "whiteboard") ? whiteboardHint(this.store, sessionId) : null;
     // 审阅进度 (2026-11-16): the blocks the person newly marked 「!」, and how far they read the last reply when only partly.
@@ -169,11 +166,10 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // 背景更新 (2026-11-25): what the session that opened this one forPerson added since, with the person's next message.
     const background = this.f.collab.matters.backgroundHint(sessionId);
     const update = {
-      lines: [...role.lines, ...(tracks?.lines ?? []), ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? [])],
+      lines: [...role.lines, ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? [])],
       told: () => {
         role.told();
         background?.told();
-        tracks?.told();
         cowork?.told();
         if (reading?.lines.length) {
           reading.told();
@@ -333,7 +329,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return whole ? { text: this.withRole(text, [whole.text]), told: whole.told } : { text, told: () => undefined };
   }
 
-  /** 测试功能 脉络 → 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
+  /** 测试功能 「打字时不插队」 is on (2026-11-15, the user: 先去掉，等我体验一段时间 — off by default; inbox.ts, typed). */
   typingHoldOn(): boolean {
     return experimentalEnabled(this.f.config.experimentalFeatures(), "typing-hold");
   }

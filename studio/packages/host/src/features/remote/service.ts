@@ -77,9 +77,9 @@ export class RemoteFeature extends Feature<RemoteUses> {
   /** Commands being answered: the same id again waits for that answer instead of running twice. */
   private readonly inflight = new Map<string, Promise<Answer>>();
   /**
-   * Session commands other features answer for a paired device (2026-11-15, 脉络: rt.tracks). They register here
-   * instead of this feature calling them: tracks already reaches sessions through 中转, and sessions reach this one, so
-   * a call from here would close a ring (feature-deps.test.ts).
+   * Session commands other features answer for a paired device (2026-11-15, first for 脉络's rt.tracks, gone with it in R5-23). They
+   * register here instead of this feature calling them: a feature that already reaches sessions through 中转, with
+   * sessions reaching this one, would close a ring from here (feature-deps.test.ts).
    */
   private readonly sessionKinds = new Map<string, SessionKind>();
   private readonly context: RemoteContext = {

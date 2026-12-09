@@ -116,19 +116,6 @@ declare global {
       openPlan?(target: { sessionId: string; itemId?: string }): Promise<void>;
       /** 开启协作窗口 (2026-11-26): an AI's cowork_start draft in a window of its own. */
       openCoworkStart?(target: { id: string }): Promise<void>;
-      /** 会话弹窗 (2026-11-16): a card of 脉络's building in a window of its own (tracks/rounds.ts). */
-      round?: {
-        open(target: { taskId: string; sessionId: string; towerFor: string; itemId?: string; title?: string }): Promise<void>;
-        close(target: { towerFor: string; all?: boolean }): Promise<void>;
-        show(sessionId: string): Promise<void>;
-        list(): Promise<unknown>;
-        onList(cb: (list: unknown) => void): () => void;
-        onChat(cb: (target: unknown) => void): () => void;
-        pin(): Promise<boolean>;
-        state(): Promise<{ pinned: boolean }>;
-        /** `offset`: how far the row's top was from the window's view top (px), for the workbench to put it there too. */
-        toChat(itemId?: string, offset?: number): Promise<void>;
-      };
       /** 工作台窗口 (R3-6, 2026-12-03): amo.window.* in the shell (desk/windows/shell.ts wraps it); absent in older preloads. */
       deskWin?: import("../desk/windows/shell.js").DeskWinShell;
       /** One window drag's summary, for logs/resize-trace.log (Electron). */

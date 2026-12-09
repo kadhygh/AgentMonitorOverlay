@@ -15,8 +15,6 @@ export type View =
   | { kind: "board" }
   /** `callout`: a question on the canvas to open (from Focus, 画布审阅 2026-10-27); `nav` changes with each ask. */
   | { kind: "canvas"; callout?: string; nav?: number }
-  /** 全景 (设置 → 测试功能, 2026-11-01): the topic in scope as a tilted map, one lane per task. */
-  | { kind: "panorama" }
   /** 工作台 (设置 → 测试功能, 2026-12-02, plans/desk.md): the 工作台主控's page and conversation. */
   | { kind: "desk" }
   /** 小队页 (R4-2, 2026-12-07): `sessionId` the one whose conversation shows, else the 领队; "" when there is none yet. */
@@ -29,12 +27,12 @@ export type View =
    */
   | { kind: "task"; taskId: string; sessionId?: string; nav?: number; back?: View; created?: boolean; passage?: Passage; scroll?: ReadPlace };
 
-const BACK_LABEL: Partial<Record<View["kind"], string>> = { list: "列表", board: "看板", canvas: "画布", panorama: "全景", desk: "工作台", squad: "小队" };
+const BACK_LABEL: Partial<Record<View["kind"], string>> = { list: "列表", board: "看板", canvas: "画布", desk: "工作台", squad: "小队" };
 
 /** The home page (2026-12-01: the task list; the board before). */
 export const HOME: View = { kind: "list" };
 
-/** Where a page's "←" goes and what it says: the page it came from when that is the list, the board, a canvas or 全景, else the list. */
+/** Where a page's "←" goes and what it says: the page it came from when that is the list, the board, a canvas or the 工作台, else the list. */
 export function backTo(back: View | undefined): { view: View; label: string } {
   return back && BACK_LABEL[back.kind] ? { view: back, label: BACK_LABEL[back.kind]! } : { view: HOME, label: "列表" };
 }
@@ -45,7 +43,7 @@ export function backTo(back: View | undefined): { view: View; label: string } {
  */
 export function withOrigin(next: View, current: View): View {
   if ((next.kind !== "task" && next.kind !== "new") || next.back) return next;
-  const origin = current.kind === "list" || current.kind === "board" || current.kind === "canvas" || current.kind === "panorama" || current.kind === "desk" || current.kind === "squad" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
+  const origin = current.kind === "list" || current.kind === "board" || current.kind === "canvas" || current.kind === "desk" || current.kind === "squad" ? current : current.kind === "task" || current.kind === "new" ? current.back : undefined;
   return origin ? { ...next, back: origin } : next;
 }
 

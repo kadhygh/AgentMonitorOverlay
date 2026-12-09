@@ -113,14 +113,14 @@ describe("AMO MCP", () => {
   it("测试功能 are off until turned on, and only ones that exist", () => {
     expect(service.config.settings().experimentalFeatures).toEqual([]);
     expect(() => service.config.updateSettings({ experimentalFeatures: ["nope"] })).toThrow(/experimentalFeatures/);
-    expect(() => service.config.updateSettings({ experimentalFeatures: "panorama" })).toThrow(/experimentalFeatures/);
-    expect(service.config.updateSettings({ experimentalFeatures: ["panorama", "panorama"] }).experimentalFeatures).toEqual(["panorama"]);
-    // 脉络 (2026-11-09): kept in the list's order whatever order it was sent in.
-    expect(service.config.updateSettings({ experimentalFeatures: ["tracks", "panorama"] }).experimentalFeatures).toEqual(["panorama", "tracks"]);
-    expect(service.config.updateSettings({ experimentalFeatures: ["panorama"] }).experimentalFeatures).toEqual(["panorama"]);
-    // One that was taken out again is ignored when read back.
-    store.setKv("settings:experimental-features", JSON.stringify(["gone", "panorama"]));
-    expect(service.config.experimentalFeatures()).toEqual(["panorama"]);
+    expect(() => service.config.updateSettings({ experimentalFeatures: "whiteboard" })).toThrow(/experimentalFeatures/);
+    expect(service.config.updateSettings({ experimentalFeatures: ["whiteboard", "whiteboard"] }).experimentalFeatures).toEqual(["whiteboard"]);
+    // Kept in the list's order whatever order it was sent in.
+    expect(service.config.updateSettings({ experimentalFeatures: ["typing-hold", "whiteboard"] }).experimentalFeatures).toEqual(["whiteboard", "typing-hold"]);
+    expect(service.config.updateSettings({ experimentalFeatures: ["whiteboard"] }).experimentalFeatures).toEqual(["whiteboard"]);
+    // One that was taken out again is ignored when read back (全景 and 脉络 went in R5-23).
+    store.setKv("settings:experimental-features", JSON.stringify(["gone", "panorama", "tracks", "whiteboard"]));
+    expect(service.config.experimentalFeatures()).toEqual(["whiteboard"]);
     expect(service.config.updateSettings({ experimentalFeatures: [] }).experimentalFeatures).toEqual([]);
   });
 

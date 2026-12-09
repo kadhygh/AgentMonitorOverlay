@@ -47,7 +47,6 @@ const GRAPH: Record<string, string[]> = {
   // 自动命名 (2026-12-01): its setting is config's; it renames sessions and tasks.
   titles: ["config", "sessions", "tasks"],
   reviewprogress: ["config"],
-  tracks: ["remote", "teamrelay"],
   viewpacks: ["remote"],
   whiteboard: [],
   // 工作台 (2026-12-02): its folder is a project; its 主控 makes tasks and starts sessions in them; it pins its task.

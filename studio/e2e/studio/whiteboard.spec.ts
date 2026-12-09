@@ -33,10 +33,8 @@ test("a session's 白板: its AI writes it, the person pins notes on a node and 
 
   await page.getByTestId("task-card").first().click();
   await expect(page.getByTestId("msg-agent")).toHaveCount(1, { timeout: 30_000 });
-  // 脉络 is off: the row has 对话 | 白板 only.
-  await expect(page.getByTestId("tower-switch")).toBeVisible();
-  await expect(page.getByTestId("tower-view-tower")).toHaveCount(0);
-  await expect(page.getByTestId("tower-on")).toHaveCount(0);
+  // The row has 对话 | 白板 only (脉络 was the third until R5-23).
+  await expect(page.getByTestId("board-switch").getByRole("tab")).toHaveText(["对话", "白板"]);
   await page.getByTestId("view-whiteboard").click();
   const view = page.getByTestId("wb-view");
   await expect(view).toContainText("这个会话还没开白板");
@@ -150,7 +148,7 @@ test("a session's 白板: its AI writes it, the person pins notes on a node and 
   await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
 
   // Back in the conversation the board counts as looked at; when the AI writes it again, 「白板」 carries a dot.
-  await page.getByTestId("tower-view-chat").click();
+  await page.getByTestId("board-view-chat").click();
   await expect(view).toHaveCount(0);
   await expect.poll(async () => { const b = await board(); return b.rev - b.seenRev; }).toBe(0);
   await expect(page.getByTestId("wb-dot")).toHaveCount(0);
@@ -160,33 +158,24 @@ test("a session's 白板: its AI writes it, the person pins notes on a node and 
   await expect(frame.locator("#cap")).toHaveText("共 4 个节点", { timeout: 30_000 });
 });
 
-test("with 脉络 on too, the row above the conversation goes between 对话, 白板 and 脉络", async () => {
+test("the row above the conversation goes between 对话 and 白板, and back", async () => {
   studio = await launchStudio();
   const { page } = studio;
-  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["tracks", "whiteboard"] });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["whiteboard"] });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
-  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "三种看法", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: "开始" } });
+  const { task } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "两种看法", workspaceId: ws.id, firstSession: { profileId: "claude-mock", text: "开始" } });
   await expect.poll(async () => (await studio!.api<{ sessions: Session[] }>("GET", "/api/state")).sessions.filter((s) => s.taskId === task.id).every((s) => s.status === "idle"), { timeout: 60_000 }).toBe(true);
   await page.getByTestId("task-card").first().click();
   await expect(page.getByTestId("msg-agent")).toHaveCount(1, { timeout: 30_000 });
-  const tabs = page.getByTestId("tower-switch").getByRole("tab");
-  await expect(tabs).toHaveText(["对话", "白板", "脉络"]);
-  await expect(page.getByTestId("tower-on")).toBeVisible();
-  // The building, then the whiteboard in its place (the 脉络会话 tick is the building's: not shown beside the whiteboard).
-  await page.getByTestId("tower-view-tower").click();
-  await expect(page.getByTestId("tower-view")).toBeVisible();
+  await expect(page.getByTestId("board-switch").getByRole("tab")).toHaveText(["对话", "白板"]);
+  // The whiteboard in the conversation's place, the composer still under it.
   await page.getByTestId("view-whiteboard").click();
   await expect(page.getByTestId("wb-view")).toBeVisible();
-  await expect(page.getByTestId("tower-view")).toHaveCount(0);
-  await expect(page.getByTestId("tower-on")).toHaveCount(0);
   await expect(page.getByTestId("view-whiteboard")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("输入消息")).toBeVisible();
-  // Back to the building, and to the conversation.
-  await page.getByTestId("tower-view-tower").click();
-  await expect(page.getByTestId("tower-view")).toBeVisible();
+  // Back to the conversation.
+  await page.getByTestId("board-view-chat").click();
   await expect(page.getByTestId("wb-view")).toHaveCount(0);
-  await page.getByTestId("view-whiteboard").click();
-  await page.getByTestId("tower-view-chat").click();
   await expect(page.getByTestId("thread-cover")).toHaveCount(0);
-  await expect(page.getByTestId("tower-view-chat")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("board-view-chat")).toHaveAttribute("aria-selected", "true");
 });

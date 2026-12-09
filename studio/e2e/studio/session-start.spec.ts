@@ -48,23 +48,11 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
     await report.getByTestId("msg-origin-toggle").click();
     await expect(report.getByTestId("msg-origin-body")).toContainText("MOCK:");
     if (profileId === "claude-mock") await screenshot(studio.app, "studio", "origin-report-open", page);
-    // 事项清单 (2026-11-15; 设置 → 测试功能 → 脉络): in the side column, the sub-session it started — ended, its report here.
+    // (The 事项清单 of 测试功能 脉络 was checked here until it went in R5-23.)
     if (profileId === "claude-mock") {
-      await expect(page.getByTestId("matters-panel")).toHaveCount(0);
-      await studio.api("PUT", "/api/settings", { experimentalFeatures: ["tracks"] });
-      if (!(await page.getByTestId("matters-panel").count())) await page.getByTestId("sidebar-toggle").click();
-      const matters = page.getByTestId("matters-panel");
-      await expect(matters.getByTestId("matters-open-count")).toHaveText("0");
-      const matter = matters.getByTestId("matter").filter({ hasText: "子会话「数表」" });
-      await expect(matter).toHaveAttribute("data-state", "done");
-      await expect(matter).toContainText("结果已回到这里");
-      await report.getByTestId("msg-origin-toggle").click();
-      await matter.click();
-      await expect(report).toBeInViewport();
-      await screenshot(studio.app, "studio", "matters-panel", page);
       // 打字时不插队 (2026-11-15; behind its own 测试功能 switch since the same day): while the person writes in the
       // composer, what is forwarded here waits for their message.
-      await studio.api("PUT", "/api/settings", { experimentalFeatures: ["tracks", "typing-hold"] });
+      await studio.api("PUT", "/api/settings", { experimentalFeatures: ["typing-hold"] });
       await page.waitForTimeout(500);
       await page.getByLabel("输入消息").pressSequentially("我先写一句");
       await page.waitForTimeout(500);
@@ -73,7 +61,6 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
       const heldLine = page.getByTestId("msg-delivery").filter({ hasText: "等你发出下一条消息时一起送进去" });
       await expect(heldLine).toHaveAttribute("data-delivery", "held");
       await expect(thread.getByTestId("msg-origin").filter({ hasText: "留言 · 来自" })).toBeVisible();
-      await expect(matters.getByTestId("matter").filter({ hasText: "1 条转来的消息还没送进去" })).toBeVisible();
       await page.waitForTimeout(1500);
       await expect(heldLine).toHaveAttribute("data-delivery", "held");
       await heldLine.scrollIntoViewIfNeeded();

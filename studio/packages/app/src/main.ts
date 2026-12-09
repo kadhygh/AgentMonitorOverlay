@@ -21,7 +21,6 @@ import { installMarksWindow } from "./marks-window.js";
 import { installCanvasWindow } from "./canvas-window.js";
 import { installPlanWindows } from "./plan-window.js";
 import { installCoworkStartWindows } from "./cowork-start-window.js";
-import { installRoundWindows } from "./round-window.js";
 import { installDeskWindows } from "./desk-windows.js";
 import { ResizeTrace } from "./resize-trace.js";
 import { setupBotFlight } from "./bot-window.js";
@@ -788,8 +787,6 @@ if (!app.requestSingleInstanceLock() || quitAsked(process.argv)) {
       installPlanWindows({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
       // 开启协作窗口 (2026-11-26): an AI's cowork_start, for the person to confirm and pick people.
       installCoworkStartWindows({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow });
-      // 会话弹窗 (2026-11-16): a card of 脉络's building, its conversation in a window of its own.
-      installRoundWindows({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow, prefs });
       // 工作台窗口 (R3-6, 2026-12-03): windows the 工作台 page opens (amo.window.*), pinned ones back after a restart.
       installDeskWindows({ url: process.env.AMO_STUDIO_DEV_URL ?? `${host.url}/`, preload: join(here, "preload.cjs"), icon: APP_ICON, testMode, mainWindow, dataDir });
       if (!testMode) {
