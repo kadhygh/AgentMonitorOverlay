@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { fromMember, itemKey, splitLeadTalk, type MessageOrigin, type SessionItem, type SquadTold, type SquadView } from "@amo-studio/protocol";
+import { fromMember, itemKey, splitLeadTalk, type DecisionRequest, type MessageOrigin, type SessionItem, type SquadTold, type SquadView } from "@amo-studio/protocol";
 import { buildTranscript } from "../chat/turns.js";
 import { arrive, awaySpan } from "./leadHere.js";
-import { talkRows, withTold } from "./leadTalk.js";
+import { answeredEvents, rowKey, talkRows, withTold } from "./leadTalk.js";
 
 // 领队对话分流 (R4-14 第 2 步, plans/done/lead-talk.md): what is with the person stays in the chat, what a 队员 set off goes to 小队动态,
 // what cannot be told stays. Rows as the runtimes store them: Claude's message before its turn, Codex's behind it.
@@ -335,5 +335,18 @@ describe("领队告诉你, 小结", () => {
     here = arrive(here, now(32));
     expect(awaySpan(here, ms(60))).toEqual({ from: now(5) });
     expect(awaySpan(arrive(here, now(60)), ms(60))).toEqual({ from: now(5), to: now(60) });
+  });
+});
+
+describe("你回答了它的问题 (R5-8)", () => {
+  it("a 队员's own card, answered or declined, is in the row of the 事项 it asked on; one still open, a 知会 and another 事项's are not", () => {
+    const card = (x: Partial<DecisionRequest>) => ({ id: "d", sessionId: "a", taskId: null, question: "先修哪个？", options: [], state: "answered", answer: "筛选", createdAt: at(70), answeredAt: at(80), ...x }) as DecisionRequest;
+    const row = { key: rowKey(squad, "a", at(70)), sessionId: "a" };
+    const got = answeredEvents([card({}), card({ id: "e", state: "declined", answer: null, declineReason: "以后再说" }), card({ id: "f", notice: true }), card({ id: "g", state: "open", answeredAt: null }), card({ id: "h", createdAt: at(10) })], squad, row);
+    expect(got.map((e) => e.id)).toEqual(["answered:d", "answered:e"]);
+    expect(got[0]).toMatchObject({ kind: "answered", at: at(80) });
+    expect(got[0]!.text).toContain("> 先修哪个？");
+    expect(got[0]!.text).toContain("筛选");
+    expect(got[1]!.text).toContain("没答：以后再说");
   });
 });

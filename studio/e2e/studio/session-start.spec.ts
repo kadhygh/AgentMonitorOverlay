@@ -37,7 +37,8 @@ for (const [profileId, other] of [["claude-mock", "codex-mock"], ["codex-mock", 
     const thread = page.getByTestId("thread");
     // The caller's conversation gets the report once the new session's turn ends.
     // 2026-11-15 (交流框架): not as the person's bubble — a folded row that says whose it is, all of it on a click.
-    const report = thread.getByTestId("msg-origin").filter({ hasText: "子会话「数表」回报" });
+    // R5-8: its name in the head, opening it; what kind of message it is after it.
+    const report = thread.locator('[data-testid="msg-origin"][data-kind="report"]').filter({ has: page.getByTestId("msg-origin-who").filter({ hasText: "数表" }) });
     await expect(report).toBeVisible({ timeout: 60_000 });
     await expect(report).toHaveAttribute("data-kind", "report");
     await expect(report.getByTestId("msg-origin-brief")).toContainText("MOCK:");

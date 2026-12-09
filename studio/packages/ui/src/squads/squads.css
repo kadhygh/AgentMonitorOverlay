@@ -120,6 +120,11 @@ button.sq-mode:hover, button.sq-mode[aria-expanded="true"] { border-color: color
 .lead-ask-line { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 4px 10px; border: none; background: none; color: var(--text); font: inherit; text-align: left; }
 button.lead-ask-line { cursor: pointer; }
 button.lead-ask-line:hover { background: var(--panel-raised); }
+/* R5-8: the 队员's name opens it; the open card folds on ▴. */
+.lead-ask-who { flex: none; min-width: 0; padding: 0; border: none; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; }
+.lead-ask-who:hover { text-decoration: underline; }
+.lead-ask-fold { flex: none; margin-left: auto; padding: 0 6px; border: none; border-radius: var(--r-s); background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
+.lead-ask-fold:hover { background: var(--panel-raised); }
 .lead-ask-from { flex: 0 1 auto; display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: 45%; color: var(--primary); font-size: var(--fs-cap); }
 .lead-ask-from b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .lead-ask-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

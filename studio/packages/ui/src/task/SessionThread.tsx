@@ -17,7 +17,8 @@ import { mainSessionId } from "../viewer/owner.js";
 import { useNotices } from "../collab/DecisionPanel.js";
 import { Notices } from "../collab/Notices.js";
 import { LeadDock } from "../squads/LeadDock.js";
-import { noticeAbout, noticesFor } from "../squads/model.js";
+import { noticeAbout, noticesFor, squadOfSession } from "../squads/model.js";
+import { originWho, OriginWhoContext } from "../chat/originWho.js";
 import { useLeadTalk } from "../squads/LeadFeed.js";
 import { readRecap, useBeingThere, useRecaps } from "../squads/leadHere.js";
 import { RecapCard } from "../squads/LeadWords.js";
@@ -180,7 +181,18 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
   useBeingThere(led ? led.lead.sessionId : null, led?.lead.told?.map((t) => t.at).join("|") ?? "");
   const recap = useRecaps(link, led ? [led] : []).get(led?.id ?? "");
   const squadJump = (id: string) => (led && onSquadJump ? onSquadJump(led.id, id) : onJump(id));
+  // Who a message another session put in is from, and the way to it (R5-8): a 小队's on its page, any other where it lives.
+  const who = useMemo(
+    () =>
+      originWho(sessions, squads, (id) => {
+        const squadId = squadOfSession(squads, id);
+        if (squadId && onSquadJump) onSquadJump(squadId, id);
+        else onJump(id);
+      }),
+    [sessions, squads, onSquadJump, onJump],
+  );
   return (
+    <OriginWhoContext.Provider value={who}>
     <FileLinks link={link} workspaceId={session?.workspaceId ?? task?.workspaceId ?? ""} sessionId={session?.id ?? null} windowSession={session ? mainSessionId(sessions, session.id) : null} onPreview={onPreview} onError={onError} {...(copy && task ? { remoteTask: task.id } : {})}>
       <Thread
         link={link}
@@ -229,5 +241,6 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
       />
       {startOverDialog}
     </FileLinks>
+    </OriginWhoContext.Provider>
   );
 }

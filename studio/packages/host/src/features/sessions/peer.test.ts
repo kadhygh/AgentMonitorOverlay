@@ -183,7 +183,7 @@ describe("session_start (开会话)", () => {
     expect(reply && reply.type === "agent" && report.includes(reply.markdown.trim().slice(0, 20))).toBe(true);
     // The row says who it is from (2026-11-15, MessageOrigin), and still does once it has gone in.
     const row = store.listItems(caller.id).find((i) => i.type === "user" && i.text.includes("这一轮做完了"));
-    expect(row && row.type === "user" && row.origin).toEqual({ kind: "report", from: s.title || "未命名会话", sessionId: s.id, state: "done" });
+    expect(row && row.type === "user" && row.origin).toEqual({ kind: "report", from: s.title || "未命名会话", sessionId: s.id, state: "done", seq: expect.any(Number), via: "report" });
     // Once only.
     await new Promise((r) => setTimeout(r, 300));
     expect(userTexts(caller.id).filter((t) => t.includes("这一轮做完了"))).toHaveLength(1);
@@ -271,7 +271,7 @@ describe("session_send (续发)", () => {
     expect(userTexts(s.id)[1]).toContain(`（${caller.id}）`);
     expect(userTexts(s.id)[1]).toContain("阶段 2：再加一列");
     const sentRow = store.listItems(s.id).filter((i) => i.type === "user")[1];
-    expect(sentRow && sentRow.type === "user" && sentRow.origin).toEqual({ kind: "send", from: "主会话", sessionId: caller.id });
+    expect(sentRow && sentRow.type === "user" && sentRow.origin).toEqual({ kind: "send", from: "主会话", sessionId: caller.id, seq: expect.any(Number), via: "send" });
 
     await expect(service.sessions.sendPeer(caller.id, { sessionId: caller.id, text: "x" })).rejects.toThrow(/不能发给你自己/);
     const persons = await service.tasks.addSession(task.id, { profileId: "p-ds" });

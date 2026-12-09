@@ -27,7 +27,7 @@ export function collabRoutes(service: HostService): Route[] {
     route("GET /api/matters/:id", ({ params }) => ({ matter: service.collab.matters.require(params.id!), messages: service.store.listMailInMatter(params.id!) })),
     route("PATCH /api/matters/:id", ({ params, body }) => service.collab.matters.patchByPerson(params.id!, obj(body))),
     route("POST /api/mail/:id/forward", ({ params, body }) => service.collab.forwardMail(params.id!, obj(body))),
-    route("GET /api/decisions", ({ query }) => service.collab.decisions(query.get("state") ? { state: query.get("state") as never } : {})),
+    route("GET /api/decisions", ({ query }) => service.collab.decisions({ ...(query.get("state") ? { state: query.get("state") as never } : {}), ...(query.get("sessionId") ? { sessionId: query.get("sessionId")! } : {}) })),
     route("POST /api/decisions/:id/answer", ({ params, body }) => service.collab.answerDecision(params.id!, obj(body).answer, obj(body).answers)),
     route("POST /api/decisions/:id/decline", ({ params, body }) => service.collab.declineDecision(params.id!, obj(body).reason)),
     route("POST /api/decisions/:id/seen", ({ params }) => service.collab.seeNotice(params.id!)),

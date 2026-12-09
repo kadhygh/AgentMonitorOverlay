@@ -1292,7 +1292,7 @@ export interface HostRoutes
   "PATCH /api/mail/:id": { req: { state?: "read" | "dismissed"; withdraw?: boolean; text?: string }; res: MailMessage };
   /** Puts the message into a session's conversation as a user message; for mail to a task, name the session. */
   "POST /api/mail/:id/forward": { req: { sessionId?: Id }; res: MailMessage };
-  /** Decision requests, `?state=open` for the pending ones. */
+  /** Decision requests, `?state=open` for the pending ones; `&sessionId=` one session's (R5-8). */
   "GET /api/decisions": { req: void; res: DecisionRequest[] };
   /** Answers a decision; the answer goes back to the asking session as mail. */
   /** answers: one per question of a card of several (DecisionRequest.questions); answer is then left out or their text. */

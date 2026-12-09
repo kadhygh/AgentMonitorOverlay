@@ -16,6 +16,7 @@ import { useDesk } from "../desk/useDesk.js";
 import { usePassage } from "./locate.js";
 import { useSettings } from "../settings/useSettings.js";
 import { showToast } from "../lib/toast.js";
+import { goSession } from "../lib/goSession.js";
 import { useLocalPending, useTaskMail } from "../collab/useInbox.js";
 import { AskPanel } from "../collab/MailAsk.js";
 import { DecisionPanel, useOpenDecisions } from "../collab/DecisionPanel.js";
@@ -712,7 +713,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             busy={busy}
             run={run}
             onError={showError}
-            onJump={setSelected}
+            // One of another task or 小队 (a 队员 named in a message, R5-8): opened where it lives.
+            onJump={(id) => (sessions.some((s) => s.id === id) ? setSelected(id) : goSession(id))}
             onForkTurn={(sessionId, turnId) => setForking({ sessionId, turnId })}
             onPreview={setPreview}
             {...(showBoard && session ? { cover: <WhiteboardView key={session.id} link={link} sessionId={session.id} /> } : {})}

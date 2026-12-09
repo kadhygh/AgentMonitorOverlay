@@ -12,6 +12,7 @@ import { needsPerson, taskSessions, taskStatus } from "./lib/status.js";
 import { useUnreadMail } from "./collab/useInbox.js";
 import { useOpenDecisions } from "./collab/DecisionPanel.js";
 import { liveDecisions } from "./lib/decisions.js";
+import { onGoSession } from "./lib/goSession.js";
 import { useChecklist } from "./collab/ChecklistPanel.js";
 import { usePendingProposals } from "./planning/ProposalsPanel.js";
 import { useTodos } from "./planning/TodoTab.js";
@@ -281,6 +282,17 @@ export function App() {
         const alone = !taskId && sessionId ? sessionsNow.current.find((s) => s.id === sessionId) : undefined;
         if (alone && !alone.topicId) return alone.taskId ? setView({ kind: "task", taskId: alone.taskId, sessionId: alone.id, nav: Date.now() }) : openSessionWindow(alone.id);
         setView(taskId ? { kind: "task", taskId, ...(sessionId ? { sessionId } : {}), ...(sessionId && passage ? { passage } : {}), nav: Date.now() } : HOME);
+      }),
+    [],
+  );
+  // A session named in a conversation (R5-8: a 队员's message, a card's work): its 小队's page, its task, or its window.
+  useEffect(
+    () =>
+      onGoSession((sessionId) => {
+        if (openInSquad.current(sessionId)) return;
+        const s = sessionsNow.current.find((x) => x.id === sessionId);
+        if (s?.taskId) setView({ kind: "task", taskId: s.taskId, sessionId: s.id, nav: Date.now() });
+        else if (s && !s.topicId) openSessionWindow(s.id);
       }),
     [],
   );

@@ -4,6 +4,7 @@ import { useSessionLatest } from "../board/sessionLatest.js";
 import { DecisionPrompt } from "../collab/DecisionPanel.js";
 import { call, type HostLink } from "../host/client.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
+import { useOriginWho } from "../chat/originWho.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { isStuck, leadAsks, personName, squadNow, stuckKey, type LeadAsk } from "./model.js";
 
@@ -81,7 +82,7 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
             <div className="lead-asks-list">
               {shown.map((a) =>
                 a.card ? (
-                  <Ask key={`${a.key}:${a.card.editedAt ?? ""}`} link={link} a={a} card={a.card} open={a.key === openKey} onOpen={(open) => setPicked(open ? a.key : null)} />
+                  <Ask key={`${a.key}:${a.card.editedAt ?? ""}`} link={link} a={a} card={a.card} open={a.key === openKey} onOpen={(open) => setPicked(open ? a.key : null)} onJump={onJump} />
                 ) : (
                   <div key={a.key} className="lead-ask lead-ask-row" data-testid="lead-ask" data-session={a.x.p.sessionId} data-wait={a.wait?.kind}>
                     <span className="lead-ask-line">
@@ -107,17 +108,29 @@ export function LeadDock({ link, squad, sessions, decisions, onJump }: { link: H
   );
 }
 
-/** Whose question and about what: 「队员」 marks one its 领队 did not ask. */
-function From({ a }: { a: LeadAsk }) {
+/**
+ * Whose question and about what: 「队员」 marks one its 领队 did not ask. `to`: the 队员 it is about, whose name then opens it
+ * (R5-8, the user: 卡片…标出是哪个队员、能跳过去) — the one asking, or the one on the work the 领队's card names.
+ */
+function From({ a, to, onJump }: { a: LeadAsk; to?: string | null; onJump?(sessionId: string): void }) {
   return (
     <span className="lead-ask-from" title={a.own ? `领队在问你：${a.about}` : `${a.wait ? "队员在等你" : "队员自己在问你"}：${a.about}${a.wait ? "" : "\n回答直接发给它，不经过领队"}`}>
       {!a.own && <span className="sq-tag">队员</span>}
-      <b>{a.about}</b>
+      {to && onJump ? (
+        <button type="button" className="lead-ask-who" onClick={() => onJump(to)} title={`打开「${a.about}」的对话`} data-testid="lead-ask-who">
+          {a.about} ›
+        </button>
+      ) : (
+        <b>{a.about}</b>
+      )}
     </span>
   );
 }
 
-function Ask({ link, a, card, open, onOpen }: { link: HostLink; a: LeadAsk; card: DecisionRequest; open: boolean; onOpen(open: boolean): void }) {
+function Ask({ link, a, card, open, onOpen, onJump }: { link: HostLink; a: LeadAsk; card: DecisionRequest; open: boolean; onOpen(open: boolean): void; onJump(sessionId: string): void }) {
+  const who = useOriginWho();
+  // A 队员's own card: that 队员. The 领队's: the 队员 on the work it names, if there is one.
+  const to = a.own ? (card.squad?.item && who ? who.byItem(card.squad.item) : null) : a.x.p.sessionId;
   const [text, setTextState] = useState(() => drafts.get(card.id) ?? "");
   // 不答了 asks why first, as the popup card does; null: not asked for.
   const [why, setWhy] = useState<string | null>(null);
@@ -188,15 +201,19 @@ function Ask({ link, a, card, open, onOpen }: { link: HostLink; a: LeadAsk; card
     );
   return (
     <div className="lead-ask open" data-testid="lead-ask" data-session={card.sessionId} data-open="true">
-      <button type="button" className="lead-ask-line" aria-expanded={true} onClick={() => onOpen(false)}>
-        <From a={a} />
+      {/* The name opens the 队员 (R5-8), so the line is no button any more: ▴ folds it. */}
+      <div className="lead-ask-line">
+        <From a={a} to={to} onJump={onJump} />
         {card.cowork && <span className="lead-ask-note">协作「{card.cowork.coworkTitle}」· {card.cowork.gateLabel}</span>}
         {card.editedAt && (
           <span className="lead-ask-note" title="AI 在你回答前改过这个问题">
             改过
           </span>
         )}
-      </button>
+        <button type="button" className="lead-ask-fold" aria-expanded={true} onClick={() => onOpen(false)} title="收起" data-testid="lead-ask-fold">
+          ▴
+        </button>
+      </div>
       <h4>{title}</h4>
       {rest.length > 0 && <p>{rest.join("\n\n").trim()}</p>}
       {q?.detail && <p className="lead-ask-back">{q.detail}</p>}

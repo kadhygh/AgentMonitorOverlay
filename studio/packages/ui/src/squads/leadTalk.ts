@@ -1,4 +1,4 @@
-import { itemKey, type LeadTalk, type MessageOrigin, type Session, type SessionItem, type SquadTold, type SquadView } from "@amo-studio/protocol";
+import { itemKey, originBody, type DecisionRequest, type LeadTalk, type MessageOrigin, type Session, type SessionItem, type SquadTold, type SquadView } from "@amo-studio/protocol";
 import { personName } from "./model.js";
 
 // What a 领队's conversation shows besides its own rows (R4-14, plans/done/lead-talk.md). Which turn is whose: protocol/src/lead-talk.ts.
@@ -8,8 +8,11 @@ import { personName } from "./model.js";
 export interface TalkEvent {
   id: string;
   at: string;
-  /** given: what the 领队 told it, from that session's own rows; wrote: what it sent; reply: the 领队's words about it; told: what it told the person (desk_tell). */
-  kind: "given" | "wrote" | "reply" | "told";
+  /**
+   * given: what the 领队 told it, from that session's own rows; wrote: what it sent; reply: the 领队's words about it; told:
+   * what it told the person (desk_tell); answered: the person answered (or declined) a card it put to them itself (R5-8).
+   */
+  kind: "given" | "wrote" | "reply" | "told" | "answered";
   text: string;
   origin?: MessageOrigin;
   read?: boolean;
@@ -62,7 +65,7 @@ export function talkRows(talk: Pick<LeadTalk, "rounds">, squad: SquadView, sessi
       // The 事项 it was on as it wrote, not as the 领队 read it.
       const row = rowFor(who, m.item.createdAt, m.origin.from);
       mine.set(who, row);
-      row.events.push({ id: m.item.id, at: m.item.createdAt, kind: "wrote", text: m.body, origin: m.origin, read: m.read, itemId: m.item.id });
+      row.events.push({ id: m.item.id, at: m.item.createdAt, kind: "wrote", text: originBody(m.origin, m.body), origin: m.origin, read: m.read, itemId: m.item.id });
       if (m.item.createdAt > row.at) row.at = m.item.createdAt;
     }
     for (const who of r.people) {
@@ -83,6 +86,20 @@ export function talkRows(talk: Pick<LeadTalk, "rounds">, squad: SquadView, sessi
     else rows.set(toldRow(t.key), { key: toldRow(t.key), sessionId: null, name: t.item, at: t.at, running: false, events });
   }
   return [...rows.values()].sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/**
+ * The cards a 队员 put to the person itself, answered or declined (R5-8): the answer went to it and the 领队 heard nothing,
+ * so this is where the 领队's conversation shows them — in that 事项's row, as it was when asked.
+ */
+export function answeredEvents(cards: readonly DecisionRequest[], squad: SquadView, row: Pick<TalkRow, "key" | "sessionId">): TalkEvent[] {
+  return cards
+    .filter((d) => d.sessionId === row.sessionId && !d.notice && (d.state === "answered" || d.state === "declined") && d.answeredAt && rowKey(squad, d.sessionId, d.createdAt) === row.key)
+    .map((d) => {
+      const asked = d.questions?.length ? d.questions.map((q) => q.text.split("\n")[0]).join("\n") : d.question;
+      const said = d.state === "declined" ? `没答${d.declineReason ? `：${d.declineReason}` : ""}` : (d.answer ?? "");
+      return { id: `answered:${d.id}`, at: d.answeredAt!, kind: "answered", text: `> ${asked.split("\n").join("\n> ")}\n\n${said}` };
+    });
 }
 
 // ---- 领队告诉你 ----------------------------------------------------------------------------------------------------

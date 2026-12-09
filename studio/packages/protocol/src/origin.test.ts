@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composeRoleUpdate } from "./api.js";
-import { messageOrigin, originLabel, whoSaid } from "./origin.js";
+import { messageOrigin, originBody, originLabel, originWord, whoSaid } from "./origin.js";
 
 describe("who a message in a session is from", () => {
   it("leaves the person's own message alone", () => {
@@ -68,5 +68,20 @@ describe("whoSaid (R4-27): whether a message is the person's own word", () => {
       expect(whoSaid({ text: composeRoleUpdate(text, ["换了专题"]) }), text).toBe("other");
     }
     for (const text of ["合吧", "【引用的批注】\n我的批注：b", composeRoleUpdate("", ["换了专题"])]) expect(whoSaid({ text })).toBe("unsure");
+  });
+});
+
+describe("a 事项's message as its row shows it (R5-8)", () => {
+  it("names the kind and number after the sender's name; rows from before by their kind", () => {
+    expect(originWord({ kind: "mail", from: "x", sessionId: "s", via: "mail", seq: 4 })).toBe("留言 #4");
+    expect(originWord({ kind: "report", from: "x", sessionId: "s", via: "report", seq: 5, state: "failed" })).toBe("出错停下了 #5");
+    expect(originWord({ kind: "report", from: "x", sessionId: "s", state: "done" })).toBe("回报");
+    expect(originWord({ kind: "team", from: "中转" })).toBe("中转回复");
+  });
+  it("leaves out the line Studio wrote over it and the how-to-answer under it, only on rows that say they are one", () => {
+    const text = "【留言 #4 · 事项 1「列表」】来自会话「甲」（s-1）：NLNL列表改完了。NL第二行NLNL（要回话：mailbox_send 带 replyTo: 4，会回到会话「甲」那里。）".replaceAll("NL", "\n");
+    expect(originBody({ kind: "mail", from: "x", sessionId: "s-1", via: "mail", seq: 4 }, text)).toBe("列表改完了。NL第二行".replaceAll("NL", "\n"));
+    expect(originBody({ kind: "mail", from: "x", sessionId: "s-1" }, text)).toBe(text);
+    expect(originBody({ kind: "mail", from: "我", via: "answer", seq: 3 }, "【回答 #3】来自我（人）：NLNL筛选".replaceAll("NL", "\n"))).toBe("筛选");
   });
 });

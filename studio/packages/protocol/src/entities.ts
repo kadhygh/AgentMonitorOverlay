@@ -420,6 +420,14 @@ export interface MessageOrigin {
   state?: "done" | "stopped" | "failed";
   /** `cowork`: the 协作 and where in it (「在群聊里 @ 了你」「回复了子会话「X」」…); its thread is the first of `threadIds`. */
   cowork?: { id: string; title: string; where: string };
+  /**
+   * A message of a 事项 (R5-8, 2026-12-09, the user: 最好有办法能看出是哪个队员的，并且能跳转回去): its #number and what kind it
+   * is (LOCAL_VIA_LABEL). With them, the text's first line is the 【…】 one Studio wrote for the model, which the row leaves out.
+   */
+  seq?: number;
+  via?: import("./localmail.js").LocalMessageVia;
+  /** The person's answer on a card (via "answer"): the card, what it asked and about which work (DecisionSquad.item). */
+  card?: { id: Id; question: string; item?: string };
 }
 
 /**

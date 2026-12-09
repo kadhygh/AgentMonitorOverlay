@@ -54,7 +54,7 @@ test("a 脉络会话 opens as its building; a card picked opens its conversation
 
   await page.getByTestId("task-card").first().click();
   const thread = page.getByTestId("thread");
-  await expect(thread.getByTestId("msg-origin").filter({ hasText: "子会话「数表」回报" })).toBeVisible({ timeout: 30_000 });
+  await expect(thread.locator('[data-testid="msg-origin"][data-kind="report"]').filter({ hasText: "数表" })).toBeVisible({ timeout: 30_000 });
   // Not a 脉络会话 yet: the conversation as ever, with the switch above it.
   await expect(page.getByTestId("tower-switch")).toBeVisible();
   await expect(page.getByTestId("thread-cover")).toHaveCount(0);
@@ -230,7 +230,7 @@ test("a 脉络会话 opens as its building; a card picked opens its conversation
   await expect.poll(() => rounds(app).length).toBe(0);
   await expect(page.getByTestId("thread-cover")).toHaveCount(0);
   await expect(page.getByLabel("输入消息")).toBeVisible();
-  await expect(thread.getByTestId("msg-origin").filter({ hasText: "子会话「数表」回报" })).toBeVisible();
+  await expect(thread.locator('[data-testid="msg-origin"][data-kind="report"]').filter({ hasText: "数表" })).toBeVisible();
   await page.getByTestId("tower-view-tower").click();
   await expect(page.getByTestId("thread-cover")).toBeVisible();
   await expect(frame.locator("#rail button[data-f]").first()).toBeVisible({ timeout: 30_000 });

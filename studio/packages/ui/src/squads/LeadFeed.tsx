@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { fromMember, inTurn, itemKey, originLabel, splitLeadTalk, type LeadTalk, type Session, type SessionItem, type SquadGiven, type SquadView } from "@amo-studio/protocol";
+import { fromMember, inTurn, itemKey, originLabel, originWord, splitLeadTalk, type DecisionRequest, type LeadTalk, type Session, type SessionItem, type SquadGiven, type SquadView } from "@amo-studio/protocol";
 import { REVEAL_ITEM_EVENT } from "../chat/Transcript.js";
 import { call, type HostLink } from "../host/client.js";
 import { Markdown } from "../lib/markdown.js";
 import { relativeTime } from "../lib/status.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import { revealRow } from "../task/revealRow.js";
-import { rowKey, talkRows, withTold, type TalkEvent, type TalkRow } from "./leadTalk.js";
+import { answeredEvents, rowKey, talkRows, withTold, type TalkEvent, type TalkRow } from "./leadTalk.js";
 import { OPEN_FEED_EVENT } from "./LeadWords.js";
 
 // 小队动态 (R4-14 第 2 步, 2026-12-08, plans/done/lead-talk.md 「B」): one line over the 领队's conversation — what its 队员 last sent or
@@ -93,7 +93,17 @@ const oneLine = (text: string) => text.replace(/^【[^】\n]*】[^\n]*\n+/, "").
 const eventMark = (e: TalkEvent): { mark: string; tone: string } =>
   e.kind !== "wrote" ? { mark: "›", tone: "rest" } : e.origin?.kind === "report" ? (e.origin.state === "failed" ? { mark: "✕", tone: "bad" } : e.origin.state === "stopped" ? { mark: "○", tone: "rest" } : { mark: "✓", tone: "done" }) : { mark: "?", tone: "rest" };
 
-const eventLabel = (e: TalkEvent): string => (e.kind === "given" ? "领队交代" : e.kind === "told" ? "领队告诉你" : e.kind === "reply" ? "领队的回复" : `${e.origin ? originLabel(e.origin) : "队员"}${e.read === false ? "（领队还没读到）" : ""}`);
+/** `name`: the row's 队员, which a message of a 事项 is named by (R5-8: 「R2 · 旧数据迁移 结果 #5」, not its session's title). */
+const eventLabel = (e: TalkEvent, name: string): string =>
+  e.kind === "given"
+    ? "领队交代"
+    : e.kind === "told"
+      ? "领队告诉你"
+      : e.kind === "reply"
+        ? "领队的回复"
+        : e.kind === "answered"
+          ? "你回答了它的问题（直接给了它，领队没被叫醒）"
+          : `${e.origin ? (e.origin.sessionId ? `${name} ${originWord(e.origin)}` : originLabel(e.origin)) : "队员"}${e.read === false ? "（领队还没读到）" : ""}`;
 
 export function LeadFeed({ link, view, sessions, onJump }: { link: HostLink; view: LeadTalkView; sessions: readonly Session[]; onJump(sessionId: string): void }) {
   const { squad, talk, all, setAll } = view;
@@ -222,6 +232,19 @@ function FeedRow({ link, squad, r, fresh, open, onOpen, onTurn, onJump }: { link
       live = false;
     };
   }, [open, r.sessionId, r.at, link]);
+  // The cards it put to the person itself (R5-8): the 领队 never heard the answers, so they are shown here.
+  const [cards, setCards] = useState<DecisionRequest[]>([]);
+  useEffect(() => {
+    if (!open || !r.sessionId) return;
+    let live = true;
+    call(link, "GET /api/decisions", {}, undefined, { sessionId: r.sessionId }).then(
+      (list) => live && setCards(list),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, r.sessionId, r.at, link]);
   // A long one opens at what came last, not at what it was told at first.
   const body = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
@@ -238,7 +261,7 @@ function FeedRow({ link, squad, r, fresh, open, onOpen, onTurn, onJump }: { link
   const last = r.events.at(-1);
   const wrote = r.events.findLast((e) => e.kind === "wrote");
   const { mark, tone } = r.running ? { mark: "●", tone: "run" } : wrote ? eventMark(wrote) : { mark: "›", tone: "rest" };
-  const events = [...r.events, ...(Array.isArray(given) && r.sessionId ? given.filter((g) => rowKey(squad, r.sessionId!, g.at) === r.key).map((g): TalkEvent => ({ id: g.id, at: g.at, kind: "given", text: g.text })) : [])].sort((a, b) => a.at.localeCompare(b.at));
+  const events = [...r.events, ...answeredEvents(cards, squad, r), ...(Array.isArray(given) && r.sessionId ? given.filter((g) => rowKey(squad, r.sessionId!, g.at) === r.key).map((g): TalkEvent => ({ id: g.id, at: g.at, kind: "given", text: g.text })) : [])].sort((a, b) => a.at.localeCompare(b.at));
   return (
     <section className="lead-feed-item" data-testid="lead-feed-row" data-open={open || undefined}>
       <button type="button" className="lead-feed-head" aria-expanded={open} onClick={onOpen}>
@@ -258,7 +281,7 @@ function FeedRow({ link, squad, r, fresh, open, onOpen, onTurn, onJump }: { link
           {events.map((e) => (
             <article key={e.id} className={`lead-feed-event ${e.kind}`} data-testid="lead-feed-event" data-kind={e.kind}>
               <div className="lead-feed-who">
-                <b>{eventLabel(e)}</b>
+                <b>{eventLabel(e, r.name)}</b>
                 <span className="sq-time">{new Date(e.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
                 {e.itemId && e.kind === "reply" && (
                   <button type="button" className="link-btn" onClick={() => onTurn(e.itemId!)} title="到「全部按时间看」里的这一轮：思考、工具调用都在" data-testid="lead-feed-turn">

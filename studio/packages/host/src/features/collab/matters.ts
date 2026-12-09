@@ -292,7 +292,7 @@ export class LocalMatters extends Feature<"sessions"> {
   async putIn(mail: MailMessage, sessionId: Id, origin?: MessageOrigin): Promise<MailMessage> {
     const party = sessionParty(sessionId);
     const receipts = (mail.receipts ?? []).map((r) => (r.party.startsWith("agent:task:") || r.party.startsWith("agent:topic:") ? { ...r, party } : r));
-    const r = await this.f.sessions.inbox.put(sessionId, this.modelText(mail), origin ?? this.originOf(mail));
+    const r = await this.f.sessions.inbox.put(sessionId, this.modelText(mail), origin ? { ...origin, ...(mail.seq ? { seq: mail.seq } : {}), via: mail.via ?? "mail" } : this.originOf(mail));
     let next: MailMessage = { ...mail, receipts, state: "forwarded", handledAt: ts(), ...(r.itemId ? { itemId: r.itemId } : {}) };
     delete next.ask;
     if (r.delivered) {
@@ -362,7 +362,16 @@ export class LocalMatters extends Feature<"sessions"> {
     const s = mail.fromSessionId ? this.store.getSession(mail.fromSessionId) : undefined;
     const fromName = mail.fromSessionId ? s?.title || "会话" : "我";
     const kind: MessageOrigin["kind"] = mail.via === "send" ? "send" : mail.via === "relay" ? "relay" : mail.via === "report" ? "report" : mail.via === "start" ? "start" : "mail";
-    return { kind, from: kind === "mail" && mail.fromSessionId ? `会话「${fromName}」` : fromName, ...(mail.fromSessionId ? { sessionId: mail.fromSessionId } : {}) };
+    // R5-8: the row names the message and, for an answer, the card it was on; the model's text stays as it was.
+    const card = mail.via === "answer" ? this.cardOf(mail) : undefined;
+    return { kind, from: kind === "mail" && mail.fromSessionId ? `会话「${fromName}」` : fromName, ...(mail.fromSessionId ? { sessionId: mail.fromSessionId } : {}), ...(mail.seq ? { seq: mail.seq } : {}), via: mail.via ?? "mail", ...(card ? { card } : {}) };
+  }
+
+  /** The card a person's answer was given on (DecisionRequest.mailId): rare, so looked for among the answered ones. */
+  private cardOf(mail: MailMessage): MessageOrigin["card"] {
+    const d = [...this.store.listDecisions({ state: "answered" }), ...this.store.listDecisions({ state: "declined" })].find((x) => x.mailId === mail.id);
+    if (!d) return undefined;
+    return { id: d.id, question: (d.questions?.length ? d.questions.map((q) => q.text.split("\n")[0]).join("；") : d.question.split("\n")[0] ?? "").slice(0, 200), ...(d.squad?.item ? { item: d.squad.item } : {}) };
   }
 
   /** Where a message to `to` goes in: the session itself, a task's latest main session, a topic's own latest session. */

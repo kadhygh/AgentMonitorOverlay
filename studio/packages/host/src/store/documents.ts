@@ -417,10 +417,10 @@ export abstract class DocumentStore {
     return r && (JSON.parse(str(r.body)) as DecisionRequest);
   }
 
-  listDecisions(filter: { state?: DecisionRequest["state"] } = {}): DecisionRequest[] {
-    const rows = filter.state
-      ? this.db.prepare("SELECT body FROM decisions WHERE state = ? ORDER BY created_at, id").all(filter.state)
-      : this.db.prepare("SELECT body FROM decisions ORDER BY created_at, id").all();
+  /** `sessionId` (R5-8): one session's, as 小队动态 shows what a 队员 asked the person. */
+  listDecisions(filter: { state?: DecisionRequest["state"]; sessionId?: Id } = {}): DecisionRequest[] {
+    const where = [...(filter.state ? ["state = ?"] : []), ...(filter.sessionId ? ["session_id = ?"] : [])];
+    const rows = this.db.prepare(`SELECT body FROM decisions${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at, id`).all(...[filter.state, filter.sessionId].filter((v): v is string => !!v));
     return (rows as Row[]).map((r) => JSON.parse(str(r.body)) as DecisionRequest);
   }
 }

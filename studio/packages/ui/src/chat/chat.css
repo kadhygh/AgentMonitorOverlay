@@ -145,6 +145,14 @@
 .msg-origin-head { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 4px 10px; border: none; background: none; color: var(--chat-label); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }
 .msg-origin-head > svg { flex: none; color: var(--chat-dim); }
 .msg-origin-head:hover { background: var(--chat-hover); }
+/* 是哪个队员 (R5-8): the head with a name in it is no button itself; its arrow is, and the name goes to that session. */
+.msg-origin-fold { flex: none; display: inline-flex; align-items: center; padding: 0; border: none; background: none; color: var(--chat-dim); cursor: pointer; }
+.msg-origin-who { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: none; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; }
+.msg-origin-who:hover { text-decoration: underline; }
+.msg-origin-tag { flex: none; padding: 0 5px; border: 1px solid var(--primary); border-radius: var(--r-m); color: var(--primary); font-size: 11px; line-height: 16px; font-weight: 400; }
+.msg-origin-word { font-weight: 400; color: var(--chat-dim); }
+.msg-origin-what { font-weight: 400; color: var(--chat-dim); }
+.msg-origin-head > .msg-origin-what { flex: none; }
 .msg-origin-mark { flex: none; color: var(--chat-success); font-weight: 600; }
 .msg-origin-mark.failed { color: var(--chat-error); }
 .msg-origin-mark.stopped { color: var(--chat-warn); }

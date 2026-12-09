@@ -193,6 +193,21 @@ describe("本机的事项", () => {
     expect(store.listMailInMatter(ask.matter!).map((m) => m.text)).toEqual(["界面要几列？", "三列", "再加一列"]);
   });
 
+  it("R5-8: a message goes in with its #number, kind and sender for the row; the person's answer with the card it was on; the model's text as before", { timeout: 20_000 }, async () => {
+    const sent = await service.collab.sendFromSession(a.id, { toSessionId: b.id, text: "界面要几列？" });
+    await until(() => userTexts(b.id).some((t) => t.includes("界面要几列？")));
+    const row = store.listItems(b.id).findLast((i) => i.type === "user" && i.text.includes("界面要几列？"));
+    expect(row).toMatchObject({ origin: { kind: "mail", sessionId: a.id, seq: sent.seq, via: "mail" } });
+    expect(row?.type === "user" && row.text.startsWith(`【留言 #${sent.seq} · 事项 `)).toBe(true);
+    await idle(b.id);
+    const asked = service.collab.requestDecisionFromSession(b.id, "要几列？", ["两列", "三列"], undefined, undefined, "R1 · 界面");
+    service.collab.answerDecision(asked.id, "三列");
+    await until(() => userTexts(b.id).some((t) => t.includes("我的决定：三列")));
+    const answer = store.listItems(b.id).findLast((i) => i.type === "user" && i.text.includes("我的决定：三列"));
+    expect(answer).toMatchObject({ origin: { via: "answer", card: { id: asked.id, question: "要几列？" } } });
+    expect(answer?.type === "user" && answer.text).toMatch(/^【回答 #\d+ · 事项 \d+「.*】来自我（人）：/);
+  });
+
   it("what is still queued can be withdrawn or rewritten by its sender; once in, it cannot; a message that waited says when it was sent", { timeout: 20_000 }, async () => {
     const worker = await service.sessions.startPeer(a.id, { text: "[[slow]]", title: "慢活" });
     await until(() => store.getSession(worker.id)?.status === "running");

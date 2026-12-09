@@ -172,7 +172,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     return r.delivered ? this.matters.setReceipts(next, "delivered") : next;
   }
 
-  decisions(filter: { state?: DecisionRequest["state"] } = {}): DecisionRequest[] {
+  decisions(filter: { state?: DecisionRequest["state"]; sessionId?: Id } = {}): DecisionRequest[] {
     return this.store.listDecisions(filter);
   }
 
