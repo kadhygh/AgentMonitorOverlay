@@ -154,6 +154,29 @@ describe("ClaudeRuntime", () => {
     expect(items(s.id).find((i) => i.type === "tool")).toMatchObject({ name: "shell", summary: "mkdir approved-dir", status: "completed" });
   }, 120_000);
 
+  it("lets through what the person's rules allow (R5-3)", async () => {
+    const asked: unknown[] = [];
+    const own = new ClaudeRuntime({
+      store,
+      profiles: PROFILES,
+      providers: { mock: mockClaudeProvider(mock.baseUrl) },
+      credentials: new StaticCredentialReader({ mock: "mock-key" }),
+      claudeHome,
+      approvalRules: (ask) => (asked.push(ask), [{ id: "pr-1", label: "npm …" }]),
+    });
+    try {
+      // A command with a path in the project comes with blockedPath in this test's folder (that one stays the person's);
+      // in plan mode the CLI does not ask for commands at all.
+      const s = await own.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[shell: npm --version]]" });
+      await until(() => agentTexts(s.id).includes("MOCK-DONE") && status(s.id) === "idle", "ran by the rule");
+      expect(items(s.id).find((i) => i.type === "tool")).toMatchObject({ summary: "npm --version", status: "completed" });
+      expect(items(s.id).find((i) => i.type === "approval")).toMatchObject({ state: "accepted", rules: [{ id: "pr-1" }] });
+      expect(asked).toEqual([expect.objectContaining({ sessionId: s.id, kind: "command", text: "npm --version", shell: "bash" })]);
+    } finally {
+      await own.closeAll();
+    }
+  }, 120_000);
+
   it("keeps the key out of the agent's commands", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[shell: echo T=$ANTHROPIC_AUTH_TOKEN B=$ANTHROPIC_BASE_URL]]" });
     await until(() => status(s.id) === "awaiting-approval", "approval");

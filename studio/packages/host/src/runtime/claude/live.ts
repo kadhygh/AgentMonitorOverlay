@@ -107,6 +107,8 @@ export interface Live {
   tools: Map<string, Id>;
   /** tool_use id -> when the call was made */
   toolStarted: Map<string, number>;
+  /** The mode the CLI says it is in: the model may enter plan mode by itself. */
+  permissionMode?: string;
   declinedTools: Set<string>;
   approvals: Map<string, PendingApproval>;
   /** question item id -> the canUseTool call waiting for its answer */

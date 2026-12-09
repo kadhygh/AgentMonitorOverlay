@@ -282,6 +282,7 @@ export class ClaudeMessages {
     const str = (v: unknown) => (typeof v === "string" ? v : "");
     switch (s.subtype) {
       case "init": {
+        if (typeof s.permissionMode === "string") live.permissionMode = s.permissionMode;
         if (Array.isArray(s.capabilities)) live.capabilities = new Set((s.capabilities as unknown[]).filter((x): x is string => typeof x === "string"));
         if (Array.isArray(s.skills)) this.deps.noteSkills(sessionId, (s.skills as unknown[]).filter((x): x is string => typeof x === "string"));
         if (Array.isArray(s.mcp_servers) && s.mcp_servers.length) this.deps.noteMcp(sessionId, live);
@@ -351,6 +352,7 @@ export class ClaudeMessages {
         return;
       }
       case "status": {
+        if (typeof s.permissionMode === "string") live.permissionMode = s.permissionMode;
         if (s.status === "compacting" && !live.compaction) {
           if (!live.running) turns.started(sessionId, live);
           live.compaction = this.core.appendItem(sessionId, { type: "compaction", state: "running" }, { method: "status/compacting" }).id;

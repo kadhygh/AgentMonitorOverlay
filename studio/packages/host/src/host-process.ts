@@ -3,7 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, write
 import { join } from "node:path";
 import { pidAlive } from "@amo-studio/locate/processes";
 import { clearHostLock, hostAnswers, lookAtHost, readHostLock, removeHostOwner, writeHostOwner } from "@amo-studio/locate/studio-host";
-import { HOST_DEFAULT_PORT, inTurn, type HostStartStep, type ModelProfile } from "@amo-studio/protocol";
+import { HOST_DEFAULT_PORT, inTurn, type HostStartStep, type ModelProfile, type PermissionRuleRef } from "@amo-studio/protocol";
 import { startHostServer, type HostServer } from "./http/server.js";
 import { CodexRuntime, type CodexServers } from "./runtime/codex/codex-runtime.js";
 import { BUILTIN_CLAUDE_PROVIDERS, type ClaudeProviderDef } from "./runtime/claude/claude-env.js";
@@ -342,6 +342,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
         }
       },
       askGate: (sessionId): string | null => asksLeadFirst(service.store, sessionId),
+      approvalRules: (ask): PermissionRuleRef[] | null => service.permissions.check(ask),
       approvalNote: (sessionId, toolName, args): string | undefined => amoApprovalNote(amoToolsFor(service, { sessionId }), toolName, args),
       roleGiven: (sessionId, how): void => {
         try {
@@ -375,6 +376,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
       ...(options.localClaudeHome ? { localClaudeHome: options.localClaudeHome } : {}),
       accounts: claudeAccounts,
       askGate: (sessionId): string | null => asksLeadFirst(service.store, sessionId),
+      approvalRules: (ask): PermissionRuleRef[] | null => service.permissions.check(ask),
       mcp: { launch: (target, native): McpLaunch => service.mcp.launch(target, native), noteStatus: (sessionId, list): void => service.mcp.noteStatus(sessionId, list) },
       // AMO MCP 瘦身 (plans/mcp-size.md): listed, the session's groups; allowed and noted, every tool it may call.
       mcpTools: (sessionId): AmoTool[] => listedTools(service, { sessionId }),
@@ -393,6 +395,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
     await step("dsh");
     dsh = new DshRuntime({
       store,
+      approvalRules: (ask): PermissionRuleRef[] | null => service.permissions.check(ask),
       profiles,
       credentials,
       providers: channels.dshProviders,

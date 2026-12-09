@@ -166,6 +166,23 @@ describe("DSH runtime", () => {
     expect(replies(await items(host, s.id))[1]).toMatch(/^ENV permission=workspace-write key=yes home=yes /);
   });
 
+  it("lets through what the person's rules allow; a card waiting for the same is let through when the rule is saved (R5-3)", async () => {
+    const host = await boot();
+    const s = await start(host, "[[ask: git status]]");
+    await until(() => status(host, s.id), (v) => v === "awaiting-approval");
+    const waiting = (await items(host, s.id)).find((i) => i.type === "approval");
+    const proposal = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${waiting?.type === "approval" ? waiting.approvalId : ""}/proposal`);
+    expect(proposal.parts).toEqual([{ raw: "git status", choices: [{ kind: "prefix", text: "git status" }, { kind: "exact", text: "git status" }] }]);
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "prefix", text: "git status", project: null }], approval: { sessionId: s.id, approvalId: waiting?.type === "approval" ? waiting.approvalId : "" } });
+    await idle(host, s.id);
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[ask: git status --short]]" });
+    await until(() => items(host, s.id), (l) => replies(l).length === 2);
+    const approvals = (await items(host, s.id)).filter((i) => i.type === "approval");
+    expect(approvals).toMatchObject([{ state: "accepted" }, { state: "accepted", rules: [{ label: "git status …" }] }]);
+    expect(replies(await items(host, s.id))).toEqual(["DONE git status", "DONE git status --short"]);
+    expect((await call<{ rules: Array<{ used: number }> }>(host, "GET", "/api/permissions")).rules).toMatchObject([{ used: 1 }]);
+  });
+
   it("asks before a command leaves the sandbox; allowed it runs, declined it does not", async () => {
     const host = await boot();
     const s = await start(host, "[[ask: New-Item a.txt]]");

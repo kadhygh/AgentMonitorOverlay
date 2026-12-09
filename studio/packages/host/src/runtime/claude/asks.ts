@@ -30,7 +30,7 @@ export class ClaudeAsks {
     live: Live,
     toolName: string,
     toolInput: Record<string, unknown>,
-    ctx: { signal: AbortSignal; toolUseID?: string; title?: string; description?: string },
+    ctx: { signal: AbortSignal; toolUseID?: string; title?: string; description?: string; blockedPath?: string; suppressAlwaysAllowRule?: boolean; defaultToNo?: boolean; matchedAskRule?: unknown },
   ): Promise<PermissionResult> {
     const input = toolInput;
     if (toolName === "AskUserQuestion") {
@@ -50,11 +50,13 @@ export class ClaudeAsks {
     const summary = String(input.command ?? input.file_path ?? input.notebook_path ?? ctx.title ?? toolName);
     // An AMO tool's own words on what the call changes come first (project_remove: the tasks that go with it).
     const detail = this.core.approvalNote?.(sessionId, toolName, input) ?? ctx.description ?? (typeof input.description === "string" ? input.description : undefined);
-    const item = this.core.appendItem(
-      sessionId,
-      { type: "approval", approvalId, kind, summary, ...(detail ? { detail } : {}), state: "pending" },
-      { method: "canUseTool", ...(ctx.toolUseID ? { itemId: ctx.toolUseID } : {}) },
-    );
+    const raw = { method: "canUseTool", ...(ctx.toolUseID ? { itemId: ctx.toolUseID } : {}) };
+    const rules = kind === "command" && this.rulesMayAnswer(sessionId, live, input, ctx) ? this.core.approvalRules?.({ sessionId, approvalId, kind, text: String(input.command), shell: toolName === "Bash" ? "bash" : "powershell" }) : null;
+    if (rules) {
+      this.core.appendItem(sessionId, { type: "approval", approvalId, kind, summary, ...(detail ? { detail } : {}), state: "accepted", rules }, raw);
+      return Promise.resolve({ behavior: "allow", updatedInput: input });
+    }
+    const item = this.core.appendItem(sessionId, { type: "approval", approvalId, kind, summary, ...(detail ? { detail } : {}), state: "pending" }, raw);
     this.core.setStatus(sessionId, "awaiting-approval");
     return new Promise<PermissionResult>((resolve) => {
       live.approvals.set(approvalId, { itemId: item.id, input, toolUseId: ctx.toolUseID ?? null, resolve });
@@ -65,6 +67,17 @@ export class ClaudeAsks {
         this.afterWait(sessionId, live);
       });
     });
+  }
+
+  /**
+   * 审批规则 (R5-3) answer the plain asks only. Not in plan mode; not in auto, where what comes here is what the classifier
+   * stopped, and the SDK says no stored grant may answer that; not what the CLI marks as needing the person (a path
+   * outside the project, the person's own ask rule, a grant wider than the command).
+   */
+  private rulesMayAnswer(sessionId: Id, live: Live, input: Record<string, unknown>, ctx: { blockedPath?: string; suppressAlwaysAllowRule?: boolean; defaultToNo?: boolean; matchedAskRule?: unknown }): boolean {
+    const modes = [live.permissionMode, claudePermissionMode(this.core.requireSession(sessionId).options.permission)];
+    if (modes.includes("plan") || modes.includes("auto") || typeof input.command !== "string") return false;
+    return !ctx.blockedPath && !ctx.suppressAlwaysAllowRule && !ctx.defaultToNo && !ctx.matchedAskRule && !input.dangerouslyDisableSandbox;
   }
 
   /** A question item in place of the approval card; the canUseTool call resolves when the person answers. */

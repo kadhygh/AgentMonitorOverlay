@@ -1,3 +1,4 @@
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import type { codex, Id, ModelProfile, QuestionPrompt, Session, MessageSender } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import type { ServerRequest } from "./rpc-client.js";
@@ -90,4 +91,6 @@ export interface CodexCore extends RuntimeCore {
   approvalNote?(sessionId: Id, toolName: string, args: Record<string, unknown>): string | undefined;
   /** Why the session may not ask the person now, answered to the model instead (R4-14: core/squads.ts asksLeadFirst); null: it may. */
   askGate?(sessionId: Id): string | null;
+  /** 审批规则 (R5-3): asked before a command goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
 }

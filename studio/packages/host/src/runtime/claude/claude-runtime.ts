@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
@@ -86,6 +87,8 @@ export interface ClaudeRuntimeOptions {
   accounts?: ClaudeAccounts;
   /** Why a session may not ask the person now (R4-14, ClaudeCore.askGate). */
   askGate?: (sessionId: Id) => string | null;
+  /** 审批规则 (R5-3): asked before a command goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
   now?: () => Date;
   /** An idle query (no turn, no background task) is closed after this long; the next message resumes it. */
   idleCloseMs?: number;
@@ -190,6 +193,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       clearIdle: (live) => this.clearIdle(live),
       leaveOldAccount: (id) => this.leaveOldAccount(id),
       askGate: (id) => options.askGate?.(id) ?? null,
+      ...(options.approvalRules ? { approvalRules: options.approvalRules } : {}),
       approvalNote: (id, toolName, input) => {
         const prefix = `mcp__${AMO_MCP_NAME}__`;
         return toolName.startsWith(prefix) ? amoApprovalNote(this.callable(id), toolName.slice(prefix.length), input) : undefined;
@@ -754,6 +758,7 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
       try {
         await live.q.setModel(options.model ?? this.profile(session.profileId).model ?? undefined);
         await live.q.setPermissionMode(claudePermissionMode(options.permission));
+        live.permissionMode = claudePermissionMode(options.permission);
         await live.q.applyFlagSettings({ effortLevel: (options.effort as never) ?? null, fastMode: (options.fast as never) ?? null });
       } catch (err) {
         this.emit("log", `could not switch options of ${sessionId}: ${String(err)}`);

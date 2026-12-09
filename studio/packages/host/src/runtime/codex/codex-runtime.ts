@@ -1,3 +1,4 @@
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import { randomUUID } from "node:crypto";
 import { inTurn, titleFromText, type ApprovalDecision, type Attachment, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type SlashCommand, type SlashCommandList, type SlashCommandResult, type UserDelivery, type Workspace, type AccountUsage, type codex, type MessageSender } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
@@ -77,6 +78,8 @@ export interface CodexRuntimeOptions {
   approvalNote?: (sessionId: Id, toolName: string, args: Record<string, unknown>) => string | undefined;
   /** Why the session may not ask the person now (R4-14, CodexCore.askGate). */
   askGate?: (sessionId: Id) => string | null;
+  /** 审批规则 (R5-3): asked before a command goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
 }
 
 /** Every change, already persisted (except `item.delta`, which carries the last persisted seq), and log lines. */
@@ -106,6 +109,7 @@ export class CodexRuntime extends RuntimeBase {
       profile: (id) => this.profile(id),
       ...(options.approvalNote ? { approvalNote: options.approvalNote } : {}),
       ...(options.askGate ? { askGate: options.askGate } : {}),
+      ...(options.approvalRules ? { approvalRules: options.approvalRules } : {}),
     };
     this.asks = new CodexAsks(core);
     this.events = new CodexEvents(

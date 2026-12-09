@@ -1,6 +1,7 @@
 import { codexAnswers, elicitationForm, formContent, storedAnswers, type ApprovalDecision, type Id, type QuestionReply, type SessionItem } from "@amo-studio/protocol";
 import type { ServerRequest } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
+import { codexCommand } from "./command-ask.js";
 import { inputQuestions } from "./describe.js";
 import { approvalKey, ELICITATION, isApprovalMethod, USER_INPUT, type CodexCore, type PendingApproval, type PendingQuestion } from "./state.js";
 
@@ -47,14 +48,17 @@ export class CodexAsks {
     const toolSummary = tool?.type === "tool" ? (kind === "command" ? tool.input : tool.summary) || undefined : undefined;
     const amo = elicitation ? amoCallOf(params) : null;
     const note = amo ? this.core.approvalNote?.(s.id, amo.tool, amo.args) : undefined;
+    const plain = r.method === "item/commandExecution/requestApproval" ? codexCommand(r.params as Record<string, unknown>) : null;
+    const rules = plain ? this.core.approvalRules?.({ sessionId: s.id, approvalId: String(r.id), kind: "command", ...plain }) : null;
     const item = this.core.appendItem(s.id, {
       type: "approval",
       approvalId: String(r.id),
       kind,
       summary: elicitation ? (params.message ?? `MCP 服务 ${params.serverName ?? ""} 请求批准`) : (toolSummary ?? params.command ?? params.reason ?? r.method),
       ...(note ? { detail: note } : elicitation ? (params.serverName ? { detail: `MCP：${params.serverName}` } : {}) : params.cwd ? { detail: params.cwd } : {}),
-      state: "pending",
+      ...(rules ? { state: "accepted", rules } : { state: "pending" }),
     }, { method: r.method, ...(params.itemId ? { itemId: params.itemId } : {}), ...(params.turnId ? { turnId: params.turnId } : {}) });
+    if (rules) return handle.client.respond(r.id, { decision: "accept" });
     this.approvals.set(key, { kind: elicitation ? "elicitation" : "approval", sessionId: s.id, itemId: item.id, profileId: handle.profileId, requestId: r.id });
     this.core.setStatus(s.id, "awaiting-approval");
     // Switched to 完全访问 during the turn (which still runs under the policy it started with): granted at once.

@@ -155,6 +155,23 @@ describe("CodexRuntime", () => {
     await expect(runtime.respondApproval(s.id, "0", "decline")).rejects.toThrow(/not pending/);
   });
 
+  it("lets through what the person's rules allow, without waiting (R5-3)", async () => {
+    const asked: unknown[] = [];
+    // Servers of its own: the other runtime of this file would take the request too.
+    const own = new FakeServers(PROFILES);
+    const ruled = new CodexRuntime({ store, servers: own, profiles: PROFILES, approvalRules: (ask) => (asked.push(ask), ask.text === "git status" ? [{ id: "pr-1", label: "git status …" }] : null) });
+    const s = await ruled.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[shell: git status]]" });
+    await until(idle(s.id), "idle");
+    expect(items(s.id).find((i) => i.type === "approval")).toMatchObject({ state: "accepted", rules: [{ id: "pr-1", label: "git status …" }] });
+    expect(lastAgent(s.id)!.markdown).toBe("FAKE-RAN");
+    expect(asked).toEqual([expect.objectContaining({ sessionId: s.id, kind: "command", text: "git status", shell: null, cwd: workspace.path })]);
+    // Not allowed: the person is asked as before.
+    await ruled.sendMessage(s.id, "[[shell: git push]]");
+    await until(() => session(s.id).status === "awaiting-approval", "awaiting-approval");
+    expect(items(s.id).filter((i) => i.type === "approval").at(-1)).toMatchObject({ state: "pending" });
+    await own.close();
+  });
+
   it("完全访问 chosen mid-turn accepts what the turn waits for, and what it asks next (2026-10-22)", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[shell: cmd /c echo x]]" });
     await until(() => session(s.id).status === "awaiting-approval", "awaiting-approval");

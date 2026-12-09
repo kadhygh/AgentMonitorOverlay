@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import { join } from "node:path";
 import { inTurn, titleFromText, type AccountUsage, type ApprovalDecision, type Attachment, type DshCheck, type FolderAccessStatus, type Id, type ModelOption, type ModelProfile, type ProfileChoices, type QuestionReply, type Session, type SessionOptions, type UserDelivery, type Workspace, type McpApply, type McpServerSpec, type MessageSender } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
@@ -73,6 +74,8 @@ export interface DshRuntimeOptions {
   store: Store;
   profiles: readonly ModelProfile[];
   credentials: CredentialReader;
+  /** 审批规则 (R5-3): asked before a command goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
   /** Third-party DeepSeek channels by provider id (2026-10-19): the address their sessions' DSH talks to. */
   providers?: Record<string, DshProviderDef>;
   /** Studio's DSH folder: `home/` (DSH_HOME), `logs/`, `probe/`. */
@@ -1155,6 +1158,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     const allow = (p.options ?? []).find((o) => o.kind === DSH_ALLOW);
     if (allow && dshPermissionMode(this.store.getSession(sessionId)?.options.permission) === "danger-full-access") {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: [shown.detail, "完全访问：Studio 已直接同意"].filter(Boolean).join(" · "), state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
+      return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    }
+    const command = live.transcript.commandOf(p.toolCall?.toolCallId, p.toolCall);
+    const rules = allow && command ? this.options.approvalRules?.({ sessionId, approvalId, kind: "command", ...command }) : null;
+    if (allow && rules) {
+      this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, ...(shown.detail ? { detail: shown.detail } : {}), state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
     return new Promise((resolve) => {

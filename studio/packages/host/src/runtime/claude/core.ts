@@ -1,3 +1,4 @@
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import type { Id, Session, MessageSender } from "@amo-studio/protocol";
 import type { RuntimeCore } from "../runtime.js";
 import type { ClaudeHome } from "./claude-env.js";
@@ -27,4 +28,6 @@ export interface ClaudeCore extends RuntimeCore {
   approvalNote?(sessionId: Id, toolName: string, input: Record<string, unknown>): string | undefined;
   /** Why the session may not ask the person now, told to the model instead (R4-14: core/squads.ts asksLeadFirst); null: it may. */
   askGate?(sessionId: Id): string | null;
+  /** 审批规则 (R5-3): asked before a command goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
 }
