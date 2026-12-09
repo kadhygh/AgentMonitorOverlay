@@ -130,7 +130,7 @@
 
 ---
 
-它是 `plans/later/agent-collab-direction.md` 里「共同的底子」那一节往下谈的结果：那边写的是三个大方向，这里写它们共用的概念。脉络（`plans/tracks.md`）的台账、v7 的楼（`out/tracks/proto-v7.html`）都读这一份数据。
+它是 `plans/later/agent-collab-direction.md` 里「共同的底子」那一节往下谈的结果：那边写的是三个大方向，这里写它们共用的概念。脉络（`plans/later/tracks.md`）的台账、v7 的楼（`out/tracks/proto-v7.html`）都读这一份数据。
 
 ## 用户定的（11-15）
 
@@ -210,7 +210,7 @@
 | `session_start(report)`、`session_send` | 一种事项；放开到同一棵树里互发 |
 | 审批、提问 | 一种事项（等的是人） |
 | `mailbox_send`（现在要人转） | 消息，按规则 3 的档决定自动还是先问 |
-| 脉络的台账（`plans/tracks.md`） | 板在会话这一级；条目就是事项，加上模型记的结论 |
+| 脉络的台账（`plans/later/tracks.md`） | 板在会话这一级；条目就是事项，加上模型记的结论 |
 | 画布、看板 | 给人看板的另外两种样子；以后管家读板，不读原始对话 |
 
 ### 怎么转进来（我的建议）

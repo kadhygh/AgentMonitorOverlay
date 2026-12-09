@@ -4,7 +4,7 @@
 
 代码里叫 whiteboard（Host 的 `features/whiteboard`、界面的 `ui/src/whiteboard`、AI 的工具 `whiteboard_*`）：用户说的是 board，但这个名字在项目里已经是看板（`ui/src/board`、工具 `board_list`）。
 
-和它相关的：`plans/collab-framework.md` 里的「板」（一个范围里共享的状态，拉的、不叫醒人）说的是同一样东西的数据那一面，这里是把它做成 AI 写、人看的白板；`plans/tracks.md` 的楼是另一种看法（用户 11-16 用了一小段时间：「感觉脉络可能没那么方便，但是顶楼其实还有必要，暂时不用删除，我再用一段时间」）。
+和它相关的：`plans/collab-framework.md` 里的「板」（一个范围里共享的状态，拉的、不叫醒人）说的是同一样东西的数据那一面，这里是把它做成 AI 写、人看的白板；`plans/later/tracks.md` 的楼是另一种看法（用户 11-16 用了一小段时间：「感觉脉络可能没那么方便，但是顶楼其实还有必要，暂时不用删除，我再用一段时间」）。
 
 ## 用户说的（11-16，原话摘）
 
