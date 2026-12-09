@@ -647,6 +647,11 @@
           "anchor": "export function RecapCard"
         },
         {
+          "label": "领队告诉你卡片上的队员（按会话 id，R5-20）、提交号和路径变成链接",
+          "path": "studio/packages/ui/src/squads/toldLinks.ts",
+          "anchor": "export function linkTold"
+        },
+        {
           "label": "小队动态那一条和「全部按时间看」",
           "path": "studio/packages/ui/src/squads/LeadFeed.tsx",
           "anchor": "export function LeadFeed"

@@ -11,7 +11,7 @@ import { FindBar } from "../gitreview/FindBar.js";
 import { AlsoReadContext, DrawnAsContext, Transcript, type DeliveryAction } from "../chat/Transcript.js";
 import { LeadFeed, type LeadTalkView } from "../squads/LeadFeed.js";
 import { toldId } from "../squads/leadTalk.js";
-import { ToldCard } from "../squads/LeadWords.js";
+import { ToldCard, toldWhoKey } from "../squads/LeadWords.js";
 import { SubagentStatusContext } from "../chat/ProcessRows.js";
 import { useScrollOnSend, useTranscriptView } from "../chat/prefs.js";
 import { IconArrowDown, IconArrowUp, IconStop } from "../chat/icons.js";
@@ -162,7 +162,7 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
   const told = leadTalk?.squad.lead.told;
-  const toldCards = useMemo(() => new Map((told ?? []).map((t): [string, ReactNode] => [toldId(t), <ToldCard key={t.key} told={t} leadId={session?.id ?? ""} />])), [told?.map((t) => `${t.key} ${t.at}`).join("|"), session?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- by content
+  const toldCards = useMemo(() => new Map((told ?? []).map((t): [string, ReactNode] => [toldId(t), <ToldCard key={t.key} told={t} leadId={session?.id ?? ""} sessions={sessions} />])), [told?.map((t) => `${t.key} ${t.at} ${toldWhoKey(t, sessions)}`).join("|"), session?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- by content
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);

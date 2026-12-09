@@ -846,7 +846,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
   }
 
   /** desk_tell (R4-14): 领队告诉你, for a 领队 whatever it was given. */
-  tell(fromId: Id, input: { item?: unknown; text?: unknown }): { item: string; changed: boolean } {
+  tell(fromId: Id, input: { item?: unknown; text?: unknown; sessions?: unknown }): { item: string; changed: boolean } {
     this.requireEnabled();
     const s = this.store.getSession(fromId);
     const squad = s && s.kind !== "sub" ? squadLedBy(this.store, fromId) : null;

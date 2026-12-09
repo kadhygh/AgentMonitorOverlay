@@ -1,5 +1,11 @@
-import type { DecisionRequest, Session, SquadRecapLine, SquadTold, SquadView } from "@amo-studio/protocol";
-import { Markdown } from "../lib/markdown.js";
+import { useMemo, type ReactNode } from "react";
+import { nameLine, type DecisionRequest, type Session, type SquadRecapLine, type SquadTold, type SquadView } from "@amo-studio/protocol";
+import { useOriginWho } from "../chat/originWho.js";
+import { FileLinks, MentionLink, useFileLinks } from "../files/FileLinks.js";
+import { openReview } from "../gitreview/open.js";
+import { goSession } from "../lib/goSession.js";
+import { Markdown, MarkdownFileLinks } from "../lib/markdown.js";
+import { isCommitId, linkTold } from "./toldLinks.js";
 import { useStuckAcks } from "./ack.js";
 import { readRecap, type Recap } from "./leadHere.js";
 import { rowKey, toldRow } from "./leadTalk.js";
@@ -17,11 +23,42 @@ const clock = (iso: string) => {
   return `${day}${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-export function ToldCard({ told, leadId }: { told: SquadTold; leadId: string }) {
+/** What a card shows of its 队员 (R5-20): drawn again when a name changes or one is archived. */
+export const toldWhoKey = (t: SquadTold, sessions: readonly Session[]): string =>
+  (t.who ?? []).map((w) => {
+    const s = sessions.find((x) => x.id === w.sessionId);
+    return `${w.sessionId}:${s?.title ?? w.title}:${s ? !!s.archivedAt : w.archived}`;
+  }).join(",");
+
+/**
+ * A card of the 领队's (R5-20): its 队员 beside its name, by id (SquadTold.who) and named as they are called now; its
+ * commits and files open in the first one's project, else the 领队's.
+ */
+export function ToldCard({ told, leadId, sessions = [] }: { told: SquadTold; leadId: string; sessions?: readonly Session[] }) {
+  const who = useOriginWho();
+  const files = useFileLinks();
+  const workspaceId = told.who?.[0]?.workspaceId ?? sessions.find((s) => s.id === leadId)?.workspaceId ?? files?.workspaceId ?? null;
+  const people = (told.who ?? []).map((w) => {
+    const s = sessions.find((x) => x.id === w.sessionId);
+    return { id: w.sessionId, name: nameLine(s?.title ?? w.title, "队员"), archived: s ? !!s.archivedAt : w.archived };
+  });
+  // A live one where the 小队 shows it (as its page does); an archived one is on no page of its 小队: where the workbench puts it.
+  const open = (p: (typeof people)[number]) => (p.archived || !who ? goSession(p.id) : who.open(p.id));
+  const text = <Markdown source={linkTold(told.text)} />;
+  const sessionId = files?.sessionId ?? null;
+  // The same one while they stay: a new one each time would draw its links anew.
+  const links = useMemo(() => (props: LinkProps) => <ToldLink {...props} workspaceId={workspaceId} sessionId={sessionId} />, [workspaceId, sessionId]);
+  const body = <MarkdownFileLinks.Provider value={links}>{text}</MarkdownFileLinks.Provider>;
   return (
     <section className="lead-told" aria-label={`领队告诉你：${told.item}`} data-testid="lead-told" data-item={told.key}>
       <div className="lead-told-top">
         <b>{told.item}</b>
+        {people.map((p) => (
+          <button key={p.id} type="button" className="link-btn primary lead-told-who" onClick={() => open(p)} title={`打开「${p.name}」的对话${p.archived ? "（归档了）" : ""}`} data-testid="lead-told-who" data-session={p.id}>
+            {p.name}
+            {p.archived && <span className="lead-told-archived">归档了</span>}
+          </button>
+        ))}
         <span>
           领队告诉你 · {clock(told.at)}
           {told.before.length > 0 && " 更新"}
@@ -32,8 +69,48 @@ export function ToldCard({ told, leadId }: { told: SquadTold; leadId: string }) 
           </button>
         )}
       </div>
-      <Markdown source={told.text} />
+      {/* Its files from the 队员's project (the conversation's links start from the 领队's). */}
+      {files && workspaceId && workspaceId !== files.workspaceId ? (
+        <FileLinks link={files.link} workspaceId={workspaceId} sessionId={files.sessionId} onPreview={files.preview}>
+          {body}
+        </FileLinks>
+      ) : (
+        body
+      )}
     </section>
+  );
+}
+
+/** Code in a card: a commit id opens Reviewer on it (in the card's project); a file, the viewer, as in the conversation. */
+type LinkProps = { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode };
+
+function ToldLink({ kind, target, children, fallback, workspaceId, sessionId }: LinkProps & { workspaceId: string | null; sessionId: string | null }) {
+  const commit = target.trim();
+  if (kind === "code" && workspaceId && isCommitId(commit)) {
+    const go = () => openReview({ workspaceId, commit, ...(sessionId ? { sessionId } : {}) });
+    return (
+      <a
+        className="file-link file-link-code"
+        role="link"
+        tabIndex={0}
+        title={`${commit}\n点击在 Reviewer 里看这个提交`}
+        data-testid="lead-told-commit"
+        onClick={(e) => {
+          e.preventDefault();
+          go();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") go();
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <MentionLink kind={kind} target={target} fallback={fallback}>
+      {children}
+    </MentionLink>
   );
 }
 

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fromMember, itemKey, messageOrigin, splitLeadTalk, type Id, type LeadChat, type SquadRecap, type SquadRecapLine, type SquadTold, type SquadView } from "@amo-studio/protocol";
-import { personTyped } from "../../core/squads.js";
+import { fromMember, itemKey, messageOrigin, splitLeadTalk, type Id, type LeadChat, type SquadRecap, type SquadRecapLine, type SquadTold, type SquadToldWho, type SquadView } from "@amo-studio/protocol";
+import { itemsOf, personTyped, type SquadMemberRecord } from "../../core/squads.js";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 
@@ -31,16 +31,48 @@ function readJson<T>(store: Store, key: string): T | undefined {
 export const readTold = (store: Store, leadId: Id): SquadTold[] => readJson<SquadTold[]>(store, TOLD_KEY + leadId) ?? [];
 export const readLeadChat = (store: Store, leadId: Id): LeadChat | undefined => readJson<LeadChat>(store, CHAT_KEY + leadId);
 
-/** desk_tell: the card of this 事项, new or changed. */
-export function tell(store: Store, leadId: Id, input: { item?: unknown; text?: unknown }, now = new Date().toISOString()): { told: SquadTold; first: boolean } {
+/**
+ * The 队员 of this 小队 whose 事项 so far had this card's number (R5-20; `key`: itemKey — the whole name without a number),
+ * by id: a 队员 renamed is still found, one archived too.
+ */
+export function membersOn(members: Record<Id, SquadMemberRecord>, squadId: Id, key: string): Id[] {
+  return Object.entries(members).flatMap(([id, m]) => (m.squad === squadId && itemsOf(m).some((x) => itemKey(x.item) === key) ? [id] : []));
+}
+
+/** The cards as the views show them (R5-20): each with its 队员 as they are now; one from before names them by its number now. */
+export function toldWho(store: Store, told: readonly SquadTold[], members: Record<Id, SquadMemberRecord>, squadId: Id): SquadTold[] {
+  return told.map((t) => {
+    const who = (t.sessions ?? membersOn(members, squadId, t.key)).flatMap((id): SquadToldWho[] => {
+      const s = store.getSession(id);
+      return s ? [{ sessionId: s.id, title: s.title, archived: !!s.archivedAt, workspaceId: s.workspaceId }] : [];
+    });
+    return who.length ? { ...t, who } : t;
+  });
+}
+
+/** desk_tell's sessions (R5-20): absent, or ids. */
+function sessionsOf(v: unknown): Id[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x)) throw new HostError("bad_request", "sessions 写队员会话的 id 数组，或者不填（按 item 的编号找）");
+  return [...new Set(v as Id[])];
+}
+
+/**
+ * desk_tell: the card of this 事项, new or changed. Its 队员 (R5-20): `sessions` when the 领队 named them, else `found`
+ * (membersOn) — kept with the card.
+ */
+export function tell(store: Store, leadId: Id, input: { item?: unknown; text?: unknown; sessions?: unknown }, now = new Date().toISOString(), found: (key: string) => Id[] = () => []): { told: SquadTold; first: boolean } {
   const item = typeof input.item === "string" ? input.item.trim().slice(0, 80) : "";
   const text = typeof input.text === "string" ? input.text.trim() : "";
   if (!item || !text) throw new HostError("bad_request", "item（哪件事）和 text 都要写");
   if (text.length > TOLD_MAX) throw new HostError("bad_request", `太长了（${text.length} 字，最多 ${TOLD_MAX}）：只写人必须知道的`);
+  const named = sessionsOf(input.sessions);
   const all = readTold(store, leadId);
   const old = all.find((t) => t.key === itemKey(item));
   const spoke = !!old && store.findItems(leadId, "user", {}, { newest: true, limit: 50 }).some((u) => u.createdAt > old.placedAt && personTyped(u) !== null);
-  const told: SquadTold = { key: itemKey(item), item, text, at: now, placedAt: old && !spoke ? old.placedAt : now, before: old ? [...old.before, { at: old.at, text: old.text }].slice(-BEFORE_KEPT) : [] };
+  // None found yet (told before it was given to anyone): found when shown, as a card from before.
+  const sessions = named ?? found(itemKey(item));
+  const told: SquadTold = { key: itemKey(item), item, text, at: now, placedAt: old && !spoke ? old.placedAt : now, before: old ? [...old.before, { at: old.at, text: old.text }].slice(-BEFORE_KEPT) : [], ...(named || sessions.length ? { sessions } : {}) };
   store.setKv(TOLD_KEY + leadId, JSON.stringify([...all.filter((t) => t !== old), told].slice(-TOLD_KEPT)));
   return { told, first: !old };
 }

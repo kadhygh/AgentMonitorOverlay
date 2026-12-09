@@ -83,8 +83,8 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
       name: "desk_tell",
       title: "小队：告诉人",
       description:
-        "领队 only: a card in the person's chat with you (「领队告诉你」, also in Focus) for what they must know; your replies to your 队员's reports are not in that chat. One card per item (which work, e.g. 'R5-3 · 列表筛选'; the same number is the same card): told again, it changes. A question: decision_request.",
-      inputSchema: { item: z.string(), text: z.string() },
+        "领队 only: a card in the person's chat with you (「领队告诉你」, also in Focus) for what they must know; your replies to your 队员's reports are not in that chat. One card per item (which work, e.g. 'R5-3 · 列表筛选'; the same number is the same card): told again, it changes. The card shows the 队员 on that item, and the person opens them from it: sessions (optional) are their session ids; left out, they are found by the item's number in your 队员's items (sessions: [] for none). Commit ids and file paths (absolute, or from the project's root) in text open on a click, in that 队员's project. A question: decision_request.",
+      inputSchema: { item: z.string(), text: z.string(), sessions: z.array(z.string()).optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>

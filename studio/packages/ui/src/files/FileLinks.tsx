@@ -353,7 +353,7 @@ export function FileLink({
 }
 
 /** Inline code or a Markdown link in a reply: a file link when it names an existing file. */
-function MentionLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
+export function MentionLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
   const mention = kind === "code" ? parseInlinePath(target) : parseLinkTarget(target);
   if (!mention) return <>{fallback}</>;
   return (

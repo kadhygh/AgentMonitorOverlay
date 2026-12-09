@@ -6,7 +6,7 @@ import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
 import { openedForPersonBy, personToldFromNow, reportWhenFor } from "../sessions/service.js";
 import { handoffOf, peopleOf, personOf, readPass } from "./people.js";
-import { noteLeadChat, readLeadChat, readTold, recapOf, tell } from "./lead-words.js";
+import { membersOn, noteLeadChat, readLeadChat, readTold, recapOf, tell, toldWho } from "./lead-words.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -499,8 +499,8 @@ export class SquadKeeper {
   }
 
   /** desk_tell: a card in the person's chat with the 领队; a line of the reports. Nobody is woken. */
-  tell(s: Session, squad: SquadRecord, input: { item?: unknown; text?: unknown }): { item: string; changed: boolean } {
-    const { told, first } = tell(this.store, s.id, input);
+  tell(s: Session, squad: SquadRecord, input: { item?: unknown; text?: unknown; sessions?: unknown }): { item: string; changed: boolean } {
+    const { told, first } = tell(this.store, s.id, input, undefined, (key) => membersOn(readMembers(this.store), squad.id, key));
     this.write(squad.id, { type: "told", at: told.at, ...this.who(s, { squad: squad.id, role: "领队", mode: null, item: told.item }), text: told.text });
     this.ctx.changed();
     return { item: told.item, changed: !first };
@@ -525,7 +525,7 @@ export class SquadKeeper {
       const task = lead?.taskId ? this.store.getTask(lead.taskId) : undefined;
       const ws = lead ? this.store.getWorkspace(lead.workspaceId) : undefined;
       const members = Object.values(pass.members).filter((m) => m.squad === s.id).length;
-      const told = readTold(this.store, s.leadSessionId);
+      const told = toldWho(this.store, readTold(this.store, s.leadSessionId), pass.members, s.id);
       const chat = readLeadChat(this.store, s.leadSessionId);
       return {
         id: s.id,

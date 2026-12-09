@@ -934,6 +934,45 @@ describe("小队 第二批", () => {
     expect(view().lead.chat).toEqual(before);
   }, 30_000);
 
+  it("领队告诉你 names its 队员 by id (R5-20): found by the item's number, the title they have now, sessions first, none is no error", async () => {
+    const { dispatch } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS", grants: ["session_start"] });
+    await idle(lead.id);
+    const view = () => service.desk.squadsView().squads.find((q) => q.id === squad.id)!;
+    const card = (key: string) => view().lead.told!.find((t) => t.key === key)!;
+    const r1 = await service.desk.startSession(lead.id, { text: "修列表", mode: "semi", item: "R1 · 列表" });
+    const r2 = await service.desk.startSession(lead.id, { text: "修按钮", mode: "semi", item: "R2 · 按钮" });
+    await idle(r1.id);
+    await idle(r2.id);
+
+    // By the number, not the words after it; kept with the card.
+    await tool(lead.id, "desk_tell", { item: "R1 · 列表筛选做完了", text: "提交 abc1234" });
+    expect(card("r1").sessions).toEqual([r1.id]);
+    expect(card("r1").who).toEqual([{ sessionId: r1.id, title: r1.title, archived: false, workspaceId: r1.workspaceId }]);
+    // Renamed: the card shows its name now, still by its id.
+    await service.sessions.renameSession(r1.id, "列表的新名字");
+    expect(card("r1").who).toMatchObject([{ sessionId: r1.id, title: "列表的新名字" }]);
+    // Archived: still there, marked.
+    await service.sessions.archive(r1.id);
+    expect(card("r1").who).toMatchObject([{ sessionId: r1.id, archived: true }]);
+
+    // The 领队's sessions come first, even another than the number's.
+    await tool(lead.id, "desk_tell", { item: "R2 · 按钮", text: "两个都看", sessions: [r2.id, r1.id] });
+    expect(card("r2").who!.map((w) => w.sessionId)).toEqual([r2.id, r1.id]);
+    expect((await tool(lead.id, "desk_tell", { item: "R2", text: "x", sessions: "r2" })).error).toBe(true);
+
+    // Nobody on it: no 队员 and no error; one given it later is found when shown (as a card from before, without ids).
+    expect((await tool(lead.id, "desk_tell", { item: "R9 · 以后的事", text: "先记一下" })).error).toBe(false);
+    expect(card("r9").sessions).toBeUndefined();
+    expect(card("r9").who).toBeUndefined();
+    const r9 = await service.desk.startSession(lead.id, { text: "做 R9", mode: "semi", item: "R9 · 以后的事" });
+    await idle(r9.id);
+    expect(card("r9").who).toMatchObject([{ sessionId: r9.id }]);
+    // An id that is gone is left out.
+    await tool(lead.id, "desk_tell", { item: "R3", text: "y", sessions: ["no-such-session"] });
+    expect(card("r3").who).toBeUndefined();
+  }, 30_000);
+
   it("a question of the model's own is in the reports as a card's is; 卡住 says where (R4-14)", async () => {
     const { dispatch, folder } = await ready();
     const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });

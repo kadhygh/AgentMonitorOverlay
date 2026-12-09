@@ -1,6 +1,6 @@
 // AMO Studio — e2e of 领队对话分流 (R4-14, 2026-12-08, plans/done/lead-talk.md).
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -819,4 +819,59 @@ test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终�
   await menu.getByTestId("session-fork").click();
   await expect(page.getByRole("dialog").last()).toContainText("分支");
   await page.keyboard.press("Escape");
+});
+
+test("领队告诉你 opens what it names (R5-20): its 队员 by id under their name now, a commit in Reviewer, a file in the viewer", async () => {
+  test.setTimeout(300_000);
+  const { s, squad, lead, alpha, idle, items, tool: call, member } = await withSquad();
+  const tool = async (...args: Parameters<typeof call>) => {
+    const replies = async () => (await items(args[0])).filter((i) => i.type === "agent").length;
+    await idle(args[0]);
+    const had = await replies();
+    await call(...args);
+    await expect.poll(replies, { timeout: 30_000 }).toBeGreaterThan(had);
+    await idle(args[0]);
+  };
+  const { page, app } = s;
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=e2e", "-c", "user.email=e2e@example.com", ...args], { cwd: alpha.path, windowsHide: true, encoding: "utf8" }).trim();
+  git("init", "-q");
+  mkdirSync(join(alpha.path, "docs"), { recursive: true });
+  writeFileSync(join(alpha.path, "docs", "note.md"), "# 筛选\n\n改好了。\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "筛选");
+  // Whole: a short one may be all digits now and then.
+  const sha = git("rev-parse", "HEAD");
+  const squadPage = page.getByTestId("squad-page");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  const r1 = await member("R1 · 列表的筛选", "先看看");
+  await idle(lead.id);
+
+  // By the number: the words after it are another's.
+  await tool(lead.id, "desk_tell", { item: "R1 · 筛选做完了", text: `合进去了，提交 ${sha}，改了 docs/note.md。` });
+  const told = squadPage.getByTestId("thread").getByTestId("lead-told");
+  const person = told.getByTestId("lead-told-who");
+  await expect(person).toHaveText("R1 的会话", { timeout: 30_000 });
+  await expect(person).toHaveAttribute("data-session", r1);
+  // Renamed: the card follows it.
+  await s.api("PATCH", `/api/sessions/${r1}`, { title: "筛选框" });
+  await expect(person).toHaveText("筛选框", { timeout: 15_000 });
+  const commit = told.getByTestId("lead-told-commit");
+  await expect(commit).toHaveText(sha);
+  const file = told.getByTestId("file-link").filter({ hasText: "docs/note.md" });
+  await expect(file).toBeVisible({ timeout: 15_000 });
+  await told.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "lead-told-links", page);
+  await dark(page, () => screenshot(app, "studio", "lead-told-links-dark", page));
+
+  const reviewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#review?") });
+  await commit.click();
+  expect((await reviewing).url()).toContain(`workspace=${alpha.id}&commit=${sha}`);
+  const viewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#viewer") });
+  await file.click();
+  await viewing;
+
+  // The 队员 on its 小队's page.
+  await person.click();
+  await expect(squadPage.getByTestId("thread-head")).toContainText("R1 · 列表的筛选", { timeout: 15_000 });
 });

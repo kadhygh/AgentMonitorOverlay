@@ -203,6 +203,22 @@ export interface SquadTold {
   placedAt: Timestamp;
   /** What it said before, oldest first. */
   before: Array<{ at: Timestamp; text: string }>;
+  /**
+   * The 队员 on this 事项 (R5-20, 2026-12-09), by id — the user: 按代码记的 id 跳，不按名字跳 (a 队员 is renamed): those the
+   * 领队 named (desk_tell's sessions), else those whose 事项 had its number when it was told. Absent: a card from before,
+   * found the same way when shown.
+   */
+  sessions?: Id[];
+  /** As the views show it (not kept): those of `sessions` still there, with the title they have now. */
+  who?: SquadToldWho[];
+}
+
+/** A 队员 of a 领队告诉你 card (R5-20): its name is its title now; its folder's project is where the card's files and commits are. */
+export interface SquadToldWho {
+  sessionId: Id;
+  title: string;
+  archived: boolean;
+  workspaceId: Id;
 }
 
 /** The last the 领队 said in the chat (not to its 队员's messages): what Focus shows of it. `at` "": nothing yet. */

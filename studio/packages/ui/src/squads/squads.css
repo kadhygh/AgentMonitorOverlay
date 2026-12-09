@@ -200,3 +200,6 @@ button.lead-ask-line:hover { background: var(--panel-raised); }
 .squad-topic-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-topic-here { flex: none; font-size: 12px; color: var(--text-dim); }
 .squad-topic-actions { display: flex; align-items: center; gap: 8px; }
+/* R5-20: the 队员 on a card's 事项, opened from it. */
+.lead-told-who { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--fs-cap); }
+.lead-told-archived { color: var(--text-dim); font-size: var(--fs-cap); }
