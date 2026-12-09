@@ -1033,6 +1033,30 @@
       "next": ["studio/plans/host-structure.md"]
     },
     {
+      "id": "runtime.approvalRules",
+      "label": "审批规则（命令不问就放行）",
+      "aliases": ["审批规则", "permissions", "permission rules", "放行", "总是问我", "approvalRules", "按你的规则放行", "可写", "R5-3"],
+      "category": "runtime",
+      "purpose": "模型来问「能不能跑这条命令 / 读这个文件」时，Host 先看人存的规则：允许就替人批准（审批条目带 rules），否则照旧弹卡片。规则分全局和按项目（同一仓库的 worktree 共用一份），四种认法：命令开头、一字不差、解释器加脚本完整路径、读文件夹；自带四组「总是问我」。只有人能改规则，没有 MCP 工具。",
+      "steps": [
+        "认得更多写法：改 split.ts（拆不清一律问）和 match.ts，先在 match.test.ts 加「看着像、其实不该放行」的用例。",
+        "加一个运行时：在它的审批入口调 ApprovalRules（host-process.ts 传进去），传命令全文（不是截短的显示文字）和 shell；只传单纯的命令请求。",
+        "界面：审批卡的「这类以后都允许…」和会话里的放行行在 chat/ApprovalRules.tsx，设置页在 settings/PermissionsPage.tsx。"
+      ],
+      "anchors": [
+        { "label": "规则和判定", "path": "studio/packages/host/src/features/permissions/service.ts", "anchor": "export class PermissionsFeature" },
+        { "label": "拆命令", "path": "studio/packages/host/src/features/permissions/split.ts", "anchor": "export function splitCommand" },
+        { "label": "匹配、总是问我", "path": "studio/packages/host/src/features/permissions/match.ts", "anchor": "export const ASK_GROUPS" },
+        { "label": "项目（git 公共目录）", "path": "studio/packages/host/src/features/permissions/project.ts", "anchor": "export function projectKey" },
+        { "label": "运行时的钩子", "path": "studio/packages/host/src/core/approval-rules.ts", "anchor": "export type ApprovalRules" },
+        { "label": "Codex 的命令", "path": "studio/packages/host/src/runtime/codex/command-ask.ts", "anchor": "export function codexCommand" },
+        { "label": "审批卡和放行行", "path": "studio/packages/ui/src/chat/ApprovalRules.tsx", "anchor": "export function RuleOffer" },
+        { "label": "设置页", "path": "studio/packages/ui/src/settings/PermissionsPage.tsx", "anchor": "export function PermissionsPage" }
+      ],
+      "related": ["runtime.common", "runtime.claude", "ui.chat"],
+      "next": ["studio/plans/permissions.md"]
+    },
+    {
       "id": "runtime.claude",
       "label": "Claude runtime（Claude Agent SDK）",
       "aliases": ["Claude", "ClaudeRuntime", "claude-agent-sdk", "Claude Code", "subagent", "子 agent", "接续已有会话", "outside", "Fast"],

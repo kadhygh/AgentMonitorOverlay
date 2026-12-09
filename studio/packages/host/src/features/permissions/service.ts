@@ -228,7 +228,7 @@ export class PermissionsFeature extends Feature {
     const v = this.match(ask);
     if (v.allowed) return no("已经有规则允许它了，直接点批准");
     const parts = proposalsFor(v.missing, v.shell);
-    if (!parts.length) return no(v.missing.length ? "这条命令不能存成规则" : v.why);
+    if (!parts.length) return no(v.missing.length ? "这条命令存不成规则：能跑任意代码，或者带着会写文件、放着密钥的参数" : `${v.why}，存不成规则`);
     return { project, projects, parts };
   }
 

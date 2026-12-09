@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
+import { ApprovalRulesContext, useApprovalRulesApi } from "../chat/ApprovalRules.js";
 import { readSessionDraft, SESSION_DRAFTS_KEY, writeSessionDraft } from "./sessionDraft.js";
 import type { Annotation, ApprovalDecision, DecisionRequest, ModelProfile, Session, SessionItem, SessionPreset, SlashCommand, SubsessionNote, SubsessionSetup, Task, Workspace } from "@amo-studio/protocol";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
@@ -442,6 +443,8 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
   // 远程 (step 2): a copy of another computer's session — its subagents follow their parent there too, a revoked one is
   // only read, and while that computer is away nothing goes out (what is typed stays).
   const isRemote = session?.runtime === "remote";
+  // 审批规则 (R5-3): on this computer only; a copy's requests are answered by the rules of the computer it runs on.
+  const approvalRules = useApprovalRulesApi(link, session?.id ?? null, isRemote);
   const remoteSub = isRemote && session.kind === "sub";
   const blocked = isRemote ? (remote?.blocked ?? null) : null;
   // The copy's own computer (远程选 MCP, 2026-11-17: the composer's MCP is that one's).
@@ -776,6 +779,7 @@ ${d}` : back));
             <AttachLink.Provider value={link}>
               <QuestionSeatContext.Provider value={seat}>
                 {/* A remote session's approvals grey while its computer is away (or the grant is gone): they are checked again there. */}
+                <ApprovalRulesContext.Provider value={approvalRules}>
                 <SubagentStatusContext.Provider value={subagentStatus}>
                   <AlsoReadContext.Provider value={split?.also ?? null}>
                   <DrawnAsContext.Provider value={toldCards}>
@@ -784,6 +788,7 @@ ${d}` : back));
                   </AlsoReadContext.Provider>
                   {afterChat}
                 </SubagentStatusContext.Provider>
+                </ApprovalRulesContext.Provider>
               </QuestionSeatContext.Provider>
             </AttachLink.Provider>
           </div>

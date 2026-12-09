@@ -2,6 +2,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffec
 import type { Annotation, ApprovalDecision, Session, SessionItem, TurnDecode, TurnUsage } from "@amo-studio/protocol";
 import { capabilitiesOf, inTurn, messageOrigin, splitAnnotationRefs, splitRoleUpdate, whoSaid, withoutFrames } from "@amo-studio/protocol";
 import { OriginMessage } from "./OriginMessage.js";
+import { RuleOffer } from "./ApprovalRules.js";
 import { Markdown } from "../lib/markdown.js";
 import { copyText } from "../host/client.js";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconFork, IconTerminal, IconSparkle } from "./icons.js";
@@ -589,6 +590,7 @@ function ApprovalCard({ item, busy, onApprove }: { item: ApprovalItem; busy: boo
           拒绝
         </button>
       </div>
+      <RuleOffer item={item} busy={busy} />
     </div>
   );
 }

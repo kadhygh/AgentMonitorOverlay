@@ -4,6 +4,7 @@ import { openReview } from "../gitreview/open.js";
 import { openViewer } from "../viewer/open.js";
 import type { FileDiff, SessionStatus } from "@amo-studio/protocol";
 import { Markdown } from "../lib/markdown.js";
+import { RuleNote } from "./ApprovalRules.js";
 import {
   ACTIVITY_ICON,
   IconAgent,
@@ -384,16 +385,17 @@ const APPROVAL_WHAT: Record<ApprovalItem["kind"], string> = { command: "执行�
 /** An answered approval: one quiet line in the work. */
 function ApprovalRow({ item }: { item: ApprovalItem }) {
   const state = item.state === "pending" ? "accepted" : item.state;
+  // 审批规则 (R5-3): let through by the person's rules, not by a click; open to see which, and to switch it off.
+  const ruled = state === "accepted" && !!item.rules?.length;
+  const [open, setOpen] = useState(false);
   return (
-    <div className="pr pr-approval" data-testid="approval" data-state={item.state}>
-      <RowButton icon={state === "declined" ? <IconX /> : <IconCheck />} open={false} expandable={false} onToggle={() => undefined} className={state}>
-        <span className="pr-title">
-          {APPROVAL_DONE[state]}
-          {APPROVAL_WHAT[item.kind]}
-        </span>
+    <div className="pr pr-approval" data-testid="approval" data-state={item.state} data-ruled={ruled || undefined}>
+      <RowButton icon={state === "declined" ? <IconX /> : <IconCheck />} open={open} expandable={ruled} onToggle={() => setOpen((v) => !v)} className={state}>
+        <span className="pr-title">{ruled ? "按你的规则放行" : APPROVAL_DONE[state]}{ruled ? "" : APPROVAL_WHAT[item.kind]}</span>
         <span className="pr-dot" />
         <span className="pr-summary code">{item.summary}</span>
       </RowButton>
+      {ruled && open && <RuleNote rules={item.rules!} />}
     </div>
   );
 }

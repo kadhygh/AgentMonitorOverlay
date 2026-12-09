@@ -501,3 +501,19 @@
 .wake-bar .btn-ghost { flex: none; }
 .tree-wake { flex: none; font-size: 11px; color: var(--running-text); white-space: nowrap; }
 .tree-wake[data-kind="limit"] { color: var(--attention); }
+
+/* ---- 审批规则 (R5-3): 「这类以后都允许…」 on a card, and which rule let a row through ------------------------------ */
+
+.approval .rule-open { align-self: flex-start; margin-left: -6px; }
+.rule-offer { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--attention-border); }
+.rule-part { display: flex; flex-direction: column; gap: 6px; }
+.rule-raw { font-family: var(--font-code); font-size: 12px; color: var(--chat-dim); word-break: break-all; }
+.rule-kinds, .rule-scope { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--chat-label); }
+.rule-kinds label, .rule-scope label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.rule-scope select { height: 26px; max-width: 240px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12.5px; }
+.rule-text { font-family: var(--font-code); font-size: 12px; }
+.rule-hint { font-size: 12px; color: var(--chat-dim); }
+.rule-hint.error { color: var(--chat-error); }
+.rule-note { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--chat-dim); }
+.rule-note-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rule-note-line code { font-family: var(--font-code); font-size: 12px; color: var(--chat-label); word-break: break-all; }

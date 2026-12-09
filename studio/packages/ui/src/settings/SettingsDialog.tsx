@@ -18,6 +18,7 @@ import { useDialogSize } from "./dialogSize.js";
 import { MaintenancePage } from "./MaintenancePage.js";
 import { DutyPage } from "./DutyPage.js";
 import { McpPage } from "./McpPage.js";
+import { PermissionsPage } from "./PermissionsPage.js";
 import { FolderAccessSection } from "./FolderAccessSection.js";
 import { setScrollOnSend, setTranscriptView, TRANSCRIPT_VIEW_HINTS, TRANSCRIPT_VIEW_LABELS, useScrollOnSend, useTranscriptView, type TranscriptView } from "../chat/prefs.js";
 import { useChatSettings } from "../chat/cli/chatSettings.js";
@@ -55,6 +56,8 @@ const GROUPS = [
     pages: [
       { id: "features", label: "功能" },
       { id: "mcp", label: "MCP" },
+      // R5-3 (2026-12-09): which commands models may run without asking.
+      { id: "permissions", label: "审批规则" },
       { id: "duty", label: "值守" },
       { id: "data", label: "数据管理" },
       { id: "maintenance", label: "维护" },
@@ -335,6 +338,7 @@ export function SettingsDialog({ link, state, settings, page: startPage, onClose
             {page === "data" && <DataPage link={link} state={state} settings={settings} />}
             {page === "duty" && <DutyPage link={link} state={state} />}
             {page === "mcp" && <McpPage link={link} />}
+            {page === "permissions" && <PermissionsPage link={link} />}
             {page === "maintenance" && (
               <>
                 <MaintenancePage link={link} />

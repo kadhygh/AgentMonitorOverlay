@@ -299,3 +299,18 @@
 .retention-names summary { cursor: pointer; color: var(--text-dim); }
 .retention-names ul { max-height: 200px; overflow: auto; margin: 4px 0 0; padding-left: 16px; }
 .retention-names .data-meta { margin-left: 6px; }
+
+/* 审批规则 (R5-3) */
+.rule-scopes { justify-content: flex-start; }
+.rule-list { display: flex; flex-direction: column; gap: 4px; }
+.rule-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px; padding: 3px 8px; border-radius: 6px; background: var(--panel-raised); }
+.rule-line[data-off] { opacity: 0.55; }
+.rule-line code { font-family: var(--font-code); font-size: 12.5px; word-break: break-all; }
+.rule-line label { display: inline-flex; align-items: center; gap: 4px; }
+.rule-effect { flex: none; font-size: 12px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); }
+.rule-effect.allow { color: var(--running); }
+.rule-effect.ask { color: var(--attention); }
+.rule-add { display: flex; flex-direction: column; gap: 6px; }
+.settings-row .rule-select { flex: none; width: auto; }
+.rule-input { font-family: var(--font-code); font-size: 12.5px; resize: vertical; }
+.rule-result.ok { color: var(--running); }
