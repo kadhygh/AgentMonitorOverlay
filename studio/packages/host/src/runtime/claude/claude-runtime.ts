@@ -801,18 +801,24 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async archive(sessionId: Id): Promise<Session[]> {
     const changed = this.archiveTree(sessionId);
+    await this.putAway(changed);
+    return changed;
+  }
+
+  async putAway(changed: readonly Session[]): Promise<void> {
     // Claude 多账号的排查 (2026-11-12, 那边: 归档的会话是不是还在跑): what was alive when it was archived.
     const alive = changed.filter((s) => this.live.has(s.id));
     if (alive.length || changed.some((s) => s.wake)) {
       this.emit("log", `claude account: archived ${changed.map((s) => s.id).join(", ")}; closing ${alive.length ? alive.map((s) => `${s.id} on ${this.live.get(s.id)?.account ?? "-"}${this.live.get(s.id)?.running ? " (in a turn)" : ""}`).join(", ") : "no process"}${changed.some((s) => s.wake) ? ` · wake was set: ${changed.filter((s) => s.wake).map((s) => `${s.id}${s.wake?.limit ? ` limit autoContinue=${s.wake.limit.autoContinue}` : ""}${s.wake?.loop ? " loop" : ""}`).join(", ")}` : ""}`);
     }
     await Promise.all(changed.map((s) => this.close(s.id)));
-    return changed;
   }
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
   }
+
+  async takeBack(): Promise<void> {}
 
   async respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void> {
     this.asks.respondApproval(sessionId, approvalId, decision);

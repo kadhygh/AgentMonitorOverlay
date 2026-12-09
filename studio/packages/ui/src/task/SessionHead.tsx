@@ -64,6 +64,7 @@ export function SessionHead({
   forkRuntime = session.runtime,
   forkOff,
   onArchive,
+  onArchiveUnder,
   onError,
   onBindTodo,
   onCowork,
@@ -107,6 +108,8 @@ export function SessionHead({
   /** Absent: not archived from here; `archiveOff` says why, in ⋯. */
   onArchive?(): void;
   archiveOff?: string;
+  /** 归档做完的子会话… (R5-4): absent where nothing hangs under it. */
+  onArchiveUnder?(): void;
   onError(text: string): void;
   /** 绑定到待办 (问题 #10): absent where it cannot be done (a plain browser, a remote task's copy). */
   onBindTodo?(): void;
@@ -219,7 +222,7 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
         type="button"
         className="bar-btn"
         aria-label="会话的更多操作"
-        title={["更多", [...menu.map((m) => m.label), canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作", onAskFirst && "先问"].filter(Boolean).join("、")].join("：")}
+        title={["更多", [...menu.map((m) => m.label), canFork && "分支", dir && vscode && "VS Code", dir && "资源管理器", terminal && "在终端打开", "书签", onBindTodo && "绑定到待办", onCowork && "拉进协作", onAskFirst && "先问", onArchiveUnder && "归档做完的子会话"].filter(Boolean).join("、")].join("：")}
         onClick={(e) => setSessionMenu(below(e.currentTarget))}
         data-testid="session-more"
       >
@@ -354,6 +357,14 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
               {session.askFirst ? "✓ " : ""}
               {ASK_FIRST_LABEL}
             </button>
+          )}
+          {onArchiveUnder && (
+            <>
+              <div className="menu-sep" role="separator" />
+              <button type="button" role="menuitem" title="挑出它下面很久没动静的子 agent 和委派会话，一次归档；它自己不动" onClick={pick(onArchiveUnder)} data-testid="session-archive-under">
+                归档做完的子会话…
+              </button>
+            </>
           )}
           {compact && (
             <>

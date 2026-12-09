@@ -158,6 +158,20 @@
 .ah-reason { color: var(--text-faint); font-size: var(--fs-cap); white-space: nowrap; }
 .ah-time { color: var(--text-faint); font-size: var(--fs-cap); text-align: right; }
 .ah-done { display: flex; align-items: center; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-l); font-size: var(--fs-sm); }
+/* 归档做完的子会话 (R5-4, task/ArchiveUnder.tsx): by day, each day's line staying on top while its rows scroll. */
+.modal.archive-under { width: 680px; }
+.ah-list.under-list { gap: 0; padding-top: 0; }
+.ah-group-head.under-head { position: sticky; top: 0; z-index: 1; background: var(--panel); cursor: default; }
+.under-nobox { flex: none; width: 13px; }
+.under-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 2px 4px; border: none; border-radius: var(--r-m); background: transparent; color: inherit; font-size: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.under-open:hover { background: var(--panel-raised); }
+.under-bad { color: var(--error-text); }
+.under-row { grid-template-columns: 16px 16px minmax(0, 1fr) auto 96px; padding-left: 32px; }
+.under-row .tree-icon { color: var(--text-faint); }
+.under-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-l); font-size: var(--fs-sm); }
+.under-empty .link-btn { margin-left: -6px; }
+.ah-done.under-done { flex-direction: column; align-items: flex-start; gap: 6px; }
+.under-done .link-btn:first-child { margin-left: -6px; }
 /* The box draws the focus, not the input inside it (the global field focus ring). */
 .fbox .fbox-input, .fbox .fbox-input:focus, .fbox .fbox-input:focus-visible { border: none; outline: none; box-shadow: none; background: transparent; }
 

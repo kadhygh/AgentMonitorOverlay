@@ -7,6 +7,7 @@ import type { ChatFileRoutes } from "./chatfiles.js";
 import type { CliRoutes } from "./cli.js";
 import type { DataRoutes } from "./datamgmt.js";
 import type { AutoArchived, RetentionRoutes } from "./retention.js";
+import type { UnderRoutes } from "./archive-under.js";
 import type { DutyRoutes } from "./duty.js";
 import type { LocalMailRoutes } from "./localmail.js";
 import type { FileRoutes } from "./files.js";
@@ -955,6 +956,7 @@ export interface HostRoutes
     QuestionRoutes,
     RemoteRoutes,
     RetentionRoutes,
+    UnderRoutes,
     ViewPackRoutes {
   "GET /api/state": { req: void; res: StateSnapshot };
   /**

@@ -154,6 +154,23 @@
       "next": ["studio/plans/done/stage-16.md"]
     },
     {
+      "id": "studio.archiveUnder",
+      "label": "归档做完的子会话（一批子会话一起归档、一起恢复）",
+      "aliases": ["归档子会话", "批量归档会话", "归档做完的子会话", "archive-under", "ArchiveUnder", "UnderArchive", "session_archive", "olderThanDays", "一起归档", "全部恢复", "会话行右键", "session-row-menu", "R5-4"],
+      "category": "ui",
+      "purpose": "一个会话还在用、下面挂着很多做完的子会话时，一次归档一批（2026-12-09 用户定，R5-4）：会话列表行右键、会话头 ⋯ 的「归档做完的子会话…」开小窗，按多久没动静挑（默认 3 天）。能动谁、默认勾谁的规则在 protocol 的 archive-under.ts（小窗和工具共用），谁还在用由 Host 的 retention 判断（和自动归档同一份）。一批共用同一个 archivedAt，「已归档」里靠它合成一行、「全部恢复」。工具：session_archive、desk_session_archive 带 under + olderThanDays，范围和单个归档一样，只返回个数。单个归档走 runtime 的 archive / unarchive，一批走 store.setArchived 加 runtime 的 putAway / takeBack。",
+      "anchors": [
+        { "label": "挑选规则（纯函数）", "path": "studio/packages/protocol/src/archive-under.ts", "anchor": "export function underChosen" },
+        { "label": "归档和恢复一批（Host）", "path": "studio/packages/host/src/features/retention/under.ts", "anchor": "export class UnderArchive" },
+        { "label": "谁还在用", "path": "studio/packages/host/src/features/retention/service.ts", "anchor": "inUse" },
+        { "label": "工具能动的范围", "path": "studio/packages/host/src/features/sessions/service.ts", "anchor": "underScope" },
+        { "label": "小窗", "path": "studio/packages/ui/src/task/ArchiveUnder.tsx", "anchor": "export function ArchiveUnder" },
+        { "label": "行的右键菜单、「一起归档了 N 个」", "path": "studio/packages/ui/src/task/SessionTree.tsx", "anchor": "archived-batch" }
+      ],
+      "next": ["studio/plans/done/archive-subsessions.md"],
+      "related": ["studio.sessions", "studio.taskList", "studio.desk"]
+    },
+    {
       "id": "studio.taskList",
       "label": "任务列表、筛选框、快捷标签、归档助手、自动命名",
       "aliases": ["任务列表", "列表", "list", "TaskList", "筛选", "filter", "快捷标签", "quickFilters", "钉住", "pinnedTasks", "归档助手", "整理", "showBoard", "显示看板", "自动命名", "auto-title", "autoTitle", "起名", "会话行", "最新一句", "sessionLatest", "本机 Claude Code", "本机 Codex", "askOnce", "任务标记", "标记", "主控标", "远程标", "值守标", "TASK_MARKS", "TaskMarks", "lead-badge", "duty-chip", "remote-badge", "会话排序", "按回复排"],

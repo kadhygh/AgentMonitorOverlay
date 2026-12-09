@@ -566,6 +566,12 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return this.f.sessions.archive(s.id);
   }
 
+  /** desk_session_archive's `under` (R5-4): which sessions the caller may archive — as one by one. */
+  underScope(fromId: Id): (s: Session) => boolean {
+    const { squad } = this.caller(fromId, "session_archive");
+    return (s) => !squad || !this.isDispatch(s.id);
+  }
+
   async archiveTask(fromId: Id, input: { taskId?: unknown; stop?: unknown }): Promise<Task> {
     const { session: from } = this.caller(fromId, "task_archive");
     if (typeof input.taskId !== "string") throw new HostError("bad_request", "taskId is required");

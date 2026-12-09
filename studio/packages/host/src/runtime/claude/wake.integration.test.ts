@@ -186,6 +186,24 @@ describe("ClaudeRuntime: loop and usage limits", () => {
     expect(session(child.id).status).toBe("completed");
   }, 120_000);
 
+  it("an agent resumed after its session was archived runs and ends there, still archived (R5-4)", async () => {
+    const s = await started("resume archived agent");
+    const child = store.createSession({ taskId: task.id, topicId: null, parentId: s.id, kind: "sub", runtime: "claude", profileId: "claude-mock", workspaceId: workspace.id, title: "旧的子 agent", status: "completed", writer: "workbench", runtimeRef: `${s.runtimeRef}/agent/toolu_old` });
+    const sub = join(claudeHome, "projects", "test-dir", s.runtimeRef!, "subagents");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, "agent-b7.meta.json"), JSON.stringify({ agentType: "general-purpose", description: "旧的子 agent", toolUseId: "toolu_old" }));
+    await runtime.putAway(store.setArchived([child.id], true));
+    expect(alive(s.id)).toBe(true);
+    feed(s.id, assistant([{ type: "tool_use", id: "toolu_again", name: "SendMessage", input: { to: "b7", summary: "resume", message: "再查一遍" } }]));
+    feed(s.id, toolResult("toolu_again", "{\"success\":true}", { success: true, message: "Resuming agent b7", resumedAgentId: "b7" }));
+    expect(session(child.id)).toMatchObject({ status: "running", archivedAt: expect.any(String) });
+    feed(s.id, { ...assistant([{ type: "text", text: "查完了" }]), parent_tool_use_id: "toolu_old" });
+    expect(agentTexts(child.id)).toContain("查完了");
+    feed(s.id, { type: "system", subtype: "task_notification", task_id: "b7", tool_use_id: "toolu_again", status: "completed", summary: "finished" });
+    expect(session(child.id)).toMatchObject({ status: "completed", archivedAt: expect.any(String) });
+    feed(s.id, result());
+  }, 120_000);
+
   it("counts what a subagent spends, once per model call, in its child session and on the parent's row (2026-10-17)", async () => {
     const s = await started("sub usage");
     feed(s.id, assistant([{ type: "tool_use", id: "toolu_agent", name: "Agent", input: { description: "装甲车迁移", prompt: "迁移装甲车" } }]));

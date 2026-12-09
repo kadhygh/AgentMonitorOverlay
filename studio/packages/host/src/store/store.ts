@@ -529,6 +529,23 @@ export class Store extends DocumentStore {
     });
   }
 
+  /**
+   * Exactly these sessions archived, or restored, at one time (归档做完的子会话, R5-4): the shared `archivedAt` is what makes
+   * them a batch in 已归档. updatedAt stays: putting old ones away, or back, is no activity of theirs or of their task.
+   */
+  setArchived(ids: readonly Id[], archived: boolean): Session[] {
+    return this.transaction(() => {
+      const at = archived ? this.timestamp() : null;
+      return ids.flatMap((id) => {
+        const s = this.getSession(id);
+        if (!s || !!s.archivedAt === archived) return [];
+        const writer = archived ? "archived" : "workbench";
+        this.db.prepare("UPDATE sessions SET archived_at = ?, writer = ? WHERE id = ?").run(at, writer, id);
+        return [{ ...s, archivedAt: at, writer } satisfies Session];
+      });
+    });
+  }
+
   // Permanent deletion (数据管理, 2026-10-14)
 
   /**

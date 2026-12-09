@@ -109,6 +109,10 @@ export interface SessionRuntimeApi {
   fork(sessionId: Id, spec?: ForkSpec): Promise<Session>;
   archive(sessionId: Id): Promise<Session[]>;
   unarchive(sessionId: Id): Promise<Session[]>;
+  /** After sessions of its were archived in the store: closes what they have open (archive, and a batch at once, R5-4). */
+  putAway(sessions: readonly Session[]): Promise<void>;
+  /** After they were restored there: what it takes to go on with them. */
+  takeBack(sessions: readonly Session[]): Promise<void>;
   /**
    * Deletes the CLI's own record of a session Studio has deleted (R4-19); fine when it is gone already. Throws
    * RecordInUse when the CLI still needs it, anything else when it could not be asked.
@@ -323,6 +327,20 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   }
   unarchive(sessionId: Id) {
     return this.forSession(sessionId).unarchive(sessionId);
+  }
+  async putAway(sessions: readonly Session[]): Promise<void> {
+    for (const [r, own] of this.byOwner(sessions)) await r.putAway(own);
+  }
+  async takeBack(sessions: readonly Session[]): Promise<void> {
+    for (const [r, own] of this.byOwner(sessions)) await r.takeBack(own);
+  }
+  private byOwner(sessions: readonly Session[]): Map<SessionRuntimeApi, Session[]> {
+    const out = new Map<SessionRuntimeApi, Session[]>();
+    for (const s of sessions) {
+      const r = this.forSession(s.id);
+      out.set(r, [...(out.get(r) ?? []), s]);
+    }
+    return out;
   }
   async forget(record: CliRecord): Promise<void> {
     await this.byRuntime(record.runtime).forget?.(record);

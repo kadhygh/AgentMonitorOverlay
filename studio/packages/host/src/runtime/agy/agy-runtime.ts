@@ -648,13 +648,19 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async archive(sessionId: Id): Promise<Session[]> {
     const changed = this.archiveTree(sessionId);
-    for (const s of changed) await this.release(s.id);
+    await this.putAway(changed);
     return changed;
+  }
+
+  async putAway(sessions: readonly Session[]): Promise<void> {
+    for (const s of sessions) await this.release(s.id);
   }
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
   }
+
+  async takeBack(): Promise<void> {}
 
   /** Its accounts share one folder of conversations, the default one's (accounts.ts). */
   async forget({ ref }: CliRecord): Promise<void> {

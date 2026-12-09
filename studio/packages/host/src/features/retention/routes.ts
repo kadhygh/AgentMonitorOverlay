@@ -18,5 +18,9 @@ export function retentionRoutes(service: HostService): Route[] {
       service.retention.drafts(obj(body).sessionIds);
       return { ok: true as const };
     }),
+    // 归档做完的子会话 (R5-4). Not for a remote task's copy: its sessions are archived on its own computer.
+    route("GET /api/sessions/:id/under", ({ params }) => ({ entries: service.retention.under.entries(params.id!) })),
+    route("POST /api/sessions/:id/under/archive", ({ params, body }) => service.retention.under.archive(params.id!, obj(body))),
+    route("POST /api/sessions/restore", ({ body }) => service.retention.under.restore(obj(body).ids)),
   ];
 }

@@ -529,13 +529,19 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
 
   async archive(sessionId: Id): Promise<Session[]> {
     const changed = this.archiveTree(sessionId);
-    for (const s of changed) await this.release(s.id);
+    await this.putAway(changed);
     return changed;
+  }
+
+  async putAway(sessions: readonly Session[]): Promise<void> {
+    for (const s of sessions) await this.release(s.id);
   }
 
   async unarchive(sessionId: Id): Promise<Session[]> {
     return this.unarchiveTree(sessionId);
   }
+
+  async takeBack(): Promise<void> {}
 
   /** DSH has no way to delete a session: its log's folder, and what it keeps read of it, in Studio's own DSH home. */
   async forget({ ref }: CliRecord): Promise<void> {

@@ -262,8 +262,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
       setSelected(s.id);
     });
   const restore = (id: string) => run(() => call(link, "POST /api/sessions/:id/unarchive", { id }), () => setSelected(id));
+  const restoreAll = (ids: string[]) => run(() => call(link, "POST /api/sessions/restore", {}, { ids }), (r) => setToast({ text: `已恢复 ${r.restored} 个会话` }));
   const archive = (id: string) =>
-    run(() => call(link, "POST /api/sessions/:id/archive", { id }), () => {
+    run(() => call(link, "POST /api/sessions/:id/archive", { id }), (gone) => {
+      // Another row of the list, by its right-click: the one in front stays.
+      if (id !== selected && !gone.some((s) => s.id === selected)) return;
       const next = own.find((s) => !s.archivedAt && s.id !== id && s.parentId !== id);
       setSelected(next?.id ?? null);
     });
@@ -643,6 +646,8 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
             onReorder={(order) => call(link, "PUT /api/tasks/:id/session-order", { id: task.id }, { order })}
             reorderBlocked={orderOff}
             onRestore={(id) => void restore(id)}
+            onRestoreAll={(ids) => void restoreAll(ids)}
+            onArchive={(id) => void archive(id)}
             unread={unread}
           />
         )}

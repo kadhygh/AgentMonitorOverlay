@@ -100,12 +100,13 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
       name: "session_archive",
       title: "归档会话",
       description:
-        "Archive a session you started with session_start (its id from session_start or session_tree), at once (no approval), when its work is done — as the person's 归档 in the session list: its branches and subagents go with it, and the person can unarchive it there. Only sessions you started: not yourself, not the person's, not another session's, not one you opened forPerson. One still in a turn (running, or waiting on an approval or an answer) is refused, since archiving cuts the turn off; stop: true stops it first and archives it.",
-      inputSchema: { sessionId: z.string(), stop: z.boolean().optional() },
+        "Archive a session you started with session_start, at once, when its work is done: its branches and subagents go with it; the person can unarchive it. Only sessions you started (not yourself, the person's, another session's, or forPerson ones). One still in a turn (running, or waiting on an approval or answer) is refused; stop: true stops it first. Or under (yourself or one you started) instead of sessionId: the finished subagents and delegated sessions below it, still for olderThanDays (default 3, 0 = any); branches, 小队 members and any at work stay; answers a count.",
+      inputSchema: { sessionId: z.string().optional(), under: z.string().optional(), olderThanDays: z.number().optional(), stop: z.boolean().optional() },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         writeAsync(caller, async (c) => {
+          if (args.under !== undefined) return service.retention.under.byTool(c.sessionId, args, (under) => service.sessions.underScope(c.sessionId, under));
           const archived = await service.sessions.archivePeer(c.sessionId, args);
           return { archived: archived.map((s) => ({ sessionId: s.id, title: s.title, kind: s.kind })), note: "已归档；人可以在任务的会话列表里取消归档。" };
         }),

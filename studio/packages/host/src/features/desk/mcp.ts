@@ -64,11 +64,11 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
     {
       name: "desk_session_archive",
       title: "工作台：归档会话",
-      description: "调度, or a 领队 given it: archive a session of any task when its work is done (the person can unarchive it). One still in a turn is refused; stop: true stops it first.",
-      inputSchema: { sessionId: z.string(), stop: z.boolean().optional() },
+      description: "调度, or a 领队 given it: archive a session of any task when its work is done (the person can unarchive it). One still in a turn is refused; stop: true stops it first. Or under (a session id) instead of sessionId: the finished subagents and delegated sessions below it, still for olderThanDays (default 3, 0 = any); branches, 小队 members and any at work stay; answers a count.",
+      inputSchema: { sessionId: z.string().optional(), under: z.string().optional(), olderThanDays: z.number().optional(), stop: z.boolean().optional() },
       readOnly: false,
       autoApprove: true,
-      run: (args) => writeAsync(caller, (c) => service.desk.archiveSession(c.sessionId, args)),
+      run: (args) => writeAsync(caller, async (c) => (args.under !== undefined ? service.retention.under.byTool(c.sessionId, args, () => service.desk.underScope(c.sessionId)) : service.desk.archiveSession(c.sessionId, args))),
     },
     {
       name: "desk_task_archive",

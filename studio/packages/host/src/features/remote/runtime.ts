@@ -54,6 +54,9 @@ export class RemoteRuntime extends EventEmitter<RuntimeEvents> implements Sessio
   unarchive(sessionId: Id): Promise<Session[]> {
     return this.copies().archive(sessionId, false);
   }
+  /** A copy is archived on A, one by one: never in a batch here. */
+  async putAway(): Promise<void> {}
+  async takeBack(): Promise<void> {}
   respondApproval(sessionId: Id, approvalId: string, decision: ApprovalDecision): Promise<void> {
     return this.copies().approve(sessionId, approvalId, decision);
   }

@@ -223,6 +223,12 @@ describe("工作台", () => {
     await expect(service.desk.archiveSession(lead.id, { sessionId: lead.id })).rejects.toThrow(/不能归档你自己/);
     await expect(service.desk.archiveTask(lead.id, { taskId: deskTask.id })).rejects.toThrow(/工作台主控自己的任务/);
     await until(() => !["running"].includes(store.getSession(other.id)!.status));
+    // Many at once (R5-4): what hangs under any session, for those who may archive it; never the 调度's, for a 领队.
+    const sub = (parent: Session) => store.createSession({ ...parent, id: undefined as never, parentId: parent.id, kind: "sub", status: "completed", runtimeRef: null });
+    const below = sub(worker);
+    await expect(service.retention.under.byTool(worker.id, { under: worker.id }, () => service.desk.underScope(worker.id))).rejects.toThrow(/只有调度/);
+    expect(await service.retention.under.byTool(lead.id, { under: worker.id, olderThanDays: 0 }, () => service.desk.underScope(lead.id))).toEqual({ archived: 1, skipped: 0, reasons: {} });
+    expect([below, worker].map((s) => !!store.getSession(s.id)!.archivedAt)).toEqual([true, false]);
     await service.desk.archiveSession(lead.id, { sessionId: other.id, stop: true });
     expect(store.getSession(other.id)!.archivedAt).toBeTruthy();
     await until(() => !["running"].includes(store.getSession(session!.id)!.status));

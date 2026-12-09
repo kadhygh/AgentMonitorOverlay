@@ -9,6 +9,7 @@ import { showToast } from "../lib/toast.js";
 import type { CopyStatus } from "../remote/remote.js";
 import { CoworkBar, CoworkJoinDialog, useCoworkJoined } from "../teamrelay/Cowork.js";
 import { mainSessionId } from "../viewer/owner.js";
+import { ArchiveUnder, canArchiveUnder, RESTORE_IN_DATA, RESTORE_IN_LIST } from "./ArchiveUnder.js";
 import { SessionBanners, SessionHead } from "./SessionHead.js";
 import { forkOffOf, sessionRuntime } from "./SessionThread.js";
 import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } from "./TodoBindDialog.js";
@@ -61,6 +62,8 @@ export function SessionBar({
   const joined = useCoworkJoined(link);
   // 拉进协作 (2026-11-23): the session whose dialog is open (the task page shows another in the same bar).
   const [coworking, setCoworking] = useState<string | null>(null);
+  /** 归档做完的子会话 (R5-4): the session whose window is open. */
+  const [tidying, setTidying] = useState<string | null>(null);
   /** 绑定到待办 (问题 #10): the 便签's 待办 to pick from. */
   const [todoBind, setTodoBind] = useState<{ view: TodoView; target: TodoBindTarget } | null>(null);
   // The task page has Review in its own head, for the task's project.
@@ -88,6 +91,7 @@ export function SessionBar({
         {...(forkRuntime ? { forkRuntime } : {})}
         {...(forkOff ? { forkOff } : {})}
         onError={onError}
+        {...(!task?.archivedAt && canArchiveUnder(session, sessions) ? { onArchiveUnder: () => setTidying(id) } : {})}
         {...(repo ? { onReview: () => openReview({ workspaceId: session.workspaceId, sessionId: mainSessionId(sessions, id) }) } : {})}
         {...(task && !copy && canBindTodo() ? { onBindTodo: () => void loadTodoForBind().then((view) => view && setTodoBind({ view, target: { taskId: task.id, taskTitle: task.title, sessionId: id, sessionTitle: session.title } })) } : {})}
         {...(here ? { onCowork: () => setCoworking(id), onAskFirst: (askFirst: boolean) => void run(() => call(link, "PATCH /api/sessions/:id", { id }, { askFirst })) } : {})}
@@ -109,6 +113,7 @@ export function SessionBar({
           }}
         />
       )}
+      {tidying === id && <ArchiveUnder link={link} session={session} restoreWhere={page.compact ? RESTORE_IN_DATA : RESTORE_IN_LIST} onClose={() => setTidying(null)} />}
       {todoBind && <TodoBindDialog view={todoBind.view} target={todoBind.target} onClose={() => setTodoBind(null)} />}
     </>
   );

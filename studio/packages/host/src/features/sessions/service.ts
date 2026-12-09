@@ -747,15 +747,34 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     return this.renameSession(id, title);
   }
 
+  /**
+   * The sessions session_archive may take. A 小队's 领队 archives its own 队员 too, those it opened for the person among them
+   * (R3-4 第二批 c: the AMO 维护 领队 could only ask the person to).
+   */
+  private mayArchive(from: Session, s: Session): boolean {
+    return startedPeer(from, s) || memberOfLead(this.store, s.id, from.id);
+  }
+
+  /**
+   * session_archive's `under` (R5-4): the caller itself or a session it may archive, and which of what hangs there the
+   * batch may take — its own subagents and branches, the sessions it may archive, and what goes with those.
+   */
+  underScope(fromSessionId: Id, under: string): (s: Session) => boolean {
+    const from = this.requireSession(fromSessionId);
+    const root = this.store.getSession(under);
+    if (!root || (root.id !== from.id && !this.mayArchive(from, root))) throw new HostError("bad_request", `会话 ${under} 不是你用 session_start 开的，不能归档它下面的：under 只能是你自己（${from.id}），或你自己开的会话。`);
+    return (s) => {
+      for (let x: Session | undefined = s; x; x = x.parentId ? this.store.getSession(x.parentId) : undefined) if (x.id === from.id || this.mayArchive(from, x)) return true;
+      return false;
+    };
+  }
+
   async archivePeer(fromSessionId: Id, input: { sessionId?: unknown; stop?: unknown }): Promise<Session[]> {
     const from = this.requireSession(fromSessionId);
     if (typeof input.sessionId !== "string" || !input.sessionId) throw new HostError("bad_request", "sessionId is required");
     if (input.sessionId === from.id) throw new HostError("bad_request", "不能归档你自己：只能归档你用 session_start 开的会话。");
     const s = this.store.getSession(input.sessionId);
-    // A 小队's 领队 archives its own 队员 too, those it opened for the person among them (R3-4 第二批 c: the AMO 维护 领队
-    // could only ask the person to).
-    const own = !!s && (startedPeer(from, s) || memberOfLead(this.store, s.id, from.id));
-    if (!s || !own) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能归档：只能归档你自己开的会话，或者你是小队领队时你小队的队员（人开的、别的会话开的、forPerson 开给人的都不行）。`);
+    if (!s || !this.mayArchive(from, s)) throw new HostError("bad_request", `会话 ${input.sessionId} 不是你用 session_start 开的，不能归档：只能归档你自己开的会话，或者你是小队领队时你小队的队员（人开的、别的会话开的、forPerson 开给人的都不行）。`);
     if (s.archivedAt) throw new HostError("bad_request", `会话 ${s.id} 已经归档了`);
     if (busy(s) && input.stop !== true) throw new HostError("conflict", `会话「${s.title || s.id}」还在跑（${s.status}），归档会打断它这一轮：等它做完再归档，或者带 stop: true 停掉它再归档。`);
     if (busy(s)) await this.interrupt(s.id).catch(() => undefined);
