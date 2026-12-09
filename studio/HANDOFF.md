@@ -64,7 +64,7 @@
 | Gemini（agy） | 12-09 起是常规渠道（R5-18，不再在测试功能里）。真模型那一段暂停，等用户有第二个 Google 账号；待验证的在 `plans/agy.md` |
 | AMO MCP 瘦身 | 第一批（工具按组给）在 master；说明写短、界面和模板没做（`plans/mcp-size.md`） |
 | 中转「传文件」 | 做完；两台真电脑之间、大文件、断网续传没试过，等用户用（`plans/done/relay-file-transfer.md`） |
-| 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/remote-machine.md`，待确认、没开工 |
+| 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/later/remote-machine.md`，12-09 照成品谈了一轮后用户定以后推进（先用一周、先铺好底层），没开工 |
 | Android | 工程在 `mobile/`；真手机和 Tailscale 实网没测（`plans/done/android-studio.md`） |
 | iOS | 等 App Store Connect API Key；打包机上 LaunchAgent 的残留等用户点头删（`plans/ios.md`） |
 | AMO 平台 | `plans/amo-lan-platform.md`。「用完整包更新」没在用户机器上真点过；展示站统一的更新记录页没做 |

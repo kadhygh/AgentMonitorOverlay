@@ -126,7 +126,7 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
 
   /**
    * `tail`: only the last that many (0: all), and the questions and approvals still waiting from before them. `beforeSeq`
-   * (2026-12-08, scrolling up a long conversation: plans/remote-machine.md): only items before that seq, with `tail` the
+   * (2026-12-08, scrolling up a long conversation: plans/later/remote-machine.md): only items before that seq, with `tail` the
    * last that many of those and nothing besides (who scrolls up has the waiting ones already). With `afterSeq` too: the
    * items between the two. Without `beforeSeq`, `tail` goes by itself and `afterSeq` does not count, as it always did.
    */

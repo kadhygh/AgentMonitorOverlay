@@ -135,7 +135,7 @@
 
 不做页面直接调 AMO：页面是 AI 写的，你点的和脚本自己点的分不出来，还得再管一份授权。
 
-### 和整机远程（`plans/remote-machine.md`）碰到的
+### 和整机远程（`plans/later/remote-machine.md`）碰到的
 
 只列出来，等那边定了再谈：
 
