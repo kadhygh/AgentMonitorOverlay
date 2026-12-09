@@ -88,7 +88,7 @@ describe("tool groups", () => {
     const grouped = TOOL_GROUPS.flatMap((g) => g.tools);
     expect(new Set(grouped).size).toBe(grouped.length);
     expect(names.filter((n) => !grouped.includes(n) && !GIVEN_AS_BEFORE.includes(n))).toEqual([]);
-    // (Those given as before come only with a 白板 or 脉络, behind 测试功能: not made for this caller.)
+    // (Those given as before come only with a 白板, behind 测试功能: not made for this caller.)
     expect(grouped.filter((n) => !names.includes(n))).toEqual([]);
     expect(names).not.toContain("cowork_conclude");
     // amo_tools runs unasked in Codex too.

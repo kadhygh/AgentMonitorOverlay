@@ -438,7 +438,7 @@ test("设置 in groups (R4-10): the arrows go through them all; 测试功能 lis
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "设置" }).click();
   // Opened on the page it was on: its tab is scrolled to; the first one is reached with the arrows.
-  await expect(tabs("测试功能").filter({ hasText: "脉络" })).toBeInViewport({ ratio: 1 });
+  await expect(tabs("测试功能").filter({ hasText: "白板" })).toBeInViewport({ ratio: 1 });
   await expect(tabs("常用").first()).not.toBeInViewport();
   await shot("small");
   await tabs("测试功能").last().click();
