@@ -23,6 +23,8 @@ export const PROJECT_GROUPS_KEY = "settings:project-groups";
 export const TOPIC_GROUPS_KEY = "settings:topic-groups";
 /** 任务列表 (2026-12-01, plans/done/task-list.md): the 看板 tab shown, 快捷标签, 钉住的任务, 自动命名. */
 export const SHOW_BOARD_KEY = "settings:show-board";
+/** The left column's 专题, 小队 and 项目, in order (R5-10): JSON list of NavSection. */
+export const NAV_SECTIONS_KEY = "settings:nav-sections";
 export const QUICK_FILTERS_KEY = "settings:quick-filters";
 export const PINNED_TASKS_KEY = "settings:pinned-tasks";
 export const AUTO_TITLE_KEY = "settings:auto-title";

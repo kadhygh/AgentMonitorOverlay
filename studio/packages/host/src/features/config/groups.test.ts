@@ -94,3 +94,15 @@ describe("专题分组 (2026-10-27)", () => {
     expect(() => service.config.updateSettings({ topicGroups: "x" })).toThrow(/topicGroups/);
   });
 });
+
+describe("左栏的顺序 (R5-10)", () => {
+  it("is 专题、小队、项目 until set; only the three, once each", () => {
+    expect(service.config.settings().navSections).toEqual(["topic", "squad", "project"]);
+    service.config.updateSettings({ navSections: ["project", "squad", "topic"] });
+    expect(service.config.settings().navSections).toEqual(["project", "squad", "topic"]);
+    for (const bad of [["project", "topic"], ["topic", "topic", "project"], ["topic", "squad", "project", "x"], "topic", null]) {
+      expect(() => service.config.updateSettings({ navSections: bad })).toThrow(/navSections/);
+    }
+    expect(service.config.settings().navSections).toEqual(["project", "squad", "topic"]);
+  });
+});

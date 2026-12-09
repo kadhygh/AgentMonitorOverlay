@@ -471,6 +471,8 @@ export interface StudioSettings {
   projectGroups: ProjectGroup[];
   /** 专题分组 (2026-10-27): the left column's topic groups, in order, like the project groups. */
   topicGroups: TopicGroup[];
+  /** The left column's 专题, 小队 and 项目, top to bottom (R5-10, 2026-12-09); always all of NAV_SECTIONS. */
+  navSections: NavSection[];
   /** 设置 → 子会话 (2026-10-26): notes on models as sub-sessions, for the main model. */
   subsessionNotes: SubsessionNote[];
   /** 任务列表 (2026-12-01): the 看板 tab is shown (设置 → 任务); the list is always there. */
@@ -483,6 +485,20 @@ export interface StudioSettings {
   autoTitle: AutoTitleSettings;
   /** 自动归档 (R4-19): what it took, for the task list's 撤销; null or absent: nothing to show. */
   autoArchived?: AutoArchived | null;
+}
+
+/**
+ * The left column's three blocks (R5-10, 2026-12-09; the user: 专题在最上，然后是小队，再后面才是项目，设置里可以加一个手动拖顺序),
+ * in their default order. 小队 shows only while 测试功能「工作台」 is on.
+ */
+export const NAV_SECTIONS = ["topic", "squad", "project"] as const;
+export type NavSection = (typeof NAV_SECTIONS)[number];
+export const NAV_SECTION_LABEL: Record<NavSection, string> = { topic: "专题", squad: "小队", project: "项目" };
+/** A saved order as a whole one: known blocks once each, those it lacks where the default has them. */
+export function navSectionOrder(saved: readonly unknown[] | null | undefined): NavSection[] {
+  const known = [...new Set((saved ?? []).filter((s): s is NavSection => (NAV_SECTIONS as readonly unknown[]).includes(s)))];
+  for (const [i, s] of NAV_SECTIONS.entries()) if (!known.includes(s)) known.splice(Math.min(i, known.length), 0, s);
+  return known;
 }
 
 /**
@@ -1069,7 +1085,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
+  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; /** R5-10: all three, in order. */ navSections?: NavSection[]; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
   /** 自动命名 → 试一下 (2026-12-01): names a sample conversation with these settings (the saved ones for what is left out). */
   "POST /api/auto-title/try": { req: Partial<AutoTitleSettings>; res: { title: string; ms: number } };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */

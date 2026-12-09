@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { AUTO_TITLE_DEFAULTS, MAX_PINNED_TASKS, MAX_QUICK_FILTERS, QUICK_FILTER_NAME_MAX, QUICK_FILTER_TEXT_MAX, type AutoTitleSettings, type FilterChip, type QuickFilter } from "@amo-studio/protocol";
 import { mergeAutoTitle } from "../../core/auto-title-settings.js";
-import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
+import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, NAV_SECTIONS, navSectionOrder, type NavSection, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
 import { autoCompactUnset, readAutoCompact, readAutoCompactProfiles, writeAutoCompact, writeAutoCompactProfiles } from "../../runtime/compact.js";
 import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
@@ -10,7 +10,7 @@ import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/mod
 import { readAutoArchived } from "../../core/retention.js";
 import { newId } from "../../store/store.js";
 import { CredentialError, type CredentialStore } from "../../runtime/credentials.js";
-import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, QUICK_FILTERS_KEY, PINNED_TASKS_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
+import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, NAV_SECTIONS_KEY, QUICK_FILTERS_KEY, PINNED_TASKS_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
 
 /** JSON from the key-value store, or `fallback` when absent or unreadable. */
 function readJson(raw: string | undefined, fallback: unknown): unknown {
@@ -56,6 +56,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       quickModels: this.quickModels(),
       projectGroups: this.projectGroups(),
       topicGroups: this.topicGroups(),
+      navSections: this.navSections(),
       subsessionNotes: this.subsessionNotes(),
       showBoard: this.store.getKv(SHOW_BOARD_KEY)?.value !== "0",
       quickFilters: this.quickFilters(),
@@ -256,6 +257,15 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
   }
 
   /** 专题分组 (2026-10-27), as saved (the UI leaves out topics that are gone or archived). */
+  private navSections(): NavSection[] {
+    try {
+      const v = JSON.parse(this.store.getKv(NAV_SECTIONS_KEY)?.value ?? "[]") as unknown;
+      return navSectionOrder(Array.isArray(v) ? v : []);
+    } catch {
+      return navSectionOrder([]);
+    }
+  }
+
   private topicGroups(): TopicGroup[] {
     try {
       const v = JSON.parse(this.store.getKv(TOPIC_GROUPS_KEY)?.value ?? "[]") as unknown;
@@ -360,7 +370,7 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; subsessionNotes?: unknown; showBoard?: unknown; quickFilters?: unknown; pinnedTasks?: unknown; autoTitle?: unknown }): StudioSettings {
+  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; navSections?: unknown; subsessionNotes?: unknown; showBoard?: unknown; quickFilters?: unknown; pinnedTasks?: unknown; autoTitle?: unknown }): StudioSettings {
     if (input.showBoard !== undefined) {
       if (typeof input.showBoard !== "boolean") throw new HostError("bad_request", "showBoard must be true or false");
       this.store.setKv(SHOW_BOARD_KEY, input.showBoard ? "1" : "0");
@@ -375,6 +385,11 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
     if (input.subsessionNotes !== undefined) this.store.setKv(SUBSESSION_NOTES_KEY, JSON.stringify(this.checkSubsessionNotes(input.subsessionNotes)));
     if (input.projectGroups !== undefined) this.store.setKv(PROJECT_GROUPS_KEY, JSON.stringify(this.checkProjectGroups(input.projectGroups)));
     if (input.topicGroups !== undefined) this.store.setKv(TOPIC_GROUPS_KEY, JSON.stringify(this.checkTopicGroups(input.topicGroups)));
+    if (input.navSections !== undefined) {
+      const list = input.navSections;
+      if (!Array.isArray(list) || list.length !== NAV_SECTIONS.length || navSectionOrder(list).join() !== list.join()) throw new HostError("bad_request", `navSections 要把 ${NAV_SECTIONS.join("、")} 各写一次`);
+      this.store.setKv(NAV_SECTIONS_KEY, JSON.stringify(list));
+    }
     if (input.quickModels !== undefined) {
       const list = input.quickModels;
       if (!Array.isArray(list) || list.length > MAX_QUICK_MODELS) throw new HostError("bad_request", `quickModels must be a list of at most ${MAX_QUICK_MODELS}`);

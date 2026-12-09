@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AUTO_TITLE_DEFAULTS, AUTO_TITLE_EXTRA_MAX, AUTO_TITLE_LOCAL, AUTO_TITLE_MAX_CHARS, isAutoTitleLocal, type AutoTitleSettings, type ModelChannel, type StudioSettings } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useChannels } from "./ChannelsSection.js";
+import { NavSectionsSetting } from "./NavSectionsSetting.js";
 
 // 设置 → 任务 (2026-12-01, plans/done/task-list.md): 显示看板 (the list is the home page; the board's tab can go) and 自动命名
 // (a weak model of a channel names a task's session and the task after the first turn; the session's ⋯ has 自动命名).
@@ -51,6 +52,7 @@ export function TasksPage({ link, settings }: { link: HostLink; settings: Studio
           </span>
         </label>
       </section>
+      <NavSectionsSetting link={link} saved={settings?.navSections} onError={setError} />
       <AutoTitleSection link={link} saved={settings?.autoTitle ?? AUTO_TITLE_DEFAULTS} onError={setError} />
       {error && (
         <span className="form-error" role="alert" data-testid="tasks-settings-error">

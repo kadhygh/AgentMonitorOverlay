@@ -7,11 +7,15 @@ import { personName, squadNow, squadWords } from "./model.js";
 import { useTracked } from "../focus/pins.js";
 import { SQUAD_NAME_MAX, TrackedMark } from "./parts.js";
 import { NameField } from "../task/EditableName.js";
+import type { NavSectionDrag } from "../board/ScopeNav.js";
 
 const FOLD_KEY = "amo.navSquadsFolded";
 
-/** 「小队」 in the left column, over 专题 and 项目: each with how many of it wait for the person. Folded it keeps those, and the one in front. */
-export function NavSquads({ squads, sessions, current, onOpen, onNew, onRename }: { squads: readonly SquadView[]; sessions: readonly Session[]; /** The 小队 in front. */ current: string | null; onOpen(squadId: string): void; onNew(): void; onRename(squadId: string, name: string): void }) {
+/**
+ * 「小队」 in the left column, between 专题 and 项目 unless the person moved it (R5-10: `drag`, the left column's): each with
+ * how many of it wait for the person. Folded it keeps those, and the one in front.
+ */
+export function NavSquads({ squads, sessions, current, onOpen, onNew, onRename, drag }: { drag?: NavSectionDrag; squads: readonly SquadView[]; sessions: readonly Session[]; /** The 小队 in front. */ current: string | null; onOpen(squadId: string): void; onNew(): void; onRename(squadId: string, name: string): void }) {
   const acked = useStuckAcks();
   const tracking = useTracked();
   const [folded, setFolded] = useState(() => readStored(FOLD_KEY) === "1");
@@ -20,8 +24,8 @@ export function NavSquads({ squads, sessions, current, onOpen, onNew, onRename }
   const all = squads.map((q) => squadNow(q, sessions, acked));
   const shown = folded ? all.filter((n) => n.needs.length || n.squad.id === current || n.squad.id === renaming) : all;
   return (
-    <section className="nav-section-box" aria-label="小队" data-testid="nav-squads">
-      <div className="nav-head">
+    <section className="nav-section-box" aria-label="小队" data-testid="nav-squads" {...drag?.box}>
+      <div className="nav-head" {...drag?.head}>
         <button
           type="button"
           className="nav-fold"

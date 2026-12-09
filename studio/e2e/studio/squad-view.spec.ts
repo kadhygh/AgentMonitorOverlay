@@ -359,3 +359,39 @@ test("小队加到专题 (R5-10): picked on its page, its card on the topic's ca
   await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click();
   await expect(button).toHaveText("加到专题…");
 });
+
+test("左栏的顺序 (R5-10): 专题、小队、项目 by default; 设置 → 任务 moves them, every window follows", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api<Topic>("POST", "/api/topics", { title: "掉落表" });
+  const sections = page.locator(".nav-scroll > .nav-section-box");
+  // Without 工作台 there is no 小队 block.
+  await expect.poll(() => sections.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["专题", "项目"]);
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "你好" } });
+  await expect.poll(() => sections.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label"))), { timeout: 30_000 }).toEqual(["专题", "小队", "项目"]);
+  await expect(page.getByTestId("nav-squad")).toHaveCount(1, { timeout: 30_000 });
+
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("dialog", { name: "设置" }).getByRole("tab", { name: "任务", exact: true }).click();
+  const rows = page.getByTestId("nav-sections-row");
+  await expect(rows.locator(".settings-label")).toHaveText(["专题", "小队", "项目"]);
+  await expect(rows.first().getByTestId("nav-sections-up")).toBeDisabled();
+  await page.getByRole("button", { name: "小队上移" }).click();
+  await expect(rows.locator(".settings-label")).toHaveText(["小队", "专题", "项目"]);
+  await page.getByRole("button", { name: "项目上移" }).click();
+  await expect(rows.locator(".settings-label")).toHaveText(["小队", "项目", "专题"]);
+  await expect.poll(async () => (await studio!.api<{ navSections: string[] }>("GET", "/api/settings")).navSections).toEqual(["squad", "project", "topic"]);
+  await screenshot(app, "studio", "nav-sections-settings", page);
+  await dark(page, () => screenshot(app, "studio", "nav-sections-settings-dark", page));
+  await page.keyboard.press("Escape");
+  await expect.poll(() => sections.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["小队", "项目", "专题"]);
+  await screenshot(app, "studio", "nav-sections-left", page);
+  // Kept by the Host: so after a reload.
+  await page.reload();
+  await expect.poll(() => sections.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label"))), { timeout: 30_000 }).toEqual(["小队", "项目", "专题"]);
+});

@@ -137,7 +137,7 @@
     {
       "id": "studio.tasks",
       "label": "任务和看板",
-      "aliases": ["task", "TasksFeature", "看板", "board", "任务页", "说明", "交接", "handoff", "worktree", "项目", "工程", "project_add", "project_remove", "项目分组", "project_group_save"],
+      "aliases": ["task", "TasksFeature", "看板", "board", "任务页", "说明", "交接", "handoff", "worktree", "项目", "工程", "project_add", "project_remove", "项目分组", "project_group_save", "左栏顺序", "navSections"],
       "category": "host",
       "purpose": "任务（一个项目里的一件事，有自己的会话、看板列、说明、进度、交接）和项目、看板。Studio 从不替人建分支或合并（用户 10 月定）。项目：左栏右键「归档项目」= 任务和会话一起归档、文件夹不动；agent 用 project_add / project_remove / project_group_save / project_group_delete 加、移除项目和整理项目分组（每次人批准，2026-11-18），remove 就是归档项目，有会话在跑时拒绝。",
       "anchors": [
@@ -146,6 +146,8 @@
         { "label": "agent 移除项目的规则", "path": "studio/packages/host/src/features/projects/service.ts", "anchor": "async archiveForAgent" },
         { "label": "项目的 MCP 工具", "path": "studio/packages/host/src/features/projects/mcp.ts", "anchor": "export function projectsTools" },
         { "label": "项目分组（存在 Host 设置里）", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "saveProjectGroup" },
+        { "label": "左栏专题、小队、项目三块的顺序（R5-10，Host 设置 navSections；左栏 board/ScopeNav.tsx 的 sectionRows）", "path": "studio/packages/protocol/src/api.ts", "anchor": "export const NAV_SECTIONS" },
+        { "label": "设置 → 任务 里拖左栏的顺序", "path": "studio/packages/ui/src/settings/NavSectionsSetting.tsx", "anchor": "export function NavSectionsSetting" },
         { "label": "看板", "path": "studio/packages/ui/src/board/Board.tsx", "anchor": "export function Board" },
         { "label": "任务页", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "export function TaskPage" },
         { "label": "实体类型", "path": "studio/packages/protocol/src/entities.ts" }

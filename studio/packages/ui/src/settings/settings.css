@@ -314,3 +314,10 @@
 .settings-row .rule-select { flex: none; width: auto; }
 .rule-input { font-family: var(--font-code); font-size: 12.5px; resize: vertical; }
 .rule-result.ok { color: var(--running); }
+
+/* 左栏的顺序 (R5-10): three rows to drag or move with ↑ ↓. */
+.nav-sections-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-width: 420px; }
+.nav-sections-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 8px; border-radius: var(--r-btn); border: 1px solid var(--border); background: var(--panel); cursor: grab; }
+.nav-sections-row[data-dragging] { opacity: 0.5; }
+.nav-sections-row .settings-hint { font-size: 12px; }
+.nav-sections-grip { color: var(--text-faint); letter-spacing: -2px; }

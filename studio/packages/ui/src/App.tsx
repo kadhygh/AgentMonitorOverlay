@@ -428,7 +428,7 @@ export function App() {
             state.squads && views.some((d) => d.kind === "squad")
               ? {
                   current: squadInFront !== null,
-                  section: <NavSquads squads={state.squads} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} onRename={(id, name) => renameSquad(link, id, name)} />,
+                  section: (drag) => <NavSquads squads={state.squads ?? []} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} onRename={(id, name) => renameSquad(link, id, name)} drag={drag} />,
                 }
               : undefined
           }
