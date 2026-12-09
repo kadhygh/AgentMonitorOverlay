@@ -10,7 +10,7 @@ import { KIND_LABEL } from "../chat/ApprovalRules.js";
 const errorText = (err: unknown) => (err instanceof HostApiError ? err.message : err instanceof Error ? err.message : String(err));
 const when = (at?: string) => (at ? new Date(at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const KIND_HINT: Record<PermissionRuleKind, string> = {
-  prefix: "写命令开头的几个词，例如 git diff、Get-ChildItem、rg。python、node、npm 这类能跑任意代码的不行。",
+  prefix: "写命令开头的几个词，例如 git diff、Get-ChildItem、rg：后面的参数怎么写都放行，只存怎么写都只是读的程序。python、node、npm 这类能跑任意代码的不行。",
   script: "写解释器加脚本的完整路径，例如 python \"G:/项目/scripts/check.py\"。参数随意；AI 能改这个脚本。",
   exact: "整条命令，一字不差才放行。",
   read: "写文件夹的完整路径。只管 Gemini 读项目外的文件；放着登录信息、密钥的照旧问。",
@@ -170,6 +170,11 @@ function AddRule({ busy, onAdd }: { busy: boolean; onAdd(rules: Array<{ effect: 
       </div>
       <textarea className="field rule-input" rows={3} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} placeholder="一行一条" aria-label="规则" data-testid="rule-add-text" />
       <span className="settings-hint">{KIND_HINT[kind]}</span>
+      {effect === "allow" && lines.some((l) => /^git(?:\.exe)?\s/i.test(l)) && (
+        <span className="settings-hint" data-testid="rule-add-git">
+          git 会照 .git/config 和 .git/hooks 跑别的程序；能改文件的 AI 也能改它们，改了以后 git 的规则照样放行。
+        </span>
+      )}
       <div className="settings-row end">
         <button type="button" className="btn-ghost" disabled={busy || !lines.length} onClick={() => void onAdd(lines.map((t) => ({ effect, kind, text: t }))).then((ok) => ok && setText(""))} data-testid="rule-add-save">
           添加{lines.length > 1 ? ` ${lines.length} 条` : ""}

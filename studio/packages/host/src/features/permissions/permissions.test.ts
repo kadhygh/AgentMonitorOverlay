@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -98,6 +98,8 @@ describe("审批规则", () => {
     const { store, service, session, a, ask, save } = setup();
     const s = session(a.id);
     const flow = join(a.path, "scripts", "run_batch_workflow.py").replace(/\\/g, "/");
+    mkdirSync(join(a.path, "scripts"));
+    writeFileSync(flow, "log('x')\n");
     const workflow = (path: string, more: Partial<ApprovalAsk> = {}) => ask(s, path, { kind: "workflow", shell: null, ...more });
     await save({ kind: "script", text: `python "${flow}"` });
     expect(workflow(flow)).toBeNull();

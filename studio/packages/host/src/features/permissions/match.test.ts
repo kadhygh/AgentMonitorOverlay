@@ -6,7 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
 import type { PermissionRule, PermissionRuleKind, PermissionShell } from "@amo-studio/protocol";
 import { ASK_GROUPS, matchCommand, matchRead, proposalsFor, ruleProblem } from "./match.js";
-import { inProject, projectKey } from "./project.js";
+import { inProject, projectKey, realKey, remotePath } from "./project.js";
 
 // 审批规则 (R5-3): what the person's rules let through, and — the longer list — what looks like it and must be asked.
 
@@ -14,7 +14,7 @@ const CHECK = "G:/book/scripts/check_chapter.py";
 let n = 0;
 const rule = (kind: PermissionRuleKind, text: string, effect: "allow" | "ask" = "allow"): PermissionRule => ({ id: `r${++n}`, effect, kind, text, project: null, enabled: true, offIn: [], createdAt: "", used: 0 });
 const RULES = [
-  ...["git diff", "git log", "git grep", "git branch", "git push", "git checkout", "git fetch", "rg", "find", "sort", "echo", "tsc", "Get-ChildItem", "Select-String", "Select-Object", "Get-Content", "Where-Object"].map((t) => rule("prefix", t)),
+  ...["git diff", "git log", "git grep", "git branch", "git push", "git checkout", "git fetch", "rg", "find", "sort", "echo", "tsc", "Get-ChildItem", "Select-String", "Select-Object", "Get-Content", "Where-Object", "vue-tsc", "cat"].map((t) => rule("prefix", t)),
   rule("exact", "npm test"),
   rule("exact", 'python -c "print(1)"'),
   rule("exact", "python -"),
@@ -55,7 +55,10 @@ describe("let through", () => {
     ['python "G:\\book\\scripts\\check_chapter.py" ch4', P],
     ["python G:\\book\\scripts\\check_chapter.py ch5", P],
     ["python.exe /g/book/scripts/check_chapter.py 6", B],
-    [`python "${CHECK}" --note 'a "b" c' -c rm`, P],
+    [`python "${CHECK}" --note 'a b c' -c rm`, P],
+    // A cmdlet's wildcard where the command starts, in the project; quoted wildcards in bash are only text.
+    ["Get-ChildItem *.md", P], ["Get-ChildItem -Filter *.md -Recurse", P], ["Select-String -Pattern 'TODO.*' -Path src/*.ts", P], ['rg "TODO.*"', B], ["rg 'a*b' src", null], ["git diff HEAD~1", B],
+    ["vue-tsc --noEmit", P], ["Where-Object Name -like 'a*'", P],
     [`Get-Content a.txt | python "${CHECK}"`, P],
   ];
   it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: true }));
@@ -90,8 +93,29 @@ describe("looks like it, and is asked", () => {
     ["Get-Content C:/Users/a/.gemini/oauth_creds.json", P], ["Get-Content C:\\Users\\a\\.ssh\\id_rsa", P], ["Get-ChildItem Env:", P], ["Get-Content .env", P], ["Get-Content \\\\host\\share\\x", P], ["rg x ~/.claude", B],
     // 总是问我, even with a rule that allows it.
     ["rm -rf out", B], ["git push -f", B], ["git push origin +main", B], ["git push --force-with-lease", B], ["git push --delete origin x", B], ["git -C x push --force", B], ["git checkout -- .", B], ["gh --repo x release create", B], ["git diff; Remove-Item x", P],
+    // The review of 2026-12-09. Wildcards bash expands (a file named --pre=python becomes an option), and a program's
+    // own expansion in PowerShell.
+    ["rg TODO *", B], ["rg TODO *", null], ["git grep -n TODO -- *.ts", B], ["rg TODO ?", B], ["rg TODO [ab]", B], ["cat ~/.ss?/id_*", B], ["sort *", P], ["find . -name *.py", P],
+    // A cmdlet's wildcard that may lead out of the project.
+    ["Get-Content ~\\.ss*\\id_*", P], ["Get-ChildItem ../*", P], ["Get-ChildItem C:/Users/*/.ssh", P], ["Get-ChildItem -Path:C:/Users/*", P],
+    // ~ and 8.3 short names hide where a path leads; more login files.
+    ["rg x ~/notes", B], ["Get-Content ~/notes.md", P], ["cat C:/Users/a/SSH~1/id_rsa", P], ["rg x C:/PROGRA~1/x", P],
+    ["Get-Content C:/Users/a/.config/gh/hosts.yml", P], ["rg token C:/Users/a/.pgpass", P], ["Get-Content C:/Users/a/.cargo/credentials.toml", P],
+    // PowerShell's -Path:value.
+    ["Get-Content -Path:\\\\host\\share\\x", P], ["Get-ChildItem -Path:Env:X", P],
+    // A script's arguments that cmd.exe would read (python as a .cmd wrapper), or that hide a path.
+    [`python "${CHECK}" 'a&calc'`, P], [`python "${CHECK}" --note 'a "b" c'`, P], [`python "${CHECK}" '%PATH%'`, P], [`python "${CHECK}" ~/.ssh/id_rsa`, B],
+    // A program with a hyphen is no cmdlet: its arguments are checked as a program's.
+    ["vue-tsc 'a&calc'", P], ["vue-tsc '%PATH%'", P],
+    // git's settings from the environment or the command line.
+    ["$env:GIT_EXTERNAL_DIFF='x'; git diff", P], ["GIT_DIR=x git log", B], ["git -c core.pager=x log", B], ["git --config-env=core.pager=X diff", B], ["git diff --config-env=x=y", B],
   ];
   it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: false }));
+
+  it("lets a cmdlet's wildcard through only where the command starts in the project", () => {
+    expect(matchCommand("Get-ChildItem *.md", { shell: P, rules: RULES, groups: new Set(), cwd: "G:/other", inside: () => false })).toMatchObject({ allowed: false });
+    expect(matchCommand("Get-ChildItem *.md", { shell: P, rules: RULES, groups: new Set(), cwd: null, inside: () => false })).toMatchObject({ allowed: false });
+  });
 
   it.each([
     ["rm x", B], ["C:/git/usr/bin/rm.exe x", B], ["find . -delete", B], ["git clean -fd", B], ["git -C x reset --hard", B], ["git restore .", B], ["git stash drop", B], ["git worktree remove x", B],
@@ -122,6 +146,21 @@ describe("what can be saved", () => {
     expect(proposed("git diff --output=x", B)).toEqual([["exact: git diff --output=x"]]);
     expect(proposed("rm x", B)).toEqual([]);
   });
+
+  it("suggests 一字不差 first for a program not known to only read, with a note; git's with a note on its settings", () => {
+    const v = run('sqlite3 x.db "select 1"', B, []);
+    const parts = v.allowed ? [] : proposalsFor(v.missing, v.shell);
+    expect(parts[0]!.choices.map((c) => c.kind)).toEqual(["exact", "prefix"]);
+    expect(parts[0]!.choices[1]!.note).toContain("不在 Studio 认得的只读程序里");
+    for (const command of ["aws s3 ls", "explorer x.exe", "winget list", "Remove-Variable x"]) {
+      const w = run(command, P, []);
+      expect(w.allowed ? [] : proposalsFor(w.missing, w.shell)[0]?.choices[0]?.kind, command).not.toBe("prefix");
+    }
+    const g = run("git status", B, []);
+    expect((g.allowed ? [] : proposalsFor(g.missing, g.shell))[0]!.choices.every((c) => c.note?.includes(".git/hooks"))).toBe(true);
+    const r = run("Get-ChildItem src", P, []);
+    expect((r.allowed ? [] : proposalsFor(r.missing, r.shell))[0]!.choices[0]).toEqual({ kind: "prefix", text: "Get-ChildItem" });
+  });
 });
 
 describe("projects and folders", () => {
@@ -140,16 +179,34 @@ describe("projects and folders", () => {
     expect(key).toMatch(/^git:.*\/main\/\.git$/);
     expect(projectKey(join(root, "tree"))).toBe(key);
     expect(inProject(join(main, "sub"), key)).toBe(true);
+    expect(inProject(join(root, "tree"), key)).toBe(true);
+    // A folder inside the repository is a folder of its own as a Studio project: nothing is found by looking upwards.
+    expect(projectKey(join(main, "sub"))).toBe(`dir:${join(main, "sub").replace(/\\/g, "/").toLowerCase()}`);
     expect(projectKey(join(root, "clone"))).not.toBe(key);
     const forged = join(root, "forged");
     mkdirSync(forged);
     writeFileSync(join(forged, ".git"), `gitdir: ${join(main, ".git", "worktrees", "tree")}\n`);
     expect(projectKey(forged)).not.toBe(key);
+    // The review of 2026-12-09: a .git file naming the main .git folder (no commondir there) is no submodule of its own.
+    const claims = join(root, "claims");
+    mkdirSync(claims);
+    writeFileSync(join(claims, ".git"), `gitdir: ${join(main, ".git")}\n`);
+    expect(projectKey(claims)).toBe(`dir:${claims.replace(/\\/g, "/").toLowerCase()}`);
+    expect(inProject(claims, key)).toBe(false);
     const plain = join(root, "plain");
     mkdirSync(plain);
     symlinkSync(main, join(plain, "link"), "junction");
     expect(inProject(join(plain, "link"), `dir:${plain.replace(/\\/g, "/").toLowerCase()}`)).toBe(false);
     expect(inProject(join(root, "gone"), key)).toBe(false);
+  });
+
+  it("never looks at a network share or a device: asked without reaching out", () => {
+    for (const p of ["\\\\host\\share\\x", "//host/share", "\\\\?\\C:\\x", "\\\\.\\pipe\\x", "C:/proj/CON", "C:/proj/nul.txt", "COM1"]) {
+      expect(remotePath(p), p).toBe(true);
+      expect(realKey(p), p).toBeNull();
+    }
+    expect(remotePath("C:/proj/console.md")).toBe(false);
+    expect(matchRead("\\\\host\\share\\a.md", [rule("read", root)])).toBeNull();
   });
 
   it("读文件夹: only what is really in it, and no login files", () => {

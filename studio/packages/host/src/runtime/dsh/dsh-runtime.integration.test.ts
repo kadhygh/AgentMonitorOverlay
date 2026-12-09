@@ -12,6 +12,7 @@ import { AcpError } from "../acp.js";
 import { failingMcpOf } from "./dsh-runtime.js";
 import { noteLoaded } from "../../mcp/groups.js";
 import { writeCoworkCards } from "../../core/cowork.js";
+import { GIT_NOTE } from "../../features/permissions/match.js";
 
 // DSH sessions (stage 17) through a whole Host, with the scripted ACP agent standing in for `dsh --profile acp`.
 
@@ -172,7 +173,7 @@ describe("DSH runtime", () => {
     await until(() => status(host, s.id), (v) => v === "awaiting-approval");
     const waiting = (await items(host, s.id)).find((i) => i.type === "approval");
     const proposal = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${waiting?.type === "approval" ? waiting.approvalId : ""}/proposal`);
-    expect(proposal.parts).toEqual([{ raw: "git status", choices: [{ kind: "prefix", text: "git status" }, { kind: "exact", text: "git status" }] }]);
+    expect(proposal.parts).toEqual([{ raw: "git status", choices: [{ kind: "prefix", text: "git status", note: GIT_NOTE }, { kind: "exact", text: "git status", note: GIT_NOTE }] }]);
     await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "prefix", text: "git status", project: null }], approval: { sessionId: s.id, approvalId: waiting?.type === "approval" ? waiting.approvalId : "" } });
     await idle(host, s.id);
     await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[ask: git status --short]]" });

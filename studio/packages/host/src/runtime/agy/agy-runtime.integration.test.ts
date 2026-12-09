@@ -204,6 +204,8 @@ describe("agy runtime", () => {
 
     // run_workflow of a saved script: the card offers 「这个工作流脚本」; saved, the next run (other Args) is not asked.
     const flow = join(root, "ws", "scripts", "run_batch_workflow.py").replace(/\\/g, "/");
+    mkdirSync(join(root, "ws", "scripts"), { recursive: true });
+    writeFileSync(flow, "log('x')\n");
     await send(host, s.id, `[[run-workflow: ${flow}]]`);
     let card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
     const offer = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${card.approvalId}/proposal`);

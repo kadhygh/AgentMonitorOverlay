@@ -63,7 +63,8 @@ export interface PermissionRuleInput {
 /** What could be saved for one command of a request; the first choice is the suggested one. */
 export interface PermissionProposalPart {
   raw: string;
-  choices: { kind: PermissionRuleKind; text: string }[];
+  /** `note`: what the person should know before saving this one (a program not known to only read, git's settings). */
+  choices: { kind: PermissionRuleKind; text: string; note?: string }[];
 }
 
 /** 「这类以后都允许…」 on an approval card. `why`: nothing can be saved for this request, and the reason. */

@@ -2,6 +2,7 @@ import { codexAnswers, elicitationForm, formContent, storedAnswers, type Approva
 import type { ServerRequest } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
 import { codexCommand } from "./command-ask.js";
+import { codexPermission } from "../choices.js";
 import { inputQuestions } from "./describe.js";
 import { approvalKey, ELICITATION, isApprovalMethod, USER_INPUT, type CodexCore, type PendingApproval, type PendingQuestion } from "./state.js";
 
@@ -48,7 +49,10 @@ export class CodexAsks {
     const toolSummary = tool?.type === "tool" ? (kind === "command" ? tool.input : tool.summary) || undefined : undefined;
     const amo = elicitation ? amoCallOf(params) : null;
     const note = amo ? this.core.approvalNote?.(s.id, amo.tool, amo.args) : undefined;
-    const plain = r.method === "item/commandExecution/requestApproval" ? codexCommand(r.params as Record<string, unknown>) : null;
+    // 帮我审批: what reaches the person there is what Codex's review agent wanted the person to see; a stored rule is no
+    // answer to that (the lead, 2026-12-09, as Claude's auto mode).
+    const reviewed = codexPermission(s.options?.permission).reviewer === "auto_review";
+    const plain = r.method === "item/commandExecution/requestApproval" && !reviewed ? codexCommand(r.params as Record<string, unknown>) : null;
     const rules = plain ? this.core.approvalRules?.({ sessionId: s.id, approvalId: String(r.id), kind: "command", ...plain }) : null;
     const item = this.core.appendItem(s.id, {
       type: "approval",

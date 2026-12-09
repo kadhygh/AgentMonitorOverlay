@@ -26,8 +26,10 @@ const HARMLESS_REDIRECT: Record<PermissionShell, RegExp> = {
 
 /** Outside quotes these mean the shell works something out: the line is unclear. */
 const UNCLEAR: Record<PermissionShell, RegExp> = {
-  // A backslash too: it joins or escapes, and how many of them arrive depends on who hands the line to bash.
-  bash: /[$`(){}<>\\]/,
+  // A backslash too: it joins or escapes, and how many of them arrive depends on who hands the line to bash. Wildcards:
+  // bash puts the folder's file names in their place, and a file named `--pre=python` becomes an option (the review of
+  // 2026-12-09: `rg TODO *`).
+  bash: /[$`(){}<>\\*?[]/,
   // PowerShell also takes typographic quotes and dashes for plain ones.
   powershell: /[$`(){}<>\u2018-\u201e\u2013-\u2015]/,
 };
@@ -119,7 +121,7 @@ function split(text: string, shell: PermissionShell): Segment[] {
       if (ps && text[i] !== undefined && !/[\s;|,]/.test(text[i]!)) throw new Unclear("引号后面紧跟着别的字");
       continue;
     }
-    if (UNCLEAR[shell].test(c)) throw new Unclear(c === "$" ? "有变量或子命令" : c === ">" || c === "<" ? "有重定向" : c === "\\" ? "引号外面有反斜杠" : `有 ${c}`);
+    if (UNCLEAR[shell].test(c)) throw new Unclear(c === "$" ? "有变量或子命令" : c === ">" || c === "<" ? "有重定向" : c === "\\" ? "引号外面有反斜杠" : /[*?[]/.test(c) ? "有通配符" : `有 ${c}`);
     if (ps && c === "@" && word === null) throw new Unclear("有 @（数组、参数表或多行文字）");
     if (ps && c === ",") {
       // a,b goes to a program as two arguments, so it is read as two words here: an option cannot hide behind a comma.

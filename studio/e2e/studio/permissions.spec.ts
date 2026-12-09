@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import type { Session, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
@@ -76,6 +77,8 @@ test("审批规则: Gemini's workflow script saved from its card; the next run g
   await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
   const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("novel") });
   const flow = `${ws.path.replace(/\\/g, "/")}/scripts/run_batch_workflow.py`;
+  mkdirSync(`${ws.path}/scripts`, { recursive: true });
+  writeFileSync(flow, "log('x')\n");
   const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作流任务", workspaceId: ws.id, firstSession: { profileId: "agy-gemini", text: `[[run-workflow: ${flow}]]` } });
   await page.getByTestId("task-card").filter({ hasText: "工作流任务" }).click();
 

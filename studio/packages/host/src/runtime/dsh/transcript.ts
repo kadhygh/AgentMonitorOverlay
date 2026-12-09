@@ -192,9 +192,11 @@ export class DshTranscript {
   commandOf(toolCallId: string | undefined, toolCall?: { rawInput?: unknown }): { text: string; shell: PermissionShell | null; cwd?: string } | null {
     const known = toolCallId ? this.tools.get(toolCallId) : undefined;
     const input = (toolCall?.rawInput ?? known?.rawInput) as Record<string, unknown> | undefined;
-    if (!known || !DSH_SHELL_TOOLS.has(known.name) || typeof input?.command !== "string") return null;
+    // DSH's plain `shell` tool: which shell runs it on Windows was not found out (its terminal defaults to cmd.exe, whose
+    // reading rules do not follow): not by rules (the review of 2026-12-09).
+    if (!known || !DSH_SHELL_TOOLS.has(known.name) || known.name === "shell" || typeof input?.command !== "string") return null;
     const cwd = str(input.workdir) || str(input.cwd);
-    return { text: input.command, shell: known.name === "bash" ? "bash" : known.name === "shell" ? null : "powershell", ...(cwd ? { cwd: resolve(this.cwd ?? "", cwd) } : {}) };
+    return { text: input.command, shell: known.name === "bash" ? "bash" : "powershell", ...(cwd ? { cwd: resolve(this.cwd ?? "", cwd) } : {}) };
   }
 
   /** What an approval card shows for a tool call DSH wants to run with wider permissions. */

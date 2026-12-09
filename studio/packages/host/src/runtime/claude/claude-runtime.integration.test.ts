@@ -177,6 +177,27 @@ describe("ClaudeRuntime", () => {
     }
   }, 120_000);
 
+  it("自动接受编辑: what writing into .git asks (R5-3: git rules run what .git/config and hooks name)", async () => {
+    // A folder of its own: a .git folder in the shared workspace changes what the CLI does in the other tests.
+    const dir = join(root, "workspace-git");
+    mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+    const own = store.addWorkspace({ path: dir, name: "ws-git" });
+    const ownTask = store.createTask({ title: "claude git", workspaceId: own.id });
+    const seen: Record<string, string> = {};
+    for (const [name, path] of [["plain", join(dir, "notes.md")], ["hook", join(dir, ".git", "hooks", "pre-commit")]] as const) {
+      const s = await runtime.startSession({ taskId: ownTask.id, topicId: null, profileId: "claude-mock", workspace: own, text: `[[write: ${path}]]`, options: { permission: "acceptEdits" } });
+      await until(() => status(s.id) === "awaiting-approval" || (status(s.id) === "idle" && agentTexts(s.id).includes("MOCK-DONE")), `${name} written or asked`);
+      seen[name] = status(s.id) === "awaiting-approval" ? "asked" : existsSync(path) ? "written" : "refused";
+      if (status(s.id) === "awaiting-approval") {
+        const approval = items(s.id).find((i) => i.type === "approval") as { approvalId: string };
+        await runtime.respondApproval(s.id, approval.approvalId, "decline");
+        await until(() => status(s.id) === "idle", "declined");
+      }
+    }
+    // Seen 2026-12-09 (Claude Code of this repo): a file in the project is written unasked, one in .git/hooks is asked.
+    expect(seen).toEqual({ plain: "written", hook: "asked" });
+  }, 120_000);
+
   it("keeps the key out of the agent's commands", async () => {
     const s = await runtime.startSession({ taskId: task.id, topicId: null, profileId: "claude-mock", workspace, text: "[[shell: echo T=$ANTHROPIC_AUTH_TOKEN B=$ANTHROPIC_BASE_URL]]" });
     await until(() => status(s.id) === "awaiting-approval", "approval");

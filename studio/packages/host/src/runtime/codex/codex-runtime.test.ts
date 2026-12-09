@@ -172,6 +172,17 @@ describe("CodexRuntime", () => {
     await own.close();
   });
 
+  it("asks in 帮我审批 even what a rule allows: the review agent wanted the person (R5-3)", async () => {
+    const asked: unknown[] = [];
+    const own = new FakeServers(PROFILES);
+    const ruled = new CodexRuntime({ store, servers: own, profiles: PROFILES, approvalRules: (ask) => (asked.push(ask), [{ id: "pr-1", label: "git status …" }]) });
+    const s = await ruled.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[shell: git status]]", options: { permission: "auto-review" } });
+    await until(() => session(s.id).status === "awaiting-approval", "awaiting-approval");
+    expect(items(s.id).find((i) => i.type === "approval")).toMatchObject({ state: "pending" });
+    expect(asked).toEqual([]);
+    await own.close();
+  });
+
   it("完全访问 chosen mid-turn accepts what the turn waits for, and what it asks next (2026-10-22)", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "[[shell: cmd /c echo x]]" });
     await until(() => session(s.id).status === "awaiting-approval", "awaiting-approval");

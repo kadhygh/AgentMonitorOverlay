@@ -87,6 +87,7 @@ export type ClaudeMockScript = (req: ClaudeMockRequest) => ClaudeMockReply;
  *   `MOCK-PLAN: <the tool result>`
  * - `[[bg: <command>]]` → one Bash call with run_in_background, then `MOCK-DONE` (and again when the command ends)
  * - `[[read-image: <absolute path>]]` → one Read call on that image file, then `MOCK-DONE`
+ * - `[[write: <absolute path>]]` → one Write call of a new file there, then `MOCK-DONE` (R5-3: does writing into .git ask)
  * - `[[retry]]` → the first two tries fail with 529 (overloaded), the third answers `MOCK: …`; `[[retry:N]]` fails N
  * - `[[suggest]]` anywhere in the conversation → prompt-suggestion requests get `MOCK_SUGGESTION`; otherwise they get
  *   an empty reply, so no suggestion is made
@@ -107,6 +108,8 @@ export const defaultClaudeScript: ClaudeMockScript = (req) => {
   if (bg && !req.afterToolOutput && req.tools.includes("Bash")) return { kind: "tool_use", name: "Bash", input: { command: bg[1]!.trim(), description: "mock background command", run_in_background: true } };
   const image = /\[\[read-image:\s*([^\]]+)\]\]/.exec(req.lastUserText);
   if (image && !req.afterToolOutput && req.tools.includes("Read")) return { kind: "tool_use", name: "Read", input: { file_path: image[1]!.trim() } };
+  const write = /\[\[write:\s*([^\]]+)\]\]/.exec(req.lastUserText);
+  if (write && !req.afterToolOutput && req.tools.includes("Write")) return { kind: "tool_use", name: "Write", input: { file_path: write[1]!.trim(), content: "echo mock\n" } };
   const shell = /\[\[shell:\s*([^\]]+)\]\]/.exec(req.lastUserText);
   if (req.subagent) {
     if (shell && !req.afterToolOutput && req.tools.includes("Bash")) return { kind: "tool_use", name: "Bash", input: { command: shell[1]!.trim(), description: "mock command" } };

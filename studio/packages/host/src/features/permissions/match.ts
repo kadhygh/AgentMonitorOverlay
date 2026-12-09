@@ -28,6 +28,36 @@ const SCRIPT_RUNNER = /^(?:python(?:\d(?:\.\d+)?)?|py|node|bash|sh|ruby|perl)$/;
 /** Real programs (not .cmd files, which cmd.exe would read & | % in the arguments of). */
 const KNOWN_EXE = new Set("git gh rg grep egrep fgrep findstr find fd ls cat head tail wc sort uniq cut tr diff cmp stat file du df pwd echo printf which where whoami basename dirname realpath date hostname tree jq cd".split(" "));
 
+/**
+ * PowerShell's approved verbs (Get-Verb, 2026-12-09): only Verb-Noun with one of them is read as a cmdlet; vue-tsc and
+ * the like are programs, whose arguments are checked as a program's (the review of 2026-12-09).
+ */
+const CMDLET_VERBS = new Set(
+  (
+    "add approve assert backup block build checkpoint clear close compare complete compress confirm connect convert convertfrom convertto copy debug deny deploy " +
+    "disable disconnect dismount edit enable enter exit expand export find format get grant group hide import initialize install invoke join limit lock measure merge " +
+    "mount move new open optimize out ping pop protect publish push read receive redo register remove rename repair request reset resize resolve restart restore " +
+    "resume revoke save search select send set show skip split start step stop submit suspend switch sync test trace unblock undo uninstall unlock unprotect unpublish " +
+    "unregister update use wait watch write"
+  ).split(" "),
+);
+const isCmdlet = (name: string) => name === "where-object" || (/^[a-z]+-[a-z]+$/.test(name) && CMDLET_VERBS.has(name.slice(0, name.indexOf("-"))));
+
+/** Programs that take `*` and `?` in their arguments as they are on Windows: they expand no wildcards of their own. */
+const NO_GLOB = new Set(["rg", "git", "gh"]);
+
+/**
+ * Programs (and git's, gh's subcommands) known to only read, however their arguments are written, apart from the options
+ * riskyOption knows: the card suggests 「开头是这几个词」 for these only, else 「一字不差」 (the review of 2026-12-09:
+ * `sqlite3 x.db "select 1"` allowed once must not let `.shell calc` through).
+ */
+const READ_ONLY_PROGRAMS = new Set([
+  ..."rg grep egrep fgrep findstr fd find ls dir cat head tail wc sort uniq cut diff cmp stat file du df pwd echo which where whoami basename dirname realpath date hostname tree jq".split(" "),
+  ..."status diff log show blame ls-files ls-tree grep rev-parse describe shortlog cat-file".split(" ").map((sub) => `git ${sub}`),
+  ..."pr view|pr list|pr diff|pr checks|issue view|issue list|run view|run list|repo view|release view|release list".split("|").map((sub) => `gh ${sub}`),
+]);
+const READ_ONLY_VERBS = new Set(["get", "select", "test", "measure", "sort", "compare", "resolve", "format", "convertfrom", "group", "split", "join", "where"]);
+
 /** git's subcommands that run programs named in their arguments or in settings they change. */
 const GIT_RUNNERS = new Set(["config", "bisect", "submodule", "filter-branch", "difftool", "mergetool", "hook", "daemon", "instaweb", "gui", "citool", "send-email", "credential"]);
 const PROGRAM_WITH_SUBCOMMAND = new Set(["git", "gh"]);
@@ -84,7 +114,7 @@ export const ASK_GROUPS: AskGroup[] = [
 function riskyOption(program: string, args: string[]): boolean {
   if (program === "git") {
     const sub = args[0] ?? "";
-    if (long(args, "--output", "--ext-diff", "--exec", "--upload-pack", "--receive-pack", "--open-files-in-pager", "--config")) return true;
+    if (long(args, "--output", "--ext-diff", "--exec", "--upload-pack", "--receive-pack", "--open-files-in-pager", "--config", "--config-env")) return true;
     if (sub === "grep" && short(args, /O/)) return true;
     if ((sub === "branch" || sub === "tag") && (short(args, /[dDmMfCc]/) || long(args, "--delete", "--force", "--move"))) return true;
     // Without -b it may be a file: its changes are gone.
@@ -108,9 +138,12 @@ function riskyOption(program: string, args: string[]): boolean {
  * folder, whatever the rule says. By the writing, so a slip is caught, not someone who hides the name.
  */
 export function sensitive(text: string): boolean {
-  const t = text.replace(/\\/g, "/").toLowerCase();
+  // PowerShell's -Path:value is the value (-Path:\\host\share, -Path:Env:X).
+  const t = text.replace(/\\/g, "/").toLowerCase().replace(/^-[\w-]+:/, "");
   if (/^\/\/|=\/\/|^env:|^(?:hklm|hkcu|cert|registry|wsman):/.test(t) || /(?:filesystem|registry|environment|certificate|variable|function|alias)::/.test(t)) return true;
-  if (/(?:^|[/=:])\.(?:ssh|aws|azure|gnupg|kube|docker|claude(?:\.json)?|codex|netrc|npmrc|pypirc|git-credentials|env(?:\.[\w.-]+)?)(?:\/|$)/.test(t)) return true;
+  if (/(?:^|[/=:])\.(?:ssh|aws|azure|gnupg|kube|docker|claude(?:\.json)?|codex|netrc|npmrc|pypirc|git-credentials|env(?:\.[\w.-]+)?|pgpass|vault-token|boto|databrickscfg|terraform\.d|terraformrc|password-store|huggingface|nuget|m2|gradle|cargo\/credentials(?:\.toml)?)(?:\/|$)/.test(t)) return true;
+  // Command-line tools' logins under .config (gh's hosts.yml and the like) and the keyrings of the desktop.
+  if (/(?:^|[/=:])\.config\/(?:gh|gcloud|hub|op|rclone|doctl|glab|configstore|git\/credentials|github-copilot)(?:\/|$)/.test(t) || /(?:^|[/=:])\.(?:local\/share\/keyrings|cache\/huggingface)(?:\/|$)/.test(t)) return true;
   if (/(?:^|[/=:])\.gemini(?:-accounts)?(?:\/|$)/.test(t) && !/\/antigravity-cli\/brain\/[^/]/.test(t)) return true;
   if (/(?:^|[/=:])\.git\/(?:config|credentials)/.test(t) || /\/appdata\/(?:roaming|local)\/(?!temp\/)/.test(t)) return true;
   return /(?:credential|oauth_creds|id_rsa|id_ed25519|account\.json)/.test(t) || /\.(?:pem|pfx|p12|key|kdbx)$/.test(t);
@@ -179,12 +212,26 @@ export function ruleProblem(rule: { effect: "allow" | "ask"; kind: PermissionRul
   return null;
 }
 
-/** With free arguments, what reaches the program has to be what was read here. */
-function argumentsClear(seg: Segment, shell: PermissionShell): boolean {
+/**
+ * `~` (someone's home folder) or an 8.3 short name (SSH~1): where the path leads is not what it says, so sensitive()
+ * cannot read it (the review of 2026-12-09). `HEAD~1` is no path: only a part between separators counts.
+ */
+const hiddenPath = (a: string) => /(?:^|[\\/=:])~/.test(a) || (/[\\/]/.test(a) && /(?:^|[\\/=:])[^\\/:=.]{1,6}~\d+(?:[\\/.]|$)/.test(a));
+const wildcard = (a: string) => /[*?[]/.test(a);
+/** A relative path that stays under where it starts: no drive, root, provider or `..`. */
+const staysHere = (a: string) => !/^[\\/]|^[a-z]:|:/i.test(a) && !a.split(/[\\/]/).includes("..");
+
+/**
+ * With free arguments, what reaches the program has to be what was read here. `here`: the command starts in the
+ * project, so a cmdlet's wildcard (Get-ChildItem *.md) reaches only what is in it.
+ */
+function argumentsClear(seg: Segment, shell: PermissionShell, here: boolean): boolean {
   const name = programOf(seg.words[0]!);
   const args = seg.words.slice(1);
-  if (args.some(sensitive)) return false;
-  if (/^[a-z]+-[a-z]+$/.test(name) && shell === "powershell") return true;
+  if (args.some((a) => sensitive(a) || hiddenPath(a))) return false;
+  if (shell === "powershell" && isCmdlet(name)) return args.every((a) => !wildcard(a) || (here && staysHere(a)));
+  // A program built with a C runtime that expands wildcards (MSYS's, MinGW's) would read * as the files there.
+  if (shell === "powershell" && args.some(wildcard) && !NO_GLOB.has(name)) return false;
   // Windows PowerShell hands a program its arguments without escaping the quotes in them: one can become several.
   if (shell === "powershell" && args.some((a) => a.includes('"') || (/\s/.test(a) && a.endsWith("\\")))) return false;
   return KNOWN_EXE.has(name) || !args.some((a) => /[&|<>^%"\n]/.test(a));
@@ -193,7 +240,7 @@ function argumentsClear(seg: Segment, shell: PermissionShell): boolean {
 /** What an 一字不差 rule holds: for a program that runs what a pipe feeds it, the whole pipeline. */
 const exactText = (seg: Segment) => (seg.piped && isRunner(nameOf(seg.words[0]!)) ? seg.piped : seg.raw);
 
-function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell): boolean {
+function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell, here = true): boolean {
   if (rule.kind === "read" || rule.kind === "workflow") return false;
   if (rule.kind === "exact") return rule.text.trim() === exactText(seg);
   // Checked again, not only when it was saved: a later version may know more programs that run anything.
@@ -202,10 +249,14 @@ function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell): boo
   if (rule.kind === "script") {
     const a = scriptOf(want, null);
     const b = scriptOf(seg.words, shell);
+    // An interpreter that is a .cmd or .bat (pyenv-win's python) hands its arguments to cmd.exe, which reads & | % in
+    // them (the review of 2026-12-09); and a ~ or a login file's path is no plain argument either.
+    const rest = seg.words.slice(2);
+    if (rest.some((w) => /[&|<>^%"\n]/.test(w) || sensitive(w) || hiddenPath(w))) return false;
     return !!a && !!b && a.program === b.program && a.path === b.path;
   }
   if (programOf(want[0]!) !== programOf(seg.words[0]!) || want.slice(1).some((w, i) => seg.words[i + 1] !== w)) return false;
-  return argumentsClear(seg, shell) && !riskyOption(programOf(seg.words[0]!), seg.words.slice(1));
+  return argumentsClear(seg, shell, here) && !riskyOption(programOf(seg.words[0]!), seg.words.slice(1));
 }
 
 /** Read loosely, unlike 允许: the program by its name wherever it is, the other words anywhere in their order. */
@@ -265,7 +316,8 @@ function matchIn(command: string, shell: PermissionShell, ctx: MatchContext): Ve
         continue;
       }
     }
-    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell));
+    const here = !!cwd && ctx.inside(cwd);
+    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell, here));
     if (rule) used.add(rule);
     else missing.push(seg);
   }
@@ -301,6 +353,16 @@ function changesFolder(seg: Segment, shell: PermissionShell): string | null {
   return shell === "bash" && /^\/[a-z](?:\/|$)/i.test(to) ? `${to[1]}:${to.slice(2) || "/"}` : to;
 }
 
+/** Said with every git rule offered (the UI's 设置 says it too). */
+export const GIT_NOTE = "git 会照 .git/config 和 .git/hooks 跑别的程序；能改文件的 AI 也能改它们，改了以后这条规则照样放行。";
+
+/** The first words of a command are a program (or git's, gh's subcommand) known to only read. */
+function readsOnly(lead: string[]): boolean {
+  const name = nameOf(lead[0]!);
+  if (isCmdlet(name)) return READ_ONLY_VERBS.has(name.slice(0, name.indexOf("-")));
+  return READ_ONLY_PROGRAMS.has([name, ...lead.slice(1)].join(" "));
+}
+
 const quote = (word: string) => (/^[\w./:\\+=@-]+$/.test(word) ? word : `"${word}"`);
 
 /** What could be saved so these commands pass next time, the suggested form first; empty when one of them cannot be. */
@@ -311,11 +373,17 @@ export function proposalsFor(missing: Segment[], shell: PermissionShell | null):
     const script = scriptOf(seg.words, shell);
     if (script) choices.push({ kind: "script", text: `${seg.words[0]} "${seg.words[1]!.replace(/\\/g, "/").replace(/^\/([a-z])\//i, (all, d: string) => (shell === "powershell" ? all : `${d}:/`))}"` });
     const lead = seg.words.slice(0, nameOf(seg.words[0]!) === "git" ? 2 : nameOf(seg.words[0]!) === "gh" ? 3 : 1);
-    choices.push({ kind: "prefix", text: lead.map(quote).join(" ") }, { kind: "exact", text: exactText(seg) });
+    const prefix = { kind: "prefix" as const, text: lead.map(quote).join(" ") };
+    const exact = { kind: "exact" as const, text: exactText(seg) };
+    if (readsOnly(lead)) choices.push(prefix, exact);
+    else choices.push(exact, { ...prefix, note: "这个程序不在 Studio 认得的只读程序里：后面的参数怎么写都会放行，参数能让它做什么，Studio 不知道。" });
     // Only what would really let this command through.
     const ok = choices.filter((c) => !ruleProblem({ effect: "allow", ...c }) && (["bash", "powershell"] as const).every((s) => (shell && s !== shell) || allows({ effect: "allow", ...c } as PermissionRule, seg, s)));
     if (!ok.length) return [];
-    parts.set(ok.map((c) => c.text).join("\n"), { raw: seg.raw, choices: ok });
+    // git runs what its settings and hooks name (core.pager, diff.external, core.fsmonitor, aliases with !, .git/hooks):
+    // a model that may write files can write those, and an allowed git status then runs it (the review of 2026-12-09).
+    const git = nameOf(seg.words[0]!) === "git" ? GIT_NOTE : "";
+    parts.set(ok.map((c) => c.text).join("\n"), { raw: seg.raw, choices: git ? ok.map((c) => ({ ...c, note: c.note ? `${c.note}${git}` : git })) : ok });
   }
   return [...parts.values()];
 }
@@ -336,14 +404,16 @@ export function matchRead(path: string, rules: PermissionRule[]): PermissionRule
  */
 export function workflowPath(path: string): string | null {
   const p = path.trim().replace(/^"(.*)"$/, "$1");
-  return sensitive(p) ? null : scriptPath(p, null);
+  return sensitive(p) || hiddenPath(p) ? null : scriptPath(p, null);
 }
 
 /** Gemini starting the workflow script at `path`: allowed when a 工作流脚本 rule names that file. */
 export function matchWorkflow(path: string, rules: PermissionRule[]): PermissionRule | null {
-  const want = workflowPath(path);
-  if (!want) return null;
-  return rules.find((r) => r.effect === "allow" && r.kind === "workflow" && workflowPath(r.text) === want) ?? null;
+  // By the file's real place (links followed), as the lead asked (2026-12-09); a file that is not there is asked.
+  const real = (p: string) => (workflowPath(p) ? realKey(p.trim().replace(/^"(.*)"$/, "$1")) : null);
+  const want = real(path);
+  if (!want || sensitive(want)) return null;
+  return rules.find((r) => r.effect === "allow" && r.kind === "workflow" && real(r.text) === want) ?? null;
 }
 
 /** The real place of a file that rules may speak about; null when it is not there or holds secrets. */
