@@ -1,0 +1,2 @@
+- 「Claude 订阅」现在也能给只用第三方地址的人用：没登录过 Claude 官方账号，但 Claude Code 的 settings.json 的 env 里写了 ANTHROPIC_AUTH_TOKEN 或 ANTHROPIC_API_KEY（CC Switch 就是这样写的），或者设了 apiKeyHelper，就算已登录，可以开会话；之前会报「没找到本机 Claude Code 的登录」。
+  - 账号列表、启动时的环境检查也不再把这种情况显示成「没登录」；额度栏改成说明「用的是 settings.json 里的 Key，没有订阅用量可看」。Studio 只看这些键有没有写，不读、不记它们的值。

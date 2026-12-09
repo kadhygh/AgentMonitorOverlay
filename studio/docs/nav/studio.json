@@ -939,6 +939,7 @@
         { "label": "内置 DeepSeek 按登录方式查余额（账号 / Key）", "path": "studio/packages/host/src/runtime/channels.ts", "anchor": "template: \"deepseek-account\"" },
         { "label": "Claude 订阅额度", "path": "studio/packages/host/src/runtime/claude/claude-usage.ts", "anchor": "fetchClaudeUsage" },
         { "label": "Claude 多账号", "path": "studio/packages/host/src/runtime/claude/accounts.ts", "anchor": "export class ClaudeAccounts" },
+        { "label": "本机 Claude Code 算不算已登录：.credentials.json，或 settings.json 里的 Key（R5-14）", "path": "studio/packages/host/src/runtime/claude/claude-login.ts", "anchor": "export function localClaudeSignedIn" },
         { "label": "多账号：当前账号和账号行推给窗口", "path": "studio/packages/host/src/features/accounts/service.ts", "anchor": "export class AccountsFeature" },
         { "label": "多账号：会话在跑时切换（留在旧账号上的进程）", "path": "studio/packages/host/src/runtime/account-moves.ts", "anchor": "export class AccountMoves" },
         { "label": "内置 profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN" },

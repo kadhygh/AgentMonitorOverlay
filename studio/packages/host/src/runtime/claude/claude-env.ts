@@ -72,7 +72,7 @@ export function claudeEnv(
   if (!provider) throw new ClaudeProfileError(`unknown Claude provider ${profile.provider}`);
   const local = home.login === "local" && provider.auth === "oauth";
   if (local && localClaudeSignedIn(home.dir) === false) {
-    throw new ClaudeProfileError(`没找到本机 Claude Code 的登录（${home.dir}）：在终端运行 claude 登录一次`);
+    throw new ClaudeProfileError(`没找到本机 Claude Code 的登录（${home.dir}）：在终端运行 claude 登录一次；只用第三方地址的，在这个目录的 settings.json 的 env 里写上 ANTHROPIC_AUTH_TOKEN（CC Switch 会替你写）`);
   }
   const key = profile.credentialId && !local ? credentials.read(profile.credentialId) : null;
   // The subscription outside the local login: a session started on the token mode, gone since 2026-10-27.

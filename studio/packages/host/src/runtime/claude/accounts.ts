@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AccountStaying, ClaudeAccount, ClaudeAccountLogin, ClaudeAccountsState, Id } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
-import { localClaudeSignedIn } from "./claude-login.js";
+import { localClaudeSignedIn, settingsHaveKey } from "./claude-login.js";
 import { requireClaudeCode } from "./executable.js";
 import { hostOnlyEnv } from "../agent-env.js";
 import { linkAccountDir, removeAccountTree } from "../account-dirs.js";
@@ -86,7 +86,7 @@ export class ClaudeAccounts {
   private readonly logins = new Map<Id, { child: ChildProcess; state: ClaudeAccountLogin; timer: NodeJS.Timeout }>();
   private readonly listeners = new Set<() => void>();
   /** Accounts whose dir holds a login `claude auth status` says is none (asked when one was expired); told by noteStatus. */
-  private readonly loggedOut = new Set<Id>();
+  private readonly loggedOutIds = new Set<Id>();
   private processes: AccountProcesses | null = null;
 
   constructor(
@@ -188,14 +188,22 @@ export class ClaudeAccounts {
   }
 
   private signedOut(a: SavedAccount): boolean {
-    return localClaudeSignedIn(a.dir) === false || this.loggedOut.has(a.id);
+    return localClaudeSignedIn(a.dir) === false || this.loggedOut(a);
+  }
+
+  /**
+   * `claude auth status` said nobody is signed in there. Not when its settings give Claude Code a key (R5-14,
+   * 2026-12-09): someone on a third-party address only never signed in to an account, and their CLI works.
+   */
+  private loggedOut(a: SavedAccount): boolean {
+    return this.loggedOutIds.has(a.id) && !settingsHaveKey(a.dir);
   }
 
   /** What `claude auth status` said of the account's login. */
   noteStatus(id: Id, loggedIn: boolean): void {
-    if (this.loggedOut.has(id) === !loggedIn) return;
-    if (loggedIn) this.loggedOut.delete(id);
-    else this.loggedOut.add(id);
+    if (this.loggedOutIds.has(id) === !loggedIn) return;
+    if (loggedIn) this.loggedOutIds.delete(id);
+    else this.loggedOutIds.add(id);
     this.changed();
   }
 
@@ -238,7 +246,7 @@ export class ClaudeAccounts {
         label: labelOf(a, claude.email),
         dir: a.dir,
         isDefault: a.id === DEFAULT_ACCOUNT,
-        signedIn: this.loggedOut.has(a.id) ? false : localClaudeSignedIn(a.dir),
+        signedIn: this.loggedOut(a) ? false : localClaudeSignedIn(a.dir),
         email: claude.email ?? a.email ?? null,
         plan: a.plan ?? null,
         claudeName: claude.name,
@@ -353,7 +361,7 @@ export class ClaudeAccounts {
       const signedIn = localClaudeSignedIn(a.dir) !== false;
       if (code === 0 && signedIn) {
         this.logins.delete(id);
-        this.loggedOut.delete(id);
+        this.loggedOutIds.delete(id);
         this.changed();
         void this.refresh(id);
         return;
@@ -404,8 +412,8 @@ export class ClaudeAccounts {
     b.email = status.loggedIn ? (status.email ?? null) : null;
     b.plan = status.loggedIn ? (status.subscriptionType ?? null) : null;
     this.write(now);
-    if (status.loggedIn) this.loggedOut.delete(id);
-    else this.loggedOut.add(id);
+    if (status.loggedIn) this.loggedOutIds.delete(id);
+    else this.loggedOutIds.add(id);
     this.changed();
   }
 

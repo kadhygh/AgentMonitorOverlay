@@ -104,6 +104,12 @@ describe("claudeEnv", () => {
         rmSync(join(dir, ".credentials.json"));
         expect(() => claudeEnv(sub, BUILTIN_CLAUDE_PROVIDERS, token, { dir, login: "local" }, base)).toThrow(/没找到本机 Claude Code 的登录/);
       }
+      // R5-14: only a third-party key in its settings (as CC Switch writes it), never signed in: it runs, and Studio
+      // passes no key of its own (the CLI reads its settings itself).
+      writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://relay.example", ANTHROPIC_AUTH_TOKEN: "sk-relay" } }));
+      const relay = claudeEnv(sub, BUILTIN_CLAUDE_PROVIDERS, token, { dir, login: "local" }, base);
+      expect(Object.values(relay)).not.toContain("sk-relay");
+      expect(relay.CLAUDE_CONFIG_DIR).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

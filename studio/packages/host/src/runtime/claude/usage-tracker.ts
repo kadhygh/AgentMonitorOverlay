@@ -1,7 +1,7 @@
 import type { AccountUsage, ModelProfile, UsageWindow } from "@amo-studio/protocol";
 import type { Store } from "../../store/store.js";
 import { CLAUDE_USAGE_LABELS, ClaudeUsageError, fetchClaudeUsage, localAccessToken, type ClaudeUsageExtra } from "./claude-usage.js";
-import { readClaudeLogin } from "./claude-login.js";
+import { readClaudeLogin, settingsHaveKey } from "./claude-login.js";
 import { authStatus, type ClaudeAccounts } from "./accounts.js";
 import { requireClaudeCode } from "./executable.js";
 import { firstLine } from "./tool-use.js";
@@ -83,6 +83,8 @@ export class ClaudeUsageTracker {
         await this.renew(home);
         token = localAccessToken(home.dir);
       }
+      // R5-14: a key in its settings (a third-party address, an API key) has no subscription to show; not 「没登录」.
+      if (!token && settingsHaveKey(home.dir)) throw new ClaudeUsageError("Claude Code 用的是 settings.json 里的 Key，不是官方账号的登录，没有订阅用量可看");
       if (!token) throw new ClaudeUsageError(home.current || home.id === "default" ? "没找到本机 Claude Code 的登录：在终端运行 claude 登录一次" : "这个账号还没登录：在 设置 → 模型 → Claude 里登录");
       const extra: ClaudeUsageExtra = { breakdown: null };
       const windows = await fetchClaudeUsage(this.opts.baseUrl(profile) || "https://api.anthropic.com", token, undefined, extra);

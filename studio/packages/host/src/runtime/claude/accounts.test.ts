@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -142,6 +142,11 @@ describe("ClaudeAccounts", () => {
     // `claude auth status` said the login is none: it cannot be switched to until a sign-in.
     accounts.noteStatus(id, false);
     expect(accounts.signIns()[1]).toMatchObject({ signIn: "signed-out", key: null });
+    // R5-14: unless its settings give Claude Code a key (a third-party address only, never an account).
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: "sk-relay" } }));
+    expect(accounts.state().accounts[1]!.signedIn).toBe(true);
+    expect(accounts.signIns()[1]!.signIn).not.toBe("signed-out");
+    rmSync(join(dir, "settings.json"));
     accounts.noteStatus(id, true);
     expect(accounts.signIns()[1]!.signIn).toBe("ok");
   });

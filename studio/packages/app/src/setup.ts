@@ -34,7 +34,7 @@ export async function setupChecks(testMode: boolean): Promise<SetupChecks> {
   const credentials: SetupChecks["credentials"] = [];
   // The Claude subscription signs in with the person's own Claude Code by default (设置 → 模型), not a saved token.
   const signedIn = host.localClaudeSignedIn(host.localClaudeHome());
-  if (signedIn !== null) credentials.push({ label: "Claude 订阅（本机 Claude Code 的登录）", present: signedIn, missing: "没有找到：在终端运行 claude 登录一次" });
+  if (signedIn !== null) credentials.push({ label: "Claude 订阅（本机 Claude Code 的登录）", present: signedIn, missing: "没有找到：在终端运行 claude 登录一次；只用第三方地址的，在 settings.json 的 env 里写上 ANTHROPIC_AUTH_TOKEN" });
   for (const p of host.BUILTIN_PROFILES) {
     if (!p.credentialId || seen.has(p.credentialId) || p.credentialId === host.CLAUDE_SUBSCRIPTION_CREDENTIAL) continue;
     seen.add(p.credentialId);
