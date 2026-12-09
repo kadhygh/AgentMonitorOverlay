@@ -34,11 +34,12 @@ export function useApprovalRulesApi(link: HostLink, sessionId: string | null, of
   );
 }
 
-export const KIND_LABEL: Record<PermissionRuleKind, string> = { prefix: "开头是这几个词，参数随意", exact: "一字不差", script: "这个脚本，参数随意", read: "读这个文件夹里的文件" };
+export const KIND_LABEL: Record<PermissionRuleKind, string> = { prefix: "开头是这几个词，参数随意", exact: "一字不差", script: "这个脚本，参数随意", read: "读这个文件夹里的文件", workflow: "这个工作流脚本，参数随意" };
 const KIND_NOTE: Partial<Record<PermissionRuleKind, string>> = {
   prefix: "后面的参数怎么写都放行；会写文件、跑别的程序的参数（如 git diff --output）照旧问。",
   script: "AI 能改这个脚本：改过以后照样放行。",
   read: "只管读。放着登录信息、密钥的文件照旧问。",
+  workflow: "这是 Gemini 的工作流脚本，AI 能改它：改过以后照样放行。只认这个文件；现写的工作流、用 python 跑这个脚本，照旧问。",
 };
 const errorText = (err: unknown) => (err instanceof HostApiError ? err.message : err instanceof Error ? err.message : String(err));
 

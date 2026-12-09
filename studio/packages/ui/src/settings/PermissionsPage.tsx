@@ -14,6 +14,7 @@ const KIND_HINT: Record<PermissionRuleKind, string> = {
   script: "写解释器加脚本的完整路径，例如 python \"G:/项目/scripts/check.py\"。参数随意；AI 能改这个脚本。",
   exact: "整条命令，一字不差才放行。",
   read: "写文件夹的完整路径。只管 Gemini 读项目外的文件；放着登录信息、密钥的照旧问。",
+  workflow: "写 Gemini 工作流脚本的完整路径，例如 G:/项目/scripts/run_batch_workflow.py。参数随意；AI 能改这个脚本。现写的工作流照旧问。",
 };
 
 export function PermissionsPage({ link }: { link: HostLink }) {
@@ -151,7 +152,7 @@ function AddRule({ busy, onAdd }: { busy: boolean; onAdd(rules: Array<{ effect: 
   const [kind, setKind] = useState<PermissionRuleKind>("prefix");
   const [text, setText] = useState("");
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const kinds: PermissionRuleKind[] = effect === "ask" ? ["prefix", "exact"] : ["prefix", "script", "exact", "read"];
+  const kinds: PermissionRuleKind[] = effect === "ask" ? ["prefix", "exact"] : ["prefix", "script", "exact", "read", "workflow"];
   return (
     <div className="rule-add" data-testid="rule-add">
       <div className="settings-row">

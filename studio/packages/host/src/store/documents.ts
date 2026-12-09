@@ -6,8 +6,10 @@ import { str, type Row } from "./rows.js";
 export interface PermissionLogEntry {
   sessionId: Id;
   at: string;
-  kind: "command" | "read";
+  kind: "command" | "read" | "workflow";
   text: string;
+  /** A sub-agent's request: its id (the rules counted were its parent session's). */
+  agent?: string;
   state: string;
   by: "rule" | "person";
   rules: PermissionRuleRef[];

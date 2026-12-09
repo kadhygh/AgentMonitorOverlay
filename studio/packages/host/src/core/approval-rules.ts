@@ -7,13 +7,15 @@ export interface ApprovalAsk {
   sessionId: Id;
   /** The approval item's, when the request goes on to the person. */
   approvalId: string;
-  kind: "command" | "read";
-  /** The whole command as the model wrote it (never the shortened text of a row), or the file's path. */
+  kind: "command" | "read" | "workflow";
+  /** The whole command as the model wrote it (never the shortened text of a row), the file's path, or the workflow script's. */
   text: string;
   /** null: not known; then the command has to be allowed read either way. */
   shell: PermissionShell | null;
   /** Where the command starts, when the runtime says; else the session's project folder. */
   cwd?: string;
+  /** A sub-agent's request, put to its parent session (Gemini: toolCallId `<agent id>:call_…`): which one, for the log. */
+  agent?: string;
 }
 
 /** The rules that let it through, or null: ask the person. Never throws. */

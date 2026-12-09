@@ -160,6 +160,10 @@ export function ruleProblem(rule: { effect: "allow" | "ask"; kind: PermissionRul
     if (/^[a-z]:\/users(?:\/[^/]+)?$/i.test(real)) return "不能是整个用户文件夹";
     return sensitive(`${real}/`) || sensitive(real) ? "这里放着登录信息或密钥，不能存" : null;
   }
+  if (rule.kind === "workflow") {
+    if (rule.effect === "ask") return "「工作流脚本」只能是允许";
+    return workflowPath(rule.text) ? null : "要写工作流脚本的完整路径，例如 G:/项目/scripts/run_batch_workflow.py";
+  }
   if (rule.kind === "exact") return splitCommand(rule.text, "powershell").ok || splitCommand(rule.text, "bash").ok ? null : "这条命令看不清会做什么（有变量、重定向之类），存了也不会放行";
   const words = ruleWords(rule.text);
   if (!words) return "要写成一条简单的命令：不带变量、重定向，也不拼几条";
@@ -190,7 +194,7 @@ function argumentsClear(seg: Segment, shell: PermissionShell): boolean {
 const exactText = (seg: Segment) => (seg.piped && isRunner(nameOf(seg.words[0]!)) ? seg.piped : seg.raw);
 
 function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell): boolean {
-  if (rule.kind === "read") return false;
+  if (rule.kind === "read" || rule.kind === "workflow") return false;
   if (rule.kind === "exact") return rule.text.trim() === exactText(seg);
   // Checked again, not only when it was saved: a later version may know more programs that run anything.
   if (ruleProblem(rule)) return false;
@@ -324,6 +328,22 @@ export function matchRead(path: string, rules: PermissionRule[]): PermissionRule
     if (r.effect !== "allow" || r.kind !== "read" || ruleProblem(r)) return false;
     return within(real, realKey(r.text)!);
   }) ?? null;
+}
+
+/**
+ * A workflow script's path as rules compare it (slashes and case aside, like a script rule's), or null: not a plain full
+ * path, or one where login files and keys are kept.
+ */
+export function workflowPath(path: string): string | null {
+  const p = path.trim().replace(/^"(.*)"$/, "$1");
+  return sensitive(p) ? null : scriptPath(p, null);
+}
+
+/** Gemini starting the workflow script at `path`: allowed when a 工作流脚本 rule names that file. */
+export function matchWorkflow(path: string, rules: PermissionRule[]): PermissionRule | null {
+  const want = workflowPath(path);
+  if (!want) return null;
+  return rules.find((r) => r.effect === "allow" && r.kind === "workflow" && workflowPath(r.text) === want) ?? null;
 }
 
 /** The real place of a file that rules may speak about; null when it is not there or holds secrets. */

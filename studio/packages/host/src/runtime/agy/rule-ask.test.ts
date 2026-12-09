@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { agyAsk, ownBrainFile } from "./rule-ask.js";
+import { agentOf, agyAsk, ownBrainFile } from "./rule-ask.js";
 
 // 审批规则 (R5-3): agy's requests as a real agy 1.5.23 sent them (out/r5-3-probe, 2026-12-09), and its own brain folder.
 
@@ -27,6 +27,30 @@ describe("agyAsk", () => {
     ["a read with another location", { ...READ, locations: [{ path: "G:/a/c.md" }] }],
     ["a read with args that differ", { ...READ, args: { Path: "G:/x" } }],
   ])("leaves %s to the person", (_, request) => expect(agyAsk(request as never, undefined)).toBeNull());
+
+  // run_workflow as agy 1.5.27 describes it; Script was what a real one sent for a workflow written on the spot (12-09).
+  const FLOW = { name: "run_workflow", kind: "other", args: { Description: "d", ScriptPath: "G:/n/scripts/run_batch_workflow.py", Args: { a: 1 } }, rawInput: { Description: "d", ScriptPath: "G:/n/scripts/run_batch_workflow.py", Args: { a: 1 } } };
+  it("reads run_workflow of a script file, its Cwd with it; anything else in it is left to the person", () => {
+    expect(agyAsk(FLOW, undefined)).toEqual({ kind: "workflow", path: "G:/n/scripts/run_batch_workflow.py" });
+    const there = { ...FLOW.rawInput, Cwd: "G:/n", WaitMsBeforeAsync: 0 };
+    expect(agyAsk({ ...FLOW, args: there, rawInput: there }, undefined)).toEqual({ kind: "workflow", path: "G:/n/scripts/run_batch_workflow.py", cwd: "G:/n" });
+    for (const input of [
+      { Description: "d", Script: "await agent('x')" },
+      { ...FLOW.rawInput, Script: "await agent('x')" },
+      { ...FLOW.rawInput, Interpreter: "x" },
+      { ...FLOW.rawInput, ScriptPath: 1 },
+      { ...FLOW.rawInput, Cwd: 1 },
+    ])
+      expect(agyAsk({ ...FLOW, args: undefined, rawInput: input } as never, undefined)).toBeNull();
+    expect(agyAsk({ ...FLOW, args: { ...FLOW.args, ScriptPath: "G:/n/other.py" } }, undefined)).toBeNull();
+    expect(agyAsk({ ...FLOW, kind: "execute" }, undefined)).toBeNull();
+  });
+
+  it("tells a sub-agent's request by its toolCallId", () => {
+    expect(agentOf("27b93cc1-8f64-4344-9888-3c2007c7e97a:call_13649611414271717023")).toBe("27b93cc1-8f64-4344-9888-3c2007c7e97a");
+    expect(agentOf("call_12329433059172576093")).toBeUndefined();
+    expect(agentOf(undefined)).toBeUndefined();
+  });
 
   it("leaves it to the person when the call said before was another one", () => {
     expect(agyAsk({ rawInput: RUN.rawInput }, { name: "read_file", kind: "read" })).toBeNull();

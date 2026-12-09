@@ -8,9 +8,11 @@ export type PermissionShell = "bash" | "powershell";
 /**
  * How a rule reads its `text`. `prefix`: the command's first words, anything after them. `exact`: the command as
  * written. `script`: an interpreter and a script's full path, any arguments. `read`: reading files in a folder (Gemini
- * asks for files outside its project).
+ * asks for files outside its project). `workflow`: Gemini's run_workflow of the script file at that full path, any
+ * arguments (the lead, 2026-12-09: the person's workflows are saved files; one written on the spot is asked about).
+ * A `script` rule and a `workflow` rule of the same file are two things: one does not let the other through.
  */
-export type PermissionRuleKind = "prefix" | "exact" | "script" | "read";
+export type PermissionRuleKind = "prefix" | "exact" | "script" | "read" | "workflow";
 
 export interface PermissionRule {
   id: Id;
@@ -87,7 +89,7 @@ export interface PermissionRuleRef {
 
 /** A rule as people read it: 「git diff …」. */
 export function permissionRuleLabel(rule: { kind: PermissionRuleKind; text: string }): string {
-  return rule.kind === "exact" ? rule.text : rule.kind === "read" ? `读 ${rule.text}` : `${rule.text} …`;
+  return rule.kind === "exact" ? rule.text : rule.kind === "read" ? `读 ${rule.text}` : rule.kind === "workflow" ? `工作流 ${rule.text} …` : `${rule.text} …`;
 }
 
 export interface PermissionRoutes {

@@ -7,6 +7,8 @@
 //                       updater switch and whether a GEMINI_/GOOGLE_ variable reached it
 //   [[ask: CMD]]        a command that asks first (unless skipped): allowed → it runs, rejected → it fails
 //   [[read: PATH]]      reading PATH as agy asks for a file outside the project ({brain}: $FAKE_AGY_BRAIN/<session id>)
+//   [[run-workflow: P]] run_workflow of the script file P (ScriptPath, Args that differ every time): asks first
+//   [[sub-asks: CMD]]   two sub-agents ask at once for `CMD 1` and `CMD 2` (toolCallId `<agent id>:call_…`)
 //   [[edit: PATH]]      an edit of PATH: asks in mode default, runs unasked in accept-edits or when skipped; refused in plan
 //   [[slow]]            a long command that ends only when cancelled
 //   [[mcp-list]]        the reply names the MCP servers the session was given (session/new or resume)
@@ -242,6 +244,24 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
     reply(ok ? `MOCK-AGY: read ${path}` : "MOCK-AGY: read refused");
+  } else if (/\[\[run-workflow: (.+?)\]\]/.test(text)) {
+    // run_workflow of a script file, as agy 1.5.27 describes the tool (R5-3, 2026-12-09); the args differ every time.
+    const path = /\[\[run-workflow: (.+?)\]\]/.exec(text)![1]!;
+    const input = { Description: "fake workflow", ScriptPath: path, Args: { chapter: randomUUID().slice(0, 4) } };
+    const call = { toolCallId: randomUUID(), name: "run_workflow", args: input, title: "Run run_workflow", kind: "other", status: "pending", rawInput: input };
+    update(a.id, { sessionUpdate: "tool_call", ...call });
+    const ok = skip || (await permitted(a.id, call));
+    update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
+    reply(ok ? "MOCK-AGY: workflow started" : "MOCK-AGY: workflow not allowed");
+  } else if (/\[\[sub-asks: (.+?)\]\]/.test(text)) {
+    // Two sub-agents ask for CMD at the same time, on the parent session, as agy 1.5.23 did (toolCallId `<agent id>:call_…`,
+    // no tool_call before it on the parent); the reply says what each got.
+    const cmd = /\[\[sub-asks: (.+?)\]\]/.exec(text)![1]!;
+    const agents = [randomUUID(), randomUUID()];
+    const got = await Promise.all(
+      agents.map((agent, i) => permitted(a.id, { toolCallId: `${agent}:call_${i + 1}`, name: "run_command", args: { CommandLine: `${cmd} ${i + 1}` }, title: cmd, kind: "execute", status: "pending", rawInput: { CommandLine: `${cmd} ${i + 1}` } })),
+    );
+    reply(`MOCK-AGY: sub-agents ${got.map((ok) => (ok ? "ran" : "refused")).join(" ")}`);
   } else if (/\[\[edit: (.+?)\]\]/.test(text)) {
     const path = /\[\[edit: (.+?)\]\]/.exec(text)![1]!;
     if (s.mode === "plan") {

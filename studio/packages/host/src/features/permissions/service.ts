@@ -4,7 +4,7 @@ import type { ApprovalAsk } from "../../core/approval-rules.js";
 import { Feature } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
-import { ASK_GROUPS, matchCommand, matchRead, proposalsFor, readable, ruleProblem, type Verdict } from "./match.js";
+import { ASK_GROUPS, matchCommand, matchRead, matchWorkflow, proposalsFor, readable, ruleProblem, workflowPath, type Verdict } from "./match.js";
 import { inProject, pathKey, projectKey, projectLabel } from "./project.js";
 
 const GROUPS_OFF_KEY = "permissions.groups-off";
@@ -49,6 +49,10 @@ export class PermissionsFeature extends Feature {
     if (!this.writable(ask.sessionId)) return null;
     if (ask.kind === "read") {
       const rule = matchRead(ask.text, this.rulesFor(this.placeOf(ask).project));
+      return rule ? [refOf(rule)] : null;
+    }
+    if (ask.kind === "workflow") {
+      const rule = matchWorkflow(ask.text, this.rulesFor(this.placeOf(ask).project));
       return rule ? [refOf(rule)] : null;
     }
     const verdict = this.match(ask);
@@ -106,7 +110,7 @@ export class PermissionsFeature extends Feature {
   private record(ask: ApprovalAsk, state: string, rules: PermissionRuleRef[]): void {
     const at = new Date().toISOString();
     this.store.transaction(() => {
-      this.store.addPermissionLog({ sessionId: ask.sessionId, at, kind: ask.kind, text: ask.text, state, by: rules.length ? "rule" : "person", rules }, new Date(Date.now() - LOG_DAYS * 86_400_000).toISOString());
+      this.store.addPermissionLog({ sessionId: ask.sessionId, at, kind: ask.kind, text: ask.text, ...(ask.agent ? { agent: ask.agent } : {}), state, by: rules.length ? "rule" : "person", rules }, new Date(Date.now() - LOG_DAYS * 86_400_000).toISOString());
       for (const { id } of rules) {
         const rule = this.store.listPermissionRules().find((r) => r.id === id);
         if (rule) this.store.putPermissionRule({ ...rule, used: rule.used + 1, lastUsedAt: at, lastText: ask.text.slice(0, 500) });
@@ -215,7 +219,7 @@ export class PermissionsFeature extends Feature {
     const ask = this.waiting.get(keyOf(sessionId, approvalId));
     const projects = this.projects();
     const no = (why: string): PermissionProposal => ({ project: null, projects, parts: [], why });
-    if (!ask) return no("这个请求不能存成规则（只有普通命令和读文件可以；在别的电脑上跑的任务，规则在那台电脑上加）");
+    if (!ask) return no("这个请求不能存成规则（只有普通命令、读文件和写在文件里的工作流脚本可以；在别的电脑上跑的任务，规则在那台电脑上加）");
     if (!this.writable(sessionId)) return no("只读和只做计划的会话里，规则不生效");
     const key = this.placeOf(ask).project;
     const project = projects.find((p) => p.key === key) ?? null;
@@ -224,6 +228,10 @@ export class PermissionsFeature extends Feature {
       const text = dirname(ask.text).replace(/\\/g, "/");
       const problem = real ? ruleProblem({ effect: "allow", kind: "read", text }) : "这个文件不在了，或者放着登录信息、密钥";
       return problem ? no(problem) : { project, projects, parts: [{ raw: ask.text, choices: [{ kind: "read", text }] }] };
+    }
+    if (ask.kind === "workflow") {
+      const text = ask.text.trim().replace(/\\/g, "/");
+      return workflowPath(text) ? { project, projects, parts: [{ raw: ask.text, choices: [{ kind: "workflow", text }] }] } : no("这个工作流脚本的路径存不成规则（不是完整路径，或者在放登录信息、密钥的地方）");
     }
     const v = this.match(ask);
     if (v.allowed) return no("已经有规则允许它了，直接点批准");
@@ -242,7 +250,7 @@ export class PermissionsFeature extends Feature {
     const b = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
     const { effect, kind } = b;
     if (effect !== "allow" && effect !== "ask") throw new HostError("bad_request", "effect 要是 allow 或 ask");
-    if (kind !== "prefix" && kind !== "exact" && kind !== "script" && kind !== "read") throw new HostError("bad_request", "kind 不认识");
+    if (kind !== "prefix" && kind !== "exact" && kind !== "script" && kind !== "read" && kind !== "workflow") throw new HostError("bad_request", "kind 不认识");
     const text = boundedText(b.text, "text", MAX_TEXT).trim();
     const problem = ruleProblem({ effect, kind, text });
     if (problem) throw new HostError("bad_request", `${text}：${problem}`);

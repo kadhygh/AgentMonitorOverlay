@@ -94,6 +94,36 @@ describe("审批规则", () => {
     expect(service.permissions.state().rules[0]).toMatchObject({ used: 1, lastText: long.slice(0, 500) });
   });
 
+  it("a 工作流脚本 rule and a python one of the same file are two things; a sub-agent's request is logged with it", async () => {
+    const { store, service, session, a, ask, save } = setup();
+    const s = session(a.id);
+    const flow = join(a.path, "scripts", "run_batch_workflow.py").replace(/\\/g, "/");
+    const workflow = (path: string, more: Partial<ApprovalAsk> = {}) => ask(s, path, { kind: "workflow", shell: null, ...more });
+    await save({ kind: "script", text: `python "${flow}"` });
+    expect(workflow(flow)).toBeNull();
+    await save({ kind: "workflow", text: flow });
+    expect(workflow(flow)).toEqual([{ id: expect.any(String), label: `工作流 ${flow} …` }]);
+    expect(workflow(flow.replace(/\//g, "\\").toUpperCase())).not.toBeNull();
+    expect(workflow(flow.replace("run_batch", "run_v2_surgery"))).toBeNull();
+    expect(workflow("scripts/run_batch_workflow.py")).toBeNull();
+    expect(workflow(flow.replace("/scripts/", "/scripts/../scripts/"))).toBeNull();
+    // The project's rule: only where it runs in the project (Cwd).
+    service.permissions.remove(service.permissions.state().rules.find((r) => r.kind === "workflow")!.id);
+    const key = service.permissions.state().projects.find((p) => p.label === "a")!.key;
+    await save({ kind: "workflow", text: flow, project: key });
+    expect(workflow(flow)).not.toBeNull();
+    expect(workflow(flow, { cwd: join(a.path, "..", "b") })).toBeNull();
+    // The python rule still does not run it as a workflow, nor the workflow rule as python.
+    expect(ask(s, `python "${flow}" ch1`, { shell: "powershell" })).not.toBeNull();
+    service.permissions.remove(service.permissions.state().rules.find((r) => r.kind === "script")!.id);
+    expect(ask(s, `python "${flow}" ch1`, { shell: "powershell" })).toBeNull();
+    await expect(save({ kind: "workflow", text: "scripts/run_batch_workflow.py" })).rejects.toThrow("完整路径");
+    await expect(save({ kind: "workflow", text: flow, effect: "ask" })).rejects.toThrow("只能是允许");
+
+    workflow(flow, { agent: "27b93cc1" });
+    expect(store.listPermissionLog().at(-1)).toMatchObject({ kind: "workflow", agent: "27b93cc1", by: "rule" });
+  });
+
   it("saves all or none, and refuses what it would never let through", async () => {
     const { service, save } = setup();
     await expect(save({ text: "git diff" }, { text: "python" })).rejects.toThrow("能跑任意代码");

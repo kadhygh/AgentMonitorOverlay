@@ -196,6 +196,43 @@ describe("agy runtime", () => {
     await until(() => items(host, s.id), (l) => pendingOf(l).length === 1);
   });
 
+  it("审批规则 (R5-3): a workflow script file by its own rule, not by python's; one rule lets two waiting sub-agents through, logged by agent", async () => {
+    const host = await boot();
+    const pendingOf = (l: SessionItem[]) => l.filter((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval" && i.state === "pending");
+    const s = await start(host, "你好");
+    await idle(host, s.id);
+
+    // run_workflow of a saved script: the card offers 「这个工作流脚本」; saved, the next run (other Args) is not asked.
+    const flow = join(root, "ws", "scripts", "run_batch_workflow.py").replace(/\\/g, "/");
+    await send(host, s.id, `[[run-workflow: ${flow}]]`);
+    let card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
+    const offer = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${card.approvalId}/proposal`);
+    expect(offer.parts[0]!.choices).toEqual([{ kind: "workflow", text: flow }]);
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...offer.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: card.approvalId } });
+    expect(await lastReply(host, s.id, 2)).toBe("MOCK-AGY: workflow started");
+    await idle(host, s.id);
+    await send(host, s.id, `[[run-workflow: ${flow}]]`);
+    expect(await lastReply(host, s.id, 3)).toBe("MOCK-AGY: workflow started");
+    expect((await items(host, s.id)).filter((i) => i.type === "approval").map((i) => (i.type === "approval" ? i.rules?.[0]?.label : null))).toEqual([undefined, `工作流 ${flow} …`]);
+    await idle(host, s.id);
+    // The same file run by python: another thing, asked.
+    await send(host, s.id, `[[ask: python "${flow}" ch1]]`);
+    card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
+    await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
+    await idle(host, s.id);
+
+    // Two sub-agents ask at once; the rule saved from the first card lets the other through too.
+    await send(host, s.id, "[[sub-asks: Get-ChildItem scripts]]");
+    const both = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 2));
+    const sub = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${both[0]!.approvalId}/proposal`);
+    expect(sub.parts[0]!.choices[0]).toEqual({ kind: "prefix", text: "Get-ChildItem" });
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...sub.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: both[0]!.approvalId } });
+    expect(await lastReply(host, s.id, 5)).toBe("MOCK-AGY: sub-agents ran ran");
+    const log = host.service.store.listPermissionLog().filter((e) => e.text.startsWith("Get-ChildItem"));
+    expect(log.map((e) => [e.by, e.state, typeof e.agent])).toEqual(expect.arrayContaining([["person", "accepted", "string"], ["rule", "accepted", "string"]]));
+    expect(new Set(log.map((e) => e.agent)).size).toBe(2);
+  });
+
   it("lets AMO's own tools through, but asks for the writes the person approves first", async () => {
     const host = await boot();
     const s = await start(host, "[[mcp: task_get]]");

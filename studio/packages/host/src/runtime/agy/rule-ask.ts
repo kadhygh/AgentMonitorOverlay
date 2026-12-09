@@ -7,8 +7,14 @@ import type { AcpUpdate } from "./transcript.js";
 // 可写 (2026-12-09, plans/permissions.md): a command is `run_command`, kind `execute`, its text in rawInput.CommandLine
 // (every command a new Windows PowerShell 5.1 in the session's folder); reading a file is `read_file`, kind `read`,
 // rawInput.Path. Anything else, or the two said differently, is left to the person.
+// run_workflow (kind `other`; agy 1.5.27's own description of it: Description, Script or ScriptPath, Cwd, Args,
+// WaitMsBeforeAsync): only a script file (ScriptPath), the lead 2026-12-09 (the person's 19 runs were all saved files).
+// Script written on the spot, both given, or anything else in the request: the person is asked.
 
-export type AgyAsk = { kind: "command"; text: string } | { kind: "read"; path: string };
+export type AgyAsk = { kind: "command"; text: string } | { kind: "read"; path: string } | { kind: "workflow"; path: string; cwd?: string };
+
+/** What run_workflow may hold beside the script's path: none of it changes which script runs. */
+const WORKFLOW_FIELDS = new Set(["Description", "ScriptPath", "Cwd", "Args", "WaitMsBeforeAsync"]);
 
 type Said = Pick<AcpUpdate, "name" | "kind" | "rawInput"> & { args?: unknown; locations?: Array<{ path?: string }> };
 
@@ -32,7 +38,21 @@ export function agyAsk(request: Said | undefined, earlier: Said | undefined): Ag
     if ((request.locations ?? []).some((l) => l.path !== path)) return null;
     return { kind: "read", path };
   }
+  if (name === "run_workflow" && kind === "other") {
+    const path = input.ScriptPath;
+    const cwd = input.Cwd;
+    if (typeof path !== "string" || (cwd !== undefined && typeof cwd !== "string")) return null;
+    if (Object.keys(input).some((k) => !WORKFLOW_FIELDS.has(k)) || (args && Object.keys(args).some((k) => !WORKFLOW_FIELDS.has(k)))) return null;
+    if ((args?.ScriptPath !== undefined && args.ScriptPath !== path) || (args?.Cwd !== undefined && args.Cwd !== cwd)) return null;
+    return { kind: "workflow", path, ...(cwd ? { cwd } : {}) };
+  }
   return null;
+}
+
+/** A sub-agent's request comes to its parent session with toolCallId `<agent id>:call_…` (seen 2026-12-09). */
+export function agentOf(toolCallId: string | undefined): string | undefined {
+  const m = /^(.+):call_[^:]*$/.exec(toolCallId ?? "");
+  return m?.[1];
 }
 
 /**

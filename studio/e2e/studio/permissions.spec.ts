@@ -69,3 +69,30 @@ test("审批规则: saved from a card, used on the next command, listed in 设�
   await theme(page, "dark");
   await screenshot(app, "studio", "permissions-settings-dark", page);
 });
+
+test("审批规则: Gemini's workflow script saved from its card; the next run goes through (R5-3)", async () => {
+  studio = await launchStudio({ agy: true });
+  const { page, app } = studio;
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["agy"] });
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("novel") });
+  const flow = `${ws.path.replace(/\\/g, "/")}/scripts/run_batch_workflow.py`;
+  const { session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "工作流任务", workspaceId: ws.id, firstSession: { profileId: "agy-gemini", text: `[[run-workflow: ${flow}]]` } });
+  await page.getByTestId("task-card").filter({ hasText: "工作流任务" }).click();
+
+  const card = page.locator('[data-testid="approval"][data-state="pending"]');
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await card.getByTestId("rule-open").click();
+  const offer = card.getByTestId("rule-offer");
+  await expect(offer.getByTestId("rule-text")).toHaveValue(flow);
+  await expect(offer).toContainText("这是 Gemini 的工作流脚本，AI 能改它");
+  await screenshot(app, "studio", "permissions-workflow", page);
+  await theme(page, "dark");
+  await screenshot(app, "studio", "permissions-workflow-dark", page);
+  await theme(page, "light");
+  await offer.getByTestId("rule-save").click();
+  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK-AGY: workflow started", { timeout: 30_000 });
+
+  await studio.api("POST", `/api/sessions/${session.id}/messages`, { text: `[[run-workflow: ${flow}]]` });
+  await expect(page.locator('[data-testid="approval"][data-ruled]')).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.locator('[data-testid="approval"][data-state="pending"]')).toHaveCount(0);
+});

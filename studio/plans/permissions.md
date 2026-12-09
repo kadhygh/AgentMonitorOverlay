@@ -22,11 +22,11 @@
 - 命令：`toolCall.name` 是 `run_command`，`kind` 是 `execute`，原文在 `rawInput.CommandLine`；没有工作目录，每条都在会话的项目文件夹里新开 PowerShell 5.1 跑（`Set-Location` 不留到下一条）。连 `Get-ChildItem … | Select-Object Name` 也来问。
 - 读文件：`read_file`，`kind` 是 `read`，路径在 `rawInput.Path`。项目外的（文本、图片）来问；临时目录、brain 目录、agy 自带的技能没问（默认账号）。数据库里 brain 的审批多半来自加的账号（`--gemini-dir` 加链接），没试。
 - 子 agent（invoke_subagent、run_workflow 里的）的命令和读文件也在父会话上来问，`toolCallId` 是 `<agentId>:call_…`；不答就一直等，别的 agent 照跑。
-- `run_workflow` 每次开始都来问（`kind` 是 other，带 `Script` 或 `ScriptPath`）。它的脚本是任意 Python，第一步不放行。
+- `run_workflow` 每次开始都来问（`kind` 是 other）。参数（agy 1.5.27 程序里写的）：`Description`、`Script`（现写的 Python）或 `ScriptPath`（脚本文件），`Cwd`、`Args`、`WaitMsBeforeAsync`。领队 12-09 查了小蝴蝶：启动过 19 次，全是 `ScriptPath`，两个脚本（run_batch_workflow.py 11 次、run_v2_surgery_workflow.py 8 次）。所以 `ScriptPath` 能存规则，见规则 9。
 
 ## 规则
 
-一条 = 允许 / 总是问我 + 怎么认 + 某个项目 / 全局。怎么认有四种：命令开头的几个词（参数随意）；一字不差；解释器加脚本的完整路径（参数随意，例 `python "G:/…/check_chapter.py"`，12-09 领队按真实用法加的）；读这个文件夹（只给 Gemini 读项目外的文件用）。例：`git diff …`，允许，参数随意，AgentMonitorOverlay。
+一条 = 允许 / 总是问我 + 怎么认 + 某个项目 / 全局。怎么认有五种：命令开头的几个词（参数随意）；一字不差；解释器加脚本的完整路径（参数随意，例 `python "G:/…/check_chapter.py"`，12-09 领队按真实用法加的）；读这个文件夹（只给 Gemini 读项目外的文件用）；这个工作流脚本（只给 Gemini 的 run_workflow 用，12-09 领队加的）。例：`git diff …`，允许，参数随意，AgentMonitorOverlay。
 
 **项目和全局**（用户 12-09 定的方向，细节是我补的）：每个项目有自己的一份规则，另有一份全局的。命令来问时，看会话所在项目的规则加全局的。某条全局「允许」可以在一个项目里单独关掉；「总是问我」不管写在哪份，都压过「允许」。原来的「这个会话」范围去掉。
 
@@ -38,8 +38,10 @@
 4. 能跑任意代码的只能「一字不差」：python、node、pwsh、cmd、bash、npx，还有会跑项目脚本的 npm、pnpm、dotnet、make、cargo，以及 xargs、env、ForEach-Object 这类替别人跑命令的。python、node、bash、ruby、perl 还可以存「脚本完整路径」：单双引号、正反斜杠算同一个脚本；脚本前面带解释器选项（`-i`、`-m`）、相对路径、带 `..` 的不算；`python -c`、`node -e`、从管道读的照旧只能一字不差，管道喂进去的要整条管道一样。PowerShell 不行（5.1 把后面的参数当代码）。审批卡默认提议这种，并写明 AI 能改这个脚本。
 5. 看着只读、其实能写文件或跑程序的参数不放行（一张小表）：`git diff --output`、`--ext-diff`、`git -c`、`rg --pre`、`find -exec` 等，git 的长参数缩写也算。放着登录信息、密钥的路径（`.ssh`、`.gemini` 除 brain 外、`.env`、`Env:`、网络共享…）也不靠「参数随意」放行。
 6. 「总是问我」优先，哪一段碰到都问。自带四组，能停用不能删：删文件、强推、丢掉没提交的改动（我加的，用户看过预览没提要去掉）、改系统设置。
-7. 只管命令和 Gemini 读文件；改文件、MCP、联网、要更多权限的照旧弹。「只读」「只做计划」的会话里不生效。项目的规则，命令的工作目录也要在项目里（它的任何一个 worktree 都行）。
-8. Gemini 读它自己这次对话的 `brain/<会话 id>` 目录直接放行，只限读；按真实路径（跟着链接）比，`..`、链接绕不出去，同在 `.gemini` 下的登录凭据不在里面。
+7. 只管命令、Gemini 读文件和 Gemini 跑工作流脚本；改文件、MCP、联网、要更多权限的照旧弹。「只读」「只做计划」的会话里不生效。项目的规则，命令的工作目录也要在项目里（它的任何一个 worktree 都行）。
+8. Gemini 读它自己这次对话的 `brain/<会话 id>` 目录直接放行，只限读；按真实路径（跟着链接）比，`..`、链接绕不出去，同在 `.gemini` 下的登录凭据不在里面。用的是会话所在账号的目录：用户平时用加的账号（`.gemini-accounts/<账号>`），brain 是链接也解到真实路径再比。子 agent 读它自己的 `brain/<agent id>` 同样放行。
+9. Gemini 的工作流：`run_workflow` 带 `ScriptPath` 的，存「这个工作流脚本」（完整路径，参数随意，斜杠和大小写不算），卡片写明「这是工作流脚本，AI 能改它」。和「python 这个脚本」是两种规则，存了一种不放行另一种。现写的（`Script`）、`Script` 和 `ScriptPath` 都带的、请求里有别的不认识的参数的，照旧弹。带 `Cwd` 的，项目的规则要 `Cwd` 在项目里。
+10. 子 agent 的请求记在父会话名下：规则按父会话所在的项目算，审批记录里留子 agent 的 id。几个同时在等时，从一张卡存下的规则把其他同类一起放行。
 
 **存在 Studio 数据库**，两张新表（迁移 31）：规则；审批记录（命令全文、谁批的、哪条规则，留 30 天）。不放 JSON 文件：「可写」下改文件不问，AI 顺手就能改。自带四组的开关放 kv（`permissions.groups-off`）。
 
