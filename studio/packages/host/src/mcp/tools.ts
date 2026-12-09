@@ -19,8 +19,8 @@ export { AMO_MCP_INSTRUCTIONS, amoInstructions, CODEX_MCP_INSTRUCTIONS, SHELL_HE
 
 export const AMO_MCP_NAME = "amo";
 /** The features' tools for one caller, none of a feature turned off, without amo_tools. */
-function featureTools(service: HostService, caller: McpCaller | null): AmoTool[] {
-  const ctx = toolContext(service, caller);
+function featureTools(service: HostService, caller: McpCaller | null, starting: ToolsSubject | null = null): AmoTool[] {
+  const ctx = toolContext(service, caller, starting);
   const off = new Set<string>(service.config.disabledFeatures());
   return FEATURES.filter((f) => !off.has(f.name)).flatMap((f) => f.tools?.(ctx) ?? []).map((t) => keepOffRemoteCopies(service, t));
 }
@@ -29,8 +29,8 @@ function featureTools(service: HostService, caller: McpCaller | null): AmoTool[]
  * Every AMO tool for one caller (null: reading only), reading ones first: what a call is answered with, whatever the
  * session is listed (amo-mcp.ts, plans/mcp-size.md 2026-11-26).
  */
-export function amoToolsFor(service: HostService, caller: McpCaller | null): AmoTool[] {
-  const tools = [...featureTools(service, caller), toolLoader(service, caller)];
+export function amoToolsFor(service: HostService, caller: McpCaller | null, starting: ToolsSubject | null = null): AmoTool[] {
+  const tools = [...featureTools(service, caller, starting), toolLoader(service, caller)];
   return [...tools.filter((t) => t.readOnly), ...tools.filter((t) => !t.readOnly)];
 }
 
@@ -49,7 +49,7 @@ export function listedGroups(service: HostService, caller: McpCaller | null, sta
 /** The tools a caller is listed: its groups' (and those given as before). */
 export function listedTools(service: HostService, caller: McpCaller | null, starting: ToolsSubject | null = null): AmoTool[] {
   const groups = listedGroups(service, caller, starting);
-  const all = amoToolsFor(service, caller);
+  const all = amoToolsFor(service, caller, starting);
   return groups ? all.filter((t) => listedIn(groups, t.name)) : all;
 }
 

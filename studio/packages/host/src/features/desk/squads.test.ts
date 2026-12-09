@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelProfile, Session, SessionItem, Task, Workspace } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
@@ -9,9 +9,10 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { withDelivery } from "../../runtime/items.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import { amoToolsFor } from "../../mcp/tools.js";
-import { roleCard } from "../guide/role.js";
-import { readMembers, readSquads, squadCard, writeSquads } from "../../core/squads.js";
+import type { ToolsSubject } from "../../mcp/groups.js";
+import { amoToolsFor, listedTools } from "../../mcp/tools.js";
+import { roleCard, roleCardFor } from "../guide/role.js";
+import { readMembers, readSquads, squadCard, squadLedBy, startingLeads, writeSquads } from "../../core/squads.js";
 import { recordRole, roleUpdate } from "../../core/role.js";
 import { newId } from "../../store/store.js";
 import { parseTemplate, SEED_TEMPLATES } from "./templates.js";
@@ -165,6 +166,48 @@ describe("小队", () => {
     writeFileSync(join(folder, "小队模板", "通用小队.md"), SEED_TEMPLATES[0]![1].replace("你是这个小队的领队。", "你是这个小队的领队，今天先排队。"));
     service.desk.squads.reload(["小队模板/通用小队.md"]);
     expect(squadCard(store, session.id)).toContain("今天先排队");
+  }, 30_000);
+
+  it("a new 领队 counts as one before its session exists; when it does not start, no 小队 is left (R5-6)", async () => {
+    const { dispatch, folder } = await ready();
+    const real = service.tasks.startSession.bind(service.tasks);
+    const start = vi.spyOn(service.tasks, "startSession");
+    const deskOf = (subject: ToolsSubject) => listedTools(service, null, subject).map((t) => t.name).filter((n) => n.startsWith("desk_")).sort();
+    const left = () => [readSquads(store).length, startingLeads.size, existsSync(join(folder, "_amo", "reports")) ? readdirSync(join(folder, "_amo", "reports")).length : 0];
+    const asks = [
+      () => service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", grants: ["message"] }),
+      () => service.desk.startSquadByPerson({ template: "AMO 维护", grants: ["message"], workspaceId: alpha.id, session: { profileId: "p-ds", text: "开工" } }),
+    ];
+    for (const ask of asks) {
+      // Refused before there is a session.
+      start.mockRejectedValueOnce(new Error("no model"));
+      await expect(ask()).rejects.toThrow("no model");
+      expect(left()).toEqual([0, 0, 0]);
+      // Its session is stored, on record as the 领队, and then its first message fails.
+      start.mockImplementationOnce(async (owner, ws, input, by) => {
+        const s = await real(owner, ws, input, by);
+        expect(squadLedBy(store, s.id)?.id).toBe(owner.squadId);
+        expect(left()).toEqual([1, 0, 1]);
+        throw new Error("no process");
+      });
+      await expect(ask()).rejects.toThrow("no process");
+      expect(left()).toEqual([0, 0, 0]);
+    }
+    for (const ask of asks) {
+      start.mockImplementationOnce((owner, ws, input, by) => {
+        const subject = { ...owner, workspaceId: ws.id, kind: "main" as const, runtime: "dsh" as const };
+        expect(deskOf(subject)).toEqual(["desk_message", "desk_tell"]);
+        expect(roleCardFor(service, subject)).toMatch(/角色：小队领队[\s\S]*小队「AMO 维护」：你是领队[\s\S]*AMO 工具组：带着 [^；]*issues、duty/);
+        // Another session about to start has none.
+        expect(deskOf({ ...subject, squadId: undefined, taskId: work.id })).toEqual([]);
+        return real(owner, ws, input, by);
+      });
+      const { squad } = await ask();
+      // Nor has one started in the 小队 once its 领队 is there.
+      expect(deskOf({ taskId: null, topicId: null, squadId: squad.id, workspaceId: alpha.id, kind: "main", runtime: "dsh" })).toEqual([]);
+      expect(reportLines(folder, squad.id).filter((l) => l.event === "started")).toHaveLength(1);
+    }
+    expect(left()).toEqual([2, 0, 2]);
   }, 30_000);
 
   it("its 队员 go by their 档: 半自动 wakes the 领队 only at a handoff, every turn is a line of the reports either way", async () => {

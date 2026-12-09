@@ -174,6 +174,19 @@ describe("a Claude session's role card (R3-28)", () => {
     const given = textOf(last("lead this").body.messages);
     expect(leadPart.split("\n").filter((l) => !given.includes(l))).toEqual([]);
     expect(given.includes(service.desk.squadsView().squads[0]!.name)).toBe(true);
+    // R5-6 (12-09): from its first turn it reads itself as the 领队, and has the desk_* it was given, those only.
+    const deskTools = (what: string) => last(what).tools.filter((t) => t.startsWith("mcp__amo__desk_")).map((t) => t.slice("mcp__amo__".length)).sort();
+    const leadTools = ["desk_message", "desk_session_archive", "desk_session_start", "desk_task_archive", "desk_task_create", "desk_tell"];
+    expect(given).toContain("你在 AMO Studio 里的角色：小队领队");
+    expect(given).not.toContain("你在 AMO Studio 里的角色：执行");
+    expect(deskTools("lead this")).toEqual(leadTools);
+    const byPerson = await service.desk.startSquadByPerson({ template: "AMO 维护", workspaceId: ws.id, session: { profileId: "claude-mock", text: "the person's" } });
+    await until(() => replies(byPerson.session.id) > 0 && store.getSession(byPerson.session.id)!.status === "idle", "the person's 领队");
+    expect(textOf(last("the person's").body.messages)).not.toContain("你在 AMO Studio 里的角色：执行");
+    expect(deskTools("the person's")).toEqual(leadTools);
+    await service.desk.updateSquad(null, byPerson.squad.id, { end: true });
+    await start(work, "no squad");
+    expect(deskTools("no squad")).toEqual([]);
 
     const member = await service.desk.startSession(lead.id, { taskId: work.id, text: "member work", mode: "auto", item: "R4-1 · 试" });
     await until(() => replies(member.id) > 0 && store.getSession(member.id)!.status === "idle", "the 队员");

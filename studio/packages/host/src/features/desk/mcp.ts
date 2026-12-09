@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { DESK_CAPABILITIES, REPORT_WHEN } from "@amo-studio/protocol";
+import { startingLead } from "../../core/squads.js";
+import { leadTools } from "./squads.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
 
 const startFields = {
@@ -20,9 +22,10 @@ const capability = z.enum(DESK_CAPABILITIES);
  * a 小队's 领队 is listed those its 小队 was given (desk/service.ts toolsFor), and only the 调度 starts and changes 小队.
  * Nobody else sees them, and nobody while 设置 → 测试功能 「工作台」 is off (12-01: 担心里面的工具内容太多，会抢占 mcp 的大小).
  */
-export function deskTools({ service, caller }: ToolContext): AmoTool[] {
+export function deskTools({ service, caller, starting }: ToolContext): AmoTool[] {
   if (!service.desk.enabled()) return [];
-  const listed = caller ? service.desk.toolsFor(caller.sessionId) : null;
+  // One about to start is listed a new 领队's, or none (R5-6: it was listed all of them until it had its id).
+  const listed = caller ? service.desk.toolsFor(caller.sessionId) : starting ? leadTools(startingLead(starting)) : null;
   const tools: AmoTool[] = [
     {
       name: "desk_task_create",

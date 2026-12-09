@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { splitRoleUpdate, type SessionItem, type Task, type Workspace } from "@amo-studio/protocol";
 import { defaultScript, MOCK_MODEL_CATALOG, mockCodexProvider, removeTempDir, startMockModel, type MockModelServer } from "@amo-studio/testkit";
+import { DESK_TOOLS } from "../../features/desk/mcp.js";
 import { roleCard } from "../../features/guide/role.js";
 import { startHost, type RunningHost } from "../../host-process.js";
 import { amoInstructions, CODEX_MCP_INSTRUCTIONS } from "../../mcp/instructions.js";
@@ -130,6 +131,22 @@ describe("what a Codex session is told of AMO (R3-30)", () => {
     expect(await send(id, "again")).toBeNull();
     expect(given("developer")).toEqual([1, 1, 1]);
   }, 180_000);
+
+  it("gives a new 小队 领队 its card as one from the start, and its desk_* tools, those only (R5-6)", async () => {
+    const service = host.service;
+    service.config.updateSettings({ experimentalFeatures: ["desk"] });
+    await service.desk.setup();
+    const desk = () => DESK_TOOLS.filter((t) => input().includes(`mcp__amo__${t}`));
+    const { session } = await service.desk.startSquadByPerson({ template: "通用小队", grants: ["session_start"], workspaceId: ws.id, session: { profileId: "codex-mock", text: "[[look up]]" } });
+    await until(() => replies(session.id) > 0 && idle(session.id), "the 领队");
+    expect(input("developer").includes(`${CARD}：小队领队`)).toBe(true);
+    expect(given("developer")).toEqual([1, 1, 1]);
+    expect(desk()).toEqual(["desk_session_start", "desk_tell"]);
+    await start(store().createTask({ title: "别的", workspaceId: ws.id }), "[[look up]]");
+    expect(input().includes("mcp__amo__amo_whoami")).toBe(true);
+    expect(desk()).toEqual([]);
+    service.config.updateSettings({ experimentalFeatures: [] });
+  }, 120_000);
 
   it("gives a branch its own card with its first message, and one compacted with an older card the new one", async () => {
     const task = store().createTask({ title: "原来的", workspaceId: ws.id });

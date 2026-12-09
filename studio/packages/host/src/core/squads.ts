@@ -99,6 +99,14 @@ export const readLast = (store: Store): Record<Id, SquadLastTurn> => readJson<Re
 export const squadLedBy = (store: Store, sessionId: Id): SquadRecord | null => readSquads(store).find((s) => !s.endedAt && s.leadSessionId === sessionId) ?? null;
 
 /**
+ * 领队 about to start (R5-6, 2026-12-09), by their 小队's id, as they will be: a Codex thread is given its card, and a DSH
+ * process lists its tools, before the session exists. Gone once it does — the 小队 is on record then, and a 队员 started in
+ * it is not one. In memory: nothing to clean up after a Host that stopped meanwhile.
+ */
+export const startingLeads = new Map<Id, SquadRecord>();
+export const startingLead = (s: { id?: Id; squadId?: Id }): SquadRecord | null => (!s.id && s.squadId ? startingLeads.get(s.squadId) : null) ?? null;
+
+/**
  * Where a session stands in the 小队 while 工作台 is on: 领队 of one, 队员 of one (DISPATCH_SQUAD: the 调度's), or
  * neither. A 队员 of an archived 小队 is in none.
  */

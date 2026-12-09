@@ -1,6 +1,7 @@
 import type { Id, SessionTools } from "@amo-studio/protocol";
 import { subjectFacts, type RoleHost, type RoleSubject } from "../core/role.js";
 import { coworkCards } from "../core/cowork.js";
+import { startingLead } from "../core/squads.js";
 import { REPORT_WHEN_KEY } from "../core/shared.js";
 
 // AMO MCP 瘦身, first batch (2026-11-26, plans/mcp-size.md「第一批的做法」): every AMO tool is in one group, and a session
@@ -91,7 +92,7 @@ export function sessionGroups(host: RoleHost, s: ToolsSubject): Set<string> {
     if (f.topic || f.refTopics.length) out.add("topics");
     if (f.role === "topic" || f.task?.lead) out.add("canvas").add("canvasreview").add("lead");
   }
-  for (const g of want?.add ?? []) out.add(g);
+  for (const g of [...(want?.add ?? []), ...(startingLead(s)?.groups ?? [])]) out.add(g);
   if (s.id) {
     const cards = coworkCards(host.store, s.id);
     if (cards.length) out.add("cowork");

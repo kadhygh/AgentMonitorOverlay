@@ -197,7 +197,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
     // As DSH: the token stands for the session until it exists (McpIdentities.issue). Whether agy too lists AMO's tools
     // inside session/new is not verified (no Google account on the machine this was written on, 2026-11-26).
-    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "agy", tools: options.tools });
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "agy", tools: options.tools });
     const { skip } = agyPermissionMode(options.permission);
     const account = this.accounts.currentId();
     const conn = this.spawn(input.workspace.path, skip, `new-${Date.now()}`, { home: this.accounts.currentHome() });

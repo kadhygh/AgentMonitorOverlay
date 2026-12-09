@@ -285,7 +285,7 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     // A channel's own model when none was picked (DSH's catalog id, `deepseek-official/<model>`).
     const options = { ...(profile.model && !input.options?.model ? { model: profile.model } : {}), ...(input.options ?? {}) };
     // The token stands for the session until it exists: DSH lists AMO's tools inside session/new (McpIdentities.issue).
-    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "dsh", tools: options.tools });
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "dsh", tools: options.tools });
     const permission = dshPermissionMode(options.permission);
     const conn = this.spawn(input.workspace.path, profile, permission, `new-${Date.now()}`, options.model);
     const extra = this.extraMcp({ workspaceId: input.workspace.id, ...(options.mcp ? { mcp: options.mcp } : {}) });

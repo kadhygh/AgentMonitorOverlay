@@ -14,7 +14,7 @@ export type RoleHost = { readonly store: Store };
 export type AmoRole = "lead" | "worker" | "topic" | "fork";
 
 /** What a role is worked out from: a stored session, or one about to start (its thread is told before it exists). */
-export type RoleSubject = Pick<Session, "taskId" | "topicId" | "kind" | "workspaceId" | "runtime"> & Partial<Pick<Session, "id" | "title">>;
+export type RoleSubject = Pick<Session, "taskId" | "topicId" | "kind" | "workspaceId" | "runtime"> & Partial<Pick<Session, "id" | "title" | "squadId">>;
 
 export interface RoleFacts {
   sessionId: Id | null;

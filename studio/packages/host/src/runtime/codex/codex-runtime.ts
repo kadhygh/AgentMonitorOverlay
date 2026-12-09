@@ -64,7 +64,7 @@ export interface CodexRuntimeOptions {
    * forked or resumed: its developer instructions, so a Codex session knows its place from the first turn. `roleGiven`
    * notes what the thread was loaded with (core/role.ts, threadLoaded: what it still lacks comes with its next message).
    */
-  roleInstructions?: (who: { sessionId: Id } | { taskId: Id | null; topicId: Id | null; workspaceId: Id; kind: "main" | "fork"; tools?: SessionOptions["tools"] }) => string | undefined;
+  roleInstructions?: (who: { sessionId: Id } | { taskId: Id | null; topicId: Id | null; squadId?: Id; workspaceId: Id; kind: "main" | "fork"; tools?: SessionOptions["tools"] }) => string | undefined;
   roleGiven?: (sessionId: Id, how: "started" | "resumed" | { from: Id; cut: boolean }) => void;
   /**
    * AMO MCP 瘦身 (plans/mcp-size.md, 2026-11-26): whether the thread's AMO tools should be listed anew before this turn
@@ -141,8 +141,8 @@ export class CodexRuntime extends RuntimeBase {
     const handle = await this.handleFor(profile.id);
     const options = input.options ?? {};
     // thread/start lists the AMO tools before the thread is bound: the token stands for the session until then.
-    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
-    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, workspaceId: input.workspace.id, kind: "main", tools: options.tools }) : undefined;
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
+    const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", tools: options.tools }) : undefined;
     const started = await handle.client.request("thread/start", {
       cwd: input.workspace.path,
       ...this.permissions(options),

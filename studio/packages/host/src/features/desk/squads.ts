@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asyncAnswerText, DESK_CAPABILITIES, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
@@ -37,6 +37,9 @@ export interface SquadsContext {
 export type ReportLine = { type: string; at: string } & Record<string, unknown>;
 
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** The desk_* tools a 小队's 领队 is listed; null: no 领队, none. */
+export const leadTools = (squad: SquadRecord | null): Set<string> => new Set(squad ? [...squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]), "desk_tell"] : []);
 
 export class SquadKeeper {
   private pruned = new Map<string, string>();
@@ -159,6 +162,13 @@ export class SquadKeeper {
   /** What a template gives a 领队; nothing when it is gone or broken. */
   templateTools(file: string): DeskCapability[] {
     return this.templates().find((t) => t.info.file === file)?.template?.tools ?? [];
+  }
+
+  /** Its 领队 did not start after all: no record, no reports. */
+  drop(squad: SquadRecord): void {
+    writeSquads(this.store, readSquads(this.store).filter((s) => s.id !== squad.id));
+    rmSync(squad.reports, { recursive: true, force: true });
+    this.ctx.changed();
   }
 
   /** A new 小队 record (its 领队 session already known; `id`: the one its 领队 was started in). */

@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Id } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import { HostError } from "../core/shared.js";
+import type { ToolsSubject } from "./groups.js";
 import { NotFoundError, ReadModel } from "./read-model.js";
 
 // What every AMO MCP tool is built from: the tool shape, the result helpers and the caller's context. The tools live
@@ -96,6 +97,8 @@ export async function writeAsync(caller: McpCaller | null, run: (caller: McpCall
 export interface ToolContext {
   service: HostService;
   caller: McpCaller | null;
+  /** No caller yet, but a session about to start asks what it will have (McpIdentities.startingFor). */
+  starting: ToolsSubject | null;
   model: ReadModel;
   /** The caller's own task; refused for a topic session. */
   ownTask(c: McpCaller): Id;
@@ -105,7 +108,7 @@ export interface ToolContext {
   inOwnTopic(c: McpCaller, ...taskIds: unknown[]): void;
 }
 
-export function toolContext(service: HostService, caller: McpCaller | null): ToolContext {
+export function toolContext(service: HostService, caller: McpCaller | null, starting: ToolsSubject | null = null): ToolContext {
   const ownTask = (c: McpCaller): Id => {
     const session = service.store.getSession(c.sessionId)!;
     const taskId = session.taskId;
@@ -124,5 +127,5 @@ export function toolContext(service: HostService, caller: McpCaller | null): Too
       if (service.store.getTask(String(id))?.topicId !== topicId) throw new HostError("bad_request", `任务 ${String(id)} 不在你所在的专题里`);
     }
   };
-  return { service, caller, model: new ReadModel(service, caller), ownTask, ownTopic, inOwnTopic };
+  return { service, caller, starting, model: new ReadModel(service, caller), ownTask, ownTopic, inOwnTopic };
 }

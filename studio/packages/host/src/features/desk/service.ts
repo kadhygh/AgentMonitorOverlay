@@ -9,10 +9,10 @@ import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
 import { deskSnapshot } from "./snapshot.js";
 import { isDesk, moveFolder, realFs, targetProblem, within, type MoveFs } from "./move.js";
-import { SquadKeeper } from "./squads.js";
+import { leadTools, SquadKeeper } from "./squads.js";
 import { ServiceKeeper } from "./services.js";
 import { modeOf, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
-import { leadCard, memberCard, squadLedBy, squadPlace, type SquadRecord } from "../../core/squads.js";
+import { leadCard, memberCard, squadLedBy, squadPlace, startingLeads, type SquadRecord } from "../../core/squads.js";
 import { newId } from "../../store/store.js";
 import { recordRole } from "../../core/role.js";
 import { isGroup, noteLoaded } from "../../mcp/groups.js";
@@ -428,7 +428,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (this.listedFor(sessionId)) return new Set([...DESK_CAPABILITIES.map((c) => DESK_CAPABILITY_TOOL[c]), ...DISPATCH_TOOLS]);
     const s = this.store.getSession(sessionId);
     const squad = s && s.kind !== "sub" && !s.archivedAt ? squadLedBy(this.store, sessionId) : null;
-    return new Set(squad ? [...squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]), "desk_tell"] : []);
+    return leadTools(squad);
   }
 
   /** The caller, when it is a session of the 工作台主控 task: the 调度. */
@@ -607,6 +607,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     const workspace = this.leadsProject(this.f.sessions.workspaceByRef(input.project));
     const squadId = newId("sq");
     const draft = this.squads.draft({ ...spec, id: squadId });
+    const by = { by: from.id, spec, draft };
     const start = (permission: unknown, effort: unknown) =>
       this.f.sessions.startPeer(
         from.id,
@@ -627,11 +628,9 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     // gets the 调度's; an effort its model has not, the model's default. What the 调度 wrote itself is refused as usual.
     let permission = input.permission ?? template.permission ?? undefined;
     let effort = input.effort ?? template.effort ?? undefined;
-    let session: Session;
     for (;;) {
       try {
-        session = await this.squads.starting(from.id, () => start(permission, effort));
-        break;
+        return await this.squads.starting(from.id, () => this.startLead(by, () => start(permission, effort)));
       } catch (err) {
         if (!(err instanceof HostError)) throw err;
         if (input.permission === undefined && permission !== undefined && /不能比你宽/.test(err.message)) permission = undefined;
@@ -639,8 +638,35 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
         else throw err;
       }
     }
-    return { squad: this.squadStarted(from.id, session.id, spec, true, squadId), session };
   }
+
+  /**
+   * Starts a new 领队, its 小队 on record as soon as its session is stored (R5-6, 2026-12-09): a runtime sends the first
+   * message before startSession returns, so a 小队 recorded only then came too late for a Claude 领队's first turn — its card
+   * said 执行 and it had no desk_*. Until the session exists it counts as a 领队 about to start (startingLead). Not started
+   * after all: the 小队 goes again.
+   */
+  private async startLead({ by, spec, draft }: { by: Id | null; spec: ReturnType<DeskFeature["squadSpec"]>; draft: SquadRecord }, start: () => Promise<Session>): Promise<{ squad: SquadRecord; session: Session }> {
+    let squad: SquadRecord | undefined;
+    const stored = (leadId: Id): SquadRecord => {
+      startingLeads.delete(draft.id);
+      this.leadStored.delete(draft.id);
+      return (squad ??= this.squadStarted(by, leadId, spec, true, draft.id));
+    };
+    startingLeads.set(draft.id, draft);
+    this.leadStored.set(draft.id, stored);
+    try {
+      const session = await start();
+      return { squad: stored(session.id), session };
+    } catch (err) {
+      startingLeads.delete(draft.id);
+      this.leadStored.delete(draft.id);
+      if (squad) this.squads.drop(squad);
+      throw err;
+    }
+  }
+  /** What to do once a new 领队's session is stored, by its 小队's id (startLead). */
+  private readonly leadStored = new Map<Id, (leadId: Id) => SquadRecord>();
 
   /**
    * 起小队 by the person (R3-4 第二批, POST /api/desk/squads): the new-task page's 小队 row and a session's 起小队… start a
@@ -663,9 +689,8 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     if (!first) throw new HostError("bad_request", "写第一句话：要领队先做什么（角色说明会放在它前面）");
     const title = typeof asked.title === "string" && asked.title.trim() ? asked.title.trim() : titleFromText(first) || `${spec.name} · 领队`;
     this.requireProfile(asked.profileId);
-    const squadId = newId("sq");
-    const session = await this.f.tasks.startSession({ taskId: null, topicId: null, squadId }, workspace, { ...asked, title, text: `${leadCard(this.squads.draft({ ...spec, id: squadId }))}\n\n---\n\n${first}` }, PERSON);
-    const squad = this.squadStarted(null, session.id, spec, true, squadId);
+    const draft = this.squads.draft({ ...spec, id: newId("sq") });
+    const { squad, session } = await this.startLead({ by: null, spec, draft }, () => this.f.tasks.startSession({ taskId: null, topicId: null, squadId: draft.id }, workspace, { ...asked, title, text: `${leadCard(draft)}\n\n---\n\n${first}` }, PERSON));
     return { squad: view(squad.id), session: this.store.getSession(session.id) ?? session };
   }
 
@@ -919,6 +944,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       }
       if (e.type === "session.upserted" && this.enabled()) {
         try {
+          if (e.session.squadId) this.leadStored.get(e.session.squadId)?.(e.session.id);
           if (this.squads.adopt(e.session)) recordRole(this.host, e.session.id);
           this.squads.settleItems(e.session);
           this.squads.turnEnded(e.session);
