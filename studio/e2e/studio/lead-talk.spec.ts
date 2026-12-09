@@ -162,9 +162,11 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   await idle(r3);
 
   // 档位: by each 队员's name; changed there, it counts at once and wakes nobody.
-  const row = squadPage.locator(".squad-tree > li").filter({ has: page.locator(`[data-session="${r1}"]`) });
+  // A row of the tree (R5-17): its line, without the rows under it.
+  const line = (id: string) => squadPage.locator(".squad-tree .tree-line").filter({ has: page.locator(`[data-testid="squad-row"][data-session="${id}"]`) });
+  const row = line(r1);
   await expect(row.getByTestId("squad-mode")).toHaveText("Semi");
-  await expect(squadPage.locator(".squad-tree > li").first().getByTestId("squad-mode")).toHaveCount(0);
+  await expect(line(lead.id).getByTestId("squad-mode")).toHaveCount(0);
   await idle(lead.id);
   await idle(r1);
   const [leadTold, r1Told] = [(await texts(lead.id)).length, (await texts(r1)).length];

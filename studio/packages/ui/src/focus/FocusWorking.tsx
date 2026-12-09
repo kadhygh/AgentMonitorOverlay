@@ -67,7 +67,8 @@ function useNow(on: boolean): number {
   return now;
 }
 
-function SubRows({ subs, goTo }: { subs: readonly Session[]; goTo: GoTo }) {
+/** A session's running subagents (and 委派 sessions), a row each; a 小队's 队员 in Focus too (R5-17). */
+export function SubRows({ subs, goTo }: { subs: readonly Session[]; goTo: GoTo }) {
   const now = useNow(true);
   return (
     <div className="focus-subs" data-testid="focus-subs">

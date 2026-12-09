@@ -68,9 +68,9 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   const stateOf = async (item: string) => (await who(item))?.state;
   const send = (id: string, text: string) => studio!.api("POST", `/api/sessions/${id}/messages`, { text });
   const leadIdle = () => expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === lead)!.status, { timeout: 30_000 }).toBe("idle");
-  const member = async (item: string, text: string, until: SquadSession["state"]) => {
+  const member = async (item: string, text: string, until: SquadSession["state"], more: { model?: string } = {}) => {
     await leadIdle();
-    await send(lead, `[[mcp: desk_session_start ${JSON.stringify({ text, item, title: `${item.split(" ")[0]} 的会话` })}]]`);
+    await send(lead, `[[mcp: desk_session_start ${JSON.stringify({ text, item, title: `${item.split(" ")[0]} 的会话`, ...more })}]]`);
     await expect.poll(() => stateOf(item), { timeout: 45_000 }).toBe(until);
   };
   await member("R1 · 发版说明", "看看发版说明", "idle");
@@ -84,7 +84,15 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await send((await who("R4 · 旧数据迁移"))!.sessionId, '[[mcp: handoff_submit {"summary":"缺一份备份，做不下去","stuck":true}]]');
   await expect.poll(() => stateOf("R4 · 旧数据迁移"), { timeout: 30_000 }).toBe("stuck");
   // Many: the rest only there.
-  for (let n = 5; n <= 12; n++) await member(`R${n} · 小修 ${n}`, "修一下", "idle");
+  // R5-17: R5 opens a subagent (the Claude mock does), R11 gets a fork: they hang under them, not as 队员.
+  for (let n = 5; n <= 12; n++) await member(`R${n} · 小修 ${n}`, "修一下", "idle", n === 5 ? { model: "claude-mock" } : {});
+  const r5 = (await who("R5 · 小修 5"))!.sessionId;
+  const r11 = (await who("R11 · 小修 11"))!.sessionId;
+  // Its first message opens with the 小队's words, which the mock does not read a spawn from.
+  await send(r5, "[[spawn: helper: say hi]]");
+  await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.some((s) => s.kind === "sub" && s.parentId === r5 && s.status === "completed"), { timeout: 60_000 }).toBe(true);
+  // A fork of the 小队's own session is the 小队's too (the Host lists it once it reads the 小队 again): under R11 either way.
+  const fork = await studio.api<Session>("POST", `/api/sessions/${r11}/fork`, { as: "sub", title: "R11 · 换个做法" });
   // The 领队 was woken by the two handoffs and is done with them.
   await leadIdle();
 
@@ -95,8 +103,27 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   const needs = squadPage.getByTestId("squad-need");
   await expect(needs).toHaveCount(3);
   await expect(needs.filter({ hasText: "R3" })).toContainText("先修列表还是筛选？");
-  await expect(squadPage.getByTestId("squad-row")).toHaveCount(13);
+  await expect(squadPage.locator(`[data-testid="squad-row"]:not([data-session="${fork.id}"])`)).toHaveCount(13);
   await expect(squadPage.getByTestId("squad-row").first()).toHaveAttribute("data-role", "lead");
+  // 做法 A (R5-17): the task page's rows; a 队员 a 委派会话 under its 领队, what it opened folded under 「▸ N」 when done.
+  await expect(squadPage.locator(`[data-testid="squad-row"][data-session="${r5}"]`)).toHaveAttribute("data-kind", "delegated");
+  await expect(squadPage.getByTestId("squad-extra-row")).toHaveCount(0);
+  await expect(squadPage.locator(`[data-testid="squad-fold"][data-session="${r5}"]`)).toHaveText("▸ 1");
+  await squadPage.locator(`[data-testid="squad-fold"][data-session="${r5}"]`).click();
+  await squadPage.locator(`[data-testid="squad-fold"][data-session="${r11}"]`).click();
+  await expect(squadPage.locator('[data-testid="squad-extra-row"][data-kind="sub"]')).toContainText("helper");
+  await expect(squadPage.locator(`[data-session="${fork.id}"][data-kind="fork"]`)).toContainText("R11 · 换个做法");
+  // Picked, its conversation opens here and the words under the tree say what it is.
+  await squadPage.locator('[data-testid="squad-extra-row"][data-kind="sub"]').click();
+  await expect(squadPage.getByTestId("thread-head")).toContainText("helper");
+  await expect(squadPage.getByTestId("squad-detail")).toContainText("子 agent");
+  await expect(squadPage.getByTestId("squad-detail")).toContainText("由「R5 · 小修 5」开的");
+  await screenshot(app, "studio", "squad-page-tree", page);
+  await dark(page, () => screenshot(app, "studio", "squad-page-tree-dark", page));
+  await squadPage.locator(`[data-testid="squad-row"][data-session="${lead}"]`).click();
+  // Gone again, so the list below counts as before.
+  await studio.api("POST", `/api/sessions/${fork.id}/archive`);
+  await expect(squadPage.locator(`[data-session="${fork.id}"]`)).toHaveCount(0);
   await send((await who("R12 · 小修 12"))!.sessionId, "[[wait]]");
   await expect(squadPage.locator('[data-testid="squad-row"][data-state="running"]')).toContainText("R12 · 小修 12", { timeout: 15_000 });
   await screenshot(app, "studio", "squad-page", page);
@@ -206,7 +233,8 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await expect(navRow).toHaveCount(0, { timeout: 15_000 });
   await screenshot(app, "studio", "squad-page-archived", page);
   await page.getByTestId("squad-restore").click();
-  await expect(squadPage.getByTestId("squad-row")).toHaveCount(12, { timeout: 15_000 });
+  // R11 comes back with what is under it, the fork archived before too (as a task's session does).
+  await expect(squadPage.locator(`[data-testid="squad-row"]:not([data-session="${fork.id}"])`)).toHaveCount(12, { timeout: 15_000 });
   await expect(navRow).toHaveCount(1);
 
   // Off again: gone, the list in front.

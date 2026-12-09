@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { inTurn, type ArchivedSquad, type Session } from "@amo-studio/protocol";
+import { useEffect, useRef, useState } from "react";
+import { inTurn, SQUAD_MODE_LABEL, type ArchivedSquad, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useSessionLatest } from "../board/sessionLatest.js";
 import { SquadsDialog, useSquads } from "../desk/SquadsPanel.js";
@@ -12,11 +12,13 @@ import { useTracked } from "../focus/pins.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
+import { TreeState } from "../task/SessionTree.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
 import { SquadTopicButton } from "./SquadTopic.js";
-import { isStuck, lasted, lookOf, personName, splitPeople, squadNow, squadOfSession, stuckKey, type Person } from "./model.js";
-import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, TrackedMark, useNow } from "./parts.js";
+import { extraPerson, isStuck, lasted, pathTo, personName, splitPeople, squadNow, squadOfSession, squadTree, stuckKey, type Person, type SquadNode } from "./model.js";
+import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, useNow } from "./parts.js";
+import { SquadDetail, SquadTreeLevel, useSquadFolds } from "./SquadTree.js";
 
 // 小队页 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批; the user: 按 调度 → 领队 → 队员 → 子会话 的层级看, 一眼看清谁在做什么、
 // 什么要他处理): on the left what waits for the person, then the 领队, its 队员 and what they opened; on the right the
@@ -52,8 +54,23 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   const archived = data?.archived.find((q) => q.id === view.squadId);
   const squad = archived ? undefined : (state.squads?.find((q) => q.id === view.squadId) ?? data?.squads.find((q) => q.id === view.squadId));
   const now = squad ? squadNow(squad, state.sessions, acked, tracking.has) : null;
-  const picked = now ? (now.people.find((x) => x.p.sessionId === view.sessionId) ?? now.lead ?? now.people[0] ?? null) : null;
-  const latest = useSessionLatest(link, now ? now.people.flatMap((x) => (x.s ? [x.s] : [])) : []);
+  // A subagent or fork under one of them (R5-17) opens here like them.
+  const extraOf = (id: string | undefined): Person | null => {
+    if (!now || !id) return null;
+    for (const [parentId, list] of now.extra) {
+      const s = list.find((x) => x.id === id);
+      if (s) return extraPerson(s, parentId, 0);
+    }
+    return null;
+  };
+  const picked = now ? (now.people.find((x) => x.p.sessionId === view.sessionId) ?? extraOf(view.sessionId) ?? now.lead ?? now.people[0] ?? null) : null;
+  const latest = useSessionLatest(link, now ? [...now.people, ...(picked && !now.people.includes(picked) ? [picked] : [])].flatMap((x) => (x.s ? [x.s] : [])) : []);
+  const folds = useSquadFolds();
+  // The one picked (from Focus, search, a link) inside a folded row: the way to it opens, as in the task page's list.
+  const way = useRef<SquadNode[] | null>(null);
+  useEffect(() => {
+    for (const n of way.current ?? []) if (!folds.isOpen(n)) folds.toggle(n);
+  }, [view.sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const asked = askedBy(ctx.data.openDecisions);
 
@@ -103,7 +120,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   };
   /** Another session: in a 小队 its page, else its task, else its window. */
   const goTo = (s: Pick<Session, "id" | "taskId" | "topicId" | "squadId">) => {
-    const to = squadOfSession(state.squads, s.id) ?? s.squadId;
+    const to = squadOfSession(state.squads, s.id, state.sessions) ?? s.squadId;
     if (to) {
       setPane("thread");
       setView({ kind: "squad", squadId: to, sessionId: s.id });
@@ -117,26 +134,14 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
     </button>
   );
   const own = now.people.filter((x) => !x.p.taskId).length;
-  const row = (x: Person) => (
-    <li key={x.p.sessionId} style={{ paddingLeft: Math.min(x.depth, 4) * 16 }} data-depth={x.depth}>
-      <button type="button" className="squad-row" aria-current={x === picked} onClick={() => pick(x.p.sessionId)} data-testid="squad-row" data-session={x.p.sessionId} data-state={x.stand} data-role={x.p.role}>
-        <StandWord x={x} word={false} />
-        <span className="squad-row-text">
-          <span className="squad-row-top">
-            <PersonName p={x.p} />
-            {x.s && tracking.has(x.s) && <TrackedMark />}
-            <span className="sq-time">{relativeTime(x.at)}</span>
-          </span>
-          {/* Keeps room for the 档位 over its end (a button in a button is not allowed). */}
-          <span className="squad-row-sub">
-            <span className="squad-row-state" data-needs={x.needs || undefined}>{lookOf(x).label}</span>
-            <span className="squad-row-doing">{doingText(x, latest.get(x.p.sessionId), clock, asked)}</span>
-          </span>
-        </span>
-      </button>
-      <ModeButton link={link} p={x.p} />
-    </li>
-  );
+  const doing = (x: Person) => doingText(x, latest.get(x.p.sessionId), clock, asked);
+  // The tree (R5-17): those listed, and those resting once opened; the one picked and the way to it are shown.
+  const tree = squadTree(shown, now.extra);
+  const restTree = squadTree(rest, now.extra);
+  way.current = picked ? (pathTo(tree, picked.p.sessionId) ?? pathTo(restTree, picked.p.sessionId)) : null;
+  const up = way.current?.at(-1) ?? null;
+  const pickedNode = way.current && picked ? ((up?.kids ?? [...tree, ...restTree]).find((n) => n.id === picked.p.sessionId) ?? null) : null;
+  const level = (nodes: SquadNode[], depth: number) => <SquadTreeLevel link={link} nodes={nodes} depth={depth} picked={picked?.p.sessionId ?? null} folds={folds} tracked={tracking.has} tip={doing} onPick={pick} />;
 
   return (
     <section className="squad-page" aria-label={`小队「${squad.name}」`} data-testid="squad-page" data-squad={squad.id} data-pane={pane} data-side={(side && !!picked?.s) || undefined}>
@@ -194,9 +199,9 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               ))}
             </section>
           )}
-          <ul className="squad-tree" aria-label="领队和队员">
-            {shown.map(row)}
-          </ul>
+          <div className="squad-tree" role="tree" aria-label="领队和队员" data-testid="squad-tree">
+            {level(tree, 0)}
+          </div>
           {now.people.length > 0 && now.people.every((x) => x.p.role === "lead") && <p className="squad-hint">还没有队员。跟领队说要做什么，它会派队员去做。</p>}
           {!now.lead && <p className="squad-hint">领队的会话已经归档。</p>}
           {rest.length > 0 && (
@@ -204,9 +209,14 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               <button type="button" className="squad-more" aria-expanded={openRest} onClick={() => setOpenRest(!openRest)} data-testid="squad-rest">
                 {openRest ? "▾" : "▸"} 歇着的 {rest.length} 个（半天没动静）
               </button>
-              {openRest && <ul className="squad-tree">{rest.map(row)}</ul>}
+              {openRest && (
+                <div className="squad-tree" role="tree" aria-label="歇着的">
+                  {level(restTree, 1)}
+                </div>
+              )}
             </>
           )}
+          {pickedNode && picked && <SquadDetail node={pickedNode} parent={up} doing={doing(picked)} mode={picked.p.mode ? `档位 ${SQUAD_MODE_LABEL[picked.p.mode]}` : null} />}
           <span className="spacer" />
           <Archived list={data?.archived ?? []} busy={busy} onRestore={(id) => void setEnd(id, false)} />
         </div>
@@ -252,7 +262,8 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                   ),
                   after: (
                     <>
-                      <StandWord x={picked} />
+                      {/* A subagent or fork under them (R5-17) says how it stands as in the task page's list. */}
+                      {now.people.includes(picked) ? <StandWord x={picked} /> : <TreeState status={picked.s.status} />}
                       <ModeButton link={link} p={picked.p} />
                     </>
                   ),

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
 import type { FilterWorld } from "../shell/filter.js";
 import { filterSquads } from "./ListSquads.js";
-import { isStuck, lasted, leadAsks, lookOf, noticeAbout, noticesFor, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadWords, standOf, stuckKey } from "./model.js";
+import { extraPerson, foldedUnder, isStuck, lasted, leadAsks, lookOf, nodesUnder, noticeAbout, noticesFor, pathTo, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadTree, squadWords, standOf, stuckKey, treeOpen, type SquadNode } from "./model.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
 
@@ -56,6 +56,68 @@ describe("squadNow", () => {
     const n = squadNow(squad([p("a", "idle", { parentId: null }), p("b", "idle", { parentId: null })]), [s("a"), s("b", "idle", { archivedAt: ago(0) })]);
     expect([n.lead, ids(n.people), n.people[0]!.depth]).toEqual([null, ["a"], 1]);
     expect(squadWords(squadNow(squad([]), [])).map((w) => w.text)).toEqual(["还没有队员"]);
+  });
+});
+
+describe("the tree (R5-17)", () => {
+  // 领队 → 队员 a (its sub-session a2, a subagent of a2, a's fork with a subagent of its own), 队员 b; and what is not theirs.
+  const people = [lead, p("a", "running", { item: "R1 · 一件" }), p("a2", "idle", { role: "sub", parentId: "a" }), p("b", "handed")];
+  const sessions = [
+    s("lead"),
+    s("a", "running"),
+    s("a2", "idle", { startedBy: "a" }),
+    s("b"),
+    s("leadSub", "completed", { kind: "sub", parentId: "lead" }),
+    s("aFork", "idle", { kind: "fork", parentId: "a", createdAt: ago(3) }),
+    s("aSub", "running", { kind: "sub", parentId: "a", createdAt: ago(5) }),
+    s("forkSub", "awaiting-approval", { kind: "sub", parentId: "aFork" }),
+    s("a2Sub", "completed", { kind: "sub", parentId: "a2" }),
+    s("gone", "completed", { kind: "sub", parentId: "b", archivedAt: ago(1) }),
+    s("elsewhere", "running", { kind: "sub", parentId: "other" }),
+  ];
+  const n = squadNow(squad(people), sessions);
+  const shape = (list: readonly SquadNode[]): unknown[] => list.map((x) => (x.kids.length ? { [x.id]: shape(x.kids) } : x.id));
+
+  it("finds the subagents and forks under its people, to any depth, in the task list's order; not archived, not others'", () => {
+    expect(Object.fromEntries([...n.extra].map(([k, v]) => [k, v.map((x) => x.id)]))).toEqual({ lead: ["leadSub"], a: ["aSub", "aFork"], aFork: ["forkSub"], a2: ["a2Sub"] });
+    // Not people of the 小队: its words and what wants the person stay as they were.
+    expect(squadWords(n).map((w) => w.text)).toEqual(["2 个队员", "1 在跑"]);
+  });
+
+  it("hangs them under their people, after the people's own", () => {
+    const tree = squadTree(n.people, n.extra);
+    expect(shape(tree)).toEqual([{ lead: [{ a: [{ a2: ["a2Sub"] }, "aSub", { aFork: ["forkSub"] }] }, "b", "leadSub"] }]);
+    // The 领队's 「▸ N」 folds its own only; a 队员's all under it.
+    expect(foldedUnder(tree[0]!).map((x) => x.id)).toEqual(["leadSub"]);
+    const a = tree[0]!.kids[0]!;
+    expect(foldedUnder(a).map((x) => x.id)).toEqual(nodesUnder(a).map((x) => x.id));
+    expect(pathTo(tree, "forkSub")!.map((x) => x.id)).toEqual(["lead", "a", "aFork"]);
+    expect(pathTo(tree, "nobody")).toBeNull();
+    // Those resting are listed apart: their own roots.
+    expect(shape(squadTree(n.people.filter((x) => x.p.sessionId === "b"), n.extra))).toEqual(["b"]);
+  });
+
+  it("open while something under it runs or wants the person, else folded; as the person left it, before that", () => {
+    const tree = squadTree(n.people, n.extra);
+    const at = (id: string) => [...tree, ...tree.flatMap(nodesUnder)].find((x) => x.id === id)!;
+    const none = { open: new Set<string>(), shut: new Set<string>() };
+    expect(["lead", "a", "a2", "aFork"].map((id) => treeOpen(at(id), none))).toEqual([false, true, false, true]);
+    expect(treeOpen(at("a"), { open: new Set(), shut: new Set(["a"]) })).toBe(false);
+    expect(treeOpen(at("a2"), { open: new Set(["a2"]), shut: new Set() })).toBe(true);
+  });
+
+  it("a session under them opens like one of them, without 档位 or 事项", () => {
+    const x = extraPerson(sessions.find((y) => y.id === "forkSub")!, "aFork", 3);
+    expect([x.p.role, x.p.parentId, x.p.mode, x.p.item, x.stand, x.needs, x.depth]).toEqual(["sub", "aFork", null, null, "approval", false, 3]);
+    expect(extraPerson(s("done", "completed", { kind: "sub" }), "a", 2).stand).toBe("handed");
+  });
+
+  it("their 小队 is the one of the people they hang under, with the sessions given", () => {
+    const view = squad(people);
+    expect(squadOfSession([view], "forkSub")).toBeNull();
+    expect(squadOfSession([view], "forkSub", sessions)).toBe("q1");
+    expect(squadOfSession([view], "elsewhere", sessions)).toBeNull();
+    expect(squadOfSession([view], "gone", sessions)).toBeNull();
   });
 });
 

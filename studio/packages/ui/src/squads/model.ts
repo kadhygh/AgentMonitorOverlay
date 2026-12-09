@@ -1,5 +1,6 @@
-import { nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type SquadWait, type StateSnapshot } from "@amo-studio/protocol";
+import { compareSessions, nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type SquadWait, type StateSnapshot } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
+import { needsPerson } from "../lib/status.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): how a 小队 is drawn — on its page, in the left column, the task
 // list and Focus — out of StateSnapshot.squads (who, their 事项, how they stand) and the live sessions. Pure, so all of
@@ -40,6 +41,11 @@ export interface SquadNow {
   people: Person[];
   lead: Person | null;
   needs: Person[];
+  /**
+   * What hangs under its people without being of the 小队 (R5-17): subagents and forks, and theirs, by the id of the one
+   * each came from, in the task list's order. The Host leaves them out of the 小队 (its 领队's tools would read them all).
+   */
+  extra: ReadonlyMap<string, readonly Session[]>;
 }
 
 const AT_WORK: ReadonlySet<Stand> = new Set<Stand>(["approval", "asking", "running", "background", "subs"]);
@@ -104,15 +110,112 @@ export function squadNow(squad: SquadView, sessions: readonly Session[], acked: 
     }
   };
   walk(null, 0);
-  return { squad, people, lead: people.find((x) => x.p.role === "lead") ?? null, needs: people.filter((x) => x.needs) };
+  return { squad, people, lead: people.find((x) => x.p.role === "lead") ?? null, needs: people.filter((x) => x.needs), extra: extrasOf(people, sessions) };
+}
+
+/** SquadNow.extra: the live sessions under `people` by parentId that are not among them, to any depth. */
+export function extrasOf(people: readonly Pick<Person, "p">[], sessions: readonly Session[]): Map<string, Session[]> {
+  const ours = new Set(people.map((x) => x.p.sessionId));
+  const byParent = new Map<string, Session[]>();
+  for (const s of sessions) if (s.parentId && !s.archivedAt && !ours.has(s.id)) byParent.set(s.parentId, [...(byParent.get(s.parentId) ?? []), s]);
+  const out = new Map<string, Session[]>();
+  const seen = new Set<string>();
+  const walk = (id: string) => {
+    const kids = (byParent.get(id) ?? []).filter((s) => !seen.has(s.id));
+    if (!kids.length) return;
+    kids.sort(compareSessions);
+    out.set(id, kids);
+    for (const s of kids) seen.add(s.id);
+    for (const s of kids) walk(s.id);
+  };
+  for (const id of ours) walk(id);
+  return out;
+}
+
+/** How a session of SquadNow.extra stands, in the 小队's words. */
+const EXTRA_STATE: Record<Session["status"], SquadState> = { running: "running", "awaiting-approval": "approval", "awaiting-review": "approval", "awaiting-answer": "asking", error: "stuck", interrupted: "stuck", completed: "handed", idle: "idle" };
+
+/** A session of SquadNow.extra as one of the 小队's people, for its page to open it like them (no 档位, no 事项). */
+export function extraPerson(s: Session, parentId: string | null, depth: number): Person {
+  const p: SquadSession = { sessionId: s.id, title: s.title, role: "sub", parentId, mode: null, item: null, items: [], state: EXTRA_STATE[s.status], background: [], folder: null, project: null, taskId: s.taskId ?? null };
+  const stand = standOf(p, s);
+  return { p, s, stand, at: lastAt(s, s.createdAt), needs: false, wait: null, depth };
+}
+
+/** One row of a 小队's tree (R5-17): one of its people, or a session hanging under one (`x` null). */
+export interface SquadNode {
+  id: string;
+  x: Person | null;
+  s: Session | null;
+  kids: SquadNode[];
+}
+
+/**
+ * `list` (people in SquadNow order: each followed by its own) as a tree; under each, its own people, then what else hangs
+ * under it. One whose parent is not in `list` is a root.
+ */
+export function squadTree(list: readonly Person[], extra: ReadonlyMap<string, readonly Session[]>): SquadNode[] {
+  const here = new Set(list.map((x) => x.p.sessionId));
+  const sessionNode = (s: Session): SquadNode => ({ id: s.id, x: null, s, kids: (extra.get(s.id) ?? []).map(sessionNode) });
+  const nodes = new Map(list.map((x): [string, SquadNode] => [x.p.sessionId, { id: x.p.sessionId, x, s: x.s, kids: [] }]));
+  const roots: SquadNode[] = [];
+  for (const x of list) {
+    const node = nodes.get(x.p.sessionId)!;
+    const up = x.p.parentId && here.has(x.p.parentId) ? nodes.get(x.p.parentId)! : null;
+    (up ? up.kids : roots).push(node);
+  }
+  for (const node of nodes.values()) node.kids.push(...(extra.get(node.id) ?? []).map(sessionNode));
+  return roots;
+}
+
+/** Everything under a row of the tree, at any depth. */
+export const nodesUnder = (node: SquadNode): SquadNode[] => node.kids.flatMap((k) => [k, ...nodesUnder(k)]);
+
+/** A row wants the person: one of the people that does (SquadNow), or a session under them waiting for an answer. */
+export const nodeNeeds = (n: SquadNode): boolean => (n.x ? n.x.needs : !!n.s && (needsPerson(n.s.status) || n.s.status === "error"));
+/** A row at work: one of the people at work, or a session under them running. */
+export const nodeRuns = (n: SquadNode): boolean => (n.x ? isWorking(n.x) : n.s?.status === "running");
+
+/** What a row's 「▸ N」 folds: all under it; under the 领队 only its own subagents and forks (its 队员 always show). */
+export const foldedUnder = (n: SquadNode): SquadNode[] => (n.x?.p.role === "lead" ? n.kids.filter((k) => !k.x) : n.kids).flatMap((k) => [k, ...nodesUnder(k)]);
+
+/**
+ * Whether a row's 「▸ N」 is open (R5-17): as the person last left it, else open while something it folds runs or wants
+ * them — a 队员's finished subagents stay folded.
+ */
+export function treeOpen(n: SquadNode, folds: { open: ReadonlySet<string>; shut: ReadonlySet<string> }): boolean {
+  if (folds.open.has(n.id)) return true;
+  if (folds.shut.has(n.id)) return false;
+  return foldedUnder(n).some((k) => nodeNeeds(k) || nodeRuns(k));
+}
+
+/** The rows from a root of `tree` down to the one of `id`, without it; null: not there. */
+export function pathTo(tree: readonly SquadNode[], id: string): SquadNode[] | null {
+  for (const n of tree) {
+    if (n.id === id) return [];
+    const down = pathTo(n.kids, id);
+    if (down) return [n, ...down];
+  }
+  return null;
 }
 
 export const squadsNow = (state: Pick<StateSnapshot, "squads" | "sessions">, acked?: ReadonlySet<string>): SquadNow[] => (state.squads ?? []).map((q) => squadNow(q, state.sessions, acked));
 
-/** The 小队 a session is in (the one it leads before one it works in), or null — always null with 工作台 off. */
-export function squadOfSession(squads: readonly SquadView[] | undefined, sessionId: string): string | null {
+/**
+ * The 小队 a session is in (the one it leads before one it works in), or null — always null with 工作台 off. With
+ * `sessions`, a subagent or fork of one of its people is in it too (R5-17: it shows under them on the 小队's page).
+ */
+export function squadOfSession(squads: readonly SquadView[] | undefined, sessionId: string, sessions?: readonly Session[]): string | null {
   const q = squads?.find((x) => x.lead.sessionId === sessionId) ?? squads?.find((x) => x.sessions.some((p) => p.sessionId === sessionId));
-  return q?.id ?? null;
+  if (q || !sessions || !squads?.length) return q?.id ?? null;
+  const seen = new Set([sessionId]);
+  for (let s = sessions.find((x) => x.id === sessionId); s?.parentId && !seen.has(s.parentId); s = sessions.find((x) => x.id === s!.parentId)) {
+    seen.add(s.parentId);
+    if (s.archivedAt) return null;
+    const up = squadOfSession(squads, s.parentId);
+    if (up) return up;
+  }
+  return null;
 }
 
 /** 当前事项 first, the session's own title small after it (the user 12-07); the title alone when no 事项 was named. */

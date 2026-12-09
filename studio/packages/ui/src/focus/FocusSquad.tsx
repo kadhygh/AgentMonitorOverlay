@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import type { SquadRecap, SquadTold, SquadView } from "@amo-studio/protocol";
+import type { Session, SquadRecap, SquadTold, SquadView } from "@amo-studio/protocol";
 import { relativeTime } from "../lib/status.js";
 import { ackStuck } from "../squads/ack.js";
 import { personName, squadWords, STAND_LABEL, stuckKey, type Person, type SquadNow } from "../squads/model.js";
-import { PinButton } from "./FocusWorking.js";
+import { PinButton, SubRows } from "./FocusWorking.js";
 import { StatusWord } from "./StatusWord.js";
 
 /** A 小队 with something going on, and the parts of Focus that are its. */
@@ -20,8 +20,10 @@ export interface FocusSquadBlock {
  * many want the person; what wants them is always out (`children`: the entries and question cards, as elsewhere in
  * Focus), under the rest, so those starting and stopping do not move its buttons.
  */
-export function FocusSquad({ block, open, onToggle, onOpen, goTo, onPin, children }: { block: FocusSquadBlock; open: boolean; onToggle(): void; /** Its page. */ onOpen(): void; goTo(x: Person): void; /** 置顶 (追踪, R4-30). */ onPin(x: Person): void; children?: ReactNode }) {
+export function FocusSquad({ block, open, onToggle, onOpen, goTo, goToSession, onPin, children }: { block: FocusSquadBlock; open: boolean; onToggle(): void; /** Its page. */ onOpen(): void; goTo(x: Person): void; /** A subagent under one of them (R5-17). */ goToSession(sessionId: string, taskId: string | null | undefined): void; /** 置顶 (追踪, R4-30). */ onPin(x: Person): void; children?: ReactNode }) {
   const { now, working, stuck } = block;
+  // R5-17: what runs under each of them that is not of the 小队 (subagents, forks), as Focus shows a task's subagents.
+  const running = (id: string): Session[] => (now.extra.get(id) ?? []).flatMap((s) => [...(s.status === "running" ? [s] : []), ...running(s.id)]);
   return (
     <div className="focus-group focus-squad" data-testid="focus-squad" data-squad={now.squad.id} data-open={open}>
       <div className="focus-squad-head">
@@ -44,16 +46,22 @@ export function FocusSquad({ block, open, onToggle, onOpen, goTo, onPin, childre
       </div>
       {open && working.length > 0 && (
         <div className="focus-subs">
-          {working.map((x) => (
-            <div key={x.p.sessionId} className="focus-row-line focus-squad-line">
-              <button type="button" className="focus-sub-row" onClick={() => goTo(x)} title={`${STAND_LABEL[x.stand]}，在小队页打开`} data-testid="focus-squad-row" data-session={x.p.sessionId}>
-                <StatusWord tone="run" word={x.stand === "running" ? "在跑" : "等后台"} />
-                <span className="focus-sub-name">{x.p.role === "lead" ? `领队 · ${personName(x.p).main}` : personName(x.p).main}</span>
-                <span className="focus-time">{relativeTime(x.at)}</span>
-              </button>
-              <PinButton pinned={false} onToggle={() => onPin(x)} />
-            </div>
-          ))}
+          {working.map((x) => {
+            const subs = running(x.p.sessionId);
+            return (
+              <div key={x.p.sessionId}>
+                <div className="focus-row-line focus-squad-line">
+                  <button type="button" className="focus-sub-row" onClick={() => goTo(x)} title={`${STAND_LABEL[x.stand]}，在小队页打开`} data-testid="focus-squad-row" data-session={x.p.sessionId}>
+                    <StatusWord tone="run" word={x.stand === "running" ? "在跑" : x.stand === "subs" ? "等子 agent" : "等后台"} />
+                    <span className="focus-sub-name">{x.p.role === "lead" ? `领队 · ${personName(x.p).main}` : personName(x.p).main}</span>
+                    <span className="focus-time">{relativeTime(x.at)}</span>
+                  </button>
+                  <PinButton pinned={false} onToggle={() => onPin(x)} />
+                </div>
+                {subs.length > 0 && <SubRows subs={subs} goTo={goToSession} />}
+              </div>
+            );
+          })}
         </div>
       )}
       {stuck.map((x) => (

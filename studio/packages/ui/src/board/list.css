@@ -182,6 +182,14 @@
 .tl-squad-fold:disabled { cursor: default; }
 .tl-squad-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-family: var(--font-display); }
 .tl-squad-head .link-btn { flex: none; }
+/* R5-17: a row and its 「▸ N」 side by side; the subagents and forks under it. */
+.tl-squad-line { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.tl-squad-line > .tl-squad-row { flex: 1; min-width: 0; }
+.tl-squad-foldslot { flex: none; display: flex; justify-content: center; width: 42px; }
+.tl-squad-who { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tl-squad-who .tree-icon svg { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.tl-squad-extra { height: 28px; font-size: var(--fs-sm); }
+.tl-squad-extra .sq-main { font-weight: 400; }
 .tl-squad-row { display: grid; grid-template-columns: 18px minmax(160px, 5fr) minmax(0, 6fr) 72px; align-items: center; gap: 10px; height: 32px; padding: 0 8px 0 12px; border: none; border-radius: var(--r-m); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-body); text-align: left; cursor: pointer; }
 .tl-squad-row:hover { background: var(--panel-raised); }
 .tl-squad-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-sm); }

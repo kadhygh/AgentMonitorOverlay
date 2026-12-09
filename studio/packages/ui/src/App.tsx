@@ -244,7 +244,7 @@ export function App() {
   // is in none (or 工作台 is off).
   const openInSquad = useRef((_sessionId: string, _passage?: Passage): boolean => false);
   openInSquad.current = (sessionId, passage) => {
-    const squadId = squadOfSession(host.kind === "ready" ? host.state.squads : undefined, sessionId);
+    const squadId = squadOfSession(host.kind === "ready" ? host.state.squads : undefined, sessionId, sessionsNow.current);
     if (!squadId) return false;
     setView({ kind: "squad", squadId, sessionId, nav: Date.now(), ...(passage ? { passage } : {}) });
     return true;

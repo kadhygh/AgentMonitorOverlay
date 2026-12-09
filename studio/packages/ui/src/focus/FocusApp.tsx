@@ -260,7 +260,7 @@ export function FocusApp() {
   const acked = useStuckAcks();
   const squadsOpen = useStoredIds(SQUADS_OPEN_KEY);
   const squads = live ? squadsNow(live, acked) : [];
-  const squadOf = (sessionId: string) => squadOfSession(live?.squads, sessionId);
+  const squadOf = (sessionId: string) => squadOfSession(live?.squads, sessionId, live?.sessions);
   const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => isStuck(x) && x.s && squadOf(x.s.id) === id && mine(x.s) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
   const stuck = squads.reduce((n, q) => n + stuckOf(q.squad.id).length, 0);
   const alerting = shouldAlert(keys, seen);
@@ -708,7 +708,7 @@ export function FocusApp() {
               const id = b.now.squad.id;
               const first = b.now.lead ?? b.now.people[0];
               return (
-                <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)} onPin={(x) => x.s && tracking.toggle(x.s)}>
+                <FocusSquad key={id} block={b} open={squadsOpen.has(id)} onToggle={() => squadsOpen.toggle(id)} onOpen={() => first && goTo(first.p.sessionId, null)} goTo={(x) => goToDeal(x.p.sessionId, null)} goToSession={goToDeal} onPin={(x) => x.s && tracking.toggle(x.s)}>
                   {!isTracked(b.now.squad.lead.sessionId) && leadWords(b.now)}
                   <FocusFew rows={asks.filter((d) => squadOf(d.sessionId) === id && !isTracked(d.sessionId)).map(askCard)} />
                   {shown.filter((s) => squadOf(s.id) === id).map(entry)}

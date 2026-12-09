@@ -368,8 +368,6 @@ function TreeLevel({
         const onDuty = dutyOfSession(duty, s.id);
         const look = SESSION_LOOK[s.status];
         const letters = unread?.get(s.id) ?? 0;
-        // 被中断 (2026-10-28: a main session cut off from outside, a subagent stopped before it finished) says so in words.
-        const loud = needsPerson(s.status) || s.status === "error" || s.status === "interrupted";
         const terminal = s.writer === "terminal-shared";
         const hidden = below(node);
         const open = !folded.has(s.id);
@@ -489,13 +487,7 @@ function TreeLevel({
                 {onDuty.set.length > 0 && (
                   <MarkTag id="duty" label="设了值守" title={`这个会话设了值守：${onDuty.set.map((i) => `${i.title}（${i.enabled ? "开着" : "关着"}）`).join("、")}`} testId="session-duty-set" />
                 )}
-                {loud ? (
-                  <span className="tree-badge" style={{ color: look.text }}>
-                    {look.label}
-                  </span>
-                ) : (
-                  <span className={`tree-dot ${s.status}`} style={{ background: s.status === "completed" ? "transparent" : look.dot }} title={look.label} aria-label={look.label} />
-                )}
+                <TreeState status={s.status} />
               </button>
               {hidden.length > 0 && (
                 <button
@@ -523,6 +515,21 @@ function TreeLevel({
       })}
     </>
   );
+}
+
+/**
+ * A row's state at its end: a word when it needs the person or stopped badly — 被中断 too (2026-10-28: a main session cut
+ * off from outside, a subagent stopped before it finished) — else a dot. The 小队's tree shows its sessions so (R5-17).
+ */
+export function TreeState({ status }: { status: Session["status"] }) {
+  const look = SESSION_LOOK[status];
+  if (needsPerson(status) || status === "error" || status === "interrupted")
+    return (
+      <span className="tree-badge" style={{ color: look.text }}>
+        {look.label}
+      </span>
+    );
+  return <span className={`tree-dot ${status}`} style={{ background: status === "completed" ? "transparent" : look.dot }} title={look.label} aria-label={look.label} />;
 }
 
 /** Under the tree: the selected session in words — what it is, model, state, when, and what hangs under it. */

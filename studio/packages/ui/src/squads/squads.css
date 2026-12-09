@@ -35,17 +35,18 @@
 .squad-need-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .squad-need-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .squad-need-what { padding-left: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-cap); }
-.squad-tree { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.squad-row { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 5px 8px 5px 4px; border: 1px solid transparent; border-radius: var(--r-l); background: transparent; color: var(--text); font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; }
-.squad-row:hover { background: var(--panel); }
-.squad-row[aria-current="true"] { background: var(--selected); border-color: var(--border-strong); }
-.squad-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.squad-row-top, .squad-row-sub { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.squad-row-top .sq-name { flex: 1; }
-.squad-row-sub { font-size: var(--fs-cap); color: var(--text-dim); }
-.squad-row-state { flex: none; }
-.squad-row-state[data-needs] { color: var(--attention); font-weight: 600; }
-.squad-row-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); }
+/* 小队的树 (R5-17, plans/done/squad-view-tree.md 做法 A): the task page's session list (task.css .tree-*), its rows and lines. */
+.squad-tree { display: flex; flex-direction: column; gap: 1px; }
+.squad-tree .srow.tree-row[data-role="member"] .srow-title { font-weight: 600; }
+.squad-tree .tree-line > .sq-mode { margin: 0 2px; }
+.tree-badge[data-tone="att"] { color: var(--attention); }
+.tree-badge[data-tone="bad"] { background: var(--error-bg); color: var(--error-text); }
+.sq-dot[data-tone="run"] { background: var(--running); }
+.sq-dot[data-tone="rest"] { background: var(--muted-dot); }
+.sq-dot[data-tone="done"] { border: 1.5px solid var(--muted-dot); box-sizing: border-box; background: transparent; }
+.tree-fold[data-run] { border-color: var(--running); color: var(--running-text); }
+.squad-detail { margin: 0 2px; }
+.squad-detail-doing { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; color: var(--text); }
 .squad-more { align-self: flex-start; padding: 4px 8px 4px 20px; border: none; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-cap); cursor: pointer; }
 .squad-more:hover { color: var(--text); }
 .squad-hint { margin: 0; padding: 4px 8px; color: var(--text-dim); font-size: var(--fs-cap); }
@@ -95,9 +96,6 @@
 button.sq-mode { cursor: pointer; }
 button.sq-mode::after { content: ""; position: absolute; inset: -5px -7px; }
 button.sq-mode:hover, button.sq-mode[aria-expanded="true"] { border-color: color-mix(in srgb, var(--text) 50%, transparent); color: var(--text); }
-.squad-tree > li { position: relative; }
-.squad-tree > li > .sq-mode { position: absolute; bottom: 6px; right: 9px; }
-.squad-tree > li:has(> .sq-mode) .squad-row-sub { padding-right: 65px; }
 .sq-mode-menu button { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .sq-mode-menu svg { flex: none; }
 .sq-mode-menu b { width: 36px; font-weight: 600; }

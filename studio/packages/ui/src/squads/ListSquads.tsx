@@ -2,10 +2,12 @@ import type { FilterChip, Session, Workspace } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { useSessionLatest } from "../board/sessionLatest.js";
 import { factsMatch, hasFilter, type FilterWorld, type TaskFacts } from "../shell/filter.js";
-import { relativeTime } from "../lib/status.js";
+import { needsPerson, relativeTime, SESSION_LOOK } from "../lib/status.js";
 import { useStoredIds } from "../lib/storedIds.js";
-import { isActive, isWorking, lookOf, personName, splitPeople, type Person, type SquadNow } from "./model.js";
+import { KIND_ICON } from "../task/SessionIcons.js";
+import { foldedUnder, isActive, isWorking, lookOf, nodesUnder, nodeNeeds, nodeRuns, personName, splitPeople, squadTree, type Person, type SquadNode, type SquadNow } from "./model.js";
 import { doingText, PersonName, SquadWords, StandWord, useNow } from "./parts.js";
+import { iconOf, nodeName, useSquadFolds } from "./SquadTree.js";
 
 // 小队 in the task list (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): one block each, under 钉住. A 小队's sessions still in
 // tasks are in both places: the tasks stay in the list as they are.
@@ -41,6 +43,7 @@ export function filterSquads(squads: readonly SquadNow[], world: FilterWorld, ch
 
 export function ListSquads({ link, squads, asked, filtering, onOpen }: { link: HostLink; /** parts.tsx askedBy. */ asked: ReadonlyMap<string, string>; squads: ReadonlyArray<{ now: SquadNow; found: Person[] }>; filtering: boolean; onOpen(squadId: string, sessionId?: string): void }) {
   const folds = useStoredIds(FOLD_KEY);
+  const trees = useSquadFolds();
   const clock = useNow();
   const blocks = squads.map(({ now, found }) => {
     const open = filtering || !folds.has(now.squad.id);
@@ -74,21 +77,57 @@ export function ListSquads({ link, squads, asked, filtering, onOpen }: { link: H
               小队页 ›
             </button>
           </div>
-          {shown.map((x) => (
-            <button key={x.p.sessionId} type="button" className="tl-squad-row" style={{ paddingLeft: 12 + Math.min(x.depth, 3) * 18 }} onClick={() => onOpen(now.squad.id, x.p.sessionId)} title="在小队页打开这个会话" data-testid="list-squad-row" data-session={x.p.sessionId} data-state={x.stand}>
-              <StandWord x={x} word={false} />
-              <PersonName p={x.p} />
-              <span className="tl-squad-doing">
-                <span className={isActive(x) ? "tl-squad-state on" : "tl-squad-state"} data-needs={x.needs || undefined}>
-                  {lookOf(x).label}
-                </span>
-                {doingText(x, latest.get(x.p.sessionId), clock, asked)}
-              </span>
-              <span className="tl-time" title={new Date(x.at).toLocaleString()}>
-                {relativeTime(x.at)}
-              </span>
-            </button>
-          ))}
+          {(() => {
+            // R5-17: as on the 小队's page, a 队员's subagents and forks under 「▸ N」 at its end.
+            const nodes = new Map<string, SquadNode>();
+            const index = (list: readonly SquadNode[]) => list.forEach((n) => (nodes.set(n.id, n), index(n.kids)));
+            index(squadTree(shown, now.extra));
+            return shown.map((x) => {
+              const node = nodes.get(x.p.sessionId);
+              const extra = node ? foldedUnder(node).filter((k) => !k.x) : [];
+              const open = !!node && extra.length > 0 && trees.isOpen(node);
+              return (
+                <div key={x.p.sessionId} className="tl-squad-group">
+                  <div className="tl-squad-line">
+                    <button type="button" className="tl-squad-row" style={{ paddingLeft: 12 + Math.min(x.depth, 3) * 18 }} onClick={() => onOpen(now.squad.id, x.p.sessionId)} title="在小队页打开这个会话" data-testid="list-squad-row" data-session={x.p.sessionId} data-state={x.stand}>
+                      <StandWord x={x} word={false} />
+                      <span className="tl-squad-who">
+                        {node && <span className="tree-icon">{KIND_ICON[iconOf(node)]}</span>}
+                        <PersonName p={x.p} />
+                      </span>
+                      <span className="tl-squad-doing">
+                        <span className={isActive(x) ? "tl-squad-state on" : "tl-squad-state"} data-needs={x.needs || undefined}>
+                          {lookOf(x).label}
+                        </span>
+                        {doingText(x, latest.get(x.p.sessionId), clock, asked)}
+                      </span>
+                      <span className="tl-time" title={new Date(x.at).toLocaleString()}>
+                        {relativeTime(x.at)}
+                      </span>
+                    </button>
+                    <span className="tl-squad-foldslot">
+                      {node && extra.length > 0 && (
+                        <button
+                          type="button"
+                          className="tree-fold"
+                          aria-expanded={open}
+                          title={open ? "收起它的子 agent、分支" : "展开它的子 agent、分支"}
+                          data-alert={(!open && extra.some(nodeNeeds)) || undefined}
+                          data-run={(!open && !extra.some(nodeNeeds) && extra.some(nodeRuns)) || undefined}
+                          onClick={() => trees.toggle(node)}
+                          data-testid="list-squad-extra-fold"
+                          data-session={x.p.sessionId}
+                        >
+                          {open ? "▾" : "▸"} {extra.length}
+                        </button>
+                      )}
+                    </span>
+                  </div>
+                  {open && node && <ExtraRows nodes={node.kids.filter((k) => !k.x)} depth={Math.min(x.depth, 3) + 1} onOpen={(id) => onOpen(now.squad.id, id)} />}
+                </div>
+              );
+            });
+          })()}
           {rest.length > 0 && (
             <button type="button" className="tl-more tl-squad-more" onClick={() => onOpen(now.squad.id)} title="在小队页看全部" data-testid="list-squad-rest">
               还有 {rest.length} 个歇着的（{rest.map((x) => personName(x.p).main).join("、")}）
@@ -97,5 +136,42 @@ export function ListSquads({ link, squads, asked, filtering, onOpen }: { link: H
         </section>
       ))}
     </div>
+  );
+}
+
+/** A 队员's subagents and forks in the list (R5-17), each with its own under it. */
+function ExtraRows({ nodes, depth, onOpen }: { nodes: readonly SquadNode[]; depth: number; onOpen(sessionId: string): void }) {
+  return (
+    <>
+      {nodes.map((n) => {
+        const s = n.s!;
+        const look = SESSION_LOOK[s.status];
+        return (
+          <div key={n.id} className="tl-squad-group">
+            <div className="tl-squad-line">
+              <button type="button" className="tl-squad-row tl-squad-extra" style={{ paddingLeft: 12 + Math.min(depth, 4) * 18 }} onClick={() => onOpen(n.id)} title="在小队页打开这个会话" data-testid="list-squad-extra" data-session={n.id} data-state={s.status}>
+                <span />
+                <span className="tl-squad-who">
+                  <span className="tree-icon">{KIND_ICON[iconOf(n)]}</span>
+                  <span className="sq-name">
+                    <span className="sq-main">{nodeName(n)}</span>
+                  </span>
+                </span>
+                <span className="tl-squad-doing">
+                  <span className={s.status === "running" ? "tl-squad-state on" : "tl-squad-state"} data-needs={needsPerson(s.status) || undefined} style={s.status === "error" || s.status === "interrupted" ? { color: look.text } : undefined}>
+                    {look.label}
+                  </span>
+                </span>
+                <span className="tl-time" title={new Date(s.updatedAt).toLocaleString()}>
+                  {relativeTime(s.updatedAt)}
+                </span>
+              </button>
+              <span className="tl-squad-foldslot" />
+            </div>
+            {nodesUnder(n).length > 0 && <ExtraRows nodes={n.kids} depth={depth + 1} onOpen={onOpen} />}
+          </div>
+        );
+      })}
+    </>
   );
 }
