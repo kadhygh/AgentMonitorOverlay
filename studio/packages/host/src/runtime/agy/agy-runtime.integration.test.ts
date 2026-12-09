@@ -149,6 +149,53 @@ describe("agy runtime", () => {
     expect(await lastReply(host, s.id, 2)).toBe("MOCK-AGY: not allowed");
   });
 
+  it("审批规则 (R5-3): a script rule and a folder rule let through what the person allowed; its own brain folder is read unasked", async () => {
+    const brain = join(root, "agy-home", "antigravity-cli", "brain");
+    const host = await boot({ env: { FAKE_AGY_BRAIN: brain } });
+    const pendingOf = (l: SessionItem[]) => l.filter((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval" && i.state === "pending");
+    const s = await start(host, "你好");
+    await idle(host, s.id);
+    const conversation = (await state(host)).sessions.find((x) => x.id === s.id)!.runtimeRef!;
+    mkdirSync(join(brain, conversation), { recursive: true });
+    writeFileSync(join(brain, conversation, "draft.md"), "draft");
+    writeFileSync(join(root, "agy-home", "oauth_creds.json"), "{}");
+    // Its own conversation's folder: no card, no row. Out of it by `..`: asked.
+    await send(host, s.id, "[[read: {brain}/draft.md]]");
+    expect(await lastReply(host, s.id, 2)).toMatch(/^MOCK-AGY: read .*draft\.md$/);
+    expect((await items(host, s.id)).some((i) => i.type === "approval")).toBe(false);
+    await send(host, s.id, "[[read: {brain}/../../../oauth_creds.json]]");
+    let card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
+    await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
+    await idle(host, s.id);
+
+    // A file outside the project: saved as 「读这个文件夹」 from the card, then the next one in it goes through.
+    const docs = join(root, "docs");
+    mkdirSync(docs);
+    writeFileSync(join(docs, "a.md"), "a");
+    writeFileSync(join(docs, "b.md"), "b");
+    await send(host, s.id, `[[read: ${join(docs, "a.md").replace(/\\/g, "/")}]]`);
+    card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
+    const offer = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${card.approvalId}/proposal`);
+    expect(offer.parts[0]!.choices).toEqual([{ kind: "read", text: docs.replace(/\\/g, "/") }]);
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...offer.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: card.approvalId } });
+    await idle(host, s.id);
+    await send(host, s.id, `[[read: ${join(docs, "b.md").replace(/\\/g, "/")}]]`);
+    expect(await lastReply(host, s.id, 5)).toMatch(/^MOCK-AGY: read .*b\.md$/);
+
+    // A script with any arguments, as the person's chapters are checked.
+    const script = join(root, "ws", "scripts", "check_chapter.py").replace(/\\/g, "/");
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "script", text: `python "${script}"`, project: null }] });
+    for (const [n, arg] of ["ch1", "ch2 --fix"].entries()) {
+      await send(host, s.id, `[[ask: python "${script}" ${arg}]]`);
+      expect(await lastReply(host, s.id, 6 + n)).toBe(`MOCK-AGY: ran python "${script}" ${arg}`);
+    }
+    const ruled = (await items(host, s.id)).filter((i) => i.type === "approval" && i.state === "accepted");
+    expect(ruled.map((i) => (i.type === "approval" ? i.rules?.[0]?.label : null))).toEqual([undefined, `读 ${docs.replace(/\\/g, "/")}`, `python "${script}" …`, `python "${script}" …`]);
+    // Not the script: asked.
+    await send(host, s.id, `[[ask: python -c "print(1)"]]`);
+    await until(() => items(host, s.id), (l) => pendingOf(l).length === 1);
+  });
+
   it("lets AMO's own tools through, but asks for the writes the person approves first", async () => {
     const host = await boot();
     const s = await start(host, "[[mcp: task_get]]");

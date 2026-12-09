@@ -6,6 +6,7 @@
 //   [[env]]             the reply tells the mode, whether permissions are skipped, the model, the thinking level, the
 //                       updater switch and whether a GEMINI_/GOOGLE_ variable reached it
 //   [[ask: CMD]]        a command that asks first (unless skipped): allowed → it runs, rejected → it fails
+//   [[read: PATH]]      reading PATH as agy asks for a file outside the project ({brain}: $FAKE_AGY_BRAIN/<session id>)
 //   [[edit: PATH]]      an edit of PATH: asks in mode default, runs unasked in accept-edits or when skipped; refused in plan
 //   [[slow]]            a long command that ends only when cancelled
 //   [[mcp-list]]        the reply names the MCP servers the session was given (session/new or resume)
@@ -222,7 +223,8 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     reply(`mcp=${a.mcp.map((m) => `${m.name}:${m.type ?? "stdio"}`).join(",") || "none"}`);
   } else if (/\[\[ask: (.+?)\]\]/.test(text)) {
     const cmd = /\[\[ask: (.+?)\]\]/.exec(text)![1]!;
-    const call = { toolCallId: randomUUID(), title: cmd, kind: "execute", status: "pending", rawInput: { command: cmd } };
+    // As agy 1.5.23 asks for a command (2026-12-09, R5-3).
+    const call = { toolCallId: randomUUID(), name: "run_command", args: { CommandLine: cmd, WaitMsBeforeAsync: 5000, toolSummary: "fake" }, title: cmd, kind: "execute", status: "pending", rawInput: { CommandLine: cmd, WaitMsBeforeAsync: 5000, toolSummary: "fake" } };
     update(a.id, { sessionUpdate: "tool_call", ...call });
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: ok ? `ran ${cmd}` : "rejected" } }] });
@@ -231,6 +233,15 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
       reply(QUOTA_LINE);
       return { stopReason: "end_turn" };
     }
+  } else if (/\[\[read: (.+?)\]\]/.test(text)) {
+    // As agy 1.5.23 asks to read a file outside the project (2026-12-09, R5-3); a path with {brain} reads this
+    // conversation's own folder under $FAKE_AGY_HOME's antigravity-cli/brain.
+    const path = /\[\[read: (.+?)\]\]/.exec(text)![1]!.replace("{brain}", join(process.env.FAKE_AGY_BRAIN ?? "", a.id).replace(/\\/g, "/"));
+    const call = { toolCallId: randomUUID(), name: "read_file", args: { Path: path }, title: `File ${path}`, kind: "read", status: "pending", locations: [{ path }], rawInput: { Path: path } };
+    update(a.id, { sessionUpdate: "tool_call", ...call });
+    const ok = skip || (await permitted(a.id, call));
+    update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
+    reply(ok ? `MOCK-AGY: read ${path}` : "MOCK-AGY: read refused");
   } else if (/\[\[edit: (.+?)\]\]/.test(text)) {
     const path = /\[\[edit: (.+?)\]\]/.exec(text)![1]!;
     if (s.mode === "plan") {

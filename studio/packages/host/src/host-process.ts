@@ -415,6 +415,7 @@ ${"sessionId" in who ? roleCard(service, who.sessionId) : roleCardFor(service, {
     });
     agy = new AgyRuntime({
       store,
+      approvalRules: (ask): PermissionRuleRef[] | null => service.permissions.check(ask),
       profiles,
       dir: paths.agy,
       mcp: () => mcp,

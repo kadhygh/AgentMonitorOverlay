@@ -8,6 +8,8 @@ import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { AMO_MCP_NAME } from "../../mcp/tools.js";
 import { amoToolOf, otherServers } from "./amo-call.js";
+import { agyAsk, ownBrainFile } from "./rule-ask.js";
+import type { ApprovalRules } from "../../core/approval-rules.js";
 import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
 import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../choices.js";
 import type { CliRecord } from "../../core/purging.js";
@@ -40,6 +42,8 @@ import { AgyWorkflowAgents } from "./workflow-agents.js";
 
 export interface AgyRuntimeOptions {
   store: Store;
+  /** 审批规则 (R5-3): asked before a command or a read goes to the person (core/approval-rules.ts). */
+  approvalRules?: ApprovalRules;
   profiles: readonly ModelProfile[];
   /** Studio's agy folder: `logs/` (agy's stderr), `probe/` (「检查」's scratch folder). */
   dir: string;
@@ -1273,10 +1277,18 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const given = (JSON.parse(live.mcpKey || "[]") as Array<[string, unknown]>).map(([name]) => name);
     const amoTool = amoToolOf(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId), otherServers(this.accounts.geminiDirOf(live.account), given));
     if (allow && amoTool && !(PROMPTED_WRITE_TOOLS as readonly string[]).includes(amoTool)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    // 审批规则 (R5-3): what it reads of its own conversation's folder, unasked; a command or another read, by the rules.
+    const ask = agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
+    if (allow && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
     const approvalId = newId("ap");
     if (allow && agyPermissionMode(this.store.getSession(sessionId)?.options.permission).skip) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: "完全访问：Studio 已直接同意", state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
+      return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    }
+    const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell" }) : null;
+    if (allow && rules) {
+      this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
     return new Promise((resolve) => {
