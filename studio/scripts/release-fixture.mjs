@@ -106,7 +106,8 @@ export function setup({ signedIn = true, fail = [], hoursAgo = 0 } = {}) {
   git("config", "user.email", "amo@test.invalid");
   git("config", "commit.gpgsign", "false");
   git("config", "core.autocrlf", "false");
-  for (const f of ["release.mjs", "amo-tools.mjs", "ios-release.mjs", "desk-release.mjs", "desk-publish.mjs", "platform-publish.mjs"]) {
+  // The e2e lane's, for --lane-dir (R5-16, release-gate.test.mjs).
+  for (const f of ["release.mjs", "amo-tools.mjs", "ios-release.mjs", "desk-release.mjs", "desk-publish.mjs", "platform-publish.mjs", "e2e-lane.mjs", "e2e-lock.mjs", "e2e-timings.mjs"]) {
     mkdirSync(join(repo(), "studio", "scripts"), { recursive: true });
     copyFileSync(join(SCRIPTS, f), join(repo(), "studio", "scripts", f));
   }
@@ -147,8 +148,8 @@ process.exit(JSON.parse(readFileSync(${file}, "utf8")).fail.includes("package") 
 }
 
 /** As 自动打包 runs it, with no tests; nothing of this machine's Studio, platform or AMO. */
-export async function auto({ studio = true, args = [], root = repo(), cmd = ["auto", "--if-due"] } = {}) {
-  const env = { ...process.env, APPDATA: join(dir, "appdata"), AMO_HOME: join(dir, "amo"), AMO_STUDIO_HOME: join(dir, "studio-home"), AMO_STUDIO_DATA_DIR: studio ? join(dir, "data") : join(dir, "none") };
+export async function auto({ studio = true, args = [], root = repo(), cmd = ["auto", "--if-due"], env: more = {} } = {}) {
+  const env = { ...process.env, ...more, APPDATA: join(dir, "appdata"), AMO_HOME: join(dir, "amo"), AMO_STUDIO_HOME: join(dir, "studio-home"), AMO_STUDIO_DATA_DIR: studio ? join(dir, "data") : join(dir, "none") };
   const child = spawn(process.execPath, [join(root, "studio", "scripts", "release.mjs"), ...cmd, "--skip-tests", ...args], { cwd: root, env, windowsHide: true });
   let out = "";
   child.stdout.on("data", (b) => (out += b));

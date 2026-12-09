@@ -165,14 +165,17 @@
     {
       "id": "infra.e2eLane",
       "label": "全量 e2e 的车道：在 master 上统一跑",
-      "aliases": ["车道", "e2e 车道", "e2e:lane", "e2e-lane", "lane.jsonl", "-lane 目录", "master 上跑全量"],
+      "aliases": ["车道", "e2e 车道", "e2e:lane", "e2e-lane", "lane.jsonl", "-lane 目录", "master 上跑全量", "全量 e2e 关卡", "打包前的关卡", "laneVerdict", "--lane-dir", "--accept", "放行", "runs.jsonl"],
       "category": "infra",
-      "purpose": "一条不开模型的值守命令（e2e-lane.mjs --if-due）在专用的 -lane worktree 里给 master 的新提交跑全量 e2e，一次记一行到 %LOCALAPPDATA%\\amo-dev\\e2e\\lane.jsonl；`npm run e2e:lane` 看。第一步只是记录：不叫值守、不拦打包。",
+      "purpose": "一条不开模型的值守命令（e2e-lane.mjs --if-due）在专用的 -lane worktree 里给 master 的新提交跑全量 e2e，一次记一行到 %LOCALAPPDATA%\\amo-dev\\e2e\\lane.jsonl；`npm run e2e:lane` 看。R5-16 起也是打包前的关卡：release.mjs 带 --lane-dir 时只发车道过了的 master（laneVerdict），挂了算打包失败交给值守，值守查过可以 --accept 放行。",
       "steps": [
         "什么时候跑：notDue（提交没跑过、master 安静够了、没有别的目录在跑 e2e、上一次跑完了）；能不能切这个目录：dirProblem。",
         "结果那一行从 Playwright 的 JSON 报告算：laneLine。`stopped` 不为空的是没跑完，同一个提交隔 30 分钟再跑；别的目录抢了 e2e 锁不算一次（lockedOut）。",
         "跑完要把 studio/screenshots 还原（e2e 会覆盖已跟踪的截图），不然目录脏了不能再切：cleanupPlan 算清单，restoreShots 照做，别的路径不动。",
-        "值守项怎么写在 docs/prompt-templates/start-maintenance.md。"
+        "上次跑过之后只改了文档或只有发布提交的不跑，照上次的结果记一行 inherited：docsOnly、shipsNothing、commitsBetween。",
+        "打包读的结果：verdictOf / laneVerdict（过了、挂了、放行、在跑、没跑完、还没跑），说明文字 verdictText；release.mjs 的 laneGate 照它决定发不发。",
+        "本机每次 e2e 记一行 runs.jsonl（scripts/e2e-runs.mjs，`npm run e2e:timings -- --runs`）。",
+        "值守项怎么写在 docs/prompt-templates/start-maintenance.md；车道挂了值守怎么查在 docs/prompt-templates/issues-duty.md。"
       ],
       "anchors": [
         { "label": "什么时候跑", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function notDue" },
@@ -180,10 +183,15 @@
         { "label": "报告到那一行", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function laneLine" },
         { "label": "还原截图", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function restoreShots" },
         { "label": "整个流程", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export async function ifDue" },
+        { "label": "只改文档的不跑", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function shipsNothing" },
+        { "label": "给打包的结果", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function laneVerdict" },
+        { "label": "放行", "path": "studio/scripts/e2e-lane.mjs", "anchor": "export function accept" },
+        { "label": "打包前看关卡", "path": "studio/scripts/release.mjs", "anchor": "async function laneGate" },
+        { "label": "运行记录", "path": "studio/scripts/e2e-runs.mjs", "anchor": "export function recordRun" },
         { "label": "单测", "path": "studio/scripts/e2e-lane.test.mjs", "anchor": "a folder it may move" }
       ],
       "related": ["infra.e2e", "studio.duty"],
-      "next": ["studio/plans/e2e-lane.md"]
+      "next": ["studio/plans/e2e-lane.md", "studio/plans/e2e-flow.md"]
     },
     {
       "id": "infra.docs",

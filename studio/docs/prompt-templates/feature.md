@@ -39,7 +39,7 @@
 2. 人说可以合了才合：
    - 在 worktree 里 `git rebase master`。有冲突自己解决，然后重跑 typecheck 和相关的测试；
    - 在主工作区执行 `git merge --ff-only studio/<主题>`。它说主工作区没提交的改动碰到了同样的文件、合不进去时，停下告诉人；不要 stash 或丢掉别人的改动；
-   - 合进 master 以后不用你打包：自动打包开着的话，改动放够 30 分钟会自己发测试包。
+   - 合进 master 以后不用你打包：自动打包开着的话，改动放够 30 分钟会自己发测试包（车道在那个 master 上跑过全量 e2e、没挂才发；挂了值守去查，2026-12-09，`studio/plans/e2e-flow.md`）。
 3. worktree 和分支先留着，人说删了再删（`git worktree remove`、`git branch -d`）。
 
 ## 5. 不要做的事

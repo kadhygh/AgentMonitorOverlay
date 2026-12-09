@@ -23,6 +23,15 @@
 //                                                   during the build is no failure: the next minute looks again; passes on a
 //                                                   发布打包 clicked in the 工作台 and writes there how things stand
 //                                                   (R4-24, desk-publish.mjs)
+//   … --lane-dir <the lane's folder> [--skip-e2e-gate]
+//                                                   the full e2e gate (R5-16, plans/e2e-flow.md), with auto --if-due or any
+//                                                   release of tools: a master is built only once the e2e lane passed it
+//                                                   (e2e-lane.mjs laneVerdict: its own run, an earlier one's result when
+//                                                   only documents changed since, or --accept). Not run yet or running:
+//                                                   --if-due waits, silent (a line when 发布打包 was clicked); failed, or
+//                                                   not finished twice: a failed build on 问题页, as any. A manual release
+//                                                   stops instead; --skip-e2e-gate builds anyway. Without --lane-dir
+//                                                   nothing of this: packaging as before.
 //   npm run release -- relay-service [--skip-tests] [--dry-run]
 //                                                   AMO 中转's service and client content (relay-release, deploy: the service
 //                                                   restarts when it changed), its version in packages/relay
@@ -63,7 +72,7 @@ const args = process.argv.slice(2);
 const [cmd = "status", ...rest] = args;
 const has = (f) => rest.includes(f);
 const flag = (f) => (rest.includes(f) ? rest[rest.indexOf(f) + 1] : undefined);
-const positional = rest.filter((a, i) => !a.startsWith("--") && !["--wait", "--max", "--retry-quiet"].includes(rest[i - 1]));
+const positional = rest.filter((a, i) => !a.startsWith("--") && !["--wait", "--max", "--retry-quiet", "--lane-dir"].includes(rest[i - 1]));
 try {
   setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
 } catch {
@@ -562,6 +571,31 @@ function lastFailed() {
   }
 }
 
+/**
+ * The full e2e gate (R5-16, plans/e2e-flow.md) for master at `sha`: null when there is none (no --lane-dir, or
+ * --skip-e2e-gate), else { pass, fail, text }: pass: build; fail: the lane failed it (failed, or not finished twice), a
+ * failed build; neither: wait for the lane. The lane's code is loaded only with --lane-dir: without it nothing changes.
+ */
+async function laneGate(sha) {
+  const dir = flag("--lane-dir");
+  if (!dir || has("--skip-e2e-gate")) return null;
+  const lane = await import("./e2e-lane.mjs");
+  let v;
+  try {
+    v = lane.laneVerdict(sha, { laneDir: resolve(dir) });
+  } catch {
+    // Another computer, or the folder gone: packaging goes on as without the gate.
+    return { pass: true, text: `没有车道（${dir} 不是 git 目录），不看全量 e2e` };
+  }
+  const short = sha.slice(0, 8);
+  if (v.state === "accepted") return { pass: true, text: `全量 e2e：${short} 放行了（${v.line.accepted}）` };
+  if (v.state === "passed") return { pass: true, text: `全量 e2e：车道在 ${short} 上过了${v.line.inherited ? `（之后只改了文档或是发布提交，照 ${v.line.inherited.slice(0, 8)} 的结果）` : ""}` };
+  return { pass: false, fail: ["failed", "broken"].includes(v.state), text: lane.verdictText(v, sha) };
+}
+
+/** The master auto --if-due's gate passed: what it builds must be that one. */
+let gated = null;
+
 /** The release commit this run put on master, if it got that far. */
 let landed = null;
 
@@ -658,6 +692,15 @@ async function release(ids) {
   const { w, plan } = await preflight(targets);
   // HEAD, not master: preflight put it on master's tip, and master may have moved since (it can run npm ci).
   const base = git("rev-parse", "HEAD");
+  // The full e2e gate (R5-16): auto --if-due checked master before; it must not have moved since. A manual release
+  // checks here and stops.
+  if (gated && base !== gated) throw new MasterMoved(`master 在看过全量 e2e 之后往前走了（${gated.slice(0, 7)} → ${base.slice(0, 7)}），这次不发，下一次重来`);
+  if (!has("--if-due")) {
+    const gate = await laneGate(base);
+    if (gate && !gate.pass) throw new Error(`${gate.text}。确认要发，加 --skip-e2e-gate`);
+    if (gate) console.log(gate.text);
+    else if (has("--skip-e2e-gate")) console.log("跳过了全量 e2e 的关卡（--skip-e2e-gate）");
+  }
   // 2026-10-31: 0.7.1, deployed from the 值守 directory, dropped a feature another session had deployed straight from
   // the main checkout without committing. The server holds one build: relay changes left uncommitted there would go.
   if (service.length && w.main && !has("--main-dirty-ok")) {
@@ -695,7 +738,7 @@ async function release(ids) {
       sameMaster(base);
       const files = fresh.flatMap((p) => writeVersion(p.t, p.to, p.fold));
       const names = fresh.map((p) => `${p.t.label} ${p.to}`).join("、");
-      sha = commit(w, base, files, `chore(release): test channel — ${names}${has("--skip-tests") ? "（没跑测试）" : ""}`);
+      sha = commit(w, base, files, `chore(release): test channel — ${names}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
       landed = sha;
       console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
     }
@@ -746,7 +789,7 @@ async function publishService(w, base, plan, t) {
   let sha = git("rev-parse", "HEAD");
   if (fresh.length) {
     sameMaster(base);
-    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}`);
+    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
     console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
   }
   // The desktop client's zip only when its shell changed since the last deploy: relay-app, the shell API, and the
@@ -816,13 +859,17 @@ try {
       const list = requestedAt ? all : ready(all, minutes("--wait", 30), minutes("--max", 120));
       if (!list.length) break;
       const tip = git("rev-parse", "master");
+      // The full e2e gate (R5-16): null without --lane-dir.
+      const gate = await laneGate(tip);
       const failed = lastFailed();
       // Failed on this master: not again until it moves (a fix landed) or 发布打包 is clicked after the failure.
       const clicked = requestedAt && failed && requestedAt > failed.at;
-      if (failed?.sha === tip && !clicked) break;
+      // Failed only at the gate, and the lane passes this master now (值守 --accept'ed it): as if it had moved.
+      const cleared = failed?.gate && failed.sha === tip && gate?.pass;
+      if (failed?.sha === tip && !clicked && !cleared) break;
       // After a failure, not on a master that moved minutes ago (2026-11-03, the user agreed): 20:12's retry started 22 s
       // after a commit landed, while the session that made it may still have been testing; quiet `--retry-quiet` first.
-      if (failed && !clicked && Date.now() - masterAt() < minutes("--retry-quiet", 10)) break;
+      if (failed && !clicked && !cleared && Date.now() - masterAt() < minutes("--retry-quiet", 10)) break;
       // 2026-11-09 (Studio 0.9.53 stopped at 提交版本): the release commit lands by a fast-forward in the main checkout,
       // and git refuses it while a file it writes (a CHANGELOG, a note, a package.json, the lock) has someone's uncommitted
       // change there — a 维护迭代 session writes its entry before it commits. Wait for that commit (it moves master)
@@ -835,9 +882,26 @@ try {
         console.log(`等主工作区提交：${held.map((l) => l.slice(3)).join("、")} 有没提交的改动，发布提交合不进 master`);
         break;
       }
-      // The master it failed on: after its version's commit, that commit (master moved by it is not a fix).
-      const noteFailed = () => writeFileSync(failedFile(), JSON.stringify({ sha: landed ?? tip, at: Date.now() }));
+      // The lane has not run this master yet, or runs it now: the next minute looks again (silent, as while nothing is
+      // due; when 发布打包 was clicked, a line on what it waits for).
+      if (gate && !gate.pass && !gate.fail) {
+        if (requestedAt) console.log(gate.text);
+        break;
+      }
+      let gateFailed = false;
+      // The master it failed on: after its version's commit, that commit (master moved by it is not a fix). gate: failed
+      // at the full e2e gate only, nothing built.
+      const noteFailed = () => writeFileSync(failedFile(), JSON.stringify({ sha: landed ?? tip, at: Date.now(), ...(gateFailed ? { gate: true } : {}) }));
       try {
+        // The lane failed this master: a failed build, reported on 问题页 below like any (值守's check sees it).
+        if (gate?.fail) {
+          gateFailed = true;
+          throw new Error(gate.text);
+        }
+        if (gate) {
+          console.log(gate.text);
+          gated = tip;
+        }
         if (await release(list.map((d) => d.t.id))) rmSync(failedFile(), { force: true });
         else noteFailed();
       } catch (err) {
