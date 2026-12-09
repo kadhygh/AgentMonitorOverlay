@@ -1,1 +1,0 @@
-- 环境页检查 Antigravity CLI（agy）版本时，传给 agy 的「关掉自动更新」改成了 agy 认的写法（之前写的值 agy 不认），和 Studio 保持一致。

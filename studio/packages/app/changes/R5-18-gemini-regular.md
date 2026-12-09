@@ -1,1 +1,0 @@
-- Gemini（Antigravity）不用再到「设置 → 测试功能」里打开了：它和 GPT、Claude、DeepSeek 一样是常规渠道，账号、登录和型号在「设置 → 模型 → Gemini」。电脑上没装 agy 时，和没装 Claude Code 时一样，新建会话时用不了它，并提示怎么装（AMO 平台的环境页，或 `winget install Google.AntigravityCLI`）。测试功能列表里不再有这一项，以前打开过的不用管。
