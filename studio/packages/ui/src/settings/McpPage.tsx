@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { MCP_SECRET_MASK, mcpSummary, type McpChoices, type McpState, type StudioMcpServer } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
+import { FormError, formErr, type FormErr } from "./FormError.js";
 import { ChoiceChips, EntryLine, parsePasted, useMcpChanges } from "../mcp/shared.js";
 
 // 设置 → MCP (2026-11-04, plans/done/mcp.md): the MCP servers sessions get besides Studio's own amo. Studio's list (pasted
@@ -80,7 +81,8 @@ export function McpPage({ link }: { link: HostLink }) {
             const entry = state.entries.find((e) => e.serverId === s.id);
             if (editing !== "new" && editing?.id === s.id) return <ServerForm key={s.id} link={link} server={s} onDone={() => (setEditing(null), reload())} />;
             return (
-              <EntryLine key={s.id} entry={entry ?? { name: s.name, source: "studio", summary: mcpSummary(s.spec), on: s.on, inherited: s.on, ...(s.note ? { note: s.note } : {}) }}>
+              <Fragment key={s.id}>
+              <EntryLine entry={entry ?? { name: s.name, source: "studio", summary: mcpSummary(s.spec), on: s.on, inherited: s.on, ...(s.note ? { note: s.note } : {}) }}>
                 <span className="mcp-actions">
                   <label className="settings-hint" title="不勾：只在单独打开它的项目或会话里用">
                     <input type="checkbox" checked={s.on} disabled={busy} onChange={(e) => void run(() => call(link, "PATCH /api/mcp/servers/:id", { id: s.id }, { on: e.target.checked }))} data-testid={`mcp-default-${s.name}`} /> 默认启用
@@ -99,6 +101,9 @@ export function McpPage({ link }: { link: HostLink }) {
                   </button>
                 </span>
               </EntryLine>
+              {/* R5-13: secrets an older Studio left in plain text, which would not go into the Credential Manager. */}
+              {s.plainSecrets && <FormError error={{ text: s.plainSecrets.message, ...(s.plainSecrets.detail ? { detail: s.plainSecrets.detail } : {}) }} testId={`mcp-plain-${s.name}`} />}
+              </Fragment>
             );
           })}
         </div>
@@ -135,7 +140,7 @@ function ServerForm({ link, server, onDone }: { link: HostLink; server?: StudioM
   const [json, setJson] = useState(server ? JSON.stringify(server.spec, null, 2) : "");
   const [note, setNote] = useState(server?.note ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormErr | null>(null);
 
   async function save() {
     setBusy(true);
@@ -156,7 +161,7 @@ function ServerForm({ link, server, onDone }: { link: HostLink; server?: StudioM
       }
       onDone();
     } catch (err) {
-      setError(err instanceof HostApiError ? err.message : err instanceof SyntaxError ? `JSON 格式不对：${err.message}` : err instanceof Error ? err.message : String(err));
+      setError(err instanceof SyntaxError ? { text: `JSON 格式不对：${err.message}` } : formErr(err));
     } finally {
       setBusy(false);
     }
@@ -177,11 +182,7 @@ function ServerForm({ link, server, onDone }: { link: HostLink; server?: StudioM
         备注（可以留空）
         <input className="field" value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如：生图，用公司的账号" />
       </label>
-      {error && (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      )}
+      {error && <FormError error={error} testId="mcp-form-error" />}
       <div className="settings-row end">
         <button type="button" className="btn-ghost small" onClick={onDone} disabled={busy}>
           取消

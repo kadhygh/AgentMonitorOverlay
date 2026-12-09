@@ -49,6 +49,12 @@ export interface StudioMcpServer {
   by: "person" | "agent";
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  /**
+   * Its secrets are still in plain text in Studio's data folder (R5-13, 2026-12-09): an older Studio put them there when
+   * Windows' Credential Manager refused them, and moving them in failed again. `message` for the person, `detail` the raw
+   * words; never the secrets.
+   */
+  plainSecrets?: { message: string; detail?: string };
 }
 
 /**

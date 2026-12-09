@@ -15,6 +15,8 @@ export interface CredentialReader {
 export interface CredentialStore extends CredentialReader {
   write(credentialId: string, secret: string): void;
   remove(credentialId: string): void;
+  /** What the store holds now, not what this process remembers writing (R5-13: checked before a plain copy goes). */
+  readStored?(credentialId: string): string | null;
 }
 
 export const CREDENTIAL_TARGET_PREFIX = "AgentMonitorOverlay/model-provider/";
@@ -27,10 +29,14 @@ export const CREDENTIAL_TARGET_PREFIX = "AgentMonitorOverlay/model-provider/";
  */
 export const CREDENTIAL_MAX_BYTES = 2560;
 
-/** What went wrong saving, said for the person (`message`); `detail` is PowerShell's own words, never with the secret. */
+/**
+ * What went wrong saving, said for the person (`message`); `detail` is PowerShell's own words, never with the secret.
+ * "unavailable": there is no Credential Manager here (not Windows), the one case a caller may keep a secret elsewhere
+ * (R5-13: on Windows a failed write was taken for it, and MCP secrets went into the data folder in plain text).
+ */
 export class CredentialError extends Error {
   constructor(
-    readonly kind: "too_long" | "refused" | "failed",
+    readonly kind: "too_long" | "refused" | "failed" | "unavailable",
     message: string,
     readonly detail?: string,
   ) {
@@ -212,7 +218,7 @@ export class WindowsCredentialReader implements CredentialStore {
 
   write(credentialId: string, secret: string): void {
     if (!ID_PATTERN.test(credentialId)) throw new Error(`invalid credential id: ${credentialId}`);
-    if (process.platform !== "win32") throw new Error("the Credential Manager is only available on Windows");
+    if (process.platform !== "win32") throw new CredentialError("unavailable", "the Credential Manager is only available on Windows");
     const long = tooLongForCredential(secret);
     if (long) throw new CredentialError("too_long", long);
     try {
@@ -221,6 +227,15 @@ export class WindowsCredentialReader implements CredentialStore {
       throw writeFailed(err, secret);
     }
     this.cache.set(credentialId, secret.trim());
+  }
+
+  readStored(credentialId: string): string | null {
+    if (!ID_PATTERN.test(credentialId)) throw new Error(`invalid credential id: ${credentialId}`);
+    if (process.platform !== "win32") return null;
+    const out = this.powershell(readScript(this.prefix + credentialId)).trim();
+    const secret = out.length ? out : null;
+    this.cache.set(credentialId, secret);
+    return secret;
   }
 
   remove(credentialId: string): void {

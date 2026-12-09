@@ -868,6 +868,7 @@
       "purpose": "设置 → MCP、项目对话框、会话上的开关：Studio 自己的、用户 Claude Code 里的（~/.claude.json、项目 .mcp.json）MCP 服务，各会话开哪些；启动 runtime 时带上。远程任务的控制端也能选被控端的 MCP（只传名字，见 studio.remote；McpFeature.offered / names 给它用，2026-11-17）。",
       "anchors": [
         { "label": "McpFeature", "path": "studio/packages/host/src/features/mcp/service.ts", "anchor": "export class McpFeature" },
+        { "label": "密钥进凭据管理器；存不进就报错，旧的明文挪进去（R5-13）", "path": "studio/packages/host/src/features/mcp/service.ts", "anchor": "private moveOutPlain(" },
         { "label": "读用户自己的配置", "path": "studio/packages/host/src/features/mcp/local.ts", "anchor": "export function userServers" },
         { "label": "启动时带上", "path": "studio/packages/host/src/runtime/mcp-launch.ts" },
         { "label": "设置页", "path": "studio/packages/ui/src/settings/McpPage.tsx" },

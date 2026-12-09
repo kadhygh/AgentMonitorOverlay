@@ -47,6 +47,15 @@ test("MCP: settings page, a project's .mcp.json, a session's own choice", async 
   await dialog.getByTestId("mcp-edit-img").click();
   await expect(dialog.getByTestId("mcp-form-json")).not.toHaveValue(/sk-test/);
   await dialog.getByRole("button", { name: "取消" }).click();
+  // R5-13 (2026-12-09): secrets the credential store cannot take are said and not kept (they went into the data folder
+  // in plain text before): here too long for one entry.
+  await dialog.getByTestId("mcp-add").click();
+  await dialog.getByTestId("mcp-form-json").fill(JSON.stringify({ mcpServers: { big: { command: "npx", env: { BIG_KEY: "k".repeat(3000) } } } }));
+  await dialog.getByTestId("mcp-form-save").click();
+  await expect(dialog.getByTestId("mcp-form-error")).toContainText("没保存：这个 MCP 的环境变量和请求头的值连同名字有");
+  await expect(dialog.getByTestId("mcp-form-error")).toContainText("Windows 凭据管理器一条最多存 2560 字节");
+  await expect(dialog.getByTestId("mcp-entry-big")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "取消" }).click();
   await dialog.getByRole("button", { name: "关闭设置" }).click();
 
   // A DSH session gets amo, Studio's and the person's servers; not the unapproved .mcp.json one.

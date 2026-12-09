@@ -1,12 +1,12 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_SECRET_MASK, type ModelProfile } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
-import { StaticCredentialReader } from "../../runtime/credentials.js";
+import { CredentialError, StaticCredentialReader } from "../../runtime/credentials.js";
 import { codexServerSpec } from "../../runtime/profiles.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
@@ -97,6 +97,90 @@ describe("MCP 设置", () => {
     service.mcp.remove(s.id);
     expect(secrets[`mcp-${s.id}`]).toBeUndefined();
     expect(service.mcp.state().servers).toEqual([]);
+  });
+
+  // R5-13 (2026-12-09): a Windows whose Credential Manager refused the write had the secrets put into the data folder in
+  // plain text, unasked. Now only a machine without one (not Windows) keeps them there; any other failure is said.
+  it("says why the secrets could not be saved and keeps nothing, unless there is no Credential Manager at all", () => {
+    const s = service.mcp.create({ name: "img", spec: { command: "npx", env: { IMG_KEY: "sk-1" } } });
+    let write = vi.spyOn(StaticCredentialReader.prototype, "write");
+    try {
+      write.mockImplementation(() => {
+        throw new CredentialError("refused", "Windows 凭据管理器没存进去（错误码 8）。可以再试一次；还不行，把「详情」里的原文发给我们。", 'CredWrite failed: 8');
+      });
+      expect(() => service.mcp.create({ name: "img2", spec: { command: "npx", env: { IMG_KEY: "sk-plain" } } })).toThrow(expect.objectContaining({ code: "internal", message: "没保存：Windows 凭据管理器没存进去（错误码 8）。可以再试一次；还不行，把「详情」里的原文发给我们。", detail: "CredWrite failed: 8" }));
+      expect(() => service.mcp.update(s.id, { spec: { command: "npx", env: { IMG_KEY: "sk-plain" } } })).toThrow("错误码 8");
+      expect(store.getKv("mcp:servers")?.value).not.toContain("sk-plain");
+      expect(service.mcp.state().servers.map((x) => x.name)).toEqual(["img"]);
+      expect(JSON.parse(secrets[`mcp-${s.id}`]!)).toEqual({ env: { IMG_KEY: "sk-1" } });
+      write.mockRestore();
+      // Too long for one entry: how long, before anything changes.
+      expect(() => service.mcp.update(s.id, { spec: { command: "npx", env: { IMG_KEY: "k".repeat(2600) } } })).toThrow(/没保存：这个 MCP 的环境变量和请求头的值连同名字有 26\d\d 字节，Windows 凭据管理器一条最多存 2560 字节/);
+      expect(JSON.parse(secrets[`mcp-${s.id}`]!)).toEqual({ env: { IMG_KEY: "sk-1" } });
+      // No Credential Manager here (not Windows): kept with the server, as before.
+      write = vi.spyOn(StaticCredentialReader.prototype, "write").mockImplementation(() => {
+        throw new CredentialError("unavailable", "the Credential Manager is only available on Windows");
+      });
+      const elsewhere = service.mcp.create({ name: "img3", spec: { command: "npx", env: { IMG_KEY: "sk-3" } } });
+      expect(store.getKv("mcp:servers")?.value).toContain("sk-3");
+      expect(elsewhere.spec.env).toEqual({ IMG_KEY: MCP_SECRET_MASK });
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  // R5-13: what an older Studio left in plain text goes into the Credential Manager once it takes it; checked by reading
+  // it back before the plain copy goes; one that will not go stays (and the page says so); the log names no secret.
+  it("moves secrets an older Studio left in plain text into the credential store, and says which would not go", () => {
+    const lines: string[] = [];
+    service.on("log", (line) => lines.push(line));
+    const plainServer = (id: string, name: string, value: string) => ({ id, name, spec: { type: "stdio", command: "npx", env: { KEY: "" } }, on: true, note: "", by: "person", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", secrets: { env: { KEY: value } } });
+    const write = vi.spyOn(StaticCredentialReader.prototype, "write");
+    try {
+      // Nothing left in plain text: nothing written, nothing logged.
+      service.mcp.start();
+      expect(write).not.toHaveBeenCalled();
+      expect(lines).toEqual([]);
+
+      store.setKv("mcp:servers", JSON.stringify([plainServer("mcp-a", "a", "sk-plain-a"), plainServer("mcp-b", "b", "k".repeat(2600))]));
+      write.mockImplementationOnce(() => {
+        throw new CredentialError("refused", "Windows 凭据管理器没存进去（错误码 8）。可以再试一次；还不行，把「详情」里的原文发给我们。", "CredWrite failed: 8");
+      });
+      service.mcp.start();
+      // a: refused; b: too long. Both stay, and say why.
+      expect(store.getKv("mcp:servers")?.value).toContain("sk-plain-a");
+      const [a, b] = service.mcp.state().servers;
+      expect(a!.plainSecrets).toEqual({ message: "这个 MCP 的密钥还以明文存在 Studio 的数据目录里，挪进 Windows 凭据管理器没成功：Windows 凭据管理器没存进去（错误码 8）。可以再试一次；还不行，把「详情」里的原文发给我们。删掉这个 MCP 就不留明文了。", detail: "CredWrite failed: 8" });
+      expect(b!.plainSecrets?.message).toMatch(/连同名字有 26\d\d 字节，超过了 Windows 凭据管理器一条最多 2560 字节。删掉这个 MCP 就不留明文了。$/);
+      expect(a!.spec.env).toEqual({ KEY: MCP_SECRET_MASK });
+      expect(lines.at(-1)).toBe("MCP：明文存着的密钥挪进凭据管理器（Host 启动）：2 个，挪好 0 个；mcp-a 没挪成（refused，错误码 8）；mcp-b 没挪成（too_long）");
+
+      // Saving an MCP (the store takes it now): a goes in; b is still too long.
+      service.mcp.create({ name: "c", spec: { command: "npx" } });
+      expect(JSON.parse(secrets["mcp-mcp-a"]!)).toEqual({ env: { KEY: "sk-plain-a" } });
+      expect(store.getKv("mcp:servers")?.value).not.toContain("sk-plain-a");
+      const after = service.mcp.state().servers;
+      expect(after.find((s) => s.name === "a")!.plainSecrets).toBeUndefined();
+      expect(after.find((s) => s.name === "b")!.plainSecrets).toBeDefined();
+      expect(lines.at(-1)).toBe("MCP：明文存着的密钥挪进凭据管理器（保存了 MCP）：2 个，挪好 1 个；mcp-a 挪好了；mcp-b 没挪成（too_long）");
+      expect(lines.join("\n")).not.toContain("sk-plain");
+      // The server a still works from the store.
+      expect(service.mcp.state().servers.find((s) => s.name === "a")!.spec.env).toEqual({ KEY: MCP_SECRET_MASK });
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("keeps the plain copy when what the store gives back is not what went in", () => {
+    store.setKv("mcp:servers", JSON.stringify([{ id: "mcp-a", name: "a", spec: { type: "stdio", command: "npx", env: { KEY: "" } }, on: true, note: "", by: "person", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", secrets: { env: { KEY: "sk-plain-a" } } }]));
+    const read = vi.spyOn(StaticCredentialReader.prototype, "read").mockReturnValue(null);
+    try {
+      service.mcp.start();
+    } finally {
+      read.mockRestore();
+    }
+    expect(store.getKv("mcp:servers")?.value).toContain("sk-plain-a");
+    expect(service.mcp.state().servers[0]!.plainSecrets).toMatchObject({ message: expect.stringContaining("读回来的和写进去的不一样"), detail: "读回 没有这一条，写入 28 字节" });
   });
 
   it("resolves global → project → session, and the task's next session inherits", async () => {

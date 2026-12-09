@@ -76,6 +76,23 @@ describe("credentials", () => {
     }
   }, 60_000);
 
+  // R5-13: what the store holds, not the cache: a plain copy is dropped only once this gives back what went in.
+  it.runIf(process.platform === "win32")("reads back what the Credential Manager holds, past the cache", () => {
+    const id = `probe-stored-${process.pid}`;
+    const writer = new WindowsCredentialReader("AmoStudioTest/");
+    try {
+      writer.write(id, '{"env":{"KEY":"sk-中文"}}');
+      new WindowsCredentialReader("AmoStudioTest/").remove(id);
+      // The writer still remembers it; the store no longer has it.
+      expect(writer.read(id)).toBe('{"env":{"KEY":"sk-中文"}}');
+      expect(writer.readStored(id)).toBeNull();
+      writer.write(id, "again");
+      expect(writer.readStored(id)).toBe("again");
+    } finally {
+      writer.remove(id);
+    }
+  }, 60_000);
+
   it.runIf(process.platform === "win32")("preloads every entry at once; afterwards a missing one is null without PowerShell", async () => {
     const id = `probe-pre-${process.pid}`;
     const writer = new WindowsCredentialReader("AmoStudioTest/");
