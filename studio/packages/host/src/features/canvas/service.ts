@@ -1,6 +1,7 @@
 import { join } from "node:path";
-import type { CanvasDoc, Id, Task } from "@amo-studio/protocol";
-import { addDependency, addGroupAuto, CANVAS_COLORS, CanvasLayoutError, canvasOutline, emptyCanvas, isCanvasColor, pruneLinks, isCommon, placeTask, refsToCard, removeTask, unplaceTask, validateCanvas } from "@amo-studio/protocol";
+import type { CanvasDoc, Id, OutlineSquadInfo, Task } from "@amo-studio/protocol";
+import { addDependency, addGroupAuto, CANVAS_COLORS, CanvasLayoutError, canvasOutline, emptyCanvas, isCanvasColor, pruneLinks, isCommon, placeSquad, placeTask, refsToCard, removeSquad, removeTask, unplaceTask, validateCanvas } from "@amo-studio/protocol";
+import { readMembers, readSquads } from "../../core/squads.js";
 import { newId } from "../../store/store.js";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
@@ -28,7 +29,7 @@ export class CanvasFeature extends Feature {
     const known = this.store.listTasks().filter((t) => t.topicId === topicId);
     // 连线 to a card that was just taken off go with it (the page need not remember to drop them).
     doc = pruneLinks(doc);
-    const errors = validateCanvas(doc, new Set(known.map((t) => t.id)));
+    const errors = validateCanvas(doc, new Set(known.map((t) => t.id)), new Set(this.topicSquads(topicId).map((q) => q.id)));
     if (errors.length) throw new HostError("bad_request", errors.slice(0, 5).join("; "));
     const next: CanvasDoc = {
       id: topicId,
@@ -42,6 +43,25 @@ export class CanvasFeature extends Feature {
     this.store.putCanvas(next);
     this.publish({ type: "canvas.updated", canvas: next });
     return next;
+  }
+
+  /** The 小队 put into the topic (R5-10), archived ones too: they keep their card. */
+  private topicSquads(topicId: Id) {
+    return readSquads(this.store).filter((q) => q.topicId === topicId);
+  }
+
+  /** A 小队 put into a topic (R5-10): its card, below everything ungrouped. The topic must be live (the person picked it). */
+  placeSquad(topicId: Id, squadId: Id): void {
+    this.mutateCanvas(topicId, (doc) => placeSquad(doc, squadId, newId("n")));
+  }
+
+  /** A 小队 taken out of a topic: its card goes, even from an archived topic's canvas (as leaveCanvas). */
+  leaveSquad(topicId: Id, squadId: Id): void {
+    const current = this.store.getCanvas(topicId);
+    if (!current || !current.nodes.some((n) => n.kind === "squad" && n.squadId === squadId)) return;
+    const next: CanvasDoc = { ...removeSquad(current, squadId), version: current.version + 1, updatedAt: new Date().toISOString() };
+    this.store.putCanvas(next);
+    this.publish({ type: "canvas.updated", canvas: next });
   }
 
   /** The topic's live tasks (the ones its canvas may show). */
@@ -148,6 +168,17 @@ export class CanvasFeature extends Feature {
     return this.saveCanvas(topicId, { ...next, version: current.version });
   }
 
+  private squadInfo(topicId: Id): OutlineSquadInfo[] {
+    const members = Object.values(readMembers(this.store));
+    return this.topicSquads(topicId).map((q) => ({
+      squadId: q.id,
+      name: q.name,
+      lead: this.store.getSession(q.leadSessionId)?.title ?? null,
+      members: members.filter((m) => m.squad === q.id).length,
+      archived: !!q.endedAt,
+    }));
+  }
+
   /** `reader`: the session asking (its own bubbles are marked). */
   canvasOutline(topicId: Id, reader: Id | null = null) {
     return canvasOutline(
@@ -155,7 +186,7 @@ export class CanvasFeature extends Feature {
       this.topicTasks(topicId),
       this.store.listWorkspaces(),
       this.store.listSessions(),
-      { tasks: this.store.listTasks(), topics: this.store.listTopics() },
+      { tasks: this.store.listTasks(), topics: this.store.listTopics(), squads: this.squadInfo(topicId) },
       this.store.listCallouts(topicId),
       reader,
     );

@@ -89,7 +89,7 @@ export function sessionGroups(host: RoleHost, s: ToolsSubject): Set<string> {
   else {
     out.add("tasks").add("sessions");
     const f = subjectFacts(host, s);
-    if (f.topic || f.refTopics.length) out.add("topics");
+    if (f.topic || f.refTopics.length || f.squadTopic) out.add("topics");
     if (f.role === "topic" || f.task?.lead) out.add("canvas").add("canvasreview").add("lead");
   }
   for (const g of [...(want?.add ?? []), ...(startingLead(s)?.groups ?? [])]) out.add(g);

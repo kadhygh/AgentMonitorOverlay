@@ -29,7 +29,10 @@ export function deskRoutes(service: HostService): Route[] {
     route("GET /api/desk/squads", () => service.desk.squadsView()),
     route("POST /api/desk/squads", ({ body }) => service.desk.startSquadByPerson(obj(body))),
     route("PATCH /api/desk/squads/:id", async ({ params, body }) => {
-      await service.desk.updateSquad(null, params.id, obj(body));
+      const input = obj(body);
+      // R5-10: 加到专题 / 移出专题, on its own (the 领队's desk_* tools go through updateSquad and cannot).
+      if ("topic" in input) service.desk.setSquadTopic(params.id, input.topic);
+      else await service.desk.updateSquad(null, params.id, input);
       return service.desk.squadsView();
     }),
     route("GET /api/desk/squads/:id/recap", ({ params, query }) => service.desk.recap(params.id, query.get("since"), query.get("until"))),

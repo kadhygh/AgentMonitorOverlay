@@ -1,6 +1,7 @@
 import { buildSessionTree, isCommon, mostUrgentStatus, RUNTIME_LABELS, taskWhere, topicWorkspaceIds, type Id, type ModelProfile, type Session, type SessionNode, type SessionStatus, type Task, type TaskColumn, type Topic } from "@amo-studio/protocol";
 import type { HostService } from "../service.js";
 import type { McpCaller } from "./tools.js";
+import { squadTopicOf } from "../core/squads.js";
 
 // What agents read through the AMO MCP: plain structures, no coordinates, no full transcripts. Read-only by design;
 // writing tools come in stage 5.
@@ -49,7 +50,8 @@ export class ReadModel {
   /** A topic by id or title; the caller's own topic when omitted. */
   private topic(ref?: string): Topic {
     if (ref === undefined || ref === "") {
-      const own = this.caller ? this.service.topics.topicOfSession(this.caller.sessionId) : null;
+      // R5-10: else the topic the caller's 小队 is in (to read; canvas changes still go by its own, tool-kit's ownTopic).
+      const own = this.caller ? (this.service.topics.topicOfSession(this.caller.sessionId) ?? squadTopicOf(this.store, this.caller.sessionId)) : null;
       if (!own) throw new NotFoundError("name a topic (id or title): you are not working in one");
       return own;
     }

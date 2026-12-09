@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode } from "@amo-studio/protocol";
+import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode, type Topic } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -39,6 +39,11 @@ export interface SquadRecord {
   endedAt: string | null;
   /** What its 领队 had when it was archived, given back with it (absent: 解散 before — the template's). */
   archivedGrants?: DeskCapability[];
+  /**
+   * The topic it was put into (R5-10, 2026-12-09; the person: 允许小队加到专题里): at most one, its card on that topic's
+   * canvas. Kept while it is archived (the card too, greyed); a topic deleted since counts as none.
+   */
+  topicId?: Id | null;
 }
 
 export interface SquadMemberRecord {
@@ -119,6 +124,16 @@ export function squadPlace(store: Store, sessionId: Id): { role: "lead"; squad: 
   if (member.squad === DISPATCH_SQUAD) return { role: "member", squad: null, member };
   const squad = readSquads(store).find((s) => s.id === member.squad && !s.endedAt);
   return squad ? { role: "member", squad, member } : null;
+}
+
+/**
+ * The topic a session's 小队 is in (R5-10): its 领队's and 队员's, to read (topics group, role card). null: in no 小队,
+ * the 小队 in no topic, or that topic archived or gone. It never makes the session the topic's 主控.
+ */
+export function squadTopicOf(store: Store, sessionId: Id | null | undefined): Topic | null {
+  const squad = sessionId ? squadPlace(store, sessionId)?.squad : null;
+  const topic = squad?.topicId ? store.getTopic(squad.topicId) : undefined;
+  return topic && !topic.archivedAt ? topic : null;
 }
 
 /**

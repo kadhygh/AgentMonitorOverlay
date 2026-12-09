@@ -69,7 +69,7 @@ function givenFirst(text: string): string {
  * cross-task work (mcp.ts). All of it only while 设置 → 测试功能 「工作台」 is on (the user, 12-02: 做成测试功能…不要过度
  * 耦合，这样万一不好用方便我们随时回滚): off, it does nothing and the folder and the task stay as they are.
  */
-export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "tasks"> {
+export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "tasks" | "canvases"> {
   private watcher: FSWatcher | null = null;
   private watching = "";
   private snapshotTimer: NodeJS.Timeout | null = null;
@@ -810,6 +810,38 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     }
     if (change.name) this.renamed(next);
     if (change.name || change.mode) this.squads.event(squad.id, "squad", { event: "changed", by: who, ...(change.name ? { name: next.name } : {}), ...(change.mode ? { mode: next.mode, label: SQUAD_MODE_LABEL[next.mode] } : {}) });
+    return next;
+  }
+
+  /**
+   * 加到专题 / 移出专题 (R5-10, 2026-12-09; the user: 允许小队加到专题里): the person's, no AI tool for it. A 小队 is in one
+   * topic at most: its card goes onto that topic's canvas (off the one before), and its 领队 and 队员 read the topic
+   * (core/role.ts squadTopic) without becoming its 主控. Out of it: the card goes. An archived 小队 can only be taken out.
+   */
+  setSquadTopic(id: unknown, topic: unknown): SquadRecord {
+    this.requireEnabled();
+    if (topic !== null && (typeof topic !== "string" || !topic)) throw new HostError("bad_request", "topic 写专题的 id，或者 null（移出专题）");
+    const squad = topic === null ? this.squads.find(id, "live") : this.squads.require(id);
+    const before = squad.topicId ?? null;
+    if (topic === null) {
+      if (!before) return squad;
+      const next = this.squads.patch(squad.id, { topicId: null });
+      this.f.canvases.leaveSquad(before, squad.id);
+      this.squads.event(squad.id, "squad", { event: "topic", by: "person", before, topic: null });
+      return next;
+    }
+    const target = this.requireLiveTopic(topic);
+    if (before === target.id) return squad;
+    // In the topic first: the canvas takes a card only of a 小队 that is in it.
+    const next = this.squads.patch(squad.id, { topicId: target.id });
+    try {
+      this.f.canvases.placeSquad(target.id, squad.id);
+    } catch (err) {
+      this.squads.patch(squad.id, { topicId: before });
+      throw err;
+    }
+    if (before) this.f.canvases.leaveSquad(before, squad.id);
+    this.squads.event(squad.id, "squad", { event: "topic", by: "person", before, topic: target.id, title: target.title });
     return next;
   }
 

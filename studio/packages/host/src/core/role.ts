@@ -1,7 +1,7 @@
 import { taskLeadIn, type Id, type Session, type Task, type Topic } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { coworkCards } from "./cowork.js";
-import { MEMBER_TASK_LEAD, squadCard, squadPlace, squadStamp } from "./squads.js";
+import { MEMBER_TASK_LEAD, squadCard, squadPlace, squadStamp, squadTopicOf } from "./squads.js";
 import { MCP_SESSION_PREFIX } from "../store/kv-keys.js";
 
 // Who a session is in AMO — 主控, 执行, a topic's own session or a branch — and what it was last told of it: the judgment
@@ -26,6 +26,8 @@ export interface RoleFacts {
   refTopics: Topic[];
   /** 任务主控 (2026-11-25): this session is its task's 主控 (taskLeadOf). */
   taskLead: boolean;
+  /** The topic its 小队 is in (R5-10), when not its own: it reads it, it is not its 主控. */
+  squadTopic: Topic | null;
 }
 
 /**
@@ -61,7 +63,9 @@ export function subjectFacts(host: RoleHost, session: RoleSubject): RoleFacts {
   // A session about to start is the 任务主控 when the task has none yet (its first one; one session_start opens has a lead).
   const lead = task && session.kind === "main" ? taskLeadOf(host.store, task.id) : null;
   const taskLead = !!task && session.kind === "main" && (session.id ? lead === session.id : lead === null);
-  return { sessionId: session.id ?? null, role, session, task, topic, refTopics: task ? refTopics(host, task) : [], taskLead };
+  const inSquad = session.id ? squadTopicOf(host.store, session.id) : null;
+  const squadTopic = inSquad && inSquad.id !== topic?.id ? inSquad : null;
+  return { sessionId: session.id ?? null, role, session, task, topic, refTopics: task ? refTopics(host, task).filter((t) => t.id !== squadTopic?.id) : [], taskLead, squadTopic };
 }
 
 /** The topics, other than its own, whose canvases show the task as a reference card. */
@@ -105,6 +109,8 @@ interface RoleStamp {
   taskLead?: boolean;
   /** 小队 (R3-4, 2026-12-03): its 小队 part of the card, hashed (core/squads.ts); absent or "": in none. */
   squad?: string;
+  /** The topic its 小队 is in (R5-10); absent: none. */
+  squadTopic?: { id: Id; title: string } | null;
 }
 
 const stampKey = (sessionId: Id) => `role-stamp:${sessionId}`;
@@ -118,6 +124,7 @@ function stampOf(host: RoleHost, f: RoleFacts): RoleStamp {
     cowork: f.sessionId ? coworkCards(host.store, f.sessionId).map((c) => ({ id: c.coworkId, title: c.title, role: c.role })) : [],
     taskLead: f.taskLead,
     squad: f.sessionId ? squadStamp(host.store, f.sessionId) : "",
+    squadTopic: f.squadTopic ? { id: f.squadTopic.id, title: f.squadTopic.title } : null,
   };
 }
 
@@ -388,6 +395,10 @@ function changes(host: RoleHost, sessionId: Id, before: RoleStamp, now: RoleStam
     const card = squadCard(host.store, sessionId);
     lines.push(card ? `你在小队里的角色有变化，现在是这样（amo_whoami 随时可以再看）：\n\n${card}` :"你不在小队里了（小队归档了，或者你被移出了）：照人和派活的会话说的做。");
   }
+  const was = before.squadTopic ?? null;
+  const is = now.squadTopic ?? null;
+  if (is && was?.id !== is.id) lines.push(`你所在的小队加进了专题「${is.title}」（${is.id}）：专题文档用 topic_docs、画布用 canvas_read 读（topic 填这个专题）。你不是这个专题的主控，不整理它的画布；要和专题的主控说话用 mailbox_send。`);
+  else if (!is && was) lines.push(`你所在的小队不在专题「${was.title}」里了（移出了，或者专题归档了）。`);
   if (before.description !== now.description) lines.push(now.description ? `任务说明改成了：${oneLine(now.description, 600)}` : "任务说明删掉了。");
   lines.push(...coworkChanges(host, sessionId, before.cowork ?? [], now.cowork ?? []));
   return lines;

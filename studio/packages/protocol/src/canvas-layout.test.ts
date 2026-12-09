@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDependency, addGroupAuto, addItems, CanvasLayoutError, findItem, ITEM_CARD, LAYOUT, placeNewGroup, placeTask, refsToCard, removeTask, unplaceTask } from "./canvas-layout.js";
+import { addDependency, addGroupAuto, addItems, CanvasLayoutError, findItem, ITEM_CARD, LAYOUT, placeNewGroup, placeSquad, placeTask, refsToCard, removeSquad, removeTask, unplaceTask } from "./canvas-layout.js";
 import { emptyCanvas, validateCanvas } from "./canvas.js";
 import type { CanvasDoc } from "./entities.js";
 
@@ -104,5 +104,18 @@ describe("review items (画布审阅)", () => {
       ],
     });
     expect(validateCanvas(bad, new Set()).join("; ")).toMatch(/needs a title.*unknown status.*used twice/);
+  });
+});
+
+describe("小队卡片 (R5-10)", () => {
+  it("goes below everything ungrouped, once; leaves with its lines", () => {
+    const base: CanvasDoc = { ...emptyCanvas("t"), groups: [{ id: "g", title: "G", workspaceId: null, rect: { x: 0, y: 0, w: 500, h: 320 } }] };
+    const placed = placeSquad(base, "sq1", "s1");
+    expect(placed.nodes).toEqual([{ id: "s1", kind: "squad", squadId: "sq1", groupId: null, pos: { x: LAYOUT.margin, y: 320 + LAYOUT.margin } }]);
+    expect(placeSquad(placed, "sq1", "s2")).toBe(placed);
+    const linked: CanvasDoc = { ...placed, nodes: [...placed.nodes, { id: "n", kind: "note", text: "x", groupId: null, pos: { x: 0, y: 0 } }], links: [{ id: "l", from: "n", fromSide: "right", to: "s1", toSide: "left" }] };
+    const gone = removeSquad(linked, "sq1");
+    expect(gone.nodes.map((n) => n.id)).toEqual(["n"]);
+    expect(gone.links).toEqual([]);
   });
 });

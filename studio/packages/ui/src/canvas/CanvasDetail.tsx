@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { projectWorkspaces, taskWhere, wouldCycle, type CanvasDoc, type CanvasEdge, type CanvasItem, type Id, type Rect, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { projectWorkspaces, taskWhere, wouldCycle, type CanvasDoc, type CanvasEdge, type CanvasItem, type CanvasNode, type Id, type Rect, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { COLUMN_NAMES, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
 import { placeBeside, updateGroup } from "./geometry.js";
 import { DeleteButton } from "./DeleteButton.js";
@@ -27,6 +27,8 @@ export interface DetailProps {
   newId(prefix: string): string;
   /** 详情 of a review item. */
   renderItem?(item: CanvasItem): ReactNode;
+  /** 详情 of a 小队's card (R5-10). */
+  renderSquad?(node: Extract<CanvasNode, { kind: "squad" }>): ReactNode;
 }
 
 /** The box's width; less on a narrow canvas. */
@@ -75,7 +77,7 @@ export function CanvasDetail({ anchor, avoid, area, hidden, onClose, ...props }:
   );
 }
 
-function DetailContent({ doc, selection, tasks, allTasks = tasks, topics = [], sessions, workspaces, onChange, onEdit, onClearSelection, onDeleteGroup, onOpenTask, onDescribe, newId, renderItem }: DetailProps) {
+function DetailContent({ doc, selection, tasks, allTasks = tasks, topics = [], sessions, workspaces, onChange, onEdit, onClearSelection, onDeleteGroup, onOpenTask, onDescribe, newId, renderItem, renderSquad }: DetailProps) {
   if (selection.kind === "group") {
     const group = doc.groups.find((g) => g.id === selection.id);
     if (!group) return null;
@@ -176,6 +178,7 @@ function DetailContent({ doc, selection, tasks, allTasks = tasks, topics = [], s
   }
 
   if (node.kind === "item") return <>{renderItem?.(node)}</>;
+  if (node.kind === "squad") return <>{renderSquad?.(node)}</>;
 
   const task = tasks.find((t) => t.id === node.taskId);
   const archived = task ? undefined : allTasks.find((t) => t.id === node.taskId && t.archivedAt);

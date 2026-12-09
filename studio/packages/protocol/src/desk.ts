@@ -294,6 +294,15 @@ export interface SquadView {
   /** Its 领队, 队员 and what they opened, each followed by its own; archived ones left out. */
   sessions: SquadSession[];
   createdAt: string;
+  /** The topic it was put into (R5-10, 2026-12-09); absent: none (or that topic was deleted). */
+  topic?: SquadTopic;
+}
+
+/** A 小队's topic (R5-10): its card is on that topic's canvas; `archived`: the topic is, its sessions do not read it meanwhile. */
+export interface SquadTopic {
+  id: Id;
+  title: string;
+  archived: boolean;
 }
 
 /** A 小队 put away (归档; those 解散 before 2026-12-07 too). */
@@ -303,6 +312,8 @@ export interface ArchivedSquad {
   archivedAt: string;
   /** How many sessions come back with it. */
   sessions: number;
+  /** R5-10: the topic it is in; its card stays there, greyed. */
+  topic?: SquadTopic;
 }
 
 export interface DeskSquads {

@@ -14,6 +14,7 @@ import { PopThread } from "../task/PopThread.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
+import { SquadTopicButton } from "./SquadTopic.js";
 import { isStuck, lasted, lookOf, personName, splitPeople, squadNow, squadOfSession, stuckKey, type Person } from "./model.js";
 import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, TrackedMark, useNow } from "./parts.js";
 
@@ -158,6 +159,8 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
           </>
         ) : (
           <>
+            {/* R5-10: the answer to 加到专题 is here before the state has it. */}
+            <SquadTopicButton link={link} squadId={squad.id} name={squad.name} topic={(data?.squads.find((q) => q.id === squad.id) ?? squad).topic} topics={state.topics} onData={setData} />
             <button type="button" className="btn-ghost small" onClick={() => setTools(true)} title="领队能用哪些派活工具、小队模板" data-testid="squad-tools">
               能力…
             </button>

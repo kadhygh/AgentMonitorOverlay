@@ -2,6 +2,7 @@ import { addItems, CALLOUT_DETAIL_MAX, CALLOUT_OPTIONS_MAX, CALLOUT_TEXT_MAX, fi
 import { newId } from "../../store/store.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
+import { readSquads } from "../../core/squads.js";
 import { PERSON, STUDIO } from "../../runtime/runtime.js";
 
 /** At most this many items in one canvas_items_post. */
@@ -161,6 +162,7 @@ export class CanvasReviewFeature extends Feature<"canvases" | "sessions" | "task
     const n = doc.nodes.find((x) => x.id === c.target || ((x.kind === "task" || x.kind === "ref") && x.taskId === c.target));
     if (n?.kind === "item") return `#${n.num}「${n.title}」`;
     if (n?.kind === "note") return `便签「${n.text.replace(/\s+/g, " ").trim().slice(0, 40)}」`;
+    if (n?.kind === "squad") return `小队「${readSquads(this.store).find((q) => q.id === n.squadId)?.name ?? n.squadId}」`;
     if (n?.kind === "task" || n?.kind === "ref") return `任务卡片「${this.store.getTask(n.taskId)?.title || n.taskId}」`;
     const g = doc.groups.find((x) => x.id === c.target);
     return g ? `分组「${g.title}」` : "一张卡片";

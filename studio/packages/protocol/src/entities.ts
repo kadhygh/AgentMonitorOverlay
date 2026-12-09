@@ -841,12 +841,14 @@ export const isCanvasColor = (v: unknown): v is CanvasColor => CANVAS_COLORS.som
 
 /**
  * `task`: a task of the topic (at most one card each). `ref`: a reference card (S11-A) pointing at a task of another
- * topic or of none; the task keeps its own project and topic, and deleting the card never changes it.
+ * topic or of none; the task keeps its own project and topic, and deleting the card never changes it. `squad`: a 小队
+ * put into the topic (R5-10, 2026-12-09; SquadRecord.topicId), on its canvas while it is in the topic.
  */
 export type CanvasNode =
   | { id: Id; kind: "task"; taskId: Id; groupId: Id | null; pos: Point; size?: Size; color?: CanvasColor }
   | { id: Id; kind: "note"; text: string; groupId: Id | null; pos: Point; size?: Size; color?: CanvasColor }
   | { id: Id; kind: "ref"; taskId: Id; groupId: Id | null; pos: Point; size?: Size; color?: CanvasColor }
+  | { id: Id; kind: "squad"; squadId: Id; groupId: Id | null; pos: Point; size?: Size; color?: CanvasColor }
   | CanvasItem;
 
 /** 审阅条目的状态 (画布审阅, 2026-10-27). */

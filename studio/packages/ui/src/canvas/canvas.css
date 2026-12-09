@@ -77,6 +77,11 @@
 .canvas-ref.gone .canvas-card-title { color: var(--text-dim); }
 .ref-mark { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: var(--r-btn); border: 1px solid var(--border-strong); font-family: var(--font-ui); font-weight: 500; font-size: 11px; line-height: 16px; color: var(--text-dim); vertical-align: 1px; }
 .ref-home { overflow: hidden; text-overflow: ellipsis; }
+/* 小队卡 (R5-10): a double outline tells it from a task's card and a reference's dashed one. */
+.canvas-squad { border-style: double; border-width: 3px; border-color: var(--border-strong); }
+.canvas-squad.gone { opacity: 0.6; }
+.canvas-squad.gone .canvas-card-title { color: var(--text-dim); }
+.squad-mark { color: var(--text); }
 .ref-picker { position: absolute; left: 12px; top: 48px; width: 400px; max-width: calc(100% - 24px); max-height: calc(100% - 96px); padding: 10px; display: flex; flex-direction: column; gap: 8px; border-radius: var(--r-l); border: 1px solid var(--border-strong); background: var(--panel-float); box-shadow: 0 8px 24px var(--shadow); cursor: default; }
 .ref-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .ref-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--r-btn); background: transparent; color: var(--text); text-align: left; cursor: pointer; }

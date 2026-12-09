@@ -118,9 +118,10 @@ describe("canvasOutline", () => {
         refs: [],
         notes: [{ id: "n2", text: "先问策划" }],
         items: [],
+        squads: [],
       },
     ]);
-    expect(json.ungrouped).toEqual({ tasks: [], refs: [], notes: [{ id: "n3", text: "零散想法" }], items: [] });
+    expect(json.ungrouped).toEqual({ tasks: [], refs: [], notes: [{ id: "n3", text: "零散想法" }], items: [], squads: [] });
     expect(json.unplaced.map((t) => [t.id, t.workspace])).toEqual([["task-2", "beta"]]);
     expect(json.dependencies).toEqual([{ from: "task-2", to: "task-1" }]);
     expect(outline).toContain("分组「导入」（工作区 alpha）");
@@ -177,5 +178,27 @@ describe("连线 (2026-10-19)", () => {
     const title = exampleTasks.find((t) => t.id === "task-1")!.title;
     expect(json.links).toEqual([{ from: `「${title}」`, to: "便签「零散想法」", label: "先问清楚" }]);
     expect(outline).toContain(`连线\n  - 「${title}」 → 便签「零散想法」：先问清楚`);
+  });
+});
+
+describe("小队卡片 (R5-10)", () => {
+  const withSquad = (): CanvasDoc => ({ ...emptyCanvas("t"), nodes: [{ id: "s1", kind: "squad", squadId: "sq1", groupId: null, pos: { x: 0, y: 0 }, color: "blue" }] });
+  it("takes one card of a 小队 that is in the topic", () => {
+    expect(validateCanvas(withSquad(), TASKS, new Set(["sq1"]))).toEqual([]);
+    expect(validateCanvas(withSquad(), TASKS).join()).toMatch(/not in this topic/);
+    const twice = withSquad();
+    twice.nodes.push({ ...twice.nodes[0]!, id: "s2" });
+    expect(validateCanvas(twice, TASKS, new Set(["sq1"])).join()).toMatch(/placed twice/);
+  });
+  it("says what it is in the outline, and names it for lines and bubbles", () => {
+    const doc = withSquad();
+    doc.nodes.push({ id: "n9", kind: "note", text: "看这里", groupId: null, pos: { x: 0, y: 300 } });
+    doc.links = [{ id: "l1", from: "s1", fromSide: "right", to: "n9", toSide: "left" }];
+    const squads = [{ squadId: "sq1", name: "AMO 维护", lead: "领队", members: 2, archived: false }];
+    const { outline, json } = canvasOutline(doc, [], [], [], { tasks: [], topics: [], squads });
+    expect(json.ungrouped.squads).toEqual([{ ...squads[0], color: "blue" }]);
+    expect(outline).toContain("【蓝】小队：AMO 维护（领队 领队 · 2 个队员；sq1）");
+    expect(json.links).toEqual([{ from: "小队「AMO 维护」", to: "便签「看这里」" }]);
+    expect(canvasOutline(doc, [], [], [], { tasks: [], topics: [], squads: [{ ...squads[0]!, archived: true }] }).outline).toContain("小队：AMO 维护（已归档；sq1）");
   });
 });

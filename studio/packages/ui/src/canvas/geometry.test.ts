@@ -114,7 +114,9 @@ describe("canvas menu edits (stage 16)", () => {
       { id: "l2", from: "n2", fromSide: "top", to: "n2b", toSide: "top" },
     ];
     d.nodes.push({ id: "n2b", kind: "note", text: "y", groupId: null, pos: { x: 1200, y: 900 } });
-    expect(groupContents(d, "g1")).toEqual({ tasks: 1, notes: 1, refs: 1, items: 0, total: 3 });
+    // A 小队's card (R5-10) stays even with the cards: it leaves only with 移出专题.
+    d.nodes.push({ id: "n5", kind: "squad", squadId: "sq1", groupId: "g1", pos: { x: 30, y: 280 } });
+    expect(groupContents(d, "g1")).toEqual({ tasks: 1, notes: 1, refs: 1, items: 0, squads: 1, total: 4 });
     expect(groupContents(d, "g2")).toMatchObject({ total: 0 });
 
     const alone = deleteGroup(d, "g1");
@@ -125,7 +127,7 @@ describe("canvas menu edits (stage 16)", () => {
     // the reference go, and so does the line to the note.
     const all = deleteGroupAndCards(d, "g1");
     expect(all.groups.map((g) => g.id)).toEqual(["g2"]);
-    expect(all.nodes.map((n) => n.id)).toEqual(["n2", "n2b"]);
+    expect(all.nodes.map((n) => [n.id, n.groupId])).toEqual([["n2", null], ["n2b", null], ["n5", null]]);
     expect(all.edges).toEqual(d.edges);
     expect(all.links?.map((l) => l.id)).toEqual(["l2"]);
   });

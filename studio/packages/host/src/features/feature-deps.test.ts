@@ -51,7 +51,7 @@ const GRAPH: Record<string, string[]> = {
   viewpacks: ["remote"],
   whiteboard: [],
   // 工作台 (2026-12-02): its folder is a project; its 主控 makes tasks and starts sessions in them; it pins its task.
-  desk: ["config", "projects", "sessions", "tasks"],
+  desk: ["canvas", "config", "projects", "sessions", "tasks"],
 };
 
 /**

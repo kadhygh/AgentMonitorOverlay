@@ -16,6 +16,7 @@ export function DeleteGroupDialog({ doc, group, onCancel, onConfirm }: { doc: Ca
     inside.notes ? `${inside.notes} 张便签会删除` : "",
     inside.refs ? `${inside.refs} 张引用卡片会删除，引用的任务不受影响` : "",
     inside.items ? `${inside.items} 条审阅条目会删除` : "",
+    inside.squads ? `${inside.squads} 张小队卡片留在原处（小队还在专题里，要拿掉在小队页移出专题）` : "",
   ].filter(Boolean);
   return (
     <ConfirmDialog title={`删除分组「${group.title}」？`} action={withCards ? `删除分组和 ${inside.total} 张卡片` : "删除分组"} danger onCancel={onCancel} onConfirm={() => onConfirm(withCards)} testId="delete-group-confirm">

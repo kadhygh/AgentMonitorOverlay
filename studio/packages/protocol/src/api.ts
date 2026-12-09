@@ -1206,7 +1206,7 @@ export interface HostRoutes
   /** 小队 (R3-4): the live ones and the templates in 小队模板/ (a broken one with its error). */
   "GET /api/desk/squads": { req: void; res: import("./desk.js").DeskSquads };
   /** The 小队 panel and page: what its 领队 may do (grants, the whole set), its name (R4-6: only what is shown; at most 60 characters), or 归档 and 恢复 (R3-25; its own sessions and what it was given go and come back with it). */
-  "PATCH /api/desk/squads/:id": { req: { grants?: import("./desk.js").DeskCapability[]; name?: string; /** true: 归档; false: 恢复. */ end?: boolean }; res: import("./desk.js").DeskSquads };
+  "PATCH /api/desk/squads/:id": { req: { grants?: import("./desk.js").DeskCapability[]; name?: string; /** true: 归档; false: 恢复. */ end?: boolean; /** R5-10: the topic to put it into (its card goes onto that canvas); null: out of its topic. The person's only. */ topic?: Id | null }; res: import("./desk.js").DeskSquads };
   /** 小结 (R4-14): what it did after `since` (and up to `until`). */
   "GET /api/desk/squads/:id/recap": { req: void; res: import("./desk.js").SquadRecap };
   /** What its 领队 told a 队员, whole and in order: opened in 小队动态 (R4-14). */

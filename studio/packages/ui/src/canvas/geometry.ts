@@ -98,19 +98,20 @@ export function outOfGroup(doc: CanvasDoc, nodeId: Id, size: { w: number; h: num
 }
 
 /** What a group holds, by kind: what deleting it with its cards would take (the confirm says it in words). */
-export function groupContents(doc: CanvasDoc, groupId: Id): { tasks: number; notes: number; refs: number; items: number; total: number } {
+export function groupContents(doc: CanvasDoc, groupId: Id): { tasks: number; notes: number; refs: number; items: number; squads: number; total: number } {
   const inside = doc.nodes.filter((n) => n.groupId === groupId);
   const count = (kind: CanvasNode["kind"]) => inside.filter((n) => n.kind === kind).length;
-  return { tasks: count("task"), notes: count("note"), refs: count("ref"), items: count("item"), total: inside.length };
+  return { tasks: count("task"), notes: count("note"), refs: count("ref"), items: count("item"), squads: count("squad"), total: inside.length };
 }
 
 /**
  * Removes a group with every card in it (2026-10-29, 「同时删除组里的卡片」): notes, reference cards and review items
  * go; a task's card only leaves the canvas, as 「从画布上拿掉」 does — the task, and its dependencies, stay (a task is
- * not the canvas's to delete). Lines to the cards that went go with them.
+ * not the canvas's to delete). Lines to the cards that went go with them. A 小队's card stays where it is (R5-10): it
+ * leaves only with 移出专题.
  */
 export function deleteGroupAndCards(doc: CanvasDoc, groupId: Id): CanvasDoc {
-  return pruneLinks(deleteGroup({ ...doc, nodes: doc.nodes.filter((n) => n.groupId !== groupId) }, groupId));
+  return pruneLinks(deleteGroup({ ...doc, nodes: doc.nodes.filter((n) => n.groupId !== groupId || n.kind === "squad") }, groupId));
 }
 
 /** A card dragged to a size (its corner handle); `null` gives it back its kind's own size. */

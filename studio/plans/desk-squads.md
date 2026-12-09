@@ -124,6 +124,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
     "lead": Session,                   // 见下
     "members": [Member],
     "sessions": [Person]               // 12-07：没归档的会话排成树，每个后面跟着它开的；队员开的子会话也在
+    "topic": { "id": "t-…", "title": "…", "archived": false }   // 12-09（R5-10）：加到的专题，没有就不写这个字段；归档的小队也带
   }],
   "archived": [{ "id": "sq-…", "name": "…", "archivedAt": "…", "sessions": 3 /* 恢复时一起回来几个 */ }],   // 12-07
   "dispatch": { "id": "desk", "reports": "_amo/reports/desk", "members": [Member] },   // 调度直接派的队员
@@ -145,7 +146,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 |---|---|---|
 | `turn` | 小队里的会话（领队、队员）一轮结束 | `squad`、`session { id, title, role: "领队" \| "队员", mode?, item? }`、`task { id, title } \| null`、`project`、`turn`（第几轮）、`state`（`done` / `stopped` / `failed` / `limit`）、`error?`（出错时，最多 500 字）、`reply`（最后的回复，最多 4000 字）、`commits`（这一轮命令输出里 `git commit` 打出的提交号）、`woke`（这一行有没有叫醒派它的会话） |
 | `handoff` / `stuck` | `handoff_submit`（`stuck: true` 时是 `stuck`） | `squad`、`session`、`task`、`project`、`text`（交接全文）、`woke` |
-| `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended` 归档 / `restored` 恢复）、`by`（调度的会话 id，或 `"person"`：人在面板上）、其他看 `event` |
+| `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended` 归档 / `restored` 恢复 / `topic` 加到专题、换专题或移出专题，R5-10：`before`、`topic` 是专题 id 或 null）、`by`（调度的会话 id，或 `"person"`：人在面板上）、其他看 `event` |
 | `grant` | 能力变了 | `by`、`before`、`after` |
 
 | `person` | 人直接对**队员**说的话（12-04，第二批 a）：写在它这一轮的 `turn` 行前面，一条消息一行 | `squad`、`session`、`task`、`project`、`text`（原文，最多 2000 字）。不算的：别的会话发来的、回报和留言（有 `origin` 的）、调度和领队的「传话」（`【…传话：…】` 开头）、「设为领队」时那句（`【调度把你设为…】`）、Studio 附在消息后面的角色卡变化；它的第一句话（开它的人写的）也不算 |

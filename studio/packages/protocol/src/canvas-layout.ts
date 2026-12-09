@@ -90,6 +90,20 @@ export function removeTask(doc: CanvasDoc, taskId: Id): CanvasDoc {
   };
 }
 
+/** A 小队 put into the topic (R5-10): its card below everything ungrouped, unless it has one already. */
+export function placeSquad(doc: CanvasDoc, squadId: Id, newNodeId: Id): CanvasDoc {
+  if (doc.nodes.some((n) => n.kind === "squad" && n.squadId === squadId)) return doc;
+  const bottoms = [...doc.groups.map((g) => bottom(g.rect)), ...doc.nodes.map((n) => n.pos.y + extent(n).h)];
+  const pos = { x: LAYOUT.margin, y: (bottoms.length ? Math.max(...bottoms) : 0) + LAYOUT.margin };
+  return { ...doc, nodes: [...doc.nodes, { id: newNodeId, kind: "squad", squadId, groupId: null, pos }] };
+}
+
+/** A 小队 leaving the topic: its card goes, and the 连线 to it. */
+export function removeSquad(doc: CanvasDoc, squadId: Id): CanvasDoc {
+  const gone = new Set(doc.nodes.filter((n) => n.kind === "squad" && n.squadId === squadId).map((n) => n.id));
+  return { ...doc, nodes: doc.nodes.filter((n) => !gone.has(n.id)), links: (doc.links ?? []).filter((l) => !gone.has(l.from) && !gone.has(l.to)) };
+}
+
 // 画布审阅 (2026-10-27): review items laid out in a grid of ITEM_COLS, in their own group or one that exists.
 
 /** A review item's card (the workbench draws it this size). */

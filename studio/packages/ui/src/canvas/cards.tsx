@@ -1,5 +1,5 @@
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
-import { taskWhere, type CanvasNode, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { taskWhere, type CanvasNode, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { relativeTime, SESSION_LOOK, taskSessions, taskStatus } from "../lib/status.js";
 import { TaskMarks } from "../lib/taskMarks.js";
 
@@ -137,6 +137,58 @@ export function RefCard({ node, target, topics, sessions, workspaces, selected, 
           {target.description}
         </span>
       )}
+      {handles}
+    </div>
+  );
+}
+
+/**
+ * A 小队 put into the topic (R5-10, 2026-12-09): its name, how its 领队 stands, how many 队员; a double-click opens its
+ * page. `squad`: the live one; absent: archived (`name` then from the archived list, if known), greyed as an archived task.
+ */
+export function SquadCard({ node, squad, name, sessions, selected, flag, handles, onOpen, onMouseDown, onContextMenu }: CardEvents & { node: Extract<CanvasNode, { kind: "squad" }>; squad: SquadView | undefined; name: string | undefined; sessions: readonly Session[]; onOpen(): void }) {
+  const lead = squad ? sessions.find((s) => s.id === squad.lead.sessionId) : undefined;
+  const look = lead && !lead.archivedAt ? SESSION_LOOK[lead.status] : null;
+  const title = squad?.name ?? name ?? "小队";
+  const size = node.size ?? { w: CARD_W, h: CARD_H };
+  return (
+    <div
+      className={`canvas-card canvas-squad${squad ? "" : " gone"}${selected ? " selected" : ""}`}
+      style={{ left: node.pos.x, top: node.pos.y, width: size.w, height: size.h }}
+      role="button"
+      tabIndex={0}
+      aria-label={`小队 ${title}`}
+      title={squad ? "小队：双击打开小队页。它的领队和队员能读这个专题，但不是专题的主控" : "小队已归档：恢复后照常显示；要拿掉卡片，在小队页移出专题"}
+      data-testid="canvas-squad"
+      data-node-id={node.id}
+      data-squad={node.squadId}
+      data-group-id={node.groupId ?? ""}
+      data-color={node.color}
+      data-callout={flag}
+      onMouseDown={onMouseDown}
+      onContextMenu={onContextMenu}
+      onDoubleClick={onOpen}
+      onKeyDown={(e) => e.key === "Enter" && onOpen()}
+    >
+      <span className="canvas-card-title">
+        <span className="ref-mark squad-mark">小队</span>
+        {title}
+      </span>
+      <span className="canvas-card-meta">
+        {squad ? (
+          <>
+            <span className="dot" style={{ background: look?.dot ?? "var(--muted-dot)" }} />
+            <span style={{ color: look?.text ?? "var(--text-dim)" }} data-testid="canvas-squad-lead">
+              领队{look ? look.label : "不在了"}
+            </span>
+            <span className="ref-home" data-testid="canvas-squad-members">
+              · {squad.members ? `${squad.members} 个队员` : "还没有队员"}
+            </span>
+          </>
+        ) : (
+          <span className="ref-home">已归档</span>
+        )}
+      </span>
       {handles}
     </div>
   );

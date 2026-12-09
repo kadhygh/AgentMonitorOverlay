@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type SquadTopic, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
@@ -201,7 +201,7 @@ export class SquadKeeper {
     return { id: input.id ?? "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, input.id ?? "<小队 id>"), createdAt: "", endedAt: null };
   }
 
-  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "firstName" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants">>): SquadRecord {
+  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "firstName" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants" | "topicId">>): SquadRecord {
     let out: SquadRecord | null = null;
     writeSquads(
       this.store,
@@ -537,6 +537,7 @@ export class SquadKeeper {
         members,
         sessions: peopleOf(pass, s),
         createdAt: s.createdAt,
+        ...this.topicOf(s),
       };
     });
     return { squads, archived: this.archivedViews(), templates };
@@ -546,7 +547,13 @@ export class SquadKeeper {
     return readSquads(this.store)
       .filter((s) => s.endedAt)
       .sort((a, b) => b.endedAt!.localeCompare(a.endedAt!))
-      .map((s) => ({ id: s.id, name: s.name, archivedAt: s.endedAt!, sessions: this.store.listSessions({ squadId: s.id }).filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= s.endedAt!).length }));
+      .map((s) => ({ id: s.id, name: s.name, archivedAt: s.endedAt!, sessions: this.store.listSessions({ squadId: s.id }).filter((x) => !x.parentId && x.archivedAt && x.archivedAt >= s.endedAt!).length, ...this.topicOf(s) }));
+  }
+
+  /** R5-10: the topic it is in, as the views show it; nothing for none or a topic deleted since. */
+  private topicOf(s: SquadRecord): { topic?: SquadTopic } {
+    const t = s.topicId ? this.store.getTopic(s.topicId) : undefined;
+    return t ? { topic: { id: t.id, title: t.title, archived: !!t.archivedAt } } : {};
   }
 
   /**
@@ -602,6 +609,8 @@ export class SquadKeeper {
         members: membersOf(s.id, s.leadSessionId),
         // The live ones as a tree (parentId), what the 队员 opened too.
         sessions: peopleOf(pass, s).map((p) => ({ ...p, stateLabel: SQUAD_STATE_LABEL[p.state] })),
+        // R5-10: the topic it was put into ({ id, title, archived }), absent for none.
+        ...this.topicOf(s),
       })),
       archived: this.archivedViews(),
       dispatch: { id: DISPATCH_SQUAD, reports: reportsOf(DISPATCH_SQUAD), members: membersOf(DISPATCH_SQUAD, null) },

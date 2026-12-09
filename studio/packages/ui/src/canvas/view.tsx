@@ -22,6 +22,8 @@ export const canvasView: ViewDef<"canvas"> = {
         profiles={state.profiles}
         {...(view.callout ? { openCallout: { id: view.callout, nav: view.nav ?? 0 } } : {})}
         onOpenTask={(taskId, sessionId) => setView({ kind: "task", taskId, ...(sessionId ? { sessionId } : {}), back: { kind: "canvas" } })}
+        squads={state.squads ?? []}
+        onOpenSquad={(squadId) => setView({ kind: "squad", squadId, nav: Date.now() })}
         onNewTask={() => setView({ kind: "new", topicId: topic.id, back: { kind: "canvas" } })}
       />
     );

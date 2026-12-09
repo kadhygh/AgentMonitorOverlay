@@ -70,6 +70,11 @@ function cardOf(service: CardHost, f: RoleFacts, tools: ToolsSubject["tools"]): 
     const docs = service.store.listTopicDocs(f.topic.id);
     lines.push(`- 专题文档：${docs.length ? docs.map((d) => `「${d.title}」（${d.id}）`).join("、") : "还没有"}（topic_docs 读）`);
   }
+  // R5-10: the topic its 小队 was put into. It reads it; arranging it is the topic's 主控's.
+  if (f.squadTopic) {
+    const docs = service.store.listTopicDocs(f.squadTopic.id).length;
+    lines.push(`- 你所在的小队在专题「${f.squadTopic.title}」（${f.squadTopic.id}）里：那里的主控 ${leadsOf(service, f.squadTopic.id)}，专题文档 ${docs} 篇（topic_docs 读），画布用 canvas_read 读；你不是这个专题的主控`);
+  }
   for (const t of f.refTopics) {
     const docs = service.store.listTopicDocs(t.id).length;
     lines.push(`- 也被引用在专题「${t.title}」（${t.id}）的画布上：那里的主控 ${leadsOf(service, t.id)}，专题文档 ${docs} 篇（topic_docs 加 topic 读）`);

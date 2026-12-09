@@ -81,6 +81,7 @@ export function CanvasMiniApp() {
         workspaces={state.workspaces}
         profiles={state.profiles}
         onOpenTask={(taskId, sessionId) => open({ taskId, ...(sessionId ? { sessionId } : {}) })}
+        squads={state.squads ?? []}
       />
     </div>
   );

@@ -540,6 +540,7 @@
         "改小队界面（R4-2，plans/squad-view.md 第 3 批）：ui/src/squads/。怎么算「要你」、排序、收起谁、名字和计数都在 model.ts（四处共用，model.test.ts），等你点头的中转和等你放行的留言来自 Host 的 SquadSession.waits（desk/people.ts）；小队页 SquadPage.tsx（View 的 kind: \"squad\"；对话上面那一条和任务页共用 task/SessionBar.tsx，右侧栏和任务页共用 task/SessionSide.tsx，批注定位 task/locate.ts），左栏 NavSquads.tsx，任务列表 ListSquads.tsx（筛选走 shell/filter.ts 的 factsMatch），Focus 里追踪的会话 focus/FocusTracked.tsx（存储 focus/pins.ts 的 useTracked），Focus 的一块 focus/FocusSquad.tsx（分到哪一块在 FocusApp.tsx 的 blocks），「知道了」ack.ts，改名 parts.tsx 的 renameSquad（Host 在 features/desk/service.ts 的 updateSquad / renamed）。点小队的会话跳小队页：App.tsx 的 openInSquad。数据是 StateSnapshot.squads，在 host/useHostState.ts 里随「工作台」开关来去。端到端 e2e/studio/squad-view.spec.ts。",
         "人起小队（R3-4 第二批）：POST /api/desk/squads → service.ts 的 startSquadByPerson（和调度的 startSquad 共用 squadSpec / makeLead / squadStarted；leadTask 让领队当任务主控）；界面在 ui/src/desk/SquadStart.tsx（设为领队、起小队两个对话框和新建任务页的「小队」一行），会话菜单的两项在 task/SessionHead.tsx 的 squad、task/TaskPage.tsx，新建任务页走 newtask/draft.ts 的 startSquadDraft（不建任务）。提问卡片标小队：core/squads.ts 的 squadTag 抄进 DecisionRequest.squad，ui 的 collab/DecisionPanel.tsx 的 squadLabel；asked / answered 行由 desk/service.ts 的 watch 听 decision.upserted 写。人直接对队员说的话：core/squads.ts 的 personTyped 判断，回报的 person 行在 SquadKeeper.personSaid，叫醒消息里附的在 sessions/service.ts 的 personSince（从上次回报起；没记过的从上一次回报的时间起，补进小队时 personToldFromNow 从那一刻起，R3-22）。",
         "改本机服务的托管（R3-21 C，plans/done/desk-components.md「第 3 步」；服务/<名字>/service.json）：Host 的 features/desk/services.ts（readServiceDef 读说明文件，ServiceKeeper 批准、起停、健康检查、重启、日志），service.ts 的 startWatching 调 sync、setFolder 搬之前 pause，host-process.ts 的 shutdown 停掉全部；接口 /api/desk/services…，事件 desk.services（不带口令）。services.test.ts 用 node 真跑几行的服务。页头的「服务 2/3」、面板、批准框（R3-21 D）在 ui/src/desk/ServicesPanel.tsx；页面的 amo.services 在 frame.ts、frameCall.ts（pageService 决定页面看得到哪些字段）、DeskFrame.tsx（问人、services 事件）；批准只有 AMO 自己的界面能给，不要加进桥或 MCP。端到端 e2e/studio/desk-services.spec.ts。",
+        "小队加到专题（R5-10，plans/squad-view.md「小队加到专题」）：记录的 topicId 在 core/squads.ts（squadTopicOf：领队和队员读的那个专题，专题归档时算没有）；人加、换、移出是 features/desk/service.ts 的 setSquadTopic（PATCH /api/desk/squads/:id 带 topic，只有人能改，领队的 desk_* 工具不行），画布卡片 kind: \"squad\" 的放、拿在 features/canvas/service.ts 的 placeSquad / leaveSquad（协议的 canvas-layout.ts placeSquad / removeSquad，validateCanvas 的 squadIds，canvasOutline 的 squads）；角色卡那一行和变化的告知在 core/role.ts 的 squadTopic 和 features/guide/role.ts，topics 组在 mcp/groups.ts，不带 topic 时读这个专题在 mcp/read-model.ts。界面：小队页头的按钮和选专题的框 ui/src/squads/SquadTopic.tsx，画布的卡 canvas/cards.tsx 的 SquadCard、右键菜单和详情在 CanvasPage.tsx（squadMenu、renderSquad），已归档小队的名字 canvas/squads.ts。单测 desk/squads.test.ts「小队加到专题」，e2e/studio/squad-view.spec.ts。",
         "端到端：e2e/studio/desk.spec.ts（mock 模型按 [[mcp: desk_task_create …]] 调工具；AMO_STUDIO_DESK_DIR 指到临时目录）。"
       ],
       "anchors": [
@@ -592,6 +593,16 @@
           "label": "小队的记录和角色卡那一节",
           "path": "studio/packages/host/src/core/squads.ts",
           "anchor": "export function squadPlace"
+        },
+        {
+          "label": "小队加到专题（R5-10）",
+          "path": "studio/packages/host/src/features/desk/service.ts",
+          "anchor": "setSquadTopic(id: unknown, topic: unknown)"
+        },
+        {
+          "label": "画布上的小队卡片",
+          "path": "studio/packages/ui/src/canvas/cards.tsx",
+          "anchor": "export function SquadCard"
         },
         {
           "label": "小队模板、回报、squads.json",

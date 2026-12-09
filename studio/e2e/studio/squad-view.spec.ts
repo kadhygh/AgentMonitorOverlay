@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { DeskInfo, DeskSquads, Session, SquadSession, SquadView, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
+import type { CanvasDoc, DeskInfo, DeskSquads, Session, SquadSession, SquadView, StateSnapshot, Task, Topic, Workspace } from "@amo-studio/protocol";
 import { clickClosing, launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // A 小队 with a 领队 of its own and 队员 in every state the mock can make (等你批准, 在问你, 卡住, 交接了, 在跑, 空闲), and one
@@ -296,4 +296,66 @@ test("小队改名 (R4-6): in its page's head and from the left column's menu; e
   await expect(nav(squad.id)).toContainText("维护第 6 轮", { timeout: 30_000 });
   await expect(nav(twin.id)).toContainText("AMO 维护");
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === lead.id)!.title).toBe(lead.title);
+});
+
+test("小队加到专题 (R5-10): picked on its page, its card on the topic's canvas opens it; taken out from the card's menu", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表" });
+  await studio.api<Topic>("POST", "/api/topics", { title: "别的专题" });
+  const { squad } = await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "你好" } });
+  const squadTopic = async () => (await studio!.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)?.topic;
+  const squadCards = async () => (await studio!.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`)).nodes.filter((n) => n.kind === "squad");
+
+  // On its page: 加到专题… lists the live topics; picked, the head says where it is.
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  const button = page.getByTestId("squad-topic");
+  await expect(button).toHaveText("加到专题…");
+  await button.click();
+  const dialog = page.getByTestId("squad-topic-dialog");
+  await expect(dialog.getByTestId("squad-topic-pick")).toHaveText(["掉落表", "别的专题"]);
+  await screenshot(app, "studio", "squad-topic-pick", page);
+  await dark(page, () => screenshot(app, "studio", "squad-topic-pick-dark", page));
+  await dialog.locator(`[data-testid="squad-topic-pick"][data-topic="${topic.id}"]`).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(button).toHaveText("专题「掉落表」");
+  await expect.poll(squadTopic).toEqual({ id: topic.id, title: "掉落表", archived: false });
+  await expect.poll(async () => (await squadCards()).length).toBe(1);
+  await button.click();
+  await expect(dialog.locator('[aria-current="true"]')).toContainText("✓ 现在在这里");
+  await page.keyboard.press("Escape");
+
+  // The topic's canvas: its card, with its 领队 and 队员; a double-click opens its page.
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await page.getByRole("button", { name: "复位" }).click();
+  const card = page.getByTestId("canvas-squad");
+  await expect(card).toContainText("AMO 维护");
+  await expect(card.getByTestId("canvas-squad-lead")).toContainText("领队");
+  await expect(card.getByTestId("canvas-squad-members")).toContainText("还没有队员");
+  await card.click();
+  await expect(page.getByTestId("canvas-squad-detail")).toContainText("不是专题的主控");
+  await screenshot(app, "studio", "squad-topic-canvas", page);
+  await dark(page, () => screenshot(app, "studio", "squad-topic-canvas-dark", page));
+  // Delete does not take it off: it is the 小队's place in the topic.
+  await page.keyboard.press("Escape");
+  await card.click();
+  await page.keyboard.press("Delete");
+  await expect(card).toHaveCount(1);
+  await card.dblclick();
+  await expect(page.getByTestId("squad-page")).toHaveAttribute("data-squad", squad.id);
+
+  // 移出专题 from the card's menu: the card goes, the page offers 加到专题 again.
+  await page.getByRole("button", { name: "画布", exact: true }).click();
+  await card.click({ button: "right" });
+  await page.getByTestId("menu-squad-leave").click();
+  await expect(card).toHaveCount(0);
+  await expect.poll(squadTopic).toBeUndefined();
+  expect(await squadCards()).toEqual([]);
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click();
+  await expect(button).toHaveText("加到专题…");
 });

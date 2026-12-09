@@ -9,7 +9,8 @@ import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { withDelivery } from "../../runtime/items.js";
 import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
-import type { ToolsSubject } from "../../mcp/groups.js";
+import { sessionGroups, type ToolsSubject } from "../../mcp/groups.js";
+import { toolContext } from "../../mcp/tool-kit.js";
 import { amoToolsFor, listedTools } from "../../mcp/tools.js";
 import { roleCard, roleCardFor } from "../guide/role.js";
 import { readMembers, readSquads, squadCard, squadLedBy, startingLeads, writeSquads } from "../../core/squads.js";
@@ -954,5 +955,88 @@ describe("小队 第二批", () => {
     await tool(member.id, "handoff_submit", { summary: "缺一份备份\n做不下去", stuck: true });
     expect(service.desk.squadsView().squads.find((x) => x.id === squad.id)!.sessions.find((x) => x.sessionId === member.id)).toMatchObject({ state: "stuck", stuck: expect.stringContaining("缺一份备份") });
     await idle(lead.id);
+  }, 30_000);
+});
+
+describe("小队加到专题 (R5-10)", () => {
+  const groupsOf = (id: string) => [...sessionGroups(service, store.getSession(id)!)];
+  const cards = (topicId: string) => service.canvases.canvas(topicId).nodes.filter((n) => n.kind === "squad");
+  const toldOf = (id: string) => {
+    const update = roleUpdate(service, id);
+    update.told();
+    return update.lines.join("\n");
+  };
+
+  it("its card goes onto the topic's canvas, its 领队 and 队员 read the topic without becoming its 主控; archived, moved or taken out", async () => {
+    const { dispatch } = await ready();
+    const lead = await service.tasks.addSession(work.id, { profileId: "p-ds" });
+    await idle(lead.id);
+    const { squad } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", sessionId: lead.id, text: "开工" });
+    await idle(lead.id);
+    const member = await service.desk.startSession(lead.id, { taskId: work.id, text: "修列表", mode: "auto" });
+    await idle(member.id);
+    for (const id of [lead.id, member.id]) recordRole(service, id);
+    const topic = service.topics.createTopic({ title: "掉落" });
+    const other = service.topics.createTopic({ title: "别的专题" });
+    expect(groupsOf(lead.id)).not.toContain("topics");
+
+    service.desk.setSquadTopic(squad.id, topic.id);
+    expect(cards(topic.id)).toEqual([expect.objectContaining({ squadId: squad.id, groupId: null })]);
+    expect(service.desk.squadsView().squads.find((q) => q.id === squad.id)?.topic).toEqual({ id: topic.id, title: "掉落", archived: false });
+    for (const id of [lead.id, member.id]) {
+      expect(groupsOf(id)).toContain("topics");
+      expect(groupsOf(id)).not.toContain("canvas");
+      expect(groupsOf(id)).not.toContain("lead");
+      expect(roleCard(service, id)).toContain(`你所在的小队在专题「掉落」（${topic.id}）里`);
+      expect(toldOf(id)).toContain("你所在的小队加进了专题「掉落」");
+      // topic_docs and canvas_read without a topic read this one; arranging the canvas is not theirs.
+      expect(toolContext(service, { sessionId: id }).model.topicRef().id).toBe(topic.id);
+      expect(() => toolContext(service, { sessionId: id }).ownTopic({ sessionId: id })).toThrow(/不在任何专题里/);
+    }
+    expect(service.canvases.canvasOutline(topic.id).outline).toContain("小队：AMO 维护（领队 ");
+
+    // The canvas keeps one card of a 小队 that is in the topic, and none of another.
+    const doc = service.canvases.canvas(topic.id);
+    const card = cards(topic.id)[0]!;
+    expect(() => service.canvases.saveCanvas(topic.id, { ...doc, nodes: [...doc.nodes, { ...card, id: "n-2" }] })).toThrow(/placed twice/);
+    expect(() => service.canvases.saveCanvas(topic.id, { ...doc, nodes: [...doc.nodes, { ...card, id: "n-2", squadId: "sq-x" }] })).toThrow(/not in this topic/);
+    service.canvases.saveCanvas(topic.id, { ...doc, nodes: doc.nodes.map((n) => (n.id === card.id ? { ...n, pos: { x: 300, y: 200 }, color: "blue" as const } : n)) });
+
+    // Moved: off the first canvas, onto the other.
+    service.desk.setSquadTopic(squad.id, other.id);
+    expect(cards(topic.id)).toEqual([]);
+    expect(cards(other.id)).toHaveLength(1);
+    expect(toldOf(lead.id)).toContain("你所在的小队加进了专题「别的专题」");
+
+    // Archived: the card stays (a save of that canvas still goes through), the archived list says where; restored, as before.
+    await idle(member.id);
+    await idle(lead.id);
+    await service.desk.updateSquad(null, squad.id, { end: true });
+    expect(cards(other.id)).toHaveLength(1);
+    service.canvases.saveCanvas(other.id, service.canvases.canvas(other.id));
+    expect(service.desk.squadsView().archived.find((q) => q.id === squad.id)?.topic?.id).toBe(other.id);
+    expect(service.canvases.canvasOutline(other.id).outline).toContain("小队：AMO 维护（已归档");
+    expect(() => service.desk.setSquadTopic(squad.id, topic.id)).toThrow(/已经归档了/);
+    await service.desk.updateSquad(null, squad.id, { end: false });
+    expect(groupsOf(lead.id)).toContain("topics");
+
+    // The topic archived: the 小队 is not; its sessions do not read the topic meanwhile, and are told both ways.
+    toldOf(lead.id);
+    await service.topics.archiveTopic(other.id);
+    expect(readSquads(store).find((q) => q.id === squad.id)?.endedAt).toBeNull();
+    expect(service.desk.squadsView().squads.find((q) => q.id === squad.id)?.topic).toEqual({ id: other.id, title: "别的专题", archived: true });
+    expect(groupsOf(lead.id)).not.toContain("topics");
+    expect(toldOf(lead.id)).toContain("你所在的小队不在专题「别的专题」里了");
+    expect(() => service.desk.setSquadTopic(squad.id, topic.id)).not.toThrow();
+    expect(() => service.desk.setSquadTopic(squad.id, other.id)).toThrow();
+    await service.topics.unarchiveTopic(other.id);
+
+    // Taken out: its card goes, and the topic with it.
+    service.desk.setSquadTopic(squad.id, null);
+    expect(cards(topic.id)).toEqual([]);
+    expect(service.desk.squadsView().squads.find((q) => q.id === squad.id)?.topic).toBeUndefined();
+    expect(groupsOf(member.id)).not.toContain("topics");
+    expect(toldOf(member.id)).toContain("你所在的小队不在专题「掉落」里了");
+    expect(() => service.desk.setSquadTopic(squad.id, "t-none")).toThrow();
   }, 30_000);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { CANVAS_LINK_LABEL_MAX, CANVAS_SIDES, ITEM_CARD, REVIEW_STATUSES, workspacesActivity, wouldCycle, type CanvasCallout, type CanvasColor, type CanvasDoc, type CanvasGroup, type CanvasItem, type CanvasLink, type CanvasNode, type CanvasSide, type Id, type Point, type ModelProfile, type ReviewStatus, type Session, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { CANVAS_LINK_LABEL_MAX, CANVAS_SIDES, ITEM_CARD, REVIEW_STATUSES, workspacesActivity, wouldCycle, type CanvasCallout, type CanvasColor, type CanvasDoc, type CanvasGroup, type CanvasItem, type CanvasLink, type CanvasNode, type CanvasSide, type Id, type Point, type ModelProfile, type ReviewStatus, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError } from "../host/client.js";
 import { useCallouts } from "./useCallouts.js";
 import { CalloutDialog, CalloutLayer, calloutFlags, ItemCard, ItemDetail, itemActivity, ITEM_MIN, TalkTab } from "./review.js";
@@ -13,8 +13,10 @@ import type { HostLink } from "../host/client.js";
 import { addGroup, addLink, arrowBetween, contentBounds, deleteGroup, deleteGroupAndCards, duplicateNote, gridStyle, GROUP_HEADER, groupContents, linkCurve, moveGroup, moveNode, nearestSide, outOfGroup, removeEdge, removeLink, resizeGroup, resizeNode, reverseEdge, reverseLink, setColor, setLinkLabel, sidePoint, updateGroup } from "./geometry.js";
 import { useCanvas } from "./useCanvas.js";
 import { RefPicker, type RefChoice } from "./RefPicker.js";
-import { CARD_H, CARD_MIN, CARD_W, cardHeight, NOTE_H, NOTE_MIN, NOTE_W, NoteCard, RefCard, TaskCard } from "./cards.js";
+import { CARD_H, CARD_MIN, CARD_W, cardHeight, NOTE_H, NOTE_MIN, NOTE_W, NoteCard, RefCard, SquadCard, TaskCard } from "./cards.js";
+import { useArchivedSquadNames } from "./squads.js";
 import { DeleteGroupDialog } from "./DeleteGroupDialog.js";
+import { DeleteButton } from "./DeleteButton.js";
 import { CanvasMenu, item, SEP, type MenuEntry } from "./CanvasMenu.js";
 import { DescriptionDialog } from "../task/DescriptionDialog.js";
 import { DocsTab } from "./DocsTab.js";
@@ -82,6 +84,10 @@ interface CanvasPageProps {
   sessions: readonly Session[];
   workspaces: readonly Workspace[];
   onOpenTask(taskId: Id, sessionId?: Id): void;
+  /** The live 小队 (R5-10): what a 小队's card shows. */
+  squads?: readonly SquadView[];
+  /** Its page, from a 小队's card (none: the card does not open). */
+  onOpenSquad?(squadId: Id): void;
   /** "在专题里新建任务": the draft task page with this topic picked. */
   onNewTask?(): void;
   /** A question to open once the canvas has it (from Focus); `nav` changes with each ask. */
@@ -93,7 +99,7 @@ interface CanvasPageProps {
   compact?: boolean;
 }
 
-export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [topic], sessions, workspaces, profiles = [], onOpenTask, onNewTask, openCallout, compact = false }: CanvasPageProps) {
+export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [topic], sessions, workspaces, profiles = [], onOpenTask, squads = [], onOpenSquad, onNewTask, openCallout, compact = false }: CanvasPageProps) {
   const { doc, save, conflict, dismissConflict, error, dismissError } = useCanvas(link, topic.id);
   const viewKey = compact ? MINI_VIEW_KEY : VIEW_KEY;
   const [view, setView] = useState<View>(() => loadView(viewKey));
@@ -190,7 +196,11 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
   // The topic's archived tasks keep their cards, greyed (2026-10-22); a task that left the topic does not.
   const cardTaskById = new Map([...allTasks.filter((t) => t.archivedAt && t.topicId === topic.id), ...tasks].map((t) => [t.id, t]));
   const anyTaskById = new Map(allTasks.map((t) => [t.id, t]));
-  const nodeSize = (n: CanvasNode) => n.size ?? (n.kind === "note" ? { w: NOTE_W, h: NOTE_H } : n.kind === "item" ? ITEM_CARD : { w: CARD_W, h: cardHeight(anyTaskById.get(n.taskId)) });
+  const nodeSize = (n: CanvasNode) => n.size ?? (n.kind === "note" ? { w: NOTE_W, h: NOTE_H } : n.kind === "item" ? ITEM_CARD : n.kind === "squad" ? { w: CARD_W, h: CARD_H } : { w: CARD_W, h: cardHeight(anyTaskById.get(n.taskId)) });
+  // 小队 (R5-10): the live ones from the state; an archived one's name is asked for only when its card is here.
+  const squadById = new Map(squads.map((q) => [q.id, q]));
+  const archivedSquadNames = useArchivedSquadNames(link, (doc?.nodes ?? []).flatMap((n) => (n.kind === "squad" && !squadById.has(n.squadId) ? [n.squadId] : [])));
+  const squadName = (squadId: Id) => squadById.get(squadId)?.name ?? archivedSquadNames.get(squadId) ?? "小队";
   const minSize = (n: CanvasNode) => (n.kind === "note" ? NOTE_MIN : n.kind === "item" ? ITEM_MIN : CARD_MIN);
 
   // 删除分组 (2026-10-29): a group with cards asks first whether they go too; an empty one goes at once.
@@ -529,6 +539,7 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
     if (n?.kind === "item") return `#${n.num} ${n.title}`;
     if (n?.kind === "note") return `便签「${n.text.replace(/\s+/g, " ").trim().slice(0, 24)}」`;
     if (n?.kind === "task" || n?.kind === "ref") return `任务「${anyTaskById.get(n.taskId)?.title || "未命名任务"}」`;
+    if (n?.kind === "squad") return `小队「${squadName(n.squadId)}」`;
     const g = shown?.groups.find((x) => x.id === target);
     return g ? `分组「${g.title}」` : "卡片已不在画布上";
   };
@@ -626,6 +637,25 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
       centreItem(node),
       SEP,
       item("删除引用卡片", () => edit((d) => ({ ...d, nodes: d.nodes.filter((n) => n.id !== node.id) })), { danger: true, hint: "任务不受影响" }),
+    ]);
+  };
+
+  // 小队卡 (R5-10): opened, coloured, grouped like the others; it leaves the canvas only with 移出专题 (its card is the 小队's
+  // place in the topic, as a task's), which the menu asks the Host for.
+  const squadMenu = (e: ReactMouseEvent, node: Extract<CanvasNode, { kind: "squad" }>) => {
+    setSelection({ kind: "node", id: node.id });
+    const live = squadById.has(node.squadId);
+    openMenu(e, "小队卡片", [
+      colorOf({ kind: "node", id: node.id }, node.color),
+      ...(live && onOpenSquad ? [item("打开小队", () => onOpenSquad(node.squadId), { testId: "menu-open-squad" })] : []),
+      ...groupItems(node),
+      centreItem(node),
+      SEP,
+      item("移出专题", () => void call(link, "PATCH /api/desk/squads/:id", { id: node.squadId }, { topic: null }).catch(failed("移出专题没成功")), {
+        danger: true,
+        hint: "小队还在，只是不在这个专题里了：卡片拿掉，它的领队和队员不再读这个专题",
+        testId: "menu-squad-leave",
+      }),
     ]);
   };
 
@@ -892,6 +922,24 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
                 />
               );
             }
+            if (node.kind === "squad") {
+              const squad = squadById.get(node.squadId);
+              return (
+                <SquadCard
+                  key={node.id}
+                  node={node}
+                  squad={squad}
+                  name={archivedSquadNames.get(node.squadId)}
+                  sessions={sessions}
+                  selected={selected}
+                  flag={flags.get(node.id)}
+                  handles={handlesOf(node.id)}
+                  onOpen={() => squad && onOpenSquad?.(squad.id)}
+                  onMouseDown={(e) => startDrag(e, "node", node.id)}
+                  onContextMenu={(e) => squadMenu(e, node)}
+                />
+              );
+            }
             const task = cardTaskById.get(node.taskId);
             if (!task) return null;
             return (
@@ -1092,6 +1140,24 @@ export function CanvasPage({ link, topic, tasks, allTasks = tasks, topics = [top
               onDelete={() => deleteItem(it.id)}
             />
           )}
+            renderSquad={(n) => {
+              const squad = squadById.get(n.squadId);
+              return (
+                <div className="side-section" role="group" aria-label="小队卡片" data-testid="canvas-squad-detail">
+                  <span className="side-heading">小队「{squadName(n.squadId)}」</span>
+                  <span className="side-note">{squad ? `领队「${squad.lead.title}」 · ${squad.members ? `${squad.members} 个队员` : "还没有队员"}` : "已归档：恢复后照常显示"}</span>
+                  <span className="side-note">小队的领队和队员能读这个专题（文档和画布），但不是专题的主控。</span>
+                  {squad && onOpenSquad && (
+                    <button type="button" className="btn-ghost small" onClick={() => onOpenSquad(squad.id)} data-testid="canvas-squad-open">
+                      打开小队
+                    </button>
+                  )}
+                  <DeleteButton icon="off" title="小队还在，只是不在这个专题里了" testId="canvas-squad-leave" onClick={() => void call(link, "PATCH /api/desk/squads/:id", { id: n.squadId }, { topic: null }).then(() => setSelectionState(null), failed("移出专题没成功"))}>
+                    移出专题
+                  </DeleteButton>
+                </div>
+              );
+            }}
           />
         )}
       </div>
