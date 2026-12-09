@@ -71,11 +71,15 @@ const json = (status: number, payload: unknown, label = "a request"): HostReply 
   text: step(`answer to ${label}`, () => JSON.stringify(payload) as string | undefined, (text) => textSize(text ?? "")) ?? "",
 });
 
-const refusal = (status: number, code: HostErrorBody["error"]["code"], message: string) => json(status, { error: { code, message } } satisfies HostErrorBody);
+const refusal = (status: number, code: HostErrorBody["error"]["code"], message: string, detail?: string) =>
+  json(status, { error: { code, message, ...(detail ? { detail } : {}) } } satisfies HostErrorBody);
 
-/** The answer to a request that threw. */
-export const failed = (err: unknown): HostReply =>
-  err instanceof HostError ? refusal(STATUS[err.code], err.code, err.message) : refusal(500, "internal", (err as Error | null)?.message ?? String(err));
+/** The answer to a request that threw; an error with a `detail` (HostError, CredentialError) sends it along. */
+export const failed = (err: unknown): HostReply => {
+  const raw = (err as { detail?: unknown } | null)?.detail;
+  const detail = typeof raw === "string" ? raw : undefined;
+  return err instanceof HostError ? refusal(STATUS[err.code], err.code, err.message, detail) : refusal(500, "internal", (err as Error | null)?.message ?? String(err), detail);
+};
 
 export const unauthorized = (): HostReply => refusal(401, "bad_request", "missing or invalid host token");
 

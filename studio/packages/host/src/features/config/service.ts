@@ -9,7 +9,7 @@ import { readShellHelp, SHELL_HELP_KEY } from "../../runtime/agent-env.js";
 import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/model-prefs.js";
 import { readAutoArchived } from "../../core/retention.js";
 import { newId } from "../../store/store.js";
-import type { CredentialStore } from "../../runtime/credentials.js";
+import { CredentialError, type CredentialStore } from "../../runtime/credentials.js";
 import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, QUICK_FILTERS_KEY, PINNED_TASKS_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
 
 /** JSON from the key-value store, or `fallback` when absent or unreadable. */
@@ -524,7 +524,12 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
     const value = typeof secret === "string" ? secret.trim() : "";
     if (!value) throw new HostError("bad_request", "secret is required");
     if (value.length > 4096 || /\s/.test(value)) throw new HostError("bad_request", "这不像一个令牌：应是一整串不含空格和换行的字符");
-    store.write(id, value);
+    try {
+      store.write(id, value);
+    } catch (err) {
+      if (err instanceof CredentialError) throw new HostError(err.kind === "too_long" ? "bad_request" : "internal", err.message, err.detail);
+      throw err;
+    }
     return this.credentials();
   }
 

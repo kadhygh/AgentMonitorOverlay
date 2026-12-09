@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { DshStatus } from "@amo-studio/protocol";
-import { call, HostApiError, type HostLink } from "../host/client.js";
+import { call, type HostLink } from "../host/client.js";
+import { FormError, formErr } from "./FormError.js";
 import { pickFolder } from "../lib/profiles.js";
 
 // 设置 → 模型 → DSH · DeepSeek (stage 17): what its sessions run on. The DeepSeek Harness desktop app when it is
@@ -18,7 +19,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
   const [desktopText, setDesktopText] = useState("");
   const [keyText, setKeyText] = useState("");
   const [busy, setBusy] = useState<"save" | "check" | null>(null);
-  const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
+  const [message, setMessage] = useState<{ text: string; detail?: string; error?: boolean } | null>(null);
 
   useEffect(() => {
     call(link, "GET /api/dsh")
@@ -50,7 +51,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
       await reload();
       setMessage({ text: secret ? "Key 已保存。之后新开或恢复的 DeepSeek 会话用它" : "已删除 Key" });
     } catch (err) {
-      setMessage({ text: err instanceof HostApiError ? err.message : String(err), error: true });
+      setMessage({ ...formErr(err), error: true });
     } finally {
       setBusy(null);
     }
@@ -67,7 +68,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
       const note = done(s);
       if (note) setMessage({ text: note });
     } catch (err) {
-      setMessage({ text: err instanceof HostApiError ? err.message : String(err), error: true });
+      setMessage({ ...formErr(err), error: true });
     } finally {
       setBusy(null);
     }
@@ -92,7 +93,7 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
     try {
       setStatus(await call(link, "POST /api/dsh/check"));
     } catch (err) {
-      setMessage({ text: err instanceof HostApiError ? err.message : String(err), error: true });
+      setMessage({ ...formErr(err), error: true });
     } finally {
       setBusy(null);
     }
@@ -293,11 +294,14 @@ export function DshSection({ link, credentialId }: { link: HostLink; credentialI
           更新：在源码目录运行 <code>git pull</code>、<code>pnpm install</code>、<code>pnpm run build:artifacts</code>，再点「检查」。之后新开或恢复的 DSH 会话用新版本。
         </span>
       )}
-      {message && (
-        <span className={message.error ? "form-error" : "settings-hint"} role={message.error ? "alert" : "status"}>
-          {message.text}
-        </span>
-      )}
+      {message &&
+        (message.error ? (
+          <FormError error={message} />
+        ) : (
+          <span className="settings-hint" role="status">
+            {message.text}
+          </span>
+        ))}
     </div>
   );
 }

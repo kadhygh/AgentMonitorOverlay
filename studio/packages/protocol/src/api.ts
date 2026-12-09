@@ -1406,7 +1406,8 @@ export type RouteRequest<R extends HostRoute> = HostRoutes[R]["req"];
 export type RouteResponse<R extends HostRoute> = HostRoutes[R]["res"];
 
 export interface HostErrorBody {
-  error: { code: HostErrorCode; message: string };
+  /** `detail` (R5-11, 2026-12-09): the raw text behind `message`, e.g. PowerShell's, for a 详情 folded under it. */
+  error: { code: HostErrorCode; message: string; detail?: string };
 }
 /**
  * `memory_gone` (R4-16, 2026-12-08): the session has a conversation, but Claude Code's record of it is not there. Nothing

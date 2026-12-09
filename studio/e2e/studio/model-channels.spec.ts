@@ -382,3 +382,39 @@ test("hiding the picked model moves 新建任务 to the default; Claude 订阅 s
   await expect(tiles.filter({ hasText: "Mock 模型" })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "模型" }).locator('[data-testid="model-tile"][aria-pressed="true"]')).toHaveCount(1);
 });
+
+// R5-11 (2026-12-09): a friend's 「添加」 answered with the whole PowerShell command line and 「CredWrite failed: 8」. Now a
+// key over the Credential Manager's 2560 bytes is refused before saving, saying how long it is; a failure of the store
+// itself is one sentence, PowerShell's words folded under 详情, the key in neither.
+test("a key too long for the Credential Manager is refused in words; a store failure keeps PowerShell's text under 详情", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  await page.getByRole("button", { name: "设置" }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await dialog.getByRole("tab", { name: "模型" }).click();
+  await dialog.getByTestId("channel-add-claude").click();
+  const form = page.getByTestId("channel-dialog");
+  await form.getByTestId("channel-label").fill("长 Key 的中转");
+  await form.getByTestId("channel-url").fill("https://relay.example.com/claude");
+  await form.getByTestId("channel-key").fill(`sk-${"x".repeat(2997)}`);
+  await form.getByTestId("channel-save").click();
+  const error = form.getByTestId("channel-error");
+  await expect(error).toHaveText("Key 太长了，存不进 Windows 凭据管理器：一条最多 2560 字节，你粘进来的有 3000 字节。常见原因是粘进了整段配置或多行，这里只要 Key 本身。");
+  await expect(error.locator("details")).toHaveCount(0);
+  expect(await studio.api<ModelChannel[]>("GET", "/api/channels")).toEqual([]);
+
+  // The store's own failure, as the friend's Windows gave it (the Host here has no such failure to give).
+  const detail = 'Command failed: powershell -NoLogo -NoProfile -NonInteractive -Command -\n使用"2"个参数调用"Write"时发生异常:"CredWrite failed: 8"';
+  await page.route("**/api/channels", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "Windows 凭据管理器没存进去（错误码 8）。可以再试一次；还不行，把「详情」里的原文发给我们。", detail } }) })
+      : route.fallback(),
+  );
+  await form.getByTestId("channel-key").fill("sk-short");
+  await form.getByTestId("channel-save").click();
+  await expect(error).toContainText("Windows 凭据管理器没存进去（错误码 8）");
+  await expect(error.locator("details pre")).not.toBeVisible();
+  await error.locator("details summary").click();
+  await expect(error.locator("details pre")).toHaveText(detail);
+  await screenshot(app, "studio", "channel-save-error", page);
+});

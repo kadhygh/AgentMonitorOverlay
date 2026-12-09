@@ -83,7 +83,12 @@ export function sessionOptions(v: unknown): SessionOptions {
 // Application layer behind the Host API. HTTP handlers stay thin and call into this.
 
 export class HostError extends Error {
-  constructor(readonly code: HostErrorCode, message: string) {
+  /** `detail`: the raw words behind `message` (a tool's own error), for a 详情 the person can open (R5-11). */
+  constructor(
+    readonly code: HostErrorCode,
+    message: string,
+    readonly detail?: string,
+  ) {
     super(message);
     this.name = "HostError";
   }

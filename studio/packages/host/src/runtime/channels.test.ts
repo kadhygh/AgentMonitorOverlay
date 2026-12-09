@@ -104,4 +104,13 @@ describe("ChannelRegistry", () => {
     expect(make({ "dsh-key": "sk" }).balanceOf("dsh-deepseek")).toMatchObject(key);
     expect(make({}).balanceOf("dsh-deepseek")).toMatchObject(account);
   });
+
+  // R5-11: a token over the Credential Manager's 2560 bytes is refused before anything is saved, the key included.
+  it("refuses a key or token too long for the Credential Manager before saving either, saying how long it is", () => {
+    const { r, credentials } = registry();
+    expect(() => r.create({ kind: "claude", label: "长", baseUrl: "https://x.example", key: "k", accessToken: "t".repeat(3000) })).toThrow("令牌太长了，存不进 Windows 凭据管理器：一条最多 2560 字节，你粘进来的有 3000 字节");
+    expect(() => r.create({ kind: "claude", label: "长", baseUrl: "https://x.example", key: "k".repeat(2561) })).toThrow("Key 太长了");
+    expect(r.list()).toEqual([]);
+    expect(Object.values((credentials as unknown as { secrets: Record<string, string> }).secrets)).toEqual([]);
+  });
 });

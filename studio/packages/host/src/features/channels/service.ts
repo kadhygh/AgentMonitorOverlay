@@ -4,6 +4,7 @@ import type { ChannelBalance, ChannelInput, ClaudeCodeStatus, ModelChannel, Mode
 import { askBalance } from "../../runtime/balance.js";
 import { claudeCodeStatus } from "../../runtime/claude/executable.js";
 import { ChannelError, balanceConfig, type ChannelRegistry } from "../../runtime/channels.js";
+import { CredentialError } from "../../runtime/credentials.js";
 import { listSiteModels } from "../../runtime/site-models.js";
 import { claudeEndpoint, codexEndpoint } from "../../runtime/endpoints.js";
 import { localClaudeHome } from "../../runtime/claude/claude-login.js";
@@ -28,6 +29,7 @@ export class ChannelsFeature extends Feature {
       return fn();
     } catch (err) {
       if (err instanceof ChannelError) throw new HostError(err.code, err.message);
+      if (err instanceof CredentialError) throw new HostError(err.kind === "too_long" ? "bad_request" : "internal", err.message, err.detail);
       throw err;
     }
   }

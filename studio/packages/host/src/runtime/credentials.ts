@@ -19,6 +19,55 @@ export interface CredentialStore extends CredentialReader {
 
 export const CREDENTIAL_TARGET_PREFIX = "AgentMonitorOverlay/model-provider/";
 
+/**
+ * The most one entry holds: CRED_MAX_CREDENTIAL_BLOB_SIZE, in bytes of the UTF-8 blob. 2026-12-09 (R5-11) on this
+ * machine (Windows 11 23H2): 2560 bytes saved, 2561 refused with 1783. Checked before PowerShell starts, so the person
+ * learns how long theirs is. Longer is not split over several entries (the 领队, 12-09): a key that long is mostly a
+ * pasting mistake; to be looked at again if someone's real key is.
+ */
+export const CREDENTIAL_MAX_BYTES = 2560;
+
+/** What went wrong saving, said for the person (`message`); `detail` is PowerShell's own words, never with the secret. */
+export class CredentialError extends Error {
+  constructor(
+    readonly kind: "too_long" | "refused" | "failed",
+    message: string,
+    readonly detail?: string,
+  ) {
+    super(message);
+    this.name = "CredentialError";
+  }
+}
+
+/** Why a secret cannot be saved as it is, said for the person (`what`: 「Key」, 「令牌」…); null when it fits. */
+export function tooLongForCredential(secret: string, what = "Key"): string | null {
+  const bytes = Buffer.byteLength(secret.trim(), "utf8");
+  // A third-party key is short; one this long is mostly a whole config or several lines pasted (the 领队, 12-09).
+  if (bytes <= CREDENTIAL_MAX_BYTES) return null;
+  const latin = /^[A-Za-z]/.test(what);
+  return `${what}${latin ? " " : ""}太长了，存不进 Windows 凭据管理器：一条最多 ${CREDENTIAL_MAX_BYTES} 字节，你粘进来的有 ${bytes} 字节。常见原因是粘进了整段配置或多行，这里只要${latin ? ` ${what} ` : what}本身。`;
+}
+
+// CredWriteW's last error, said without guessing at its cause (2026-12-09, R5-11, the 领队: only what we confirmed). On
+// this machine a blob over the limit got 1783, but the length check above stops those before PowerShell. A friend on the
+// test channel got 8 (ERROR_NOT_ENOUGH_MEMORY) for a 67-byte key: on their Windows 11 24H2 (26100.2033) every generic
+// credential of 100 to 2560 bytes got 8 (over 2560, 1783 as here), so their Credential Manager saves nothing, whatever
+// Studio sends; why is not known. The code and PowerShell's words go with it, for whoever looks into it.
+const writeRefused = (code: number): string => `Windows 凭据管理器没存进去（错误码 ${code}）。可以再试一次；还不行，把「详情」里的原文发给我们。`;
+
+/** PowerShell's failure as a CredentialError: what it says on stderr, the secret blanked out should it ever be in it. */
+export function writeFailed(err: unknown, secret: string): CredentialError {
+  const e = err as { stderr?: unknown; message?: unknown };
+  let detail = (typeof e?.stderr === "string" && e.stderr.trim()) || (typeof e?.message === "string" ? e.message : String(err));
+  const s = secret.trim();
+  if (s.length >= 4) detail = detail.split(s).join("（Key 已隐去）");
+  const code = /CredWrite failed: (\d+)/.exec(detail)?.[1];
+  if (code) return new CredentialError("refused", writeRefused(Number(code)), detail);
+  // No code: PowerShell did not run, or could not compile the call (a policy that keeps PowerShell to its constrained
+  // language mode forbids Add-Type).
+  return new CredentialError("failed", "没能调用 Windows 凭据管理器保存（PowerShell 出错）。可能是这台电脑的安全策略限制了 PowerShell；详情里是原文。", detail.trim());
+}
+
 const ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 
 const POWERSHELL_ARGS = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"];
@@ -164,7 +213,13 @@ export class WindowsCredentialReader implements CredentialStore {
   write(credentialId: string, secret: string): void {
     if (!ID_PATTERN.test(credentialId)) throw new Error(`invalid credential id: ${credentialId}`);
     if (process.platform !== "win32") throw new Error("the Credential Manager is only available on Windows");
-    this.powershell(writeScript(this.prefix + credentialId, false), secret);
+    const long = tooLongForCredential(secret);
+    if (long) throw new CredentialError("too_long", long);
+    try {
+      this.powershell(writeScript(this.prefix + credentialId, false), secret);
+    } catch (err) {
+      throw writeFailed(err, secret);
+    }
     this.cache.set(credentialId, secret.trim());
   }
 
@@ -192,6 +247,8 @@ export class StaticCredentialReader implements CredentialStore {
     return this.secrets[credentialId] ?? null;
   }
   write(credentialId: string, secret: string): void {
+    const long = tooLongForCredential(secret);
+    if (long) throw new CredentialError("too_long", long);
     this.secrets[credentialId] = secret.trim();
   }
   remove(credentialId: string): void {

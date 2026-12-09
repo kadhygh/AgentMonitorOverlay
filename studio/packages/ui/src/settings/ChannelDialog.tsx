@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AMO_CHANNEL_KEYS, BALANCE_TEMPLATES, CHANNEL_KIND_LABEL, DSH_IMAGE_MODEL_NAMES, type BalanceConfig, type BalanceTemplate, type ChannelBalance, type ChannelInput, type ChannelKind, type ModelChannel } from "@amo-studio/protocol";
-import { call, HostApiError, type HostLink } from "../host/client.js";
+import { call, type HostLink } from "../host/client.js";
+import { FormError, formErr, type FormErr } from "./FormError.js";
 import { balanceText } from "../lib/balance.js";
 import { Modal } from "../lib/Modal.js";
 
@@ -94,7 +95,7 @@ function balanceOf(d: Draft): BalanceConfig | null {
 export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved }: { link: HostLink; channel: ModelChannel | null; kind?: ChannelKind; onClose(): void; onSaved(c: ModelChannel, note?: string): void }) {
   const [d, setD] = useState<Draft>(() => draftOf(channel, kind));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormErr | null>(null);
   const [test, setTest] = useState<ChannelBalance | null>(null);
   const [siteModels, setSiteModels] = useState<string[] | null>(null);
   const first = useRef<HTMLInputElement>(null);
@@ -124,7 +125,7 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
         onSaved(saved, (saved as ModelChannel & { note?: string }).note);
       } else onSaved(await call(link, "POST /api/channels", {}, { ...input, kind: d.kind }));
     } catch (err) {
-      setError(err instanceof HostApiError ? err.message : String(err));
+      setError(formErr(err));
     } finally {
       setBusy(false);
     }
@@ -146,7 +147,7 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
         }),
       );
     } catch (err) {
-      setError(err instanceof HostApiError ? err.message : String(err));
+      setError(formErr(err));
     } finally {
       setBusy(false);
     }
@@ -164,9 +165,9 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
         ...(d.key.trim() ? { key: d.key.trim() } : d.keyFrom ? { keyFrom: d.keyFrom } : {}),
       });
       setSiteModels(r.models);
-      if (!r.models.length) setError("网址回了一个空的模型列表");
+      if (!r.models.length) setError({ text: "网址回了一个空的模型列表" });
     } catch (err) {
-      setError(err instanceof HostApiError ? err.message : String(err));
+      setError(formErr(err));
     } finally {
       setBusy(false);
     }
@@ -365,11 +366,7 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
         )}
       </div>
 
-      {error && (
-        <span className="form-error" role="alert">
-          {error}
-        </span>
-      )}
+      {error && <FormError error={error} testId="channel-error" />}
       <span className="settings-hint">Key 和令牌只存进 Windows 凭据管理器；Studio 启动会话时放进它的环境变量，不写任何文件。</span>
       <div className="settings-row end">
         <button type="button" className="btn-ghost small" onClick={onClose}>

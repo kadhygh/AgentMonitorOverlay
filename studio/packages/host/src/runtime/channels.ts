@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { AMO_CHANNEL_KEYS, CHANNEL_MODELS_MAX, type BalanceConfig, type BalanceTemplate, type ChannelInput, type ChannelKind, type ModelChannel, type ModelOption, type ModelProfile } from "@amo-studio/protocol";
 import type { ClaudeProviderDef } from "./claude/claude-env.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_EFFORTS } from "./choices.js";
-import type { CredentialReader, CredentialStore } from "./credentials.js";
+import { tooLongForCredential, type CredentialReader, type CredentialStore } from "./credentials.js";
 import type { CodexProviderDef } from "./profiles.js";
 import type { DshProviderDef } from "./dsh/dsh-runtime.js";
 import { DSH_ACCOUNT_ORIGIN, DSH_IMAGE_MODELS, dshAccountFile, readDshAuth } from "./dsh/install.js";
@@ -113,6 +113,9 @@ export const dshRouteModel = (name: string) => (name.startsWith("deepseek-offici
 function secret(value: unknown, what: string): string {
   const v = typeof value === "string" ? value.trim() : "";
   if (v.length > 8192 || /\s/.test(v)) throw new ChannelError("bad_request", `这不像一个${what}：应是一整串不含空格和换行的字符`);
+  // Before anything is saved: a token too long for the store would fail after the key was already in (R5-11).
+  const long = tooLongForCredential(v, what);
+  if (long) throw new ChannelError("bad_request", long);
   return v;
 }
 
