@@ -9,6 +9,7 @@ import type { DataRoutes } from "./datamgmt.js";
 import type { AutoArchived, RetentionRoutes } from "./retention.js";
 import type { UnderRoutes } from "./archive-under.js";
 import type { DutyRoutes } from "./duty.js";
+import type { PermissionRoutes } from "./permissions.js";
 import type { LocalMailRoutes } from "./localmail.js";
 import type { FileRoutes } from "./files.js";
 import type { GitReviewRoutes } from "./gitreview.js";
@@ -952,6 +953,7 @@ export interface HostRoutes
     MarkRoutes,
     McpRoutes,
     OpenInRoutes,
+    PermissionRoutes,
     PromptTemplateRoutes,
     QuestionRoutes,
     RemoteRoutes,

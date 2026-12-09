@@ -43,6 +43,7 @@ import { WhiteboardFeature } from "./features/whiteboard/service.js";
 import { DeskFeature } from "./features/desk/service.js";
 import { PendingFeature } from "./features/pending/service.js";
 import { TitlesFeature } from "./features/titles/service.js";
+import { PermissionsFeature } from "./features/permissions/service.js";
 import { ChatFilesFeature } from "./features/chatfiles/service.js";
 import { CliFeature } from "./features/cli/service.js";
 import { DataFeature } from "./features/datamgmt/service.js";
@@ -125,6 +126,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
   readonly pending: PendingFeature = new PendingFeature(this);
   /** 自动命名 (2026-12-01): a weak model names sessions and tasks after their first turn, or from a session's ⋯. */
   readonly titles: TitlesFeature = new TitlesFeature(this);
+  /** 审批规则 (R5-3, 2026-12-09): commands the person lets models run without asking. */
+  readonly permissions: PermissionsFeature = new PermissionsFeature(this);
   /** The runtimes of this computer, plus "remote" for copies of tasks paired devices granted it (远程 step 2). */
   readonly runtime: SessionRuntimeApi;
 
@@ -176,6 +179,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.collab.watchAnswers();
     this.tasks.watchColumns();
     this.titles.watchFirstTurns();
+    this.permissions.watch();
     this.duty.registerCheck(this.issues.dutyCheck());
     this.desk.watch();
     this.data.resume();

@@ -1,6 +1,17 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ViewPack, Annotation, CanvasCallout, CanvasDoc, ChatMark, ChecklistItem, DecisionRequest, FileMark, GitReviewComment, Id, MailMessage, Matter, ScheduleProposal, Relay, TaskNote, TaskPlan, TodoItem, TopicDoc } from "@amo-studio/protocol";
+import type { PermissionRule, PermissionRuleRef, ViewPack, Annotation, CanvasCallout, CanvasDoc, ChatMark, ChecklistItem, DecisionRequest, FileMark, GitReviewComment, Id, MailMessage, Matter, ScheduleProposal, Relay, TaskNote, TaskPlan, TodoItem, TopicDoc } from "@amo-studio/protocol";
 import { str, type Row } from "./rows.js";
+
+/** One answered request (R5-3): the whole command, who approved it and by which rules. */
+export interface PermissionLogEntry {
+  sessionId: Id;
+  at: string;
+  kind: "command" | "read";
+  text: string;
+  state: string;
+  by: "rule" | "person";
+  rules: PermissionRuleRef[];
+}
 
 /**
  * The features' document tables (stage 16 split out of store.ts): each row keeps the whole entity as JSON in `body`,
@@ -8,6 +19,30 @@ import { str, type Row } from "./rows.js";
  */
 export abstract class DocumentStore {
   abstract readonly db: DatabaseSync;
+
+  // 审批规则 (R5-3)
+
+  putPermissionRule(r: PermissionRule): void {
+    this.db.prepare("INSERT INTO permission_rules (id, body, created_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET body = excluded.body").run(r.id, JSON.stringify(r), r.createdAt);
+  }
+
+  listPermissionRules(): PermissionRule[] {
+    return (this.db.prepare("SELECT body FROM permission_rules ORDER BY created_at, rowid").all() as Row[]).map((r) => JSON.parse(str(r.body)) as PermissionRule);
+  }
+
+  deletePermissionRule(id: Id): void {
+    this.db.prepare("DELETE FROM permission_rules WHERE id = ?").run(id);
+  }
+
+  /** Adds an entry and drops those from before `keepFrom`. */
+  addPermissionLog(e: PermissionLogEntry, keepFrom: string): void {
+    this.db.prepare("DELETE FROM permission_log WHERE at < ?").run(keepFrom);
+    this.db.prepare("INSERT INTO permission_log (session_id, at, body) VALUES (?, ?, ?)").run(e.sessionId, e.at, JSON.stringify(e));
+  }
+
+  listPermissionLog(): PermissionLogEntry[] {
+    return (this.db.prepare("SELECT body FROM permission_log ORDER BY id").all() as Row[]).map((r) => JSON.parse(str(r.body)) as PermissionLogEntry);
+  }
 
   // 查看包 (2026-10-23)
 

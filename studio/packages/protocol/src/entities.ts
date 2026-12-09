@@ -500,7 +500,8 @@ export type SessionItem =
    * turn (forkSession's upToMessageId). Turns from before it have none: only the latest of them can be forked.
    */
   | (ItemBase & { type: "turn"; turnId: string; state: TurnState; startedAt: Timestamp; endedAt?: Timestamp; usage?: TurnUsage; decode?: TurnDecode; error?: string; retry?: TurnRetry; forkPoint?: string })
-  | (ItemBase & { type: "approval"; approvalId: string; kind: ApprovalKind; summary: string; detail?: string; state: ApprovalState })
+  /** `rules` (R5-3): approved by the person's 审批规则, and by which. Clients that do not know it show 已批准. */
+  | (ItemBase & { type: "approval"; approvalId: string; kind: ApprovalKind; summary: string; detail?: string; state: ApprovalState; rules?: import("./permissions.js").PermissionRuleRef[] })
   /** A question to the person, a form, or a plan to review (stage 12; see questions.ts). */
   | (ItemBase & { type: "question" } & QuestionFields)
   /** `usage`: what the agent spent over all its runs, when the runtime tells (Claude, 2026-10-17). */

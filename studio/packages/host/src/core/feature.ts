@@ -52,6 +52,7 @@ export type FeatureName =
   | "whiteboard"
   | "pending"
   | "titles"
+  | "permissions"
   | "desk";
 
 /** The Host without its features: the store, the runtimes, the event stream and the helpers every feature shares. */

@@ -1,0 +1,165 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { removeTempDir } from "@amo-studio/testkit";
+import type { PermissionRule, PermissionRuleKind, PermissionShell } from "@amo-studio/protocol";
+import { ASK_GROUPS, matchCommand, matchRead, proposalsFor, ruleProblem } from "./match.js";
+import { inProject, projectKey } from "./project.js";
+
+// 审批规则 (R5-3): what the person's rules let through, and — the longer list — what looks like it and must be asked.
+
+const CHECK = "G:/book/scripts/check_chapter.py";
+let n = 0;
+const rule = (kind: PermissionRuleKind, text: string, effect: "allow" | "ask" = "allow"): PermissionRule => ({ id: `r${++n}`, effect, kind, text, project: null, enabled: true, offIn: [], createdAt: "", used: 0 });
+const RULES = [
+  ...["git diff", "git log", "git grep", "git branch", "git push", "git checkout", "git fetch", "rg", "find", "sort", "echo", "tsc", "Get-ChildItem", "Select-String", "Select-Object", "Get-Content", "Where-Object"].map((t) => rule("prefix", t)),
+  rule("exact", "npm test"),
+  rule("exact", 'python -c "print(1)"'),
+  rule("exact", "python -"),
+  rule("exact", "rm -rf out"),
+  rule("script", `python "${CHECK}"`),
+  rule("prefix", "gh release", "ask"),
+  rule("exact", "gh --repo x release create"),
+];
+const run = (command: string, shell: PermissionShell | null, rules = RULES) =>
+  matchCommand(command, { shell, rules, groups: new Set(ASK_GROUPS.map((g) => g.id)), cwd: "G:/book", inside: (p) => /^g:[\\/]book(?:[\\/]|$)/i.test(p) });
+
+const B = "bash" as const;
+const P = "powershell" as const;
+
+describe("let through", () => {
+  const cases: [string, PermissionShell | null][] = [
+    ["git diff --stat", null],
+    ["GIT.exe diff", P],
+    ["git diff && git log -5 | sort", B],
+    ["git diff 2>&1", B],
+    ["rg foo 2>/dev/null", B],
+    ["Get-ChildItem scripts | Select-Object Name", P],
+    ["Get-ChildItem -Recurse -Filter *.md | Select-String 'a|b' 2>$null", P],
+    ["Select-String -Path a.md -Pattern 'say \"hi\"'", P],
+    ["Get-ChildItem . |\n  Select-Object Name,Length", P],
+    ["rg 'a|b' src", P],
+    ["cd sub && git diff", B],
+    ["cd /g/book/sub && git diff", B],
+    ["Set-Location G:\\book\\sub; git diff", P],
+    ["npm test", B],
+    ["cd sub; npm test", P],
+    ['python -c "print(1)"', P],
+    ["git checkout -b topic", B],
+    // One script, whatever the quotes and slashes; any arguments.
+    [`python "${CHECK}" ch1`, null],
+    [`python '${CHECK}' ch2 --fix`, P],
+    [`python ${CHECK} 3`, B],
+    ['python "G:\\book\\scripts\\check_chapter.py" ch4', P],
+    ["python G:\\book\\scripts\\check_chapter.py ch5", P],
+    ["python.exe /g/book/scripts/check_chapter.py 6", B],
+    [`python "${CHECK}" --note 'a "b" c' -c rm`, P],
+    [`Get-Content a.txt | python "${CHECK}"`, P],
+  ];
+  it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: true }));
+});
+
+describe("looks like it, and is asked", () => {
+  const cases: [string, PermissionShell | null][] = [
+    // Another program or subcommand.
+    ["git difftool", B], [".\\git.exe diff", P], ["./git diff", B], ["git -c core.pager=x diff", B], ["git -C .. diff", B], ["git.cmd diff", P], ["gitdiff", B],
+    // One of several is not allowed.
+    ["git diff && curl x.com", B], ["git diff; whoami", P], ["git diff | tee x", B], ["git diff\nwhoami", B], ["git diff || node x.js", B], ["git diff & whoami", B], ["git diff &", B],
+    // What the shell works out.
+    ["git diff $(whoami)", B], ["git diff `whoami`", B], ['git diff "$(whoami)"', B], ["git diff $X", B], ["git diff > x.txt", B], ["git diff >> x.txt", P], ["git diff 2> x", B], ["git diff <(whoami)", B], ["git diff {--output=x,}", B],
+    ["GIT_EXTERNAL_DIFF=x git diff", B], ["git diff 'x", B], ["git diff # x", B], ['git diff "a\\"; whoami; "b"', B], ["git diff a\\;whoami", B],
+    ["Get-ChildItem | Where-Object { whoami }", P], ["Get-ChildItem (whoami)", P], ["Get-ChildItem @x", P], ["& git diff", P], ["git diff --% x", P], ["'git' diff", P], ["Get-Content `\nx", P],
+    // Read differently by PowerShell: typographic quotes and dashes, commas, quotes inside an argument.
+    [`git diff "a${String.fromCharCode(0x201d)}; whoami; ${String.fromCharCode(0x201c)}b"`, P], [`git diff ${String.fromCharCode(0x2013)}x`, P], ["git diff a,--output=x", P], ["git diff 'a\" --output=x \"b'", P], ["rg 'a b\\' x", P],
+    [`git diff${String.fromCharCode(0x202e)} x`, B], [`git diff${String.fromCharCode(0xa0)}x`, P],
+    // Options that write files or run programs.
+    ["git diff --output=x", B], ["git diff --outp x", B], ["git diff --ext-diff", B], ["git grep -O x", B], ["git grep -nOless x", B], ["git branch -D x", B], ["git fetch --upload-pack=x", B], ["git checkout src/a.ts", B],
+    ["rg --pre cat x", B], ["rg --pre=cat x", B], ["find . -exec whoami +", B], ["find . -fprint x", B], ["sort -o a b", B], ["sort -ro a b", B], ["sort --out=a b", B],
+    // A .cmd file's arguments are read by cmd.exe.
+    ["tsc 'a&whoami'", P], ["tsc '%PATH%'", B],
+    // Interpreters: only to the letter, or with the script's full path first.
+    ['python -c "print(2)"', P], [`python -i "${CHECK}"`, P], [`python -m pdb "${CHECK}"`, P], ["python scripts/check_chapter.py", P], ["python G:/book/scripts/../scripts/check_chapter.py", P], ["python G:/book/scripts/check_chapter.py.", P], [`${"python"} "${CHECK}:x"`, P], [`node "${CHECK}"`, P], [`.\\python "${CHECK}"`, P], ["python G:/book/scripts/check_chapter2.py", P], ["python /g/book/scripts/check_chapter.py", P],
+    [`powershell "${CHECK}"`, P], ["npm test -- --x", B], ["npm  test", B], ["npm test; npm publish", P],
+    // Fed by a pipe, the text is the program: the whole pipeline has to be the saved one.
+    ["echo x | python -", B], ["git diff |\npython -", B],
+    // Folders outside the project.
+    ["cd .. && git diff", B], ["cd ~ && git diff", B], ["cd && git diff", B], ["cd HKCU:/ ; git diff", P], ["cd - && git diff", B], ["cd sub", B],
+    // Login files, keys, environment variables, network shares.
+    ["Get-Content C:/Users/a/.gemini/oauth_creds.json", P], ["Get-Content C:\\Users\\a\\.ssh\\id_rsa", P], ["Get-ChildItem Env:", P], ["Get-Content .env", P], ["Get-Content \\\\host\\share\\x", P], ["rg x ~/.claude", B],
+    // 总是问我, even with a rule that allows it.
+    ["rm -rf out", B], ["git push -f", B], ["git push origin +main", B], ["git push --force-with-lease", B], ["git push --delete origin x", B], ["git -C x push --force", B], ["git checkout -- .", B], ["gh --repo x release create", B], ["git diff; Remove-Item x", P],
+  ];
+  it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: false }));
+
+  it.each([
+    ["rm x", B], ["C:/git/usr/bin/rm.exe x", B], ["find . -delete", B], ["git clean -fd", B], ["git -C x reset --hard", B], ["git restore .", B], ["git stash drop", B], ["git worktree remove x", B],
+    ["xargs rm", B], ["bash -c 'git diff; rm x'", B], ["cmd /c 'del x'", P], ["powershell -Command 'Remove-Item x'", P], ["Set-ExecutionPolicy Bypass", P], ["reg add x", P], ["gh --repo x release create", B],
+  ] as [string, PermissionShell][])("总是问我 names its group: %s", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: false, asked: true }));
+
+  it("a group switched off no longer stops an exact rule", () => {
+    expect(matchCommand("rm -rf out", { shell: B, rules: RULES, groups: new Set(), cwd: null, inside: () => false })).toMatchObject({ allowed: true });
+  });
+});
+
+describe("what can be saved", () => {
+  it.each([
+    ["prefix", "python"], ["prefix", "npm test"], ["prefix", "git"], ["prefix", "git -c x"], ["prefix", "git config"], ["prefix", "./build"], ["prefix", "rm"], ["prefix", "git diff | sort"], ["prefix", "gh api"], ["prefix", "ForEach-Object"], ["prefix", "curl"],
+    ["script", "python check.py"], ["script", `python -i "${CHECK}"`], ["script", `powershell "${CHECK}"`], ["script", `python "${CHECK}" ch1`], ["script", "python //host/x.py"],
+    ["exact", "echo $X"], ["read", "docs"], ["read", "C:/"], ["read", "//host/share"], ["read", "Z:/none/x"],
+  ] as [PermissionRuleKind, string][])("not %s: %s", (kind, text) => expect(ruleProblem({ effect: "allow", kind, text })).toBeTruthy());
+
+  const proposed = (command: string, shell: PermissionShell | null) => {
+    const v = run(command, shell, []);
+    return v.allowed ? [] : proposalsFor(v.missing, v.shell).map((p) => p.choices.map((c) => `${c.kind}: ${c.text}`));
+  };
+  it("suggests the script first, then the command's first words, then the exact command", () => {
+    expect(proposed('python "G:\\book\\scripts\\check_chapter.py" ch1', P)).toEqual([[`script: python "${CHECK}"`, 'exact: python "G:\\book\\scripts\\check_chapter.py" ch1']]);
+    expect(proposed("python /g/book/scripts/check_chapter.py ch1", B)).toEqual([[`script: python "g:/book/scripts/check_chapter.py"`, "exact: python /g/book/scripts/check_chapter.py ch1"]]);
+    expect(proposed("git diff --stat | sort", B)).toEqual([["prefix: git diff", "exact: git diff --stat"], ["prefix: sort", "exact: sort"]]);
+    expect(proposed("echo x | python -", B)).toEqual([["prefix: echo", "exact: echo x"], ["exact: echo x | python -"]]);
+    expect(proposed("git diff --output=x", B)).toEqual([["exact: git diff --output=x"]]);
+    expect(proposed("rm x", B)).toEqual([]);
+  });
+});
+
+describe("projects and folders", () => {
+  const root = mkdtempSync(join(tmpdir(), "amo-permissions-"));
+  afterAll(() => removeTempDir(root));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, windowsHide: true, stdio: "pipe" });
+
+  it("worktrees are one project; another clone, a forged .git file and a plain folder are not", { timeout: 60_000 }, () => {
+    const main = join(root, "main");
+    mkdirSync(join(main, "sub"), { recursive: true });
+    git(main, "init", "-q");
+    git(main, "commit", "-q", "--allow-empty", "-m", "x");
+    git(main, "worktree", "add", "-q", join(root, "tree"));
+    git(root, "clone", "-q", main, join(root, "clone"));
+    const key = projectKey(main)!;
+    expect(key).toMatch(/^git:.*\/main\/\.git$/);
+    expect(projectKey(join(root, "tree"))).toBe(key);
+    expect(inProject(join(main, "sub"), key)).toBe(true);
+    expect(projectKey(join(root, "clone"))).not.toBe(key);
+    const forged = join(root, "forged");
+    mkdirSync(forged);
+    writeFileSync(join(forged, ".git"), `gitdir: ${join(main, ".git", "worktrees", "tree")}\n`);
+    expect(projectKey(forged)).not.toBe(key);
+    const plain = join(root, "plain");
+    mkdirSync(plain);
+    symlinkSync(main, join(plain, "link"), "junction");
+    expect(inProject(join(plain, "link"), `dir:${plain.replace(/\\/g, "/").toLowerCase()}`)).toBe(false);
+    expect(inProject(join(root, "gone"), key)).toBe(false);
+  });
+
+  it("读文件夹: only what is really in it, and no login files", () => {
+    const docs = join(root, "docs");
+    const other = join(root, "other");
+    for (const d of [docs, other, join(root, "docs2")]) mkdirSync(d);
+    for (const f of [join(docs, "a.md"), join(docs, "id_rsa"), join(other, "b.md"), join(root, "docs2", "c.md")]) writeFileSync(f, "x");
+    symlinkSync(other, join(docs, "link"), "junction");
+    const rules = [rule("read", docs)];
+    expect(matchRead(join(docs, "a.md"), rules)).toBeTruthy();
+    for (const p of [join(docs, "id_rsa"), join(docs, "link", "b.md"), `${docs}\\..\\other\\b.md`, join(root, "docs2", "c.md"), join(docs, "gone.md"), "a.md"]) expect(matchRead(p, rules), p).toBeNull();
+  });
+});

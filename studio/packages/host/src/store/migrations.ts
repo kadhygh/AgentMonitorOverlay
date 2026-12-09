@@ -453,4 +453,11 @@ export const MIGRATIONS: readonly Migration[] = [
   CREATE INDEX task_notes_session ON task_notes(session_id, created_at);
   `,
   },
+  // R5-3 (2026-12-09): 审批规则, and who answered the requests of the last 30 days.
+  `
+  CREATE TABLE permission_rules (id TEXT PRIMARY KEY, body TEXT NOT NULL, created_at TEXT NOT NULL);
+  CREATE TABLE permission_log (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
+  CREATE INDEX permission_log_at ON permission_log(at);
+  CREATE INDEX permission_log_session ON permission_log(session_id);
+  `,
 ];

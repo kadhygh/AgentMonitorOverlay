@@ -67,6 +67,7 @@ import { deskTools } from "./desk/mcp.js";
 import { deskWindowRoutes, windowTools } from "./desk/windows.js";
 import { pendingRoutes } from "./pending/routes.js";
 import { titlesRoutes } from "./titles/routes.js";
+import { permissionsRoutes } from "./permissions/routes.js";
 
 /**
  * Every Host feature (features/<name>/): its service class lives on HostService, its routes and MCP tools are listed
@@ -126,4 +127,6 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "deskwindows", routes: deskWindowRoutes, tools: windowTools },
   { name: "pending", routes: pendingRoutes },
   { name: "titles", routes: titlesRoutes },
+  // No tools on purpose: an AI must not write its own 审批规则.
+  { name: "permissions", routes: permissionsRoutes },
 ];

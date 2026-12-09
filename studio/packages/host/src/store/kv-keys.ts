@@ -111,6 +111,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "retention.settings", scope: "global", owner: "core/retention.ts", what: "设置 → 数据管理 → 保留时间：自动归档、自动删除、Claude 的天数（R4-19）" },
   { key: "retention.drafts", scope: "global", owner: "features/retention/service.ts", what: "输入框里有没发的草稿的会话 id（界面报来的，只有 id）；从没报过就不自动归档、删除" },
   { key: "retention.auto-archived", scope: "global", owner: "core/retention.ts", what: "自动归档了、列表里还在提示的任务" },
+  { key: "permissions.groups-off", scope: "global", owner: "features/permissions/service.ts", what: "审批规则：关掉的「总是问我」自带分组" },
   { key: "data.purging", scope: "global", owner: "core/purging.ts", what: "彻底删除还没做完的：要删的东西和要清的图片，Host 中途停了下次启动接着删（R4-15）" },
   { key: "sessions.forking", scope: "global", owner: "features/sessions/service.ts", what: "正在复制对话的分支：没复制完 Host 就停了的，下次启动时删掉（R4-11）" },
   // Per session, task, project: deleted with it (Store.purge)

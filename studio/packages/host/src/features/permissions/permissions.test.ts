@@ -1,0 +1,106 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ModelProfile, PermissionRuleInput } from "@amo-studio/protocol";
+import { removeTempDir } from "@amo-studio/testkit";
+import type { ApprovalAsk } from "../../core/approval-rules.js";
+import { amoToolsFor } from "../../mcp/tools.js";
+import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
+import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
+import { HostService } from "../../service.js";
+import { Store } from "../../store/store.js";
+
+// 审批规则 (R5-3): the rules of a project and 全局, what a request gets, and what is kept of it. The runtimes' side is in
+// their own tests.
+
+const PROFILES: ModelProfile[] = [{ id: "p", label: "P", runtime: "codex", provider: "x", model: "m" }];
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  for (const c of cleanups.splice(0).reverse()) await c();
+});
+
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "amo-rules-"));
+  cleanups.push(() => removeTempDir(root));
+  const store = new Store(join(root, "studio.db"));
+  const servers = new FakeServers(PROFILES);
+  const service = new HostService(store, new CodexRuntime({ store, servers, profiles: PROFILES }), PROFILES, { commonDir: join(root, "common") });
+  cleanups.push(async () => {
+    await servers.close();
+    store.close();
+  });
+  const project = (name: string) => {
+    const path = join(root, name);
+    mkdirSync(path);
+    return store.addWorkspace({ name, path });
+  };
+  const a = project("a");
+  const b = project("b");
+  const session = (workspaceId: string, permission?: string) => store.createSession({ taskId: null, topicId: null, parentId: null, kind: "main", runtime: "codex", profileId: "p", workspaceId, title: "s", status: "idle", writer: "workbench", runtimeRef: null, options: permission ? { permission } : {} }).id;
+  const key = (label: string) => service.permissions.state().projects.find((p) => p.label === label)!.key;
+  const ask = (sessionId: string, text: string, more: Partial<ApprovalAsk> = {}) => service.permissions.check({ sessionId, approvalId: text, kind: "command", text, shell: "bash", ...more });
+  const save = (...rules: Partial<PermissionRuleInput>[]) => service.permissions.create({ rules: rules.map((r) => ({ effect: "allow", kind: "prefix", project: null, ...r })) });
+  return { root, store, service, a, b, session, key, ask, save };
+}
+
+describe("审批规则", () => {
+  it("starts with nothing allowed and the four groups on; agents get no tool for it", () => {
+    const { service, session, a, ask } = setup();
+    expect(service.permissions.state()).toMatchObject({ rules: [], groups: [{ enabled: true }, { enabled: true }, { enabled: true }, { enabled: true }] });
+    expect(ask(session(a.id), "git status")).toBeNull();
+    const tools = amoToolsFor(service, { sessionId: session(a.id) } as never).map((t) => t.name);
+    expect(tools).toContain("amo_whoami");
+    expect(tools.filter((t) => /permission|rule/.test(t))).toEqual([]);
+  });
+
+  it("keeps a project's rules to it; a 全局 one can be off in one project; 总是问我 wins", async () => {
+    const { service, session, a, b, key, ask, save } = setup();
+    const [inA, inB] = [session(a.id), session(b.id)];
+    await save({ text: "git diff", project: key("a") }, { text: "git log" });
+    expect(ask(inA, "git diff")).toEqual([{ id: expect.any(String), label: "git diff …" }]);
+    expect(ask(inB, "git diff")).toBeNull();
+    expect(ask(inA, "git diff", { cwd: b.path })).toBeNull();
+    expect(ask(inB, "git log")).not.toBeNull();
+    const log = service.permissions.state().rules.find((r) => r.text === "git log")!;
+    service.permissions.update(log.id, { offIn: [key("b")] });
+    expect(ask(inB, "git log")).toBeNull();
+    expect(ask(inA, "git log")).not.toBeNull();
+    await save({ text: "git log", effect: "ask", project: key("a") });
+    expect(ask(inA, "git log")).toBeNull();
+    expect(service.permissions.trial({ command: "git log", project: key("a") })).toMatchObject({ allowed: false, why: "「总是问我」：git log …" });
+    service.permissions.remove(service.permissions.state().rules.find((r) => r.text === "git diff")!.id);
+    expect(ask(inA, "git diff")).toBeNull();
+  });
+
+  it("does not count in 只读 and 只做计划, and asks when the rules cannot be read", async () => {
+    const { store, session, a, ask, save } = setup();
+    await save({ text: "git diff" });
+    for (const p of ["read-only", "plan"]) expect(ask(session(a.id, p), "git diff")).toBeNull();
+    const s = session(a.id, "ask");
+    expect(ask(s, "git diff")).not.toBeNull();
+    store.db.prepare("UPDATE permission_rules SET body = '{'").run();
+    expect(ask(s, "git diff")).toBeNull();
+    expect(ask("gone", "git diff")).toBeNull();
+  });
+
+  it("records what a rule let through with the whole command, and counts it", async () => {
+    const { store, service, session, a, ask, save } = setup();
+    await save({ text: "git diff" });
+    const s = session(a.id);
+    const long = `git diff ${"x".repeat(3000)}`;
+    ask(s, long);
+    expect(store.listPermissionLog()).toMatchObject([{ sessionId: s, text: long, by: "rule", state: "accepted" }]);
+    expect(service.permissions.state().rules[0]).toMatchObject({ used: 1, lastText: long.slice(0, 500) });
+  });
+
+  it("saves all or none, and refuses what it would never let through", async () => {
+    const { service, save } = setup();
+    await expect(save({ text: "git diff" }, { text: "python" })).rejects.toThrow("能跑任意代码");
+    await expect(save({ text: "git diff", project: "git:nowhere" })).rejects.toThrow("没有这个项目");
+    expect(service.permissions.state().rules).toEqual([]);
+    await save({ text: "git diff" });
+    await save({ text: "git diff" });
+    expect(service.permissions.state().rules).toHaveLength(1);
+  });
+});

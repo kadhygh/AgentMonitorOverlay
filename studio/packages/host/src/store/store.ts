@@ -607,6 +607,7 @@ export class Store extends DocumentStore {
     this.transaction(() => {
       each(sessions, "DELETE FROM items WHERE session_id = ?");
       each(sessions, "DELETE FROM annotations WHERE session_id = ?");
+      each(sessions, "DELETE FROM permission_log WHERE session_id = ?");
       each(sessions, "DELETE FROM decisions WHERE session_id = ?");
       each(tasks, "DELETE FROM decisions WHERE task_id = ?");
       each(sessions, "DELETE FROM mail WHERE to_session = ?");
