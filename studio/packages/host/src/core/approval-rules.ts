@@ -12,8 +12,12 @@ export interface ApprovalAsk {
   text: string;
   /** null: not known; then the command has to be allowed read either way. */
   shell: PermissionShell | null;
-  /** Where the command starts, when the runtime says; else the session's project folder. */
-  cwd?: string;
+  /**
+   * Where the command starts, when the runtime says; else the session's project folder. null: not known (a Gemini
+   * sub-agent that may run in a clone of its own, R5-9): only script and workflow rules count, by where the script
+   * is, and a command's arguments have to be full paths.
+   */
+  cwd?: string | null;
 }
 
 /** The rules that let it through, or null: ask the person. Never throws. */

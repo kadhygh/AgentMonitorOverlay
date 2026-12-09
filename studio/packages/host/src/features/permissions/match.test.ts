@@ -234,6 +234,34 @@ describe("projects and folders", () => {
     expect(matchCommand(`Get-Content ${join(proj, "keys", "config")}`, ctx)).toMatchObject({ allowed: false });
   });
 
+  it("R5-9: where it runs is not known (a sub-agent): a script rule by where the script is, with full paths after it", () => {
+    const book = join(root, "book");
+    mkdirSync(join(book, "scripts"), { recursive: true });
+    mkdirSync(join(book, "chapters"), { recursive: true });
+    const check = join(book, "scripts", "check_chapter.py").replace(/\\/g, "/");
+    const chapter = join(book, "chapters", "001.md").replace(/\\/g, "/");
+    writeFileSync(check, "x");
+    writeFileSync(chapter, "x");
+    const scriptRuleOf = rule("script", `python "${check}"`);
+    const byScript = [scriptRuleOf, rule("prefix", "rg"), rule("exact", `python "${check}" chapters/001.md`)];
+    const asked: string[] = [];
+    // Only the session's rules that ask; what allows comes from where the script is.
+    const ctx = { shell: P, rules: [] as PermissionRule[], groups: new Set(ASK_GROUPS.map((g) => g.id)), cwd: null, inside: () => false, unplaced: true, scriptRules: (p: string) => (asked.push(p), byScript) };
+    for (const c of [`python "${check}" "${chapter}"`, `python ${check} ${chapter} 12 ch1 --fix`, `python "${check}" --out=${chapter}`])
+      expect(matchCommand(c, ctx), c).toMatchObject({ allowed: true, rules: [scriptRuleOf] });
+    expect(asked.every((p) => p === realKey(check))).toBe(true);
+    // A file in a folder nobody knows, a prefix or exact rule, a cd: asked.
+    for (const c of [`python "${check}" chapters/001.md`, `python "${check}" 001.md`, `python "${check}" ./x`, "rg x", `rg x ${chapter}`, `cd ${book}; python "${check}" "${chapter}"`, `python "${check}" ~/x`])
+      expect(matchCommand(c, ctx), c).toMatchObject({ allowed: false });
+    // Another script, or one that is not there: no rule from where it is.
+    expect(matchCommand(`python "${join(book, "scripts", "gone.py")}" "${chapter}"`, ctx)).toMatchObject({ allowed: false });
+    // What would let it through: only the script rule.
+    const v = matchCommand(`python "${check}" "${chapter}"`, { ...ctx, scriptRules: () => [] });
+    expect(v.allowed ? [] : proposalsFor(v.missing, v.shell, { cwd: null, inside: () => false, unplaced: true }).map((p) => p.choices.map((c) => c.kind))).toEqual([["script"]]);
+    // Where it is known, a script's rule from where it is counts too (the session's project need not hold it).
+    expect(matchCommand(`python "${check}" chapters/001.md`, { ...ctx, unplaced: false, cwd: book, inside: (p: string) => inProject(p, projectKey(book)!) })).toMatchObject({ allowed: true });
+  });
+
   it("读文件夹: only what is really in it, and no login files", () => {
     const docs = join(root, "docs");
     const other = join(root, "other");

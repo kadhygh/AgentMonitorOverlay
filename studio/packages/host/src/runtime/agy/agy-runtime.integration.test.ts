@@ -202,8 +202,8 @@ describe("agy runtime", () => {
     await until(() => items(host, s.id), (l) => pendingOf(l).length === 1);
   }, 30_000);
 
-  it("审批规则 (R5-3): a workflow script file by its own rule, not by python's; sub-agents asked whatever the rules", async () => {
-    const host = await boot();
+  it("审批规则 (R5-3): a workflow script file by its own rule, not by python's; sub-agents by where they run (R5-9)", async () => {
+    const host = await boot({ env: { FAKE_AGY_BRAIN: join(root, "agy-home", "antigravity-cli", "brain") } });
     const pendingOf = (l: SessionItem[]) => l.filter((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval" && i.state === "pending");
     const s = await start(host, "你好");
     await idle(host, s.id);
@@ -231,17 +231,39 @@ describe("agy runtime", () => {
     await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
     await idle(host, s.id);
 
-    // Two sub-agents ask for what a rule allows: both asked (the re-review of 2026-12-09: a sub-agent may run in a folder
-    // of its own, and its request does not say which), and nothing to save from their cards.
+    // Sub-agents (R5-9). invoke_subagent's in the session's own folder (agy's record of the parent says so): by the rules.
     await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "prefix", text: "Get-ChildItem", project: null }] });
-    await send(host, s.id, "[[sub-asks: Get-ChildItem scripts]]");
-    const both = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 2));
-    const sub = await call<{ parts: unknown[]; why?: string }>(host, "GET", `/api/sessions/${s.id}/approvals/${both[0]!.approvalId}/proposal`);
-    expect(sub).toMatchObject({ parts: [], why: expect.stringContaining("子 agent") });
-    for (const c of both) await call(host, "POST", `/api/approvals/${c.approvalId}`, { sessionId: s.id, decision: "accept" });
+    const asked = async () => (await items(host, s.id)).filter((i) => i.type === "approval" && i.state === "pending").length;
+    await send(host, s.id, "[[sub-asks@inherit: Get-ChildItem scripts]]");
     expect(await lastReply(host, s.id, 5)).toBe("MOCK-AGY: sub-agents ran ran");
-    expect(host.service.store.listPermissionLog().filter((e) => e.text.startsWith("Get-ChildItem"))).toEqual([]);
-  });
+    expect(await asked()).toBe(0);
+    await idle(host, s.id);
+    // In a clone of its own: asked, and nothing but a script's full path could be saved from the card.
+    await send(host, s.id, "[[sub-asks@branch: Get-ChildItem scripts]]");
+    let both = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 2));
+    const sub = await call<{ parts: unknown[]; why?: string }>(host, "GET", `/api/sessions/${s.id}/approvals/${both[0]!.approvalId}/proposal`);
+    expect(sub).toMatchObject({ parts: [], why: expect.stringContaining("看不出来") });
+    for (const c of both) await call(host, "POST", `/api/approvals/${c.approvalId}`, { sessionId: s.id, decision: "accept" });
+    expect(await lastReply(host, s.id, 6)).toBe("MOCK-AGY: sub-agents ran ran");
+    await idle(host, s.id);
+    // Where it runs not known (a workflow's agent): a script rule with full paths goes through; rg's prefix rule does not.
+    const check = join(root, "ws", "scripts", "check_chapter.py").replace(/\\/g, "/");
+    const chapter = join(root, "ws", "001.md").replace(/\\/g, "/");
+    writeFileSync(check, "x");
+    writeFileSync(chapter, "x");
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "script", text: `python "${check}"`, project: null }, { effect: "allow", kind: "prefix", text: "rg", project: null }] });
+    await send(host, s.id, `[[sub-asks: python "${check}" "${chapter}"]]`);
+    expect(await lastReply(host, s.id, 7)).toBe("MOCK-AGY: sub-agents ran ran");
+    expect(await asked()).toBe(0);
+    await idle(host, s.id);
+    await send(host, s.id, "[[sub-asks: rg TODO]]");
+    both = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 2));
+    for (const c of both) await call(host, "POST", `/api/approvals/${c.approvalId}`, { sessionId: s.id, decision: "accept" });
+    expect(await lastReply(host, s.id, 8)).toBe("MOCK-AGY: sub-agents ran ran");
+    const log = host.service.store.listPermissionLog();
+    expect(log.filter((e) => e.text.includes("check_chapter")).map((e) => e.by)).toEqual(["rule", "rule"]);
+    expect(log.filter((e) => e.text.startsWith("rg")).map((e) => e.by)).toEqual(["person", "person"]);
+  }, 30_000);
 
   it("lets AMO's own tools through, but asks for the writes the person approves first", async () => {
     const host = await boot();

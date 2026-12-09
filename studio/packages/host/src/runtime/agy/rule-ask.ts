@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { realKey, within } from "../../features/permissions/project.js";
 import { sensitive } from "../../features/permissions/match.js";
 import type { AcpUpdate } from "./transcript.js";
@@ -54,14 +55,52 @@ export function agyAsk(request: Said | undefined, earlier: Said | undefined): Ag
 }
 
 /**
- * A sub-agent's request comes to its parent session with toolCallId `<agent id>:call_…` (seen 2026-12-09). Such a
- * request is asked, rules or not (the re-review of 2026-12-09): a sub-agent may run in a folder of its own (agy 1.5.27's
- * invoke_subagent takes Workspace "branch" or "share", and a workflow's agent() workspace= the same) and its requests
- * say no Cwd, so which project's rules would count cannot be told; nor could its id be checked as the one agy gave it.
+ * A sub-agent's request comes to its parent session with toolCallId `<agent id>:call_…` (seen 2026-12-09). It may run in
+ * a folder of its own (agy 1.5.27's invoke_subagent takes Workspace "branch" or "share", and a workflow's agent()
+ * workspace= the same) and its requests say no Cwd: where it runs is read from agy's own record (subagentFolder), else
+ * it is not known (R5-9).
  */
 export function agentOf(toolCallId: string | undefined): string | undefined {
   const m = /^(.+):call_[^:]*$/.exec(toolCallId ?? "");
   return m?.[1];
+}
+
+/**
+ * Where a sub-agent that invoke_subagent started runs, from what agy wrote of the parent's conversation
+ * (brain/<parent>/.system_generated/logs/transcript.jsonl): the tool's own output (a GENERIC step, not the model's
+ * words) says "Created the following subagent: {conversationId, logAbsoluteUri, workspaceUris}" (agy 1.5.27, this
+ * machine, 2026-12-09). The first of its workspaceUris, as a path; null when the agent is not found there (a workflow's
+ * agents are not: agy writes no folder of theirs anywhere) or it says it otherwise.
+ */
+export function subagentFolder(transcript: string, agent: string): string | null {
+  if (!/^[\w-]+$/.test(agent) || !transcript.includes(agent)) return null;
+  // A tool's output (GENERIC) follows the model's step that called it, one per call in order: only the output of an
+  // invoke_subagent call counts, not a command's output that prints the same words (seen: 2 calls, then 2 outputs).
+  let calls: string[] = [];
+  let answered = 0;
+  for (const line of transcript.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const step = JSON.parse(line) as { type?: string; content?: unknown; tool_calls?: Array<{ name?: unknown }> };
+      if (step.type === "PLANNER_RESPONSE") {
+        calls = (step.tool_calls ?? []).map((c) => String(c.name));
+        answered = 0;
+        continue;
+      }
+      if (step.type !== "GENERIC") continue;
+      const tool = calls[answered++];
+      if (tool !== "invoke_subagent" || typeof step.content !== "string" || !step.content.includes(agent)) continue;
+      const at = step.content.indexOf("Created the following subagent:");
+      if (at < 0) continue;
+      const rest = step.content.slice(at + "Created the following subagent:".length);
+      const made = JSON.parse(rest.slice(0, rest.indexOf("\n}") + 2)) as { conversationId?: unknown; workspaceUris?: unknown };
+      if (made.conversationId !== agent || !Array.isArray(made.workspaceUris) || typeof made.workspaceUris[0] !== "string") continue;
+      return fileURLToPath(made.workspaceUris[0]);
+    } catch {
+      // Not this line.
+    }
+  }
+  return null;
 }
 
 /**

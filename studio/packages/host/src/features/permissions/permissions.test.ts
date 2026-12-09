@@ -109,18 +109,50 @@ describe("审批规则", () => {
     expect(workflow(flow.replace("run_batch", "run_v2_surgery"))).toBeNull();
     expect(workflow("scripts/run_batch_workflow.py")).toBeNull();
     expect(workflow(flow.replace("/scripts/", "/scripts/../scripts/"))).toBeNull();
-    // The project's rule: only where it runs in the project (Cwd).
+    // The project's rule counts by where the script is (R5-9), wherever it is run from, or when that is not known.
     service.permissions.remove(service.permissions.state().rules.find((r) => r.kind === "workflow")!.id);
     const key = service.permissions.state().projects.find((p) => p.label === "a")!.key;
     await save({ kind: "workflow", text: flow, project: key });
     expect(workflow(flow)).not.toBeNull();
-    expect(workflow(flow, { cwd: join(a.path, "..", "b") })).toBeNull();
+    expect(workflow(flow, { cwd: join(a.path, "..", "b") })).not.toBeNull();
+    expect(workflow(flow, { cwd: null })).not.toBeNull();
+    // A script outside the project: not by its rule.
+    const other = join(a.path, "..", "elsewhere.py").replace(/\\/g, "/");
+    writeFileSync(other, "x");
+    await save({ kind: "workflow", text: other, project: key });
+    expect(workflow(other, { cwd: null })).toBeNull();
+    expect(workflow(other)).not.toBeNull();
     // The python rule still does not run it as a workflow, nor the workflow rule as python.
     expect(ask(s, `python "${flow}" ch1`, { shell: "powershell" })).not.toBeNull();
     service.permissions.remove(service.permissions.state().rules.find((r) => r.kind === "script")!.id);
     expect(ask(s, `python "${flow}" ch1`, { shell: "powershell" })).toBeNull();
     await expect(save({ kind: "workflow", text: "scripts/run_batch_workflow.py" })).rejects.toThrow("完整路径");
     await expect(save({ kind: "workflow", text: flow, effect: "ask" })).rejects.toThrow("只能是允许");
+  });
+
+  it("R5-9: a request whose folder is not known: the script's project's script rule, full paths only; the card offers that", async () => {
+    const { service, session, a, key, ask, save } = setup();
+    const s = session(a.id);
+    mkdirSync(join(a.path, "scripts"));
+    const check = join(a.path, "scripts", "check_chapter.py").replace(/\\/g, "/");
+    const chapter = join(a.path, "x.md").replace(/\\/g, "/");
+    writeFileSync(check, "x");
+    writeFileSync(chapter, "x");
+    const sub = (text: string) => ask(s, text, { shell: "powershell", cwd: null });
+    await save({ text: "Get-ChildItem", project: key("a") }, { text: "rg" });
+    // Asked, and the card offers the script with its project: the session's, which holds it.
+    expect(sub(`python "${check}" "${chapter}"`)).toBeNull();
+    const offer = service.permissions.proposal(s, `python "${check}" "${chapter}"`);
+    expect(offer).toMatchObject({ project: { key: key("a") }, parts: [{ choices: [{ kind: "script", text: `python "${check}"` }] }] });
+    await save({ kind: "script", text: `python "${check}"`, project: key("a") });
+    expect(sub(`python "${check}" "${chapter}" 12`)).toEqual([{ id: expect.any(String), label: `python "${check}" …` }]);
+    // A relative path, a prefix rule (project or 全局): asked.
+    for (const text of [`python "${check}" x.md`, "Get-ChildItem scripts", "rg x", `rg x ${chapter}`]) expect(sub(text), text).toBeNull();
+    // 总是问我 still wins.
+    await save({ kind: "prefix", text: "python", effect: "ask" });
+    expect(sub(`python "${check}" "${chapter}"`)).toBeNull();
+    const why = service.permissions.proposal(s, "rg x");
+    expect(why).toMatchObject({ parts: [], why: expect.stringContaining("看不出来") });
   });
 
   it("saves all or none, and refuses what it would never let through", async () => {

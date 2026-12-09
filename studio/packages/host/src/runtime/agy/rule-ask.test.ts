@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { agentOf, agyAsk, ownBrainFile } from "./rule-ask.js";
+import { agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
 
 // 审批规则 (R5-3): agy's requests as a real agy 1.5.23 sent them (out/r5-3-probe, 2026-12-09), and its own brain folder.
 
@@ -52,6 +52,29 @@ describe("agyAsk", () => {
     const data = { ...FLOW.rawInput, Args: { note: 'a & b | "c" %PATH%' } };
     expect(agyAsk({ ...FLOW, args: data, rawInput: data }, undefined)).toEqual({ kind: "workflow", path: "G:/n/scripts/run_batch_workflow.py" });
     expect(agyAsk({ ...FLOW, kind: "execute" }, undefined)).toBeNull();
+  });
+
+  it("R5-9: reads where invoke_subagent's agent runs from agy's own output in the parent's transcript", () => {
+    const A = "27b93cc1-8f64-4344-9888-3c2007c7e97a";
+    const made = (id: string, uris: unknown) =>
+      JSON.stringify({ step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", content: `Created At: x\nCompleted At: x\nCreated the following subagent:\n${JSON.stringify({ conversationId: id, logAbsoluteUri: "file:///x", workspaceUris: uris }, null, 2)}\nThe subagent will send you a message when it has completed its task or requires guidance.` });
+    const call = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "invoke_subagent", args: { Prompt: `"say ${A}"` } }] });
+    const at = process.platform === "win32" ? "C:\\work\\book" : "/work/book";
+    const uri = process.platform === "win32" ? "file:///C:/work/book" : "file:///work/book";
+    expect(subagentFolder([call, made(A, [uri])].join("\n"), A)).toBe(at);
+    // Another agent's, the model's own words naming the id, a list that is not one, a line that is not JSON: not it.
+    expect(subagentFolder([call, made("76c3205d-8ee6-4ad8-bed9-901aac46dee0", [uri])].join("\n"), A)).toBeNull();
+    expect(subagentFolder(JSON.stringify({ type: "PLANNER_RESPONSE", content: `Created the following subagent:\n{\n  "conversationId": "${A}",\n  "workspaceUris": ["${uri}"]\n}` }), A)).toBeNull();
+    expect(subagentFolder([call, made(A, uri)].join("\n"), A)).toBeNull();
+    // The same words printed by a command (the output of run_command, not of invoke_subagent), or with no call before.
+    const echo = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "run_command", args: {} }] });
+    expect(subagentFolder([echo, made(A, [uri])].join("\n"), A)).toBeNull();
+    expect(subagentFolder(made(A, [uri]), A)).toBeNull();
+    // Two calls, two outputs: the second agent is the second call's.
+    const two = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "invoke_subagent" }, { name: "invoke_subagent" }] });
+    expect(subagentFolder([two, made("76c3205d-8ee6-4ad8-bed9-901aac46dee0", [uri]), made(A, [uri])].join("\n"), A)).toBe(at);
+    expect(subagentFolder(`{"type":"GENERIC","content":"Created the following subagent:\\n{ ${A}`, A)).toBeNull();
+    expect(subagentFolder(made(A, [uri]), "../x")).toBeNull();
   });
 
   it("tells a sub-agent's request by its toolCallId", () => {

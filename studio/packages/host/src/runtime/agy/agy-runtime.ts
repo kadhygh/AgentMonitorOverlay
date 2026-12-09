@@ -8,7 +8,8 @@ import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { AMO_MCP_NAME } from "../../mcp/tools.js";
 import { amoToolOf, otherServers } from "./amo-call.js";
-import { agentOf, agyAsk, ownBrainFile } from "./rule-ask.js";
+import { agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
+import { realKey, remotePath } from "../../features/permissions/project.js";
 import type { ApprovalRules } from "../../core/approval-rules.js";
 import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
 import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../choices.js";
@@ -137,6 +138,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** The processes a switch left on another account, until each can be ended (runtime/account-moves.ts). */
   private readonly moves: AccountMoves;
   private readonly mcpTold = new Map<Id, string>();
+  /** `<conversation>:<agent>` of sub-agents known to run in their session's folder (subagentHome). */
+  private readonly homeAgents = new Set<string>();
   private closing = false;
   /** What stops the `/usage` runs when the Host closes. */
   private readonly usageAbort = new AbortController();
@@ -1278,16 +1281,20 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const amoTool = amoToolOf(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId), otherServers(this.accounts.geminiDirOf(live.account), given));
     if (allow && amoTool && !(PROMPTED_WRITE_TOOLS as readonly string[]).includes(amoTool)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     // 审批规则 (R5-3): what it reads of its own conversation's folder, unasked; a command or another read, by the rules.
-    // A sub-agent's request neither (rule-ask.ts agentOf): it is put to the person.
-    const ask = agentOf(p.toolCall?.toolCallId) ? null : agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
-    if (allow && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    // A sub-agent's (rule-ask.ts agentOf): no brain folder unasked; by the rules where it is known to run in the session's
+    // folder, else as a request whose folder is not known (R5-9: only full paths and script rules count).
+    const ask = agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
+    const agent = agentOf(p.toolCall?.toolCallId);
+    if (allow && !agent && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    const placed = !agent || (allow && ask ? await this.subagentHome(sessionId, live, agent) : false);
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
     const approvalId = newId("ap");
     if (allow && agyPermissionMode(this.store.getSession(sessionId)?.options.permission).skip) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: "完全访问：Studio 已直接同意", state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
-    const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(ask.kind === "workflow" && ask.cwd ? { cwd: ask.cwd } : {}) }) : null;
+    const cwd = ask?.kind === "workflow" && ask.cwd ? ask.cwd : placed ? undefined : null;
+    const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(cwd !== undefined ? { cwd } : {}) }) : null;
     if (allow && rules) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, ...(shown.detail ? { detail: shown.detail } : {}), state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
@@ -1297,6 +1304,33 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       live.waiting.set(approvalId, { approvalId, itemId: item.id, options: p.options ?? [], answer: resolve });
       this.setStatus(sessionId, "awaiting-approval");
     });
+  }
+
+  /**
+   * A sub-agent runs in the session's own folder: agy's record of the parent says so (rule-ask.ts subagentFolder; R5-9,
+   * 2026-12-09). Read again once a moment later when the agent is not there yet; a yes is kept for the agent's later
+   * requests. Anything else (a clone, a workflow's agent, not found): false.
+   */
+  private async subagentHome(sessionId: Id, live: Live, agent: string): Promise<boolean> {
+    const key = `${live.acpId}:${agent}`;
+    if (this.homeAgents.has(key)) return true;
+    const folder = this.store.getWorkspace(this.store.getSession(sessionId)?.workspaceId ?? "")?.path;
+    const file = join(this.accounts.geminiDirOf(live.account), "antigravity-cli", "brain", live.acpId, ".system_generated", "logs", "transcript.jsonl");
+    if (!folder || !/^[\w-]+$/.test(live.acpId)) return false;
+    for (let tries = 0; tries < 2; tries++) {
+      if (tries) await new Promise((r) => setTimeout(r, 1000));
+      let at: string | null = null;
+      try {
+        at = subagentFolder(readFileSync(file, "utf8"), agent);
+      } catch {
+        // Not written yet, or not there.
+      }
+      if (at === null) continue;
+      const home = !remotePath(at) && realKey(at) !== null && realKey(at) === realKey(folder);
+      if (home) this.homeAgents.add(key);
+      return home;
+    }
+    return false;
   }
 
   private settleWaiting(sessionId: Id, live: Live, w: Waiting, how: "allow" | "reject" | "cancelled"): void {

@@ -4,7 +4,7 @@ import type { ApprovalAsk } from "../../core/approval-rules.js";
 import { Feature } from "../../core/feature.js";
 import { boundedText, HostError } from "../../core/shared.js";
 import { newId } from "../../store/store.js";
-import { ASK_GROUPS, matchCommand, matchRead, matchWorkflow, proposalsFor, readable, ruleProblem, workflowPath, type Verdict } from "./match.js";
+import { ASK_GROUPS, matchCommand, matchRead, matchWorkflow, proposalsFor, readable, ruleProblem, scriptsOf, workflowPath, type Verdict } from "./match.js";
 import { inProject, pathKey, projectKey, projectLabel } from "./project.js";
 
 const GROUPS_OFF_KEY = "permissions.groups-off";
@@ -47,12 +47,14 @@ export class PermissionsFeature extends Feature {
 
   private decide(ask: ApprovalAsk): PermissionRuleRef[] | null {
     if (!this.writable(ask.sessionId)) return null;
+    const { project, home, unplaced } = this.placeOf(ask);
     if (ask.kind === "read") {
-      const rule = matchRead(ask.text, this.rulesFor(this.placeOf(ask).project));
+      // A full path, read by Gemini's own tool: where the request runs does not change what it reads.
+      const rule = matchRead(ask.text, this.rulesFor(home));
       return rule ? [refOf(rule)] : null;
     }
     if (ask.kind === "workflow") {
-      const rule = matchWorkflow(ask.text, this.rulesFor(this.placeOf(ask).project));
+      const rule = matchWorkflow(ask.text, unplaced ? this.rulesAt(ask.text) : [...this.rulesFor(project), ...this.rulesAt(ask.text)]);
       return rule ? [refOf(rule)] : null;
     }
     const verdict = this.match(ask);
@@ -60,16 +62,31 @@ export class PermissionsFeature extends Feature {
   }
 
   private match(ask: ApprovalAsk): Verdict {
-    const { cwd, project } = this.placeOf(ask);
-    return matchCommand(ask.text, { shell: ask.shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project) });
+    const { cwd, project, home, unplaced } = this.placeOf(ask);
+    // Not known where it runs: of the session's rules only what asks; what allows comes from where the script is.
+    const rules = unplaced ? this.rulesFor(home).filter((r) => r.effect === "ask") : this.rulesFor(project);
+    return matchCommand(ask.text, { shell: ask.shell, cwd, groups: this.groupsOn(), rules, inside: (p) => !!project && inProject(p, project), ...(unplaced ? { unplaced } : {}), scriptRules: (p) => this.rulesAt(p) });
   }
 
-  /** Where a request runs, and the project whose rules count: the session's, when the command starts inside it. */
-  private placeOf(ask: ApprovalAsk): { cwd: string; project: string | null } {
+  /**
+   * Where a request runs, and the project whose rules count: the session's, when the command starts inside it. `home`:
+   * the session's project. `unplaced`: the runtime could not tell where it runs (ApprovalAsk.cwd null).
+   */
+  private placeOf(ask: ApprovalAsk): { cwd: string | null; project: string | null; home: string | null; unplaced: boolean } {
     const folder = this.requireWorkspace(this.requireSession(ask.sessionId).workspaceId).path;
+    const home = projectKey(folder);
+    if (ask.cwd === null) return { cwd: null, project: null, home, unplaced: true };
     const cwd = ask.cwd ?? folder;
-    const key = projectKey(folder);
-    return { cwd, project: key && inProject(cwd, key) ? key : null };
+    return { cwd, project: home && inProject(cwd, home) ? home : null, home, unplaced: false };
+  }
+
+  /**
+   * 全局's rules and those of the projects `path` is in: a script's or a workflow's rules by where the file really is, not
+   * where it is run from (R5-9, the lead 2026-12-09). A 全局 rule switched off in one of them does not count.
+   */
+  private rulesAt(path: string): PermissionRule[] {
+    const keys = this.projects().map((p) => p.key).filter((k) => inProject(path, k));
+    return this.store.listPermissionRules().filter((r) => r.enabled && (r.project === null ? !keys.some((k) => r.offIn.includes(k)) : keys.includes(r.project)));
   }
 
   private writable(sessionId: Id): boolean {
@@ -210,7 +227,7 @@ export class PermissionsFeature extends Feature {
     const project = this.projectInput(body.project);
     const shell = body.shell === "bash" || body.shell === "powershell" ? (body.shell as PermissionShell) : null;
     const cwd = this.projects().find((p) => p.key === project)?.paths[0] ?? null;
-    const v = matchCommand(command, { shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project) });
+    const v = matchCommand(command, { shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project), scriptRules: (p) => this.rulesAt(p) });
     return v.allowed ? { allowed: true, why: "会直接放行", rules: v.rules.map(refOf) } : { allowed: false, why: v.why, rules: [] };
   }
 
@@ -219,9 +236,12 @@ export class PermissionsFeature extends Feature {
     const ask = this.waiting.get(keyOf(sessionId, approvalId));
     const projects = this.projects();
     const no = (why: string): PermissionProposal => ({ project: null, projects, parts: [], why });
-    if (!ask) return no("这个请求不能存成规则（只有普通命令、读文件和写在文件里的工作流脚本可以；Gemini 子 agent 来问的每次都问；在别的电脑上跑的任务，规则在那台电脑上加）");
+    if (!ask) return no("这个请求不能存成规则（只有普通命令、读文件和写在文件里的工作流脚本可以；在别的电脑上跑的任务，规则在那台电脑上加）");
     if (!this.writable(sessionId)) return no("只读和只做计划的会话里，规则不生效");
-    const key = this.placeOf(ask).project;
+    const place = this.placeOf(ask);
+    // Not known where it runs: the session's project when the script is in it, as that is where its rule would count.
+    const scripts = ask.kind === "workflow" ? [ask.text] : ask.kind === "command" ? scriptsOf(ask.text, ask.shell) : [];
+    const key = place.unplaced ? (place.home && scripts.length && scripts.every((s) => inProject(s, place.home!)) ? place.home : null) : place.project;
     const project = projects.find((p) => p.key === key) ?? null;
     if (ask.kind === "read") {
       const real = readable(ask.text);
@@ -235,9 +255,11 @@ export class PermissionsFeature extends Feature {
     }
     const v = this.match(ask);
     if (v.allowed) return no("已经有规则允许它了，直接点批准");
-    const cwd = this.placeOf(ask).cwd;
-    const parts = proposalsFor(v.missing, v.shell, { cwd, inside: (p) => !!key && inProject(p, key) });
-    if (!parts.length) return no(v.missing.length ? "这条命令存不成规则：能跑任意代码，或者带着会写文件、放着密钥的参数" : `${v.why}，存不成规则`);
+    const parts = proposalsFor(v.missing, v.shell, { cwd: place.cwd, inside: (p) => !!place.project && inProject(p, place.project), ...(place.unplaced ? { unplaced: true } : {}) });
+    if (!parts.length) {
+      if (place.unplaced) return no("这个子 agent 在哪个目录跑看不出来：只有「脚本完整路径」的规则能放行它，参数也要写完整路径");
+      return no(v.missing.length ? "这条命令存不成规则：能跑任意代码，或者带着会写文件、放着密钥的参数" : `${v.why}，存不成规则`);
+    }
     return { project, projects, parts };
   }
 

@@ -251,6 +251,11 @@ const staysHere = (a: string) => !/^[\\/]|^[a-z]:|:/i.test(a) && !a.split(/[\\/]
 export interface Place {
   cwd: string | null;
   inside: (path: string) => boolean;
+  /**
+   * Where it starts is not known (a Gemini sub-agent that may run in a clone of its own, R5-9): only script rules count,
+   * and their arguments have to be full paths or plain words.
+   */
+  unplaced?: boolean;
 }
 
 /** What an argument may name on disk: itself, or an option's value (-Path:x, --file=x); null for an option alone. */
@@ -275,7 +280,8 @@ function globPattern(glob: string): RegExp {
  * A path leads where it says: no link or junction on its way (a folder in the project that is really ~/.ssh) leads to
  * login files, or, for a relative path, out of the project (the re-review of 2026-12-09). Followed only as far as the
  * path is there, and up to a wildcard; with `entries`, the links among what the wildcard picks from count too. False
- * when it cannot be told. A relative path with no known start is not looked at: every request Studio checks has one.
+ * when it cannot be told. A relative path with no known start is not looked at: only 试一条命令 for 全局 has none (a
+ * request whose start is not known has had its relative paths refused: placeless).
  */
 function leadsWhereItSays(path: string, place: Place, entries: boolean): boolean {
   const relative = !isAbsolute(path) && !/^[a-z]:/i.test(path);
@@ -336,6 +342,8 @@ const exactText = (seg: Segment) => (seg.piped && isRunner(nameOf(seg.words[0]!)
 
 function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell, place: Place): boolean {
   if (rule.kind === "read" || rule.kind === "workflow") return false;
+  // A prefix or exact rule speaks of the files where the command starts: not known, nothing to go by.
+  if (place.unplaced && rule.kind !== "script") return false;
   if (rule.kind === "exact") return rule.text.trim() === exactText(seg);
   // Checked again, not only when it was saved: a later version may know more programs that run anything.
   if (ruleProblem(rule)) return false;
@@ -350,7 +358,7 @@ function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell, plac
     if (!a || !b || a.program !== b.program || a.path !== b.path) return false;
     return rest.every((w) => {
       const p = pathOf(w, shell);
-      return !p || leadsWhereItSays(p, place, false);
+      return !p || ((!place.unplaced || placeless(p)) && leadsWhereItSays(p, place, false));
     });
   }
   if (programOf(want[0]!) !== programOf(seg.words[0]!) || want.slice(1).some((w, i) => seg.words[i + 1] !== w)) return false;
@@ -381,7 +389,36 @@ export interface MatchContext {
   cwd: string | null;
   /** A folder is in the session's project. */
   inside: (path: string) => boolean;
+  /** Where it starts is not known (Place.unplaced): `rules` hold only what asks. */
+  unplaced?: boolean;
+  /**
+   * The rules for a script by where it really is (R5-9, the lead: 项目按脚本自己的真实位置算): 全局's and those of the
+   * projects it is in. Looked at when `rules` let nothing through.
+   */
+  scriptRules?: (realPath: string) => PermissionRule[];
 }
+
+/** The scripts a command runs with an interpreter (`python "G:/x.py" …`); empty when it cannot be split, or one part runs none. */
+export function scriptsOf(command: string, shell: PermissionShell | null): string[] {
+  const split = splitCommand(command, shell ?? "powershell");
+  if (!split.ok) return [];
+  const paths = split.segments.map((s) => scriptOf(s.words, shell)?.path ?? null);
+  return paths.every((p): p is string => p !== null) ? paths : [];
+}
+
+/** A script rule for `seg` from where its script is (MatchContext.scriptRules), or undefined. */
+function scriptRule(seg: Segment, shell: PermissionShell, ctx: MatchContext, place: Place): PermissionRule | undefined {
+  const script = ctx.scriptRules ? scriptOf(seg.words, shell) : null;
+  const real = script ? realKey(script.path) : null;
+  if (!real || sensitive(real)) return undefined;
+  return ctx.scriptRules!(real).find((r) => r.effect === "allow" && r.kind === "script" && allows(r, seg, shell, place));
+}
+
+/**
+ * With no known start, an argument that may name a file has to be a full path; a plain word (ch1, 12, subA) is let be,
+ * one with a dot or a slash (x.md, chapters/x.md) is a file in a folder nobody knows.
+ */
+const placeless = (p: string) => /^[a-z]:[\\/]/i.test(p) || /^[\w-]+$/.test(p);
 
 export type Verdict = { allowed: true; rules: PermissionRule[] } | { allowed: false; why: string; asked: boolean; missing: Segment[]; shell: PermissionShell | null };
 
@@ -414,7 +451,8 @@ function matchIn(command: string, shell: PermissionShell, ctx: MatchContext): Ve
         continue;
       }
     }
-    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell, { cwd, inside: ctx.inside }));
+    const place: Place = { cwd, inside: ctx.inside, ...(ctx.unplaced ? { unplaced: true } : {}) };
+    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell, place)) ?? scriptRule(seg, shell, ctx, place);
     if (rule) used.add(rule);
     else missing.push(seg);
   }

@@ -22,6 +22,7 @@
 - 命令：`toolCall.name` 是 `run_command`，`kind` 是 `execute`，原文在 `rawInput.CommandLine`；没有工作目录，每条都在会话的项目文件夹里新开 PowerShell 5.1 跑（`Set-Location` 不留到下一条）。连 `Get-ChildItem … | Select-Object Name` 也来问。
 - 读文件：`read_file`，`kind` 是 `read`，路径在 `rawInput.Path`。项目外的（文本、图片）来问；临时目录、brain 目录、agy 自带的技能没问（默认账号）。数据库里 brain 的审批多半来自加的账号（`--gemini-dir` 加链接），没试。
 - 子 agent（invoke_subagent、run_workflow 里的）的命令和读文件也在父会话上来问，`toolCallId` 是 `<agentId>:call_…`；不答就一直等，别的 agent 照跑。agentId 是 agy 自己生成的会话 id（看到的都是 UUID，invoke_subagent 的参数是 Prompt、Role、TypeName、Workspace），但子 agent 不一定在父会话的目录里跑：agy 1.5.27 的 invoke_subagent 有 `Workspace`（inherit、branch 另起一份克隆、share），工作流里 `agent(workspace=…)` 一样，请求里又不带 Cwd（12-09 复审时查）。
+- 子 agent 在哪跑（R5-9，12-09 查）：invoke_subagent 开的，agy 在父会话自己的记录 `brain/<父会话>/.system_generated/logs/transcript.jsonl` 里写了：模型那一步的 tool_calls（invoke_subagent 和参数），接着每个调用一条工具输出（GENERIC），内容是 `Created the following subagent: {conversationId, logAbsoluteUri, workspaceUris}`，`workspaceUris` 就是它的工作目录。ACP 上看不到：invoke_subagent 的 tool_call 和完成更新都不带子 agent 的 id。工作流 `agent()` 开的，哪儿都没写工作目录（task log 只有角色、状态和 id，它自己的记录里 run_command 只有 CommandLine）。Studio 库里（只读查）Gemini 的子会话 269 个全是工作流开的；子 agent 跑 check_chapter.py 493 次，482 次是「python + 绝对路径的脚本 + 全是绝对路径的参数」一条命令。
 - 工作流的 `Args`：agy 自带的 run-workflow 说明写的是「设成 JSON 对象，脚本里当 `args` 字典读」，不拼成命令行。工作流脚本在 `Cwd` 里跑，不给就在会话的第一个工作区。
 - `run_workflow` 每次开始都来问（`kind` 是 other）。参数（agy 1.5.27 程序里写的）：`Description`、`Script`（现写的 Python）或 `ScriptPath`（脚本文件），`Cwd`、`Args`、`WaitMsBeforeAsync`。领队 12-09 查了小蝴蝶：启动过 19 次，全是 `ScriptPath`，两个脚本（run_batch_workflow.py 11 次、run_v2_surgery_workflow.py 8 次）。所以 `ScriptPath` 能存规则，见规则 9。
 
@@ -42,8 +43,12 @@
 6. 「总是问我」优先，哪一段碰到都问。自带四组，能停用不能删：删文件、强推、丢掉没提交的改动（我加的，用户看过预览没提要去掉）、改系统设置。
 7. 只管命令、Gemini 读文件和 Gemini 跑工作流脚本；改文件、MCP、联网、要更多权限的照旧弹。「只读」「只做计划」的会话里不生效，Claude 和 Codex 的「帮我审批」里也不生效（到得了 AMO 的是审查那一层要问人的，12-09 领队定）。项目的规则，命令的工作目录也要在项目里（它的任何一个 worktree 都行）。模型给的路径（工作目录、读的文件、brain、cd 的目标）先挡网络共享、`\\?\`、`\\.\`、`\??\`、设备名（CON、NUL、COM1…），挡下的直接问人，不去碰它：Windows 一碰网络共享就会把登录凭据发过去（审查 12-09）。
 8. Gemini 读它自己这次对话的 `brain/<会话 id>` 目录直接放行，只限读；按真实路径（跟着链接）比，`..`、链接绕不出去，同在 `.gemini` 下的登录凭据不在里面。用的是会话所在账号的目录：用户平时用加的账号（`.gemini-accounts/<账号>`），brain 是链接也解到真实路径再比。子 agent 读 brain 照旧问（复审 12-09：子 agent 的 id 从 toolCallId 来，查不清模型能不能左右它，就不拿它当凭据）。
-9. Gemini 的工作流：`run_workflow` 带 `ScriptPath` 的，存「这个工作流脚本」（完整路径，参数随意；按真实路径比，文件不在就问），卡片写明「这是工作流脚本，AI 能改它」。和「python 这个脚本」是两种规则，存了一种不放行另一种。现写的（`Script`）、`Script` 和 `ScriptPath` 都带的、请求里有别的不认识的参数的，照旧弹。带 `Cwd` 的，项目的规则要 `Cwd` 在项目里。`Args` 只认 JSON 对象（脚本当字典读，里面写什么都是数据）；是字符串、列表的照旧弹（复审 12-09）。
-10. 子 agent 来问的（Gemini 的 `<agentId>:call_…`）不用规则，每次弹给人，卡上也不能存规则（复审 12-09 领队定：子 agent 可能在另一份克隆里跑，请求里不带工作目录，算不出该用哪个项目的规则；没有工作目录就问）。主会话的请求照旧按规则。
+9. Gemini 的工作流：`run_workflow` 带 `ScriptPath` 的，存「这个工作流脚本」（完整路径，参数随意；按真实路径比，文件不在就问），卡片写明「这是工作流脚本，AI 能改它」。和「python 这个脚本」是两种规则，存了一种不放行另一种。现写的（`Script`）、`Script` 和 `ScriptPath` 都带的、请求里有别的不认识的参数的，照旧弹。项目的规则按脚本的真实位置算：脚本在哪个项目里，那个项目的规则就算（R5-9，领队 12-09：不按 Cwd 算；带 `Cwd` 在项目里的，那个项目的也算）。`Args` 只认 JSON 对象（脚本当字典读，里面写什么都是数据）；是字符串、列表的照旧弹（复审 12-09）。
+10. 子 agent 来问的（Gemini 的 `<agentId>:call_…`），看它在哪跑（R5-9，领队 12-09：子 agent 的活占了大半，一律问人就没达到目的）：
+    - agy 在父会话的记录里写明它在会话自己的目录里跑（invoke_subagent 没写 Workspace 或 inherit；只认 invoke_subagent 那次调用的输出，命令打印出来的同样字样不算），和主会话一样按规则。
+    - 别的（branch、share 的克隆，工作流 `agent()` 开的，记录里找不到的）：不知道在哪跑。这时只有「python 这个脚本」和工作流脚本的规则能放行，项目按脚本的真实位置算；脚本后面的参数要是绝对路径或不带点、斜杠的普通词（ch1、12），带相对路径的（`chapters/x.md`、`x.md`）问。前缀、一字不差、`cd` 照旧问。卡片上只提议脚本规则，范围默认会话的项目（脚本在里面时）。
+    - 读文件给的是绝对路径，和在哪跑无关，按会话项目的规则。读 brain 照旧问（id 从 toolCallId 来）。
+    - 「总是问我」照旧先查。主会话的请求不变。脚本规则在主会话里也按脚本的位置多算一份：会话在 A 项目，跑 B 项目里存过规则的脚本，也放行。
 
 **存在 Studio 数据库**，两张新表（迁移 31）：规则；审批记录（命令全文、谁批的、哪条规则，留 30 天）。不放 JSON 文件：「可写」下改文件不问，AI 顺手就能改。自带四组的开关放 kv（`permissions.groups-off`）。
 
