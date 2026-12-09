@@ -66,41 +66,43 @@ export function agentOf(toolCallId: string | undefined): string | undefined {
 }
 
 /**
- * Where a sub-agent that invoke_subagent started runs, from what agy wrote of the parent's conversation
- * (brain/<parent>/.system_generated/logs/transcript.jsonl): the tool's own output (a GENERIC step, not the model's
- * words) says "Created the following subagent: {conversationId, logAbsoluteUri, workspaceUris}" (agy 1.5.27, this
- * machine, 2026-12-09). The first of its workspaceUris, as a path; null when the agent is not found there (a workflow's
- * agents are not: agy writes no folder of theirs anywhere) or it says it otherwise.
+ * Where a sub-agent runs, from agy's own record of it: brain/<parent>/.system_generated/subagents/<agent id>.json,
+ * {conversationId, subagentDescriptor, state, spawnStepIndex, workspaceUris} (agy 1.5.27, this machine, 2026-12-09; the
+ * lead's re-review #1451 asked for the call's id instead of the order of the parent's transcript: the transcript has no
+ * ids, and this record is the agent's own). The first of its workspaceUris as a path; null when the record is not that
+ * agent's or says it otherwise.
  */
-export function subagentFolder(transcript: string, agent: string): string | null {
-  if (!/^[\w-]+$/.test(agent) || !transcript.includes(agent)) return null;
-  // A tool's output (GENERIC) follows the model's step that called it, one per call in order: only the output of an
-  // invoke_subagent call counts, not a command's output that prints the same words (seen: 2 calls, then 2 outputs).
-  let calls: string[] = [];
-  let answered = 0;
-  for (const line of transcript.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const step = JSON.parse(line) as { type?: string; content?: unknown; tool_calls?: Array<{ name?: unknown }> };
-      if (step.type === "PLANNER_RESPONSE") {
-        calls = (step.tool_calls ?? []).map((c) => String(c.name));
-        answered = 0;
-        continue;
-      }
-      if (step.type !== "GENERIC") continue;
-      const tool = calls[answered++];
-      if (tool !== "invoke_subagent" || typeof step.content !== "string" || !step.content.includes(agent)) continue;
-      const at = step.content.indexOf("Created the following subagent:");
-      if (at < 0) continue;
-      const rest = step.content.slice(at + "Created the following subagent:".length);
-      const made = JSON.parse(rest.slice(0, rest.indexOf("\n}") + 2)) as { conversationId?: unknown; workspaceUris?: unknown };
-      if (made.conversationId !== agent || !Array.isArray(made.workspaceUris) || typeof made.workspaceUris[0] !== "string") continue;
-      return fileURLToPath(made.workspaceUris[0]);
-    } catch {
-      // Not this line.
-    }
+export function subagentFolder(record: string, agent: string): string | null {
+  if (!/^[\w-]+$/.test(agent)) return null;
+  try {
+    const made = JSON.parse(record) as { conversationId?: unknown; workspaceUris?: unknown };
+    const uri = Array.isArray(made.workspaceUris) ? made.workspaceUris[0] : undefined;
+    if (made.conversationId !== agent || typeof uri !== "string" || !uri.startsWith("file:")) return null;
+    return fileURLToPath(uri);
+  } catch {
+    return null;
   }
-  return null;
+}
+
+/**
+ * What was found of where each sub-agent runs (agy-runtime subagentHome): an answer is kept for the agent's later
+ * requests; none (no record, as for a workflow's agent) for `missMs`, so that its requests do not each read and wait
+ * again (the re-review #1451).
+ */
+export class AgentPlaces {
+  private readonly known = new Map<string, { home: boolean; until: number }>();
+  constructor(
+    private readonly missMs: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async get(key: string, look: () => Promise<boolean | null>): Promise<boolean> {
+    const kept = this.known.get(key);
+    if (kept && kept.until > this.now()) return kept.home;
+    const home = await look();
+    this.known.set(key, home === null ? { home: false, until: this.now() + this.missMs } : { home, until: Infinity });
+    return home ?? false;
+  }
 }
 
 /**

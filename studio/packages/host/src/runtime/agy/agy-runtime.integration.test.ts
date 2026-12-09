@@ -263,6 +263,17 @@ describe("agy runtime", () => {
     const log = host.service.store.listPermissionLog();
     expect(log.filter((e) => e.text.includes("check_chapter")).map((e) => e.by)).toEqual(["rule", "rule"]);
     expect(log.filter((e) => e.text.startsWith("rg")).map((e) => e.by)).toEqual(["person", "person"]);
+    await idle(host, s.id);
+    // 完全访问: let through at once, agy's record not looked for (it would wait a second for one that is not there).
+    // (A first turn starts its agy process; the second is timed.)
+    await call(host, "PATCH", `/api/sessions/${s.id}/options`, { permission: "full-access" });
+    await send(host, s.id, "[[env]]");
+    expect(await lastReply(host, s.id, 9)).toMatch(/ skip=true /);
+    await idle(host, s.id);
+    const t0 = Date.now();
+    await send(host, s.id, "[[sub-asks: rg TODO]]");
+    expect(await lastReply(host, s.id, 10)).toBe("MOCK-AGY: sub-agents ran ran");
+    expect(Date.now() - t0).toBeLessThan(1000);
   }, 30_000);
 
   it("lets AMO's own tools through, but asks for the writes the person approves first", async () => {

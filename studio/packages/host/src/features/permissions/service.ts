@@ -54,7 +54,8 @@ export class PermissionsFeature extends Feature {
       return rule ? [refOf(rule)] : null;
     }
     if (ask.kind === "workflow") {
-      const rule = matchWorkflow(ask.text, unplaced ? this.rulesAt(ask.text) : [...this.rulesFor(project), ...this.rulesAt(ask.text)]);
+      // Where it runs is known: the project's rules, as for a command; not known: by where the script is (R5-9).
+      const rule = matchWorkflow(ask.text, unplaced ? this.rulesAt(ask.text, home) : this.rulesFor(project));
       return rule ? [refOf(rule)] : null;
     }
     const verdict = this.match(ask);
@@ -63,9 +64,11 @@ export class PermissionsFeature extends Feature {
 
   private match(ask: ApprovalAsk): Verdict {
     const { cwd, project, home, unplaced } = this.placeOf(ask);
-    // Not known where it runs: of the session's rules only what asks; what allows comes from where the script is.
-    const rules = unplaced ? this.rulesFor(home).filter((r) => r.effect === "ask") : this.rulesFor(project);
-    return matchCommand(ask.text, { shell: ask.shell, cwd, groups: this.groupsOn(), rules, inside: (p) => !!project && inProject(p, project), ...(unplaced ? { unplaced } : {}), scriptRules: (p) => this.rulesAt(p) });
+    // Not known where it runs: of the session's rules only what asks; what allows comes from where the script is. Known:
+    // the project's rules only (the re-review #1451: a 全局 rule switched off here is not found again by the script).
+    if (!unplaced) return matchCommand(ask.text, { shell: ask.shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project) });
+    const rules = this.rulesFor(home).filter((r) => r.effect === "ask");
+    return matchCommand(ask.text, { shell: ask.shell, cwd, groups: this.groupsOn(), rules, inside: () => false, unplaced, scriptRules: (p) => this.rulesAt(p, home) });
   }
 
   /**
@@ -81,12 +84,14 @@ export class PermissionsFeature extends Feature {
   }
 
   /**
-   * 全局's rules and those of the projects `path` is in: a script's or a workflow's rules by where the file really is, not
-   * where it is run from (R5-9, the lead 2026-12-09). A 全局 rule switched off in one of them does not count.
+   * For a request whose folder is not known only (R5-9, the lead 2026-12-09): 全局's rules and those of the projects
+   * `path` is in, a script's or a workflow's by where the file really is. A 全局 rule switched off in one of them, or in
+   * the session's project (`home`, the re-review #1451), does not count.
    */
-  private rulesAt(path: string): PermissionRule[] {
+  private rulesAt(path: string, home: string | null): PermissionRule[] {
     const keys = this.projects().map((p) => p.key).filter((k) => inProject(path, k));
-    return this.store.listPermissionRules().filter((r) => r.enabled && (r.project === null ? !keys.some((k) => r.offIn.includes(k)) : keys.includes(r.project)));
+    const off = home ? [...keys, home] : keys;
+    return this.store.listPermissionRules().filter((r) => r.enabled && (r.project === null ? !off.some((k) => r.offIn.includes(k)) : keys.includes(r.project)));
   }
 
   private writable(sessionId: Id): boolean {
@@ -227,7 +232,7 @@ export class PermissionsFeature extends Feature {
     const project = this.projectInput(body.project);
     const shell = body.shell === "bash" || body.shell === "powershell" ? (body.shell as PermissionShell) : null;
     const cwd = this.projects().find((p) => p.key === project)?.paths[0] ?? null;
-    const v = matchCommand(command, { shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project), scriptRules: (p) => this.rulesAt(p) });
+    const v = matchCommand(command, { shell, cwd, groups: this.groupsOn(), rules: this.rulesFor(project), inside: (p) => !!project && inProject(p, project) });
     return v.allowed ? { allowed: true, why: "会直接放行", rules: v.rules.map(refOf) } : { allowed: false, why: v.why, rules: [] };
   }
 

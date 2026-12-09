@@ -1,5 +1,6 @@
 import { execFile, spawn as spawnChild } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { inTurn, titleFromText, type AccountStaying, type AccountUsage, type AgyAccount, type AgyCheck, type AgySignInState, type ApprovalDecision, type Attachment, type Id, type McpApply, type McpServerSpec, type ModelOption, type ModelProfile, type ProfileChoices, type Session, type SessionOptions, type UserDelivery, type Workspace, type MessageSender } from "@amo-studio/protocol";
@@ -8,7 +9,7 @@ import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { AMO_MCP_NAME } from "../../mcp/tools.js";
 import { amoToolOf, otherServers } from "./amo-call.js";
-import { agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
+import { AgentPlaces, agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
 import { realKey, remotePath } from "../../features/permissions/project.js";
 import type { ApprovalRules } from "../../core/approval-rules.js";
 import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
@@ -129,6 +130,8 @@ interface Live {
 const USAGE_EVERY_MS = 5 * 60_000;
 const USAGE_MIN_MS = 60_000;
 const USAGE_TIMEOUT_MS = 30_000;
+/** A sub-agent with no record of where it runs (a workflow's agent) is not looked for again this long (subagentHome). */
+const SUBAGENT_MISS_MS = 30_000;
 
 export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly live = new Map<Id, Live>();
@@ -138,8 +141,8 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** The processes a switch left on another account, until each can be ended (runtime/account-moves.ts). */
   private readonly moves: AccountMoves;
   private readonly mcpTold = new Map<Id, string>();
-  /** `<conversation>:<agent>` of sub-agents known to run in their session's folder (subagentHome). */
-  private readonly homeAgents = new Set<string>();
+  /** `<conversation>:<agent>` → whether the sub-agent runs in its session's folder (subagentHome). */
+  private readonly agentPlaces = new AgentPlaces(SUBAGENT_MISS_MS);
   private closing = false;
   /** What stops the `/usage` runs when the Host closes. */
   private readonly usageAbort = new AbortController();
@@ -1286,13 +1289,14 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const ask = agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
     const agent = agentOf(p.toolCall?.toolCallId);
     if (allow && !agent && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
-    const placed = !agent || (allow && ask ? await this.subagentHome(sessionId, live, agent) : false);
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
     const approvalId = newId("ap");
     if (allow && agyPermissionMode(this.store.getSession(sessionId)?.options.permission).skip) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: "完全访问：Studio 已直接同意", state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
+    // Only where the rules are asked (not in 完全访问, the re-review #1451): looking for agy's record may wait a moment.
+    const placed = !agent || (allow && ask && this.options.approvalRules ? await this.subagentHome(sessionId, live, agent) : false);
     const cwd = ask?.kind === "workflow" && ask.cwd ? ask.cwd : placed ? undefined : null;
     const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(cwd !== undefined ? { cwd } : {}) }) : null;
     if (allow && rules) {
@@ -1307,30 +1311,30 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   /**
-   * A sub-agent runs in the session's own folder: agy's record of the parent says so (rule-ask.ts subagentFolder; R5-9,
-   * 2026-12-09). Read again once a moment later when the agent is not there yet; a yes is kept for the agent's later
-   * requests. Anything else (a clone, a workflow's agent, not found): false.
+   * A sub-agent runs in the session's own folder: agy's record of it says so (brain/<parent>/.system_generated/
+   * subagents/<agent>.json, rule-ask.ts subagentFolder; R5-9, 2026-12-09). Read again once a moment later when it is not
+   * there yet. What it said is kept for the agent's later requests; no record (a workflow's agent) for a while
+   * (SUBAGENT_MISS_MS), so its requests do not each wait for it. Anything but the session's folder: false.
    */
   private async subagentHome(sessionId: Id, live: Live, agent: string): Promise<boolean> {
-    const key = `${live.acpId}:${agent}`;
-    if (this.homeAgents.has(key)) return true;
     const folder = this.store.getWorkspace(this.store.getSession(sessionId)?.workspaceId ?? "")?.path;
-    const file = join(this.accounts.geminiDirOf(live.account), "antigravity-cli", "brain", live.acpId, ".system_generated", "logs", "transcript.jsonl");
-    if (!folder || !/^[\w-]+$/.test(live.acpId)) return false;
-    for (let tries = 0; tries < 2; tries++) {
-      if (tries) await new Promise((r) => setTimeout(r, 1000));
-      let at: string | null = null;
-      try {
-        at = subagentFolder(readFileSync(file, "utf8"), agent);
-      } catch {
-        // Not written yet, or not there.
+    if (!folder || !/^[\w-]+$/.test(live.acpId) || !/^[\w-]+$/.test(agent)) return false;
+    const file = join(this.accounts.geminiDirOf(live.account), "antigravity-cli", "brain", live.acpId, ".system_generated", "subagents", `${agent}.json`);
+    return this.agentPlaces.get(`${live.acpId}:${agent}`, async () => {
+      for (let tries = 0; tries < 2; tries++) {
+        if (tries) await new Promise((r) => setTimeout(r, 1000));
+        let at: string | null = null;
+        try {
+          // A few hundred bytes as agy writes it: anything much bigger is not that.
+          const text = await readFile(file, "utf8");
+          at = text.length < 64_000 ? subagentFolder(text, agent) : null;
+        } catch {
+          // Not written yet, or not there.
+        }
+        if (at !== null) return !remotePath(at) && realKey(at) !== null && realKey(at) === realKey(folder);
       }
-      if (at === null) continue;
-      const home = !remotePath(at) && realKey(at) !== null && realKey(at) === realKey(folder);
-      if (home) this.homeAgents.add(key);
-      return home;
-    }
-    return false;
+      return null;
+    });
   }
 
   private settleWaiting(sessionId: Id, live: Live, w: Waiting, how: "allow" | "reject" | "cancelled"): void {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { removeTempDir } from "@amo-studio/testkit";
-import { agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
+import { AgentPlaces, agentOf, agyAsk, ownBrainFile, subagentFolder } from "./rule-ask.js";
 
 // 审批规则 (R5-3): agy's requests as a real agy 1.5.23 sent them (out/r5-3-probe, 2026-12-09), and its own brain folder.
 
@@ -54,27 +54,38 @@ describe("agyAsk", () => {
     expect(agyAsk({ ...FLOW, kind: "execute" }, undefined)).toBeNull();
   });
 
-  it("R5-9: reads where invoke_subagent's agent runs from agy's own output in the parent's transcript", () => {
+  it("R5-9: reads where a sub-agent runs from agy's own record of it (subagents/<id>.json)", () => {
     const A = "27b93cc1-8f64-4344-9888-3c2007c7e97a";
-    const made = (id: string, uris: unknown) =>
-      JSON.stringify({ step_index: 2, source: "MODEL", type: "GENERIC", status: "DONE", content: `Created At: x\nCompleted At: x\nCreated the following subagent:\n${JSON.stringify({ conversationId: id, logAbsoluteUri: "file:///x", workspaceUris: uris }, null, 2)}\nThe subagent will send you a message when it has completed its task or requires guidance.` });
-    const call = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "invoke_subagent", args: { Prompt: `"say ${A}"` } }] });
     const at = process.platform === "win32" ? "C:\\work\\book" : "/work/book";
     const uri = process.platform === "win32" ? "file:///C:/work/book" : "file:///work/book";
-    expect(subagentFolder([call, made(A, [uri])].join("\n"), A)).toBe(at);
-    // Another agent's, the model's own words naming the id, a list that is not one, a line that is not JSON: not it.
-    expect(subagentFolder([call, made("76c3205d-8ee6-4ad8-bed9-901aac46dee0", [uri])].join("\n"), A)).toBeNull();
-    expect(subagentFolder(JSON.stringify({ type: "PLANNER_RESPONSE", content: `Created the following subagent:\n{\n  "conversationId": "${A}",\n  "workspaceUris": ["${uri}"]\n}` }), A)).toBeNull();
-    expect(subagentFolder([call, made(A, uri)].join("\n"), A)).toBeNull();
-    // The same words printed by a command (the output of run_command, not of invoke_subagent), or with no call before.
-    const echo = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "run_command", args: {} }] });
-    expect(subagentFolder([echo, made(A, [uri])].join("\n"), A)).toBeNull();
-    expect(subagentFolder(made(A, [uri]), A)).toBeNull();
-    // Two calls, two outputs: the second agent is the second call's.
-    const two = JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", tool_calls: [{ name: "invoke_subagent" }, { name: "invoke_subagent" }] });
-    expect(subagentFolder([two, made("76c3205d-8ee6-4ad8-bed9-901aac46dee0", [uri]), made(A, [uri])].join("\n"), A)).toBe(at);
-    expect(subagentFolder(`{"type":"GENERIC","content":"Created the following subagent:\\n{ ${A}`, A)).toBeNull();
-    expect(subagentFolder(made(A, [uri]), "../x")).toBeNull();
+    // As agy 1.5.27 wrote one (2026-12-09).
+    const record = (more: Record<string, unknown> = {}) => JSON.stringify({ conversationId: A, subagentDescriptor: { typeName: "self", role: "x" }, state: "SUBAGENT_STATE_ALIVE", spawnStepIndex: 2, workspaceUris: [uri], ...more });
+    expect(subagentFolder(record(), A)).toBe(at);
+    // Another agent's record, no folder, a list that is not one, not a file, not JSON, an id that is no id: not it.
+    expect(subagentFolder(record(), "76c3205d-8ee6-4ad8-bed9-901aac46dee0")).toBeNull();
+    for (const more of [{ workspaceUris: [] }, { workspaceUris: uri }, { workspaceUris: undefined }, { workspaceUris: ["https://x/y"] }, { workspaceUris: [1] }, { conversationId: undefined }])
+      expect(subagentFolder(record(more), A), JSON.stringify(more)).toBeNull();
+    expect(subagentFolder("{", A)).toBeNull();
+    expect(subagentFolder("null", A)).toBeNull();
+    expect(subagentFolder(record(), "../x")).toBeNull();
+  });
+
+  it("R5-9: keeps what was found of a sub-agent; no record only for a while (the re-review #1451)", async () => {
+    let now = 0;
+    const places = new AgentPlaces(30_000, () => now);
+    let looks = 0;
+    const look = (answer: boolean | null) => async () => (looks++, answer);
+    expect(await places.get("c:a", look(null))).toBe(false);
+    now += 29_000;
+    expect(await places.get("c:a", look(true))).toBe(false);
+    expect(looks).toBe(1);
+    now += 2_000;
+    expect(await places.get("c:a", look(true))).toBe(true);
+    now += 10 * 3_600_000;
+    expect(await places.get("c:a", look(false))).toBe(true);
+    expect(await places.get("c:b", look(false))).toBe(false);
+    expect(await places.get("c:b", look(true))).toBe(false);
+    expect(looks).toBe(3);
   });
 
   it("tells a sub-agent's request by its toolCallId", () => {

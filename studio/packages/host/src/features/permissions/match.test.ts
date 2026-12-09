@@ -113,6 +113,9 @@ describe("looks like it, and is asked", () => {
     ["sort.exe /o C:/Users/a/Documents/WindowsPowerShell/profile.ps1 notes.txt", P], ["sort /output x notes.txt", P], ["find /v x a.txt", P], ["find /c/Users/a -name x", B],
     // NT's own names for a share; a cmdlet's wildcard beside a path elsewhere (-Filter applies to it).
     ["rg x \\??\\UNC\\attacker\\s", P], ["rg x --file=\\??\\UNC\\host\\s", P], ["Get-ChildItem C:/Users/a -Recurse -Filter id_*", P], ["Get-ChildItem -Path:C:/Users/a -Filter *.key", P],
+    // A script's arguments that name a share or a device, in any of its writings (the re-review #1451).
+    [`python "${CHECK}" \\??\\UNC\\host\\s`, P], [`python "${CHECK}" '\\??\\UNC\\host\\s'`, B], [`python "${CHECK}" --in=\\??\\UNC\\host\\s`, P], [`python "${CHECK}" -i:\\\\?\\UNC\\host\\s`, P],
+    [`python "${CHECK}" //?/UNC/host/s`, B], [`python "${CHECK}" /??/UNC/host/s`, B], [`python "${CHECK}" \\\\host\\s\\x`, P], [`python "${CHECK}" C:/x/CON`, P], [`python "${CHECK}" --log=nul.txt`, P], [`python "${CHECK}" \\\\.\\pipe\\x`, P],
   ];
   it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: false }));
 
@@ -258,8 +261,10 @@ describe("projects and folders", () => {
     // What would let it through: only the script rule.
     const v = matchCommand(`python "${check}" "${chapter}"`, { ...ctx, scriptRules: () => [] });
     expect(v.allowed ? [] : proposalsFor(v.missing, v.shell, { cwd: null, inside: () => false, unplaced: true }).map((p) => p.choices.map((c) => c.kind))).toEqual([["script"]]);
-    // Where it is known, a script's rule from where it is counts too (the session's project need not hold it).
-    expect(matchCommand(`python "${check}" chapters/001.md`, { ...ctx, unplaced: false, cwd: book, inside: (p: string) => inProject(p, projectKey(book)!) })).toMatchObject({ allowed: true });
+    // Where it is known, only the rules given count: not looked for by where the script is (the re-review #1451).
+    asked.length = 0;
+    expect(matchCommand(`python "${check}" chapters/001.md`, { ...ctx, unplaced: false, cwd: book, inside: (p: string) => inProject(p, projectKey(book)!) })).toMatchObject({ allowed: false });
+    expect(asked).toEqual([]);
   });
 
   it("读文件夹: only what is really in it, and no login files", () => {

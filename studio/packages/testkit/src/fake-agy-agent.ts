@@ -10,8 +10,8 @@
 //   [[sub-read: PATH]]  the same asked by a sub-agent that gives the session's id as its own
 //   [[run-workflow: P]] run_workflow of the script file P (ScriptPath, Args that differ every time): asks first
 //   [[sub-asks: CMD]]   two sub-agents ask at once for `CMD 1` and `CMD 2` (toolCallId `<agent id>:call_…`)
-//   [[sub-asks@inherit: CMD]] / [[sub-asks@branch: CMD]]  the same, started by invoke_subagent: the parent's transcript
-//                       says they run in the session's folder, or in a clone beside it
+//   [[sub-asks@inherit: CMD]] / [[sub-asks@branch: CMD]]  the same, started by invoke_subagent: agy's record of each
+//                       (subagents/<id>.json) says they run in the session's folder, or in a clone beside it
 //   [[edit: PATH]]      an edit of PATH: asks in mode default, runs unasked in accept-edits or when skipped; refused in plan
 //   [[slow]]            a long command that ends only when cancelled
 //   [[mcp-list]]        the reply names the MCP servers the session was given (session/new or resume)
@@ -261,21 +261,18 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
   } else if (/\[\[sub-asks(@\w+)?: (.+?)\]\]/.test(text)) {
     // Two sub-agents ask for CMD at the same time, on the parent session, as agy 1.5.23 did (toolCallId `<agent id>:call_…`,
     // no tool_call before it on the parent); the reply says what each got. @inherit / @branch: started by invoke_subagent,
-    // written into the parent's transcript under $FAKE_AGY_BRAIN as agy 1.5.27 does (2026-12-09, R5-9): the call, then
-    // per agent "Created the following subagent: {conversationId, logAbsoluteUri, workspaceUris}" — the session's folder,
-    // or a clone beside it. Without: as a workflow's agent, of which nothing is written there.
+    // with agy's record of each under $FAKE_AGY_BRAIN as agy 1.5.27 writes it (2026-12-09, R5-9):
+    // brain/<parent>/.system_generated/subagents/<agent>.json, its workspaceUris the session's folder or a clone beside
+    // it. Without: as a workflow's agent, of which nothing is written there.
     const [, how, cmd] = /\[\[sub-asks(@\w+)?: (.+?)\]\]/.exec(text)!;
     const agents = [randomUUID(), randomUUID()];
     if (how) {
-      const file = join(process.env.FAKE_AGY_BRAIN ?? join(home, "brain"), a.id, ".system_generated", "logs", "transcript.jsonl");
-      mkdirSync(dirname(file), { recursive: true });
+      const dir = join(process.env.FAKE_AGY_BRAIN ?? join(home, "brain"), a.id, ".system_generated", "subagents");
+      mkdirSync(dir, { recursive: true });
       const where = how === "@inherit" ? s.cwd : join(s.cwd, "..", "branch-clone");
-      const calls = agents.map((_, i) => ({ name: "invoke_subagent", args: { Prompt: JSON.stringify(`run ${cmd}`), Role: JSON.stringify(`Agent ${i}`), TypeName: '"self"', ...(how === "@inherit" ? {} : { Workspace: '"branch"' }) } }));
-      appendFileSync(file, `${JSON.stringify({ step_index: 1, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", tool_calls: calls })}\n`);
       for (const [i, agent] of agents.entries()) {
-        const made = { conversationId: agent, logAbsoluteUri: `file:///${join(dirname(file), agent).replace(/\\/g, "/")}`, workspaceUris: [`file:///${where.replace(/\\/g, "/")}`] };
-        const content = `Created At: x\nCompleted At: x\nCreated the following subagent:\n${JSON.stringify(made, null, 2)}\nThe subagent will send you a message when it has completed its task or requires guidance.`;
-        appendFileSync(file, `${JSON.stringify({ step_index: 2 + i, source: "MODEL", type: "GENERIC", status: "DONE", content })}\n`);
+        const record = { conversationId: agent, subagentDescriptor: { typeName: "self", role: `Agent ${i}` }, state: "SUBAGENT_STATE_ALIVE", spawnStepIndex: 2, workspaceUris: [`file:///${where.replace(/\\/g, "/")}`] };
+        writeFileSync(join(dir, `${agent}.json`), JSON.stringify(record));
       }
     }
     const got = await Promise.all(

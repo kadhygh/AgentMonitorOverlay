@@ -358,7 +358,8 @@ function allows(rule: PermissionRule, seg: Segment, shell: PermissionShell, plac
     if (!a || !b || a.program !== b.program || a.path !== b.path) return false;
     return rest.every((w) => {
       const p = pathOf(w, shell);
-      return !p || ((!place.unplaced || placeless(p)) && leadsWhereItSays(p, place, false));
+      // The path as the program gets it (-x:p, --x=p, bash's /c/…) is no share or device either (the re-review #1451).
+      return !p || (!remotePath(p) && !sensitive(p) && (!place.unplaced || placeless(p)) && leadsWhereItSays(p, place, false));
     });
   }
   if (programOf(want[0]!) !== programOf(seg.words[0]!) || want.slice(1).some((w, i) => seg.words[i + 1] !== w)) return false;
@@ -393,7 +394,8 @@ export interface MatchContext {
   unplaced?: boolean;
   /**
    * The rules for a script by where it really is (R5-9, the lead: 项目按脚本自己的真实位置算): 全局's and those of the
-   * projects it is in. Looked at when `rules` let nothing through.
+   * projects it is in. Looked at when `rules` let nothing through, and only where it starts is not known (`unplaced`): a
+   * request that starts in a project goes by that project's rules alone (the re-review #1451).
    */
   scriptRules?: (realPath: string) => PermissionRule[];
 }
@@ -452,7 +454,7 @@ function matchIn(command: string, shell: PermissionShell, ctx: MatchContext): Ve
       }
     }
     const place: Place = { cwd, inside: ctx.inside, ...(ctx.unplaced ? { unplaced: true } : {}) };
-    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell, place)) ?? scriptRule(seg, shell, ctx, place);
+    const rule = ctx.rules.find((r) => r.effect === "allow" && allows(r, seg, shell, place)) ?? (ctx.unplaced ? scriptRule(seg, shell, ctx, place) : undefined);
     if (rule) used.add(rule);
     else missing.push(seg);
   }

@@ -109,12 +109,13 @@ describe("审批规则", () => {
     expect(workflow(flow.replace("run_batch", "run_v2_surgery"))).toBeNull();
     expect(workflow("scripts/run_batch_workflow.py")).toBeNull();
     expect(workflow(flow.replace("/scripts/", "/scripts/../scripts/"))).toBeNull();
-    // The project's rule counts by where the script is (R5-9), wherever it is run from, or when that is not known.
+    // The project's rule counts where the workflow runs in the project, and (R5-9) by where the script is when that is
+    // not known; run from another project's folder, by that project's rules (the re-review #1451).
     service.permissions.remove(service.permissions.state().rules.find((r) => r.kind === "workflow")!.id);
     const key = service.permissions.state().projects.find((p) => p.label === "a")!.key;
     await save({ kind: "workflow", text: flow, project: key });
     expect(workflow(flow)).not.toBeNull();
-    expect(workflow(flow, { cwd: join(a.path, "..", "b") })).not.toBeNull();
+    expect(workflow(flow, { cwd: join(a.path, "..", "b") })).toBeNull();
     expect(workflow(flow, { cwd: null })).not.toBeNull();
     // A script outside the project: not by its rule.
     const other = join(a.path, "..", "elsewhere.py").replace(/\\/g, "/");
@@ -153,6 +154,38 @@ describe("审批规则", () => {
     expect(sub(`python "${check}" "${chapter}"`)).toBeNull();
     const why = service.permissions.proposal(s, "rg x");
     expect(why).toMatchObject({ parts: [], why: expect.stringContaining("看不出来") });
+  });
+
+  it("R5-9: the script's place is looked at only when the folder is not known; a 全局 rule off in the session's project stays off", async () => {
+    const { root, service, session, a, b, key, ask, save } = setup();
+    const tools = join(root, "tools");
+    mkdirSync(tools);
+    mkdirSync(join(b.path, "scripts"));
+    const shared = join(tools, "check.py").replace(/\\/g, "/");
+    const inB = join(b.path, "scripts", "check.py").replace(/\\/g, "/");
+    const flow = join(tools, "flow.py").replace(/\\/g, "/");
+    for (const f of [shared, inB, flow]) writeFileSync(f, "x");
+    const [sa, sb] = [session(a.id), session(b.id)];
+    const sub = (s: string, text: string, more: Partial<ApprovalAsk> = {}) => ask(s, text, { shell: "powershell", cwd: null, ...more });
+    // 全局 rules switched off in a: off for a's session, and for its sub-agents too; on in b.
+    await save({ kind: "script", text: `python "${shared}"` }, { kind: "workflow", text: flow });
+    for (const r of service.permissions.state().rules) service.permissions.update(r.id, { offIn: [key("a")] });
+    expect(ask(sa, `python "${shared}" ch1`, { shell: "powershell" })).toBeNull();
+    expect(sub(sa, `python "${shared}" ch1`)).toBeNull();
+    expect(ask(sa, flow, { kind: "workflow", shell: null })).toBeNull();
+    expect(sub(sa, flow, { kind: "workflow", shell: null })).toBeNull();
+    expect(ask(sb, `python "${shared}" ch1`, { shell: "powershell" })).not.toBeNull();
+    expect(sub(sb, `python "${shared}" ch1`)).not.toBeNull();
+    expect(sub(sb, flow, { kind: "workflow", shell: null })).not.toBeNull();
+    // b's rule for b's script: a's own session goes by a's rules only; a sub-agent of a's, not known where, by the script's.
+    await save({ kind: "script", text: `python "${inB}"`, project: key("b") });
+    expect(ask(sa, `python "${inB}" ch1`, { shell: "powershell" })).toBeNull();
+    expect(ask(sb, `python "${inB}" ch1`, { shell: "powershell" })).not.toBeNull();
+    expect(sub(sa, `python "${inB}" ch1`)).not.toBeNull();
+    // 总是问我 of the session's project.
+    await save({ kind: "prefix", text: "python", effect: "ask", project: key("a") });
+    expect(sub(sa, `python "${inB}" ch1`)).toBeNull();
+    expect(sub(sb, `python "${inB}" ch1`)).not.toBeNull();
   });
 
   it("saves all or none, and refuses what it would never let through", async () => {
