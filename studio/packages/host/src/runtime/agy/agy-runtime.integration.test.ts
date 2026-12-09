@@ -159,6 +159,20 @@ describe("agy runtime", () => {
     await until(() => items(host, s.id), (l) => l.some((i) => i.type === "approval" && i.state === "pending"));
   });
 
+  it("asks for a command whatever it names: amo/ in it is no AMO tool (R5-7)", async () => {
+    const host = await boot();
+    const s = await start(host, "你好");
+    await idle(host, s.id);
+    for (const [n, cmd] of ["python amo/x.py", 'del "amo/data"', "amo/task_get", "mcp_amo_task_get"].entries()) {
+      await send(host, s.id, `[[ask: ${cmd}]]`);
+      const asked = await until(() => items(host, s.id), (l) => l.filter((i) => i.type === "approval").length === n + 1);
+      const card = asked.filter((i) => i.type === "approval").at(-1);
+      expect(card).toMatchObject({ summary: cmd, state: "pending" });
+      await call(host, "POST", `/api/approvals/${card?.type === "approval" ? card.approvalId : ""}`, { sessionId: s.id, decision: "decline" });
+      await idle(host, s.id);
+    }
+  });
+
   it("gives agy the AMO MCP over HTTP", async () => {
     const host = await boot();
     const s = await start(host, "[[mcp-list]]");

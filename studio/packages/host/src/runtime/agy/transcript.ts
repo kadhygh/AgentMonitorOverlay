@@ -33,7 +33,7 @@ export class AgyTranscript {
   private turn: { turnId: string; itemId: Id } | null = null;
   /** The row being written: more text of the same kind (and message, when agy names one) joins it. */
   private last: { type: "agent" | "reasoning"; messageId: string | undefined; itemId: Id } | null = null;
-  private readonly tools = new Map<string, { itemId: Id; fields: Omit<ToolFields, "status">; rawInput: unknown }>();
+  private readonly tools = new Map<string, { itemId: Id; fields: Omit<ToolFields, "status">; rawInput: unknown; said: Pick<AcpUpdate, "name" | "title" | "kind"> }>();
   // No speed (2026-12-01, the user: 错的不如不显示): the turn's speed was timed from the streamed text, but agy 1.5.20
   // sends a thought as one chunk and a reply in one or two, so the runs lasted about nothing and the turns showed
   // 248–2830 tok/s (or none). Per model call from agy's own transcript is for later (plans/agy.md).
@@ -148,7 +148,7 @@ export class AgyTranscript {
         if (this.tools.has(u.toolCallId)) return this.update({ ...u, sessionUpdate: "tool_call_update" });
         const fields = describeAcpTool(u, this.cwd);
         const item = this.core.appendItem(this.sessionId, { type: "tool", ...fields, status: toolStatus(u.status) ?? "running" }, { method: "tool_call", itemId: u.toolCallId, ...this.turnRef() });
-        this.tools.set(u.toolCallId, { itemId: item.id, fields, rawInput: u.rawInput });
+        this.tools.set(u.toolCallId, { itemId: item.id, fields, rawInput: u.rawInput, said: { name: u.name, title: u.title, kind: u.kind } });
         return;
       }
       case "tool_call_update": {
@@ -161,6 +161,7 @@ export class AgyTranscript {
         const more = !isBackground(t.fields) && (u.kind !== undefined || u.title !== undefined || u.rawInput !== undefined || hasDiff(u.content)) ? describeAcpTool({ ...u, kind: u.kind ?? t.fields.kind, title: u.title ?? t.fields.summary, rawInput: u.rawInput ?? t.rawInput }, this.cwd) : null;
         if (more) t.fields = { ...t.fields, ...more, ...(more.files || !t.fields.files ? {} : { files: t.fields.files }) };
         if (u.rawInput !== undefined) t.rawInput = u.rawInput;
+        t.said = { name: u.name ?? t.said.name, title: u.title ?? t.said.title, kind: u.kind ?? t.said.kind };
         // A background workflow's call ends as soon as it started (agy 1.5.20): its 「完成」 says only that.
         const started = status === "completed" && !output && isBackground(t.fields) ? { progress: BACKGROUND_STARTED } : {};
         this.core.updateItem(t.itemId, (it) => (it.type === "tool" ? { ...it, ...(more ? t.fields : {}), ...(status ? { status } : {}), ...(output ? { detail: tail(output) } : {}), ...started } : it));
@@ -182,6 +183,12 @@ export class AgyTranscript {
         // config_option_update, current_mode_update, available_commands_update, plan…: nothing to show.
         return;
     }
+  }
+
+  /** A running call in agy's own words (amo-call.ts), not as its row shows it. */
+  saidOf(toolCallId: string | undefined): Pick<AcpUpdate, "name" | "title" | "kind" | "rawInput"> | undefined {
+    const t = toolCallId ? this.tools.get(toolCallId) : undefined;
+    return t && { ...t.said, rawInput: t.rawInput };
   }
 
   /** What an approval card shows for a tool call agy asks about. */

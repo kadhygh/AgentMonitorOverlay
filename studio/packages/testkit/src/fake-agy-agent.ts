@@ -9,7 +9,7 @@
 //   [[edit: PATH]]      an edit of PATH: asks in mode default, runs unasked in accept-edits or when skipped; refused in plan
 //   [[slow]]            a long command that ends only when cancelled
 //   [[mcp-list]]        the reply names the MCP servers the session was given (session/new or resume)
-//   [[mcp: TOOL]]       asks to run AMO's TOOL as agy would (title "amo/TOOL"); the reply says whether it was allowed
+//   [[mcp: TOOL]]       asks to run AMO's TOOL as agy would (title "Run mcp_amo_TOOL"); the reply says whether it was allowed
 //   [[context: N]]      the usage update says N tokens in use
 //   [[fail]]            the prompt fails
 //   [[usage]]           the prompt's answer carries the turn's tokens (ACP draft end-turn-token-usage; USAGE below)
@@ -94,6 +94,12 @@ function logEmail(): void {
   const dir = join(account, "antigravity-cli", "log");
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, `acp-server-fake-${process.pid}.log`), `I1201 server_oauth.go:226] OAuth: authenticated successfully as ${email()}\n`);
+}
+/** agy keeps each server's tools in a folder of its name (seen on a real machine; plans/agy.md). */
+function keepTools(servers: unknown): McpServer[] {
+  const list = (servers as McpServer[] | undefined) ?? [];
+  for (const s of list) mkdirSync(join(account, "antigravity-cli", "mcp", s.name), { recursive: true });
+  return list;
 }
 const skip = process.argv.includes("--dangerously-skip-permissions");
 
@@ -238,7 +244,7 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
     }
   } else if (/\[\[mcp: (\w+)\]\]/.test(text)) {
     const tool = /\[\[mcp: (\w+)\]\]/.exec(text)![1]!;
-    const call = { toolCallId: randomUUID(), title: `amo/${tool}`, kind: "other", status: "pending", rawInput: {} };
+    const call = { toolCallId: randomUUID(), name: `mcp_amo_${tool}`, title: `Run mcp_amo_${tool}`, kind: "other", status: "pending", rawInput: {} };
     update(a.id, { sessionUpdate: "tool_call", ...call });
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });
@@ -372,7 +378,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       const all = load();
       all[id] = { cwd: String(params.cwd), model: "gemini-3.8-flash", thought: "high", mode: "default", turns: 0 };
       save(all);
-      active.set(id, { id, mcp: (params.mcpServers as McpServer[]) ?? [], cancel: null });
+      active.set(id, { id, mcp: keepTools(params.mcpServers), cancel: null });
       return { sessionId: id, ...setup(all[id]!), ...tierMeta() };
     }
     case "session/resume": {
@@ -380,7 +386,7 @@ async function handle(method: string, params: Record<string, unknown>): Promise<
       const id = String(params.sessionId);
       const all = load();
       if (!all[id]) throw new RpcError(-32602, `Invalid params: session not found: ${id}`);
-      active.set(id, { id, mcp: (params.mcpServers as McpServer[]) ?? [], cancel: null });
+      active.set(id, { id, mcp: keepTools(params.mcpServers), cancel: null });
       return { ...setup(all[id]!), ...tierMeta() };
     }
     case "session/close":

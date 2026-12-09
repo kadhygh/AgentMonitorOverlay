@@ -7,6 +7,7 @@ import type { Store } from "../../store/store.js";
 import { newId } from "../../store/store.js";
 import { MCP_SESSION_HEADER, type McpIdentities } from "../../mcp/identity.js";
 import { AMO_MCP_NAME } from "../../mcp/tools.js";
+import { amoToolOf, otherServers } from "./amo-call.js";
 import { PROMPTED_WRITE_TOOLS } from "../../mcp/names.js";
 import { AGY_DEFAULT_PERMISSION, AGY_PERMISSIONS, agyPermissionMode } from "../choices.js";
 import type { CliRecord } from "../../core/purging.js";
@@ -1262,9 +1263,9 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     if (!entry) return { outcome: { outcome: "cancelled" } };
     const [sessionId, live] = entry;
     const allow = (p.options ?? []).find((o) => o.kind === AGY_ALLOW);
-    // AMO's own tools: as with Codex, the ones that need no approval run unasked (the title naming AMO's server is a
-    // guess from t3code's notes; not seen from agy yet).
-    const amoTool = amoToolOf(p.toolCall);
+    // AMO's own tools: as with Codex, the ones that need no approval run unasked (amo-call.ts: only when it is certain).
+    const given = (JSON.parse(live.mcpKey || "[]") as Array<[string, unknown]>).map(([name]) => name);
+    const amoTool = amoToolOf(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId), otherServers(this.accounts.geminiDirOf(live.account), given));
     if (allow && amoTool && !(PROMPTED_WRITE_TOOLS as readonly string[]).includes(amoTool)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
     const approvalId = newId("ap");
@@ -1420,17 +1421,6 @@ export function isAuthRequired(err: unknown): boolean {
 export function troubleText(t: AgySignInTrouble, label: string): string {
   if (t.kind === "signed-out") return `agy 没有登录 Google 账号（Gemini 账号「${label}」）：到 设置 → 模型 → Antigravity 点「登录」。Studio 不会自己打开登录网页。`;
   return `这个 Google 账号现在用不了 Gemini（Gemini 账号「${label}」；agy：${t.said || "没有说原因"}）。${t.verifyUrl ? `要验证账号的话在浏览器里打开 ${t.verifyUrl} 。` : ""}到 设置 → 模型 → Antigravity 可以「重新登录」换一个 Google 账号，或「登出」。`;
-}
-
-/** The AMO tool an agy permission request is for, when its title or input names AMO's MCP server; else null. */
-export function amoToolOf(toolCall: { title?: string; rawInput?: unknown } | undefined): string | null {
-  const title = toolCall?.title ?? "";
-  const hit = new RegExp(`(?:^|[\\s(\`"'])(?:mcp__)?${AMO_MCP_NAME}(?:__|/|:|\\.)([a-z_]+)`).exec(title);
-  if (hit) return hit[1]!;
-  const input = toolCall?.rawInput && typeof toolCall.rawInput === "object" ? (toolCall.rawInput as Record<string, unknown>) : {};
-  const server = input.server ?? input.serverName ?? input.ServerName;
-  const tool = input.tool ?? input.toolName ?? input.ToolName;
-  return server === AMO_MCP_NAME && typeof tool === "string" ? tool : null;
 }
 
 /** The model agy's options say is current. */

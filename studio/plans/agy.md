@@ -303,7 +303,7 @@ pingdotgg/t3code 也是经 `agy acp` 接 Gemini（`apps/server/src/provider/acp/
 ## 第 1 段里自己定的（没问过用户）
 
 - 角色卡和 AMO 的说明走 AMO MCP 的 instructions（和 DSH 一样），没用 `_meta.antigravity.systemPrompt.append`。agy 会不会把 MCP 的 instructions 放进提示词**未验证**，第 4 段看；不会的话改用 systemPrompt.append。
-- AMO 的工具：除了要人先点头的那几个（`PROMPTED_WRITE_TOOLS`），agy 来问时 Studio 直接同意；认 AMO 工具靠请求的标题（`amo/工具名` 等写法，按 t3code 的笔记猜的，**未验证**）。认不出来时会照常弹审批卡，多问几次，不会少问。
+- AMO 的工具：除了要人先点头的那几个（`PROMPTED_WRITE_TOOLS`），agy 来问时 Studio 直接同意；真的标题是 `Run mcp_amo_<工具>`（12-09 从真实会话的审批卡看到）。R5-7 起（`runtime/agy/amo-call.ts`）要全对上才算：agy 说的 kind 是 `other`，整个标题是固定的几种写法之一，工具是 AMO 真有的，没有别的 MCP 服务器能读成同一个名字（`mcp_amo_task_get` 也可以是服务器 `amo_task` 的 `get`）。别的服务器看 Studio 给的、`config/mcp_config.json` 里的和 `antigravity-cli/mcp/` 下的文件夹。拿不准就弹审批卡。之前是在标题里任意位置找 `amo/` 这类字样，命令里带 `amo/` 也会被当成 AMO 工具直接同意。
 - 「登录 Google 账号」走 ACP `authenticate`（oauth-personal），最多等 5 分钟；「退出登录」和 `tier` 没做。设置页把「检查能开会话」也算作已登录（在 agy 终端里登录的不会留下 Studio 读得到的记录）。
 - 不能手动压缩，自动压缩点那页写「Antigravity 自己管理」；上下文提示里不给「现在压缩」。
 - 审批卡上命令显示命令本身（`dir` 在会话行里会被读成「查看目录 · .」）。
