@@ -311,6 +311,8 @@ async function runMaster(repo, timeoutMin) {
   const deadline = Date.now() + timeoutMin * 60_000;
   // A build that fails leaves Playwright out: the last run's report must not pass for this one's.
   rmSync(reportFile, { force: true });
+  // The record of runs (e2e-runs.mjs) tells the lane's apart; e2e-full keeps what it finds.
+  process.env.AMO_E2E_KIND = "lane";
   const deps = await ensureDeps(studio, deadline);
   if (deps && deps.code !== 0) return { exit: deps.code, step: "npm ci", timedOut: deps.timedOut };
   let step = null;

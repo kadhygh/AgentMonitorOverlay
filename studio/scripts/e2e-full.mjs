@@ -51,6 +51,8 @@ function run(cmd, argv) {
 }
 
 function main(argv) {
+  // Its runs' record says how they were started (R5-16, e2e-runs.mjs); the lane's own run stays the lane's.
+  process.env.AMO_E2E_KIND ??= "full";
   // One run on the machine at a time (R3-13, scripts/e2e-lock.mjs): Playwright's global setup waits for it.
   const { args, stop } = lockArgs(argv);
   if (stop) {

@@ -6,6 +6,9 @@
 //   node scripts/e2e-timings.mjs [report.json] [--top 20]
 //   node scripts/e2e-timings.mjs --flaky [--since 14d]     which tests failed or passed on a retry, over many runs of
 //                                                          this machine (e2e-flaky.mjs; not from the report)
+//   node scripts/e2e-timings.mjs --runs [--since 7d]      every e2e run of this machine: how long in all, by folder and
+//                                                          by kind, and how long runs waited for one another (R5-16,
+//                                                          e2e-runs.mjs)
 //
 // A test's time is all its attempts (a retry runs it again); the run's time is the report's own (setup included).
 // With e2e-load.json beside the report (scripts/e2e-load-reporter.mjs) also each test's load: the CPU its processes
@@ -86,6 +89,16 @@ const min = (ms) => `${(ms / 60_000).toFixed(1)} min`;
 const pct = (part, all) => `${all ? ((part / all) * 100).toFixed(0) : 0}%`;
 
 function main(argv) {
+  if (argv.includes("--runs")) {
+    // Loaded only here, as e2e-flaky.mjs below.
+    import("./e2e-runs.mjs")
+      .then((m) => m.showRuns(argv))
+      .catch((err) => {
+        console.error(err.message);
+        process.exitCode = 1;
+      });
+    return;
+  }
   if (argv.includes("--flaky")) {
     // Loaded only here: it comes with e2e-lane.mjs, which imports this file.
     import("./e2e-flaky.mjs")

@@ -10,7 +10,7 @@
 // no sample. Windows only (the sampler is Win32); elsewhere it does nothing.
 // Which worker is which process: each worker loads the config, which notes its pid (workerPidDir).
 // Apart from the load, and on every system: at the end the tests that failed or passed only on a retry are added to this
-// machine's record (e2e-flaky.mjs).
+// machine's record (e2e-flaky.mjs), and the run itself to its record of runs (e2e-runs.mjs, R5-16).
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,8 +18,10 @@ import { availableParallelism, constants, setPriority, tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recordFlaky } from "./e2e-flaky.mjs";
+import { recordRun } from "./e2e-runs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const REPO = resolve(HERE, "..", "..");
 export const SAMPLE_MS = 500;
 
 /** Where a run's workers note their pids: one file per worker index, under the runner's pid. */
@@ -127,9 +129,10 @@ export class LoadBook {
 }
 
 export default class LoadReporter {
-  /** options.flakyFile: another record file than this machine's. */
+  /** options.flakyFile, options.runsFile: other record files than this machine's. */
   constructor(options = {}) {
     this.flakyFile = options.flakyFile;
+    this.runsFile = options.runsFile;
     this.suite = null;
     this.book = new LoadBook();
     this.results = [];
@@ -190,9 +193,10 @@ export default class LoadReporter {
     if (t) this.results.push({ ...t, ms: result.duration, status: result.status });
   }
 
-  onEnd() {
+  onEnd(result) {
     this.writeLoad();
     recordFlaky(this.suite, { file: this.flakyFile });
+    recordRun({ suite: this.suite, status: result?.status, repo: REPO, ...(this.runsFile ? { file: this.runsFile } : {}) });
   }
 
   writeLoad() {

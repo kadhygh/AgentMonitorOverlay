@@ -237,6 +237,8 @@ function main(argv) {
     console.error(stop);
     process.exit(1);
   }
+  // Its runs' record says how they were started (R5-16, e2e-runs.mjs); Playwright inherits the environment.
+  process.env.AMO_E2E_KIND = "related";
   // Below normal (AGENTS.md: a normal-priority run makes the desktop lag); the build and Playwright inherit it.
   try {
     setPriority(constants.priority.PRIORITY_BELOW_NORMAL);
