@@ -21,7 +21,8 @@
 
 - 命令：`toolCall.name` 是 `run_command`，`kind` 是 `execute`，原文在 `rawInput.CommandLine`；没有工作目录，每条都在会话的项目文件夹里新开 PowerShell 5.1 跑（`Set-Location` 不留到下一条）。连 `Get-ChildItem … | Select-Object Name` 也来问。
 - 读文件：`read_file`，`kind` 是 `read`，路径在 `rawInput.Path`。项目外的（文本、图片）来问；临时目录、brain 目录、agy 自带的技能没问（默认账号）。数据库里 brain 的审批多半来自加的账号（`--gemini-dir` 加链接），没试。
-- 子 agent（invoke_subagent、run_workflow 里的）的命令和读文件也在父会话上来问，`toolCallId` 是 `<agentId>:call_…`；不答就一直等，别的 agent 照跑。
+- 子 agent（invoke_subagent、run_workflow 里的）的命令和读文件也在父会话上来问，`toolCallId` 是 `<agentId>:call_…`；不答就一直等，别的 agent 照跑。agentId 是 agy 自己生成的会话 id（看到的都是 UUID，invoke_subagent 的参数是 Prompt、Role、TypeName、Workspace），但子 agent 不一定在父会话的目录里跑：agy 1.5.27 的 invoke_subagent 有 `Workspace`（inherit、branch 另起一份克隆、share），工作流里 `agent(workspace=…)` 一样，请求里又不带 Cwd（12-09 复审时查）。
+- 工作流的 `Args`：agy 自带的 run-workflow 说明写的是「设成 JSON 对象，脚本里当 `args` 字典读」，不拼成命令行。工作流脚本在 `Cwd` 里跑，不给就在会话的第一个工作区。
 - `run_workflow` 每次开始都来问（`kind` 是 other）。参数（agy 1.5.27 程序里写的）：`Description`、`Script`（现写的 Python）或 `ScriptPath`（脚本文件），`Cwd`、`Args`、`WaitMsBeforeAsync`。领队 12-09 查了小蝴蝶：启动过 19 次，全是 `ScriptPath`，两个脚本（run_batch_workflow.py 11 次、run_v2_surgery_workflow.py 8 次）。所以 `ScriptPath` 能存规则，见规则 9。
 
 ## 规则
@@ -36,13 +37,13 @@
 2. 拼起来的（`&&`、`||`、`;`、`|`、换行）拆开，每段都有规则允许才放行。项目目录以内的 `cd` 不用规则。
 3. 拆不清就问：变量、子命令、脚本块、写文件的重定向、前置环境变量、引号没配对，bash 里引号外的通配符 `* ? [ {`（审查 12-09：先建一个叫 `--pre=python` 的文件，`rg TODO *` 展开后就成了参数）。Bash、PowerShell 各一套拆法；不知道是哪种 shell 时，两套结果一样才算。
 4. 能跑任意代码的只能「一字不差」：python、node、pwsh、cmd、bash、npx，还有会跑项目脚本的 npm、pnpm、dotnet、make、cargo，以及 xargs、env、ForEach-Object 这类替别人跑命令的。python、node、bash、ruby、perl 还可以存「脚本完整路径」：单双引号、正反斜杠算同一个脚本；脚本前面带解释器选项（`-i`、`-m`）、相对路径、带 `..` 的不算；`python -c`、`node -e`、从管道读的照旧只能一字不差，管道喂进去的要整条管道一样。PowerShell 不行（5.1 把后面的参数当代码）。审批卡默认提议这种，并写明 AI 能改这个脚本。脚本后面的参数里有 `& | < > ^ % "`、`~`、登录文件路径的不放行（审查 12-09：python 是 pyenv-win 那种 .cmd 包装时，cmd.exe 会把 `&` 当分隔符）。
-5. 看着只读、其实能写文件或跑程序的参数不放行（一张小表）：`git diff --output`、`--ext-diff`、`git -c`、`--config-env`、`rg --pre`、`find -exec` 等，git 的长参数缩写也算。这张表只是挡常见的，不是保证：卡片和设置页不写「这类参数照旧问」（审查 12-09）。放着登录信息、密钥的路径（`.ssh`、`.gemini` 除 brain 外、`.env`、`.config/gh` 这类命令行工具的登录、`Env:`、网络共享…，PowerShell 的 `-Path:值` 也看值）也不靠「参数随意」放行；参数里带 `~`、8.3 短名（`SSH~1`）的看不出路径通到哪，也不放行。PowerShell 下：cmdlet（「动词-名词」，动词在 Get-Verb 的表里；vue-tsc 这种按程序算）的参数带通配符，只有相对路径、不带 `..`、命令从项目里开始跑的才放行；程序的参数带 `* ?` 的不放行（MSYS、MinGW 编的程序自己展开），rg、git、gh 除外。
-   **卡片默认提议哪种**（审查 12-09：批一次 `sqlite3 x.db "select 1"`，提议成「sqlite3 …」，以后 `.shell calc` 也放行）：只有已知只读的程序（rg、cat、ls 这类，git 的 status/diff/log/show 等只读子命令，gh 的 view/list，动词是 Get、Select、Test、Measure 等的 cmdlet）默认提议「开头是这几个词」；别的默认「一字不差」，「开头是这几个词」排第二，旁边写明后果。
+5. 看着只读、其实能写文件或跑程序的参数不放行（一张小表）：`git diff --output`、`--ext-diff`、`git -c`、`--config-env`、`rg --pre`、`find -exec` 等，git 的长参数缩写也算。这张表只是挡常见的，不是保证：卡片和设置页不写「这类参数照旧问」（审查 12-09）。放着登录信息、密钥的路径（`.ssh`、`.gemini` 除 brain 外、`.env`、`.config/gh` 这类命令行工具的登录、`Env:`、网络共享…，PowerShell 的 `-Path:值` 也看值）也不靠「参数随意」放行；参数里带 `~`、8.3 短名（`SSH~1`）的看不出路径通到哪，也不放行；`\??\UNC\…` 这种 NT 写法的网络共享一样（复审 12-09）。参数里的路径经过链接、junction 的，跟到真实位置再看：通到登录信息、密钥的不放行，相对路径通出项目的也不放行，解不出来的问（复审 12-09：项目里一个链接指向 `~/.ssh`，`Get-Content link\id_*` 就读到了）。PowerShell 下：cmdlet（「动词-名词」，动词在 Get-Verb 的表里；vue-tsc 这种按程序算）的参数带通配符，只有命令从项目里开始跑、所有路径参数都是相对路径、不带 `..`、通配符只在最后一段的才放行（`-Filter id_*` 作用在旁边的 `-Path` 上，所以 `-Path` 也要在项目里），通配符挑得到的链接也要通不出去；程序的参数带 `* ?` 的不放行（MSYS、MinGW 编的程序自己展开），rg、git、gh 除外。Windows 里有同名程序的（find、sort、where、whoami、hostname、tree，它们的选项以 `/` 开头：`sort.exe /o 文件` 会写文件），参数以 `/` 开头的不放行，bash 里的 `/c/…` 路径也算（复审 12-09）。GNU 的 `date -s`、`hostname 新名字` 也不放行。
+   **卡片默认提议哪种**（审查 12-09：批一次 `sqlite3 x.db "select 1"`，提议成「sqlite3 …」，以后 `.shell calc` 也放行）：只有已知只读的程序（rg、cat、ls 这类，git 的 status/diff/log/show 等只读子命令，gh 的 view/list，按全名列的只读 cmdlet：Get-ChildItem、Get-Content、Select-String、Where-Object、Sort-Object、Test-Path 等）默认提议「开头是这几个词」（复审 12-09：sort 不在里面，Windows 的 sort.exe 能写文件；cmdlet 按动词认太宽，Format-Volume、Test-ComputerSecureChannel -Repair 都会改东西）；别的默认「一字不差」，「开头是这几个词」排第二，旁边写明后果。
 6. 「总是问我」优先，哪一段碰到都问。自带四组，能停用不能删：删文件、强推、丢掉没提交的改动（我加的，用户看过预览没提要去掉）、改系统设置。
-7. 只管命令、Gemini 读文件和 Gemini 跑工作流脚本；改文件、MCP、联网、要更多权限的照旧弹。「只读」「只做计划」的会话里不生效，Claude 和 Codex 的「帮我审批」里也不生效（到得了 AMO 的是审查那一层要问人的，12-09 领队定）。项目的规则，命令的工作目录也要在项目里（它的任何一个 worktree 都行）。模型给的路径（工作目录、读的文件、brain、cd 的目标）先挡网络共享、`\\?\`、`\\.\`、设备名（CON、NUL、COM1…），挡下的直接问人，不去碰它：Windows 一碰网络共享就会把登录凭据发过去（审查 12-09）。
-8. Gemini 读它自己这次对话的 `brain/<会话 id>` 目录直接放行，只限读；按真实路径（跟着链接）比，`..`、链接绕不出去，同在 `.gemini` 下的登录凭据不在里面。用的是会话所在账号的目录：用户平时用加的账号（`.gemini-accounts/<账号>`），brain 是链接也解到真实路径再比。子 agent 读它自己的 `brain/<agent id>` 同样放行。
-9. Gemini 的工作流：`run_workflow` 带 `ScriptPath` 的，存「这个工作流脚本」（完整路径，参数随意；按真实路径比，文件不在就问），卡片写明「这是工作流脚本，AI 能改它」。和「python 这个脚本」是两种规则，存了一种不放行另一种。现写的（`Script`）、`Script` 和 `ScriptPath` 都带的、请求里有别的不认识的参数的，照旧弹。带 `Cwd` 的，项目的规则要 `Cwd` 在项目里。
-10. 子 agent 的请求记在父会话名下：规则按父会话所在的项目算，审批记录里留子 agent 的 id。几个同时在等时，从一张卡存下的规则把其他同类一起放行。
+7. 只管命令、Gemini 读文件和 Gemini 跑工作流脚本；改文件、MCP、联网、要更多权限的照旧弹。「只读」「只做计划」的会话里不生效，Claude 和 Codex 的「帮我审批」里也不生效（到得了 AMO 的是审查那一层要问人的，12-09 领队定）。项目的规则，命令的工作目录也要在项目里（它的任何一个 worktree 都行）。模型给的路径（工作目录、读的文件、brain、cd 的目标）先挡网络共享、`\\?\`、`\\.\`、`\??\`、设备名（CON、NUL、COM1…），挡下的直接问人，不去碰它：Windows 一碰网络共享就会把登录凭据发过去（审查 12-09）。
+8. Gemini 读它自己这次对话的 `brain/<会话 id>` 目录直接放行，只限读；按真实路径（跟着链接）比，`..`、链接绕不出去，同在 `.gemini` 下的登录凭据不在里面。用的是会话所在账号的目录：用户平时用加的账号（`.gemini-accounts/<账号>`），brain 是链接也解到真实路径再比。子 agent 读 brain 照旧问（复审 12-09：子 agent 的 id 从 toolCallId 来，查不清模型能不能左右它，就不拿它当凭据）。
+9. Gemini 的工作流：`run_workflow` 带 `ScriptPath` 的，存「这个工作流脚本」（完整路径，参数随意；按真实路径比，文件不在就问），卡片写明「这是工作流脚本，AI 能改它」。和「python 这个脚本」是两种规则，存了一种不放行另一种。现写的（`Script`）、`Script` 和 `ScriptPath` 都带的、请求里有别的不认识的参数的，照旧弹。带 `Cwd` 的，项目的规则要 `Cwd` 在项目里。`Args` 只认 JSON 对象（脚本当字典读，里面写什么都是数据）；是字符串、列表的照旧弹（复审 12-09）。
+10. 子 agent 来问的（Gemini 的 `<agentId>:call_…`）不用规则，每次弹给人，卡上也不能存规则（复审 12-09 领队定：子 agent 可能在另一份克隆里跑，请求里不带工作目录，算不出该用哪个项目的规则；没有工作目录就问）。主会话的请求照旧按规则。
 
 **存在 Studio 数据库**，两张新表（迁移 31）：规则；审批记录（命令全文、谁批的、哪条规则，留 30 天）。不放 JSON 文件：「可写」下改文件不问，AI 顺手就能改。自带四组的开关放 kv（`permissions.groups-off`）。
 
@@ -96,6 +97,7 @@
 - **防误操作，不防有意绕过**：AI 能改文件，就能改测试脚本，再跑你放行过的那条 `npm test`。
 - AI 有命令行时，用的是你的 Windows 账号，能读 Host 的令牌去调接口。「不能加规则」指的是没给它这个工具。
 - 拆错会误放行，所以只认简单写法；代价是有些无害的命令还会弹。
+- **登录文件按名字和真实位置认，不看程序会递归读到哪**（复审 12-09 时想到，没改）：放行过 `rg` 时，`rg --hidden token C:/Users/你` 会搜到 `.ssh` 里的东西；路径本身不是登录文件，参数里也没有链接。要挡得把「项目外的目录 + 递归」也算进来，代价是读项目外资料的常用命令都要弹。PowerShell 5.1 的 `Get-ChildItem -Recurse` 会走进项目里的 junction，通配符只在最后一段时查得到这一层的链接，更深的查不到。
 - **git 的设置和钩子**（审查 12-09）：git 会照 `.git/config`（`core.pager`、`core.fsmonitor`、`diff.external`、带 `!` 的别名）和 `.git/hooks/` 跑别的程序。AI 能写这些文件时，放行过的 `git status` 就会跑它写进去的东西。卡片上存 git 的规则、设置页加 git 的规则时都写一句。命令里带 `-c`、`--config-env`、前置的 `GIT_*` 环境变量（bash 的 `X=1 git`、PowerShell 的 `$env:`）本来就问。各家写 `.git/` 时会不会弹审批：
   - Claude「自动接受编辑」：**会弹**（12-09 用真的 Claude Code 加假模型试：项目里的文件直接写，`.git/hooks/pre-commit` 弹卡；测试 `claude-runtime.integration.test.ts`「what writing into .git asks」）。没试 Edit 改已有的 `.git/config`。
   - Codex「工作区可写」：官方文档写沙箱里 `.git` 是只读的；本机没试。「逐条询问」「需要时询问」不进沙箱，没查。

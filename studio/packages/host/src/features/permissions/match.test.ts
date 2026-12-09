@@ -23,8 +23,8 @@ const RULES = [
   rule("prefix", "gh release", "ask"),
   rule("exact", "gh --repo x release create"),
 ];
-const run = (command: string, shell: PermissionShell | null, rules = RULES) =>
-  matchCommand(command, { shell, rules, groups: new Set(ASK_GROUPS.map((g) => g.id)), cwd: "G:/book", inside: (p) => /^g:[\\/]book(?:[\\/]|$)/i.test(p) });
+const PLACE = { cwd: "G:/book", inside: (p: string) => /^g:[\\/]book(?:[\\/]|$)/i.test(p) };
+const run = (command: string, shell: PermissionShell | null, rules = RULES) => matchCommand(command, { shell, rules, groups: new Set(ASK_GROUPS.map((g) => g.id)), ...PLACE });
 
 const B = "bash" as const;
 const P = "powershell" as const;
@@ -109,6 +109,10 @@ describe("looks like it, and is asked", () => {
     ["vue-tsc 'a&calc'", P], ["vue-tsc '%PATH%'", P],
     // git's settings from the environment or the command line.
     ["$env:GIT_EXTERNAL_DIFF='x'; git diff", P], ["GIT_DIR=x git log", B], ["git -c core.pager=x log", B], ["git --config-env=core.pager=X diff", B], ["git diff --config-env=x=y", B],
+    // The re-review of 2026-12-09. Windows' namesakes take options starting with / (sort.exe /o writes a file).
+    ["sort.exe /o C:/Users/a/Documents/WindowsPowerShell/profile.ps1 notes.txt", P], ["sort /output x notes.txt", P], ["find /v x a.txt", P], ["find /c/Users/a -name x", B],
+    // NT's own names for a share; a cmdlet's wildcard beside a path elsewhere (-Filter applies to it).
+    ["rg x \\??\\UNC\\attacker\\s", P], ["rg x --file=\\??\\UNC\\host\\s", P], ["Get-ChildItem C:/Users/a -Recurse -Filter id_*", P], ["Get-ChildItem -Path:C:/Users/a -Filter *.key", P],
   ];
   it.each(cases)("%s (%s)", (command, shell) => expect(run(command, shell)).toMatchObject({ allowed: false }));
 
@@ -136,12 +140,12 @@ describe("what can be saved", () => {
 
   const proposed = (command: string, shell: PermissionShell | null) => {
     const v = run(command, shell, []);
-    return v.allowed ? [] : proposalsFor(v.missing, v.shell).map((p) => p.choices.map((c) => `${c.kind}: ${c.text}`));
+    return v.allowed ? [] : proposalsFor(v.missing, v.shell, PLACE).map((p) => p.choices.map((c) => `${c.kind}: ${c.text}`));
   };
   it("suggests the script first, then the command's first words, then the exact command", () => {
     expect(proposed('python "G:\\book\\scripts\\check_chapter.py" ch1', P)).toEqual([[`script: python "${CHECK}"`, 'exact: python "G:\\book\\scripts\\check_chapter.py" ch1']]);
     expect(proposed("python /g/book/scripts/check_chapter.py ch1", B)).toEqual([[`script: python "g:/book/scripts/check_chapter.py"`, "exact: python /g/book/scripts/check_chapter.py ch1"]]);
-    expect(proposed("git diff --stat | sort", B)).toEqual([["prefix: git diff", "exact: git diff --stat"], ["prefix: sort", "exact: sort"]]);
+    expect(proposed("git diff --stat | sort", B)).toEqual([["prefix: git diff", "exact: git diff --stat"], ["exact: sort", "prefix: sort"]]);
     expect(proposed("echo x | python -", B)).toEqual([["prefix: echo", "exact: echo x"], ["exact: echo x | python -"]]);
     expect(proposed("git diff --output=x", B)).toEqual([["exact: git diff --output=x"]]);
     expect(proposed("rm x", B)).toEqual([]);
@@ -149,17 +153,17 @@ describe("what can be saved", () => {
 
   it("suggests 一字不差 first for a program not known to only read, with a note; git's with a note on its settings", () => {
     const v = run('sqlite3 x.db "select 1"', B, []);
-    const parts = v.allowed ? [] : proposalsFor(v.missing, v.shell);
+    const parts = v.allowed ? [] : proposalsFor(v.missing, v.shell, PLACE);
     expect(parts[0]!.choices.map((c) => c.kind)).toEqual(["exact", "prefix"]);
     expect(parts[0]!.choices[1]!.note).toContain("不在 Studio 认得的只读程序里");
-    for (const command of ["aws s3 ls", "explorer x.exe", "winget list", "Remove-Variable x"]) {
+    for (const command of ["aws s3 ls", "explorer x.exe", "winget list", "Remove-Variable x", "Format-Volume -DriveLetter D", "Test-ComputerSecureChannel -Repair", "Get-Credential", "sort notes.txt"]) {
       const w = run(command, P, []);
-      expect(w.allowed ? [] : proposalsFor(w.missing, w.shell)[0]?.choices[0]?.kind, command).not.toBe("prefix");
+      expect(w.allowed ? [] : proposalsFor(w.missing, w.shell, PLACE)[0]?.choices[0]?.kind, command).not.toBe("prefix");
     }
     const g = run("git status", B, []);
-    expect((g.allowed ? [] : proposalsFor(g.missing, g.shell))[0]!.choices.every((c) => c.note?.includes(".git/hooks"))).toBe(true);
+    expect((g.allowed ? [] : proposalsFor(g.missing, g.shell, PLACE))[0]!.choices.every((c) => c.note?.includes(".git/hooks"))).toBe(true);
     const r = run("Get-ChildItem src", P, []);
-    expect((r.allowed ? [] : proposalsFor(r.missing, r.shell))[0]!.choices[0]).toEqual({ kind: "prefix", text: "Get-ChildItem" });
+    expect((r.allowed ? [] : proposalsFor(r.missing, r.shell, PLACE))[0]!.choices[0]).toEqual({ kind: "prefix", text: "Get-ChildItem" });
   });
 });
 
@@ -206,7 +210,28 @@ describe("projects and folders", () => {
       expect(realKey(p), p).toBeNull();
     }
     expect(remotePath("C:/proj/console.md")).toBe(false);
+    // NT's own names (the re-review of 2026-12-09): \??\UNC\host\s is a share.
+    for (const p of ["\\??\\UNC\\host\\s", "\\??\\C:\\x", "/??/UNC/host/s"]) expect(remotePath(p), p).toBe(true);
     expect(matchRead("\\\\host\\share\\a.md", [rule("read", root)])).toBeNull();
+  });
+
+  it("a link in the project is followed: to login files, or out of it, it is asked (the re-review of 2026-12-09)", () => {
+    const proj = join(root, "proj");
+    mkdirSync(join(proj, "docs"), { recursive: true });
+    mkdirSync(join(root, "home", ".ssh"), { recursive: true });
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "home", ".ssh", "config"), "x");
+    writeFileSync(join(proj, "docs", "a.md"), "x");
+    symlinkSync(join(root, "home", ".ssh"), join(proj, "keys"), "junction");
+    symlinkSync(join(root, "elsewhere"), join(proj, "out"), "junction");
+    symlinkSync(join(proj, "docs"), join(proj, "docs2"), "junction");
+    const key = projectKey(proj)!;
+    const ctx = { shell: P, rules: RULES, groups: new Set<string>(), cwd: proj, inside: (p: string) => inProject(p, key) };
+    for (const c of ["Get-Content keys\\id_*", "Get-Content keys/config", "Get-Content -Path:keys/config", "Get-Content k*", "Get-ChildItem out\\*.md", "Get-Content *\\a.md", "rg x keys", "rg x out", "cat keys/config", `python "${CHECK}" keys/config`])
+      expect(matchCommand(c, c.startsWith("python") ? { ...ctx, rules: [rule("script", `python "${CHECK}"`)] } : ctx), c).toMatchObject({ allowed: false });
+    for (const c of ["Get-Content docs2/a.md", "Get-Content docs\\*.md", "Get-Content docs2\\*.md", "Get-ChildItem *.md", "Get-Content d*", "rg x docs2", "Get-Content gone/x"]) expect(matchCommand(c, ctx), c).toMatchObject({ allowed: true });
+    // The same link by its full path: still login files.
+    expect(matchCommand(`Get-Content ${join(proj, "keys", "config")}`, ctx)).toMatchObject({ allowed: false });
   });
 
   it("读文件夹: only what is really in it, and no login files", () => {

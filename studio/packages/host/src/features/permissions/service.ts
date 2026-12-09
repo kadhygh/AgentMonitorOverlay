@@ -110,7 +110,7 @@ export class PermissionsFeature extends Feature {
   private record(ask: ApprovalAsk, state: string, rules: PermissionRuleRef[]): void {
     const at = new Date().toISOString();
     this.store.transaction(() => {
-      this.store.addPermissionLog({ sessionId: ask.sessionId, at, kind: ask.kind, text: ask.text, ...(ask.agent ? { agent: ask.agent } : {}), state, by: rules.length ? "rule" : "person", rules }, new Date(Date.now() - LOG_DAYS * 86_400_000).toISOString());
+      this.store.addPermissionLog({ sessionId: ask.sessionId, at, kind: ask.kind, text: ask.text, state, by: rules.length ? "rule" : "person", rules }, new Date(Date.now() - LOG_DAYS * 86_400_000).toISOString());
       for (const { id } of rules) {
         const rule = this.store.listPermissionRules().find((r) => r.id === id);
         if (rule) this.store.putPermissionRule({ ...rule, used: rule.used + 1, lastUsedAt: at, lastText: ask.text.slice(0, 500) });
@@ -219,7 +219,7 @@ export class PermissionsFeature extends Feature {
     const ask = this.waiting.get(keyOf(sessionId, approvalId));
     const projects = this.projects();
     const no = (why: string): PermissionProposal => ({ project: null, projects, parts: [], why });
-    if (!ask) return no("这个请求不能存成规则（只有普通命令、读文件和写在文件里的工作流脚本可以；在别的电脑上跑的任务，规则在那台电脑上加）");
+    if (!ask) return no("这个请求不能存成规则（只有普通命令、读文件和写在文件里的工作流脚本可以；Gemini 子 agent 来问的每次都问；在别的电脑上跑的任务，规则在那台电脑上加）");
     if (!this.writable(sessionId)) return no("只读和只做计划的会话里，规则不生效");
     const key = this.placeOf(ask).project;
     const project = projects.find((p) => p.key === key) ?? null;
@@ -235,7 +235,8 @@ export class PermissionsFeature extends Feature {
     }
     const v = this.match(ask);
     if (v.allowed) return no("已经有规则允许它了，直接点批准");
-    const parts = proposalsFor(v.missing, v.shell);
+    const cwd = this.placeOf(ask).cwd;
+    const parts = proposalsFor(v.missing, v.shell, { cwd, inside: (p) => !!key && inProject(p, key) });
     if (!parts.length) return no(v.missing.length ? "这条命令存不成规则：能跑任意代码，或者带着会写文件、放着密钥的参数" : `${v.why}，存不成规则`);
     return { project, projects, parts };
   }

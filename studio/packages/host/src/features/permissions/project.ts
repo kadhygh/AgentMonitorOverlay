@@ -6,13 +6,14 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 // by running git: this is asked at every approval.
 
 /**
- * A network share (`\\host\share`, `//host`), a `\\?\` or `\\.\` path, or a device name (CON, NUL, COM1…): looking at it
- * on disk would already reach out (Windows sends the person's NTLM credentials to the host) before anyone saw the card
- * (the review of 2026-12-09). Paths a model wrote are checked with this before any fs call; what it catches is asked.
+ * A network share (`\\host\share`, `//host`), a `\\?\`, `\\.\` or `\??\` path (NT's own names: `\??\UNC\host\s` is a
+ * share too, the re-review of 2026-12-09), or a device name (CON, NUL, COM1…): looking at it on disk would already reach
+ * out (Windows sends the person's NTLM credentials to the host) before anyone saw the card (the review of 2026-12-09).
+ * Paths a model wrote are checked with this before any fs call; what it catches is asked.
  */
 export function remotePath(path: string): boolean {
   const p = path.trim().replace(/\\/g, "/");
-  if (/^\/\//.test(p) || /^\/[?.]\//.test(p)) return true;
+  if (/^\/\//.test(p) || /^\/[?.]+\//.test(p)) return true;
   return p.split("/").some((part) => /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?:\.[^/]*)?$/i.test(part.replace(/[ .]+$/, "")));
 }
 

@@ -1277,19 +1277,17 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     const given = (JSON.parse(live.mcpKey || "[]") as Array<[string, unknown]>).map(([name]) => name);
     const amoTool = amoToolOf(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId), otherServers(this.accounts.geminiDirOf(live.account), given));
     if (allow && amoTool && !(PROMPTED_WRITE_TOOLS as readonly string[]).includes(amoTool)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
-    // 审批规则 (R5-3): what it reads of its own conversation's folder (a sub-agent: of its own), unasked; a command or
-    // another read, by the rules.
-    const ask = agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
-    const agent = agentOf(p.toolCall?.toolCallId);
-    if (allow && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), agent ?? live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
+    // 审批规则 (R5-3): what it reads of its own conversation's folder, unasked; a command or another read, by the rules.
+    // A sub-agent's request neither (rule-ask.ts agentOf): it is put to the person.
+    const ask = agentOf(p.toolCall?.toolCallId) ? null : agyAsk(p.toolCall, live.transcript.saidOf(p.toolCall?.toolCallId));
+    if (allow && ask?.kind === "read" && ownBrainFile(ask.path, this.accounts.geminiDirOf(live.account), live.acpId)) return { outcome: { outcome: "selected", optionId: allow.optionId } };
     const shown = live.transcript.approvalText(p.toolCall?.toolCallId, p.toolCall);
     const approvalId = newId("ap");
     if (allow && agyPermissionMode(this.store.getSession(sessionId)?.options.permission).skip) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, detail: "完全访问：Studio 已直接同意", state: "accepted" }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
-    // A sub-agent's request: the parent session's project counts (it is put to the parent), its id goes into the log.
-    const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(ask.kind === "workflow" && ask.cwd ? { cwd: ask.cwd } : {}), ...(agent ? { agent } : {}) }) : null;
+    const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(ask.kind === "workflow" && ask.cwd ? { cwd: ask.cwd } : {}) }) : null;
     if (allow && rules) {
       this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, ...(shown.detail ? { detail: shown.detail } : {}), state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };

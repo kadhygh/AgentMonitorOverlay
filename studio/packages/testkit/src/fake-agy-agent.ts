@@ -7,6 +7,7 @@
 //                       updater switch and whether a GEMINI_/GOOGLE_ variable reached it
 //   [[ask: CMD]]        a command that asks first (unless skipped): allowed → it runs, rejected → it fails
 //   [[read: PATH]]      reading PATH as agy asks for a file outside the project ({brain}: $FAKE_AGY_BRAIN/<session id>)
+//   [[sub-read: PATH]]  the same asked by a sub-agent that gives the session's id as its own
 //   [[run-workflow: P]] run_workflow of the script file P (ScriptPath, Args that differ every time): asks first
 //   [[sub-asks: CMD]]   two sub-agents ask at once for `CMD 1` and `CMD 2` (toolCallId `<agent id>:call_…`)
 //   [[edit: PATH]]      an edit of PATH: asks in mode default, runs unasked in accept-edits or when skipped; refused in plan
@@ -235,11 +236,13 @@ async function prompt(params: { sessionId: string; prompt: Array<{ type: string;
       reply(QUOTA_LINE);
       return { stopReason: "end_turn" };
     }
-  } else if (/\[\[read: (.+?)\]\]/.test(text)) {
+  } else if (/\[\[(sub-)?read: (.+?)\]\]/.test(text)) {
     // As agy 1.5.23 asks to read a file outside the project (2026-12-09, R5-3); a path with {brain} reads this
-    // conversation's own folder under $FAKE_AGY_HOME's antigravity-cli/brain.
-    const path = /\[\[read: (.+?)\]\]/.exec(text)![1]!.replace("{brain}", join(process.env.FAKE_AGY_BRAIN ?? "", a.id).replace(/\\/g, "/"));
-    const call = { toolCallId: randomUUID(), name: "read_file", args: { Path: path }, title: `File ${path}`, kind: "read", status: "pending", locations: [{ path }], rawInput: { Path: path } };
+    // conversation's own folder under $FAKE_AGY_HOME's antigravity-cli/brain. sub-read: a sub-agent asks it, with the
+    // parent's conversation id as its own (toolCallId `<id>:call_…`).
+    const [, sub, said] = /\[\[(sub-)?read: (.+?)\]\]/.exec(text)!;
+    const path = said!.replace("{brain}", join(process.env.FAKE_AGY_BRAIN ?? "", a.id).replace(/\\/g, "/"));
+    const call = { toolCallId: sub ? `${a.id}:call_1` : randomUUID(), name: "read_file", args: { Path: path }, title: `File ${path}`, kind: "read", status: "pending", locations: [{ path }], rawInput: { Path: path } };
     update(a.id, { sessionUpdate: "tool_call", ...call });
     const ok = skip || (await permitted(a.id, call));
     update(a.id, { sessionUpdate: "tool_call_update", toolCallId: call.toolCallId, status: ok ? "completed" : "failed" });

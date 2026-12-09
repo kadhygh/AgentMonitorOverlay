@@ -44,12 +44,21 @@ export function agyAsk(request: Said | undefined, earlier: Said | undefined): Ag
     if (typeof path !== "string" || (cwd !== undefined && typeof cwd !== "string")) return null;
     if (Object.keys(input).some((k) => !WORKFLOW_FIELDS.has(k)) || (args && Object.keys(args).some((k) => !WORKFLOW_FIELDS.has(k)))) return null;
     if ((args?.ScriptPath !== undefined && args.ScriptPath !== path) || (args?.Cwd !== undefined && args.Cwd !== cwd)) return null;
+    // Args reach the script as its `args` dict (agy's own run-workflow skill, 2026-12-09), not on a command line: a JSON
+    // object is data whatever it holds. Anything else in Args (a string, a list) is not that: asked.
+    const data = (v: unknown) => v === undefined || (typeof v === "object" && v !== null && !Array.isArray(v));
+    if (!data(input.Args) || !data(args?.Args) || (args?.Args !== undefined && input.Args !== undefined && JSON.stringify(args.Args) !== JSON.stringify(input.Args))) return null;
     return { kind: "workflow", path, ...(cwd ? { cwd } : {}) };
   }
   return null;
 }
 
-/** A sub-agent's request comes to its parent session with toolCallId `<agent id>:call_…` (seen 2026-12-09). */
+/**
+ * A sub-agent's request comes to its parent session with toolCallId `<agent id>:call_…` (seen 2026-12-09). Such a
+ * request is asked, rules or not (the re-review of 2026-12-09): a sub-agent may run in a folder of its own (agy 1.5.27's
+ * invoke_subagent takes Workspace "branch" or "share", and a workflow's agent() workspace= the same) and its requests
+ * say no Cwd, so which project's rules would count cannot be told; nor could its id be checked as the one agy gave it.
+ */
 export function agentOf(toolCallId: string | undefined): string | undefined {
   const m = /^(.+):call_[^:]*$/.exec(toolCallId ?? "");
   return m?.[1];

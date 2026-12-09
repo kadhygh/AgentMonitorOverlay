@@ -40,9 +40,17 @@ describe("agyAsk", () => {
       { ...FLOW.rawInput, Interpreter: "x" },
       { ...FLOW.rawInput, ScriptPath: 1 },
       { ...FLOW.rawInput, Cwd: 1 },
+      // Args are the script's `args` dict: anything but a JSON object is not that (the re-review of 2026-12-09).
+      { ...FLOW.rawInput, Args: "--chapter 1 & calc" },
+      { ...FLOW.rawInput, Args: ["a", "b"] },
+      { ...FLOW.rawInput, Args: null },
     ])
       expect(agyAsk({ ...FLOW, args: undefined, rawInput: input } as never, undefined)).toBeNull();
     expect(agyAsk({ ...FLOW, args: { ...FLOW.args, ScriptPath: "G:/n/other.py" } }, undefined)).toBeNull();
+    expect(agyAsk({ ...FLOW, args: { ...FLOW.args, Args: { a: 2 } } }, undefined)).toBeNull();
+    // What an object holds is data: shell characters in it are the script's to read.
+    const data = { ...FLOW.rawInput, Args: { note: 'a & b | "c" %PATH%' } };
+    expect(agyAsk({ ...FLOW, args: data, rawInput: data }, undefined)).toEqual({ kind: "workflow", path: "G:/n/scripts/run_batch_workflow.py" });
     expect(agyAsk({ ...FLOW, kind: "execute" }, undefined)).toBeNull();
   });
 

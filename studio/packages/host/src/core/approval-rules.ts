@@ -14,8 +14,6 @@ export interface ApprovalAsk {
   shell: PermissionShell | null;
   /** Where the command starts, when the runtime says; else the session's project folder. */
   cwd?: string;
-  /** A sub-agent's request, put to its parent session (Gemini: toolCallId `<agent id>:call_…`): which one, for the log. */
-  agent?: string;
 }
 
 /** The rules that let it through, or null: ask the person. Never throws. */

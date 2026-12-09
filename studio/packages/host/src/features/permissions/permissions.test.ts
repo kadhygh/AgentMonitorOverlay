@@ -94,8 +94,8 @@ describe("审批规则", () => {
     expect(service.permissions.state().rules[0]).toMatchObject({ used: 1, lastText: long.slice(0, 500) });
   });
 
-  it("a 工作流脚本 rule and a python one of the same file are two things; a sub-agent's request is logged with it", async () => {
-    const { store, service, session, a, ask, save } = setup();
+  it("a 工作流脚本 rule and a python one of the same file are two things", async () => {
+    const { service, session, a, ask, save } = setup();
     const s = session(a.id);
     const flow = join(a.path, "scripts", "run_batch_workflow.py").replace(/\\/g, "/");
     mkdirSync(join(a.path, "scripts"));
@@ -121,9 +121,6 @@ describe("审批规则", () => {
     expect(ask(s, `python "${flow}" ch1`, { shell: "powershell" })).toBeNull();
     await expect(save({ kind: "workflow", text: "scripts/run_batch_workflow.py" })).rejects.toThrow("完整路径");
     await expect(save({ kind: "workflow", text: flow, effect: "ask" })).rejects.toThrow("只能是允许");
-
-    workflow(flow, { agent: "27b93cc1" });
-    expect(store.listPermissionLog().at(-1)).toMatchObject({ kind: "workflow", agent: "27b93cc1", by: "rule" });
   });
 
   it("saves all or none, and refuses what it would never let through", async () => {

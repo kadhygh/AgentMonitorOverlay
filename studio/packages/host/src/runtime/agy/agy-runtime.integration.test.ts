@@ -167,6 +167,11 @@ describe("agy runtime", () => {
     let card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
     await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
     await idle(host, s.id);
+    // A sub-agent reading it, even one giving this conversation's id as its own: asked (the re-review of 2026-12-09).
+    await send(host, s.id, "[[sub-read: {brain}/draft.md]]");
+    card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
+    await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
+    await idle(host, s.id);
 
     // A file outside the project: saved as 「读这个文件夹」 from the card, then the next one in it goes through.
     const docs = join(root, "docs");
@@ -180,23 +185,23 @@ describe("agy runtime", () => {
     await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...offer.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: card.approvalId } });
     await idle(host, s.id);
     await send(host, s.id, `[[read: ${join(docs, "b.md").replace(/\\/g, "/")}]]`);
-    expect(await lastReply(host, s.id, 5)).toMatch(/^MOCK-AGY: read .*b\.md$/);
+    expect(await lastReply(host, s.id, 6)).toMatch(/^MOCK-AGY: read .*b\.md$/);
 
     // A script with any arguments, as the person's chapters are checked.
     const script = join(root, "ws", "scripts", "check_chapter.py").replace(/\\/g, "/");
     await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "script", text: `python "${script}"`, project: null }] });
     for (const [n, arg] of ["ch1", "ch2 --fix"].entries()) {
       await send(host, s.id, `[[ask: python "${script}" ${arg}]]`);
-      expect(await lastReply(host, s.id, 6 + n)).toBe(`MOCK-AGY: ran python "${script}" ${arg}`);
+      expect(await lastReply(host, s.id, 7 + n)).toBe(`MOCK-AGY: ran python "${script}" ${arg}`);
     }
     const ruled = (await items(host, s.id)).filter((i) => i.type === "approval" && i.state === "accepted");
     expect(ruled.map((i) => (i.type === "approval" ? i.rules?.[0]?.label : null))).toEqual([undefined, `读 ${docs.replace(/\\/g, "/")}`, `python "${script}" …`, `python "${script}" …`]);
     // Not the script: asked.
     await send(host, s.id, `[[ask: python -c "print(1)"]]`);
     await until(() => items(host, s.id), (l) => pendingOf(l).length === 1);
-  });
+  }, 30_000);
 
-  it("审批规则 (R5-3): a workflow script file by its own rule, not by python's; one rule lets two waiting sub-agents through, logged by agent", async () => {
+  it("审批规则 (R5-3): a workflow script file by its own rule, not by python's; sub-agents asked whatever the rules", async () => {
     const host = await boot();
     const pendingOf = (l: SessionItem[]) => l.filter((i): i is Extract<SessionItem, { type: "approval" }> => i.type === "approval" && i.state === "pending");
     const s = await start(host, "你好");
@@ -225,16 +230,16 @@ describe("agy runtime", () => {
     await call(host, "POST", `/api/approvals/${card.approvalId}`, { sessionId: s.id, decision: "decline" });
     await idle(host, s.id);
 
-    // Two sub-agents ask at once; the rule saved from the first card lets the other through too.
+    // Two sub-agents ask for what a rule allows: both asked (the re-review of 2026-12-09: a sub-agent may run in a folder
+    // of its own, and its request does not say which), and nothing to save from their cards.
+    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", kind: "prefix", text: "Get-ChildItem", project: null }] });
     await send(host, s.id, "[[sub-asks: Get-ChildItem scripts]]");
     const both = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 2));
-    const sub = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${both[0]!.approvalId}/proposal`);
-    expect(sub.parts[0]!.choices[0]).toEqual({ kind: "prefix", text: "Get-ChildItem" });
-    await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...sub.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: both[0]!.approvalId } });
+    const sub = await call<{ parts: unknown[]; why?: string }>(host, "GET", `/api/sessions/${s.id}/approvals/${both[0]!.approvalId}/proposal`);
+    expect(sub).toMatchObject({ parts: [], why: expect.stringContaining("子 agent") });
+    for (const c of both) await call(host, "POST", `/api/approvals/${c.approvalId}`, { sessionId: s.id, decision: "accept" });
     expect(await lastReply(host, s.id, 5)).toBe("MOCK-AGY: sub-agents ran ran");
-    const log = host.service.store.listPermissionLog().filter((e) => e.text.startsWith("Get-ChildItem"));
-    expect(log.map((e) => [e.by, e.state, typeof e.agent])).toEqual(expect.arrayContaining([["person", "accepted", "string"], ["rule", "accepted", "string"]]));
-    expect(new Set(log.map((e) => e.agent)).size).toBe(2);
+    expect(host.service.store.listPermissionLog().filter((e) => e.text.startsWith("Get-ChildItem"))).toEqual([]);
   });
 
   it("lets AMO's own tools through, but asks for the writes the person approves first", async () => {
