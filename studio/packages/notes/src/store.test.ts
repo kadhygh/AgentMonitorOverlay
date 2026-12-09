@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { holdFile } from "@amo-studio/testkit";
 import { NotesStore } from "./store.js";
 
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -107,5 +108,27 @@ describe("NotesStore (the 便签 program's own files, 2026-10-23)", () => {
     expect(readdirSync(store.imagesDir)).toHaveLength(2);
     expect(store.settings().importedAt).not.toBeNull();
     expect(() => store.importFromStudio(input)).toThrow(/already imported/);
+  });
+
+  // Windows refuses to rename over a file any program has open (R5-5): an antivirus, the indexer.
+  it.runIf(process.platform === "win32")("pages and settings another program has open: saved once let go; held on, the error as it is and no temp file", async () => {
+    const home = temp();
+    const store = new NotesStore(home);
+    const pages = join(home, "data", "pages.json");
+    store.savePage("1", { text: "一" });
+    store.updateSettings({ safeNewlines: false });
+    for (const [file, save] of [[pages, () => store.savePage("1", { text: "二" })], [store.settingsFile, () => store.updateSettings({ safeNewlines: true })]] as const) {
+      const hold = await holdFile(file, 250);
+      save();
+      await hold.release();
+    }
+    expect(new NotesStore(home).scratchpad().pages[0]!.text).toBe("二");
+    expect(new NotesStore(home).settings().safeNewlines).toBe(true);
+
+    const hold = await holdFile(pages);
+    expect(() => store.savePage("1", { text: "三" })).toThrow(expect.objectContaining({ code: "EPERM", syscall: "rename" }));
+    await hold.release();
+    expect(store.scratchpad().pages[0]!.text).toBe("二");
+    expect(readdirSync(join(home, "data"))).toEqual(["pages.json"]);
   });
 });

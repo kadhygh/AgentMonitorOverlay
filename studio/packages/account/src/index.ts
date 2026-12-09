@@ -4,7 +4,7 @@
 //   资料 (the platform's 账号 page): fetchProfile(), updateProfile() (+ profileProblem()), with the account's key
 export * from "./paths.js";
 export * from "./json.js";
-// A file or folder another program has open for a moment: renamePatiently()
+// A file or folder another program has open for a moment: renamePatiently(), whileHeld() (sync, short)
 export * from "./rename.js";
 export * from "./dpapi.js";
 export * from "./account.js";

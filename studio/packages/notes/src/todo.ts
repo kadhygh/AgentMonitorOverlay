@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { writeFileWhole } from "@amo-studio/account";
 import { applyTodoOps, type TodoDevice, type TodoEntry, type TodoLink, type TodoOp, type TodoStatus, type TodoView } from "@amo-studio/protocol";
 
 // 待办's copy and its sync (2026-11-01, plans/done/todo.md). The lists live on the team server (the relay service's
@@ -99,10 +100,7 @@ export class TodoSync {
   }
 
   private write(): void {
-    mkdirSync(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.cache));
-    renameSync(tmp, this.file);
+    writeFileWhole(this.file, JSON.stringify(this.cache));
   }
 
   private info(): { server: string; name: string } | null {

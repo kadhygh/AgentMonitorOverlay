@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { writeFileWhole } from "@amo-studio/account";
 import {
   ATTACHMENT_MIMES,
   DEFAULT_SCRATCHPAD_SHORTCUT,
@@ -72,14 +73,6 @@ const scaleOk = (n: unknown): n is number => typeof n === "number" && Number.isF
 const keepOk = (n: unknown): n is number => (TODO_KEEP_CHOICES as readonly unknown[]).includes(n);
 const EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
 const IMAGE_ID = /^att-[0-9a-f-]{36}$/;
-
-/** Writes through a temporary file, so a crash never leaves half a file. */
-function writeAtomic(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, path);
-}
 
 function readJson(path: string): Record<string, unknown> | null {
   try {
@@ -154,7 +147,7 @@ export class NotesStore {
     }
     if (patch.importedAt !== undefined) next.importedAt = typeof patch.importedAt === "string" ? patch.importedAt : null;
     if (patch.workFolder !== undefined) next.workFolder = typeof patch.workFolder === "string" && patch.workFolder ? resolve(patch.workFolder) : null;
-    writeAtomic(this.settingsFile, JSON.stringify(next, null, 2));
+    writeFileWhole(this.settingsFile, JSON.stringify(next, null, 2));
     this.settingsCache = next;
     return next;
   }
@@ -189,7 +182,7 @@ export class NotesStore {
 
   private save(doc: StoredScratchpad): Scratchpad {
     const updatedAt = new Date().toISOString();
-    writeAtomic(this.pagesFile, JSON.stringify({ ...doc, updatedAt }, null, 2));
+    writeFileWhole(this.pagesFile, JSON.stringify({ ...doc, updatedAt }, null, 2));
     return visibleScratchpad(doc, updatedAt);
   }
 

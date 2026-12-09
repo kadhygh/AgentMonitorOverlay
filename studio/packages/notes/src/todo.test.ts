@@ -1,9 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { RelayClient, RelayStore, startRelayServer, type RelayServer } from "@amo-studio/relay";
 import { todoDeviceList, TODO_SHARED_LIST, type TodoView } from "@amo-studio/protocol";
+import { holdFile } from "@amo-studio/testkit";
 import { TodoSync, type TodoAccount } from "./todo.js";
 
 const cleanup: Array<() => unknown> = [];
@@ -181,5 +182,33 @@ describe("待办's copy and sync (2026-11-01)", () => {
     desk.sync.link("t_b00000000000002", { taskId: "task-2", taskTitle: "打包", boundAt: 2 });
     expect(Object.keys(desk.sync.view().links)).toEqual(["t_b00000000000002"]);
     expect(desk.sync.link("t_b00000000000002", null).links).toEqual({});
+  });
+
+  // Windows refuses to rename over a file any program has open (R5-5): the sync then said 连不上服务器.
+  it.runIf(process.platform === "win32")("its copy open in another program: written once let go and still 已同步; held on, the error as it is and no temp file", async () => {
+    const { server, store } = await relay();
+    cleanup.push(() => store.close(), () => server.close());
+    const key = (await new RelayClient(server.url).register("老戴", "pw-dai")).key;
+    const desk = device("d_desk000000000000000000", "台式机", () => ({ server: server.url, name: "老戴", key }));
+    const file = join(desk.home, "todo-cache.json");
+    const saved = () => Object.values((JSON.parse(readFileSync(file, "utf8")) as { accounts: Record<string, { items: unknown[]; queue: unknown[] }> }).accounts)[0]!;
+    await desk.sync.sync();
+    const change = await holdFile(file, 250);
+    desk.sync.change([{ op: "put", id: "t_c00000000000001", list: TODO_SHARED_LIST, text: "一", order: 0 }]);
+    // No timed sync: only the one asked for below.
+    desk.sync.stop();
+    await change.release();
+    expect(saved().queue).toHaveLength(1);
+    const during = await holdFile(file, 400);
+    await desk.sync.sync();
+    await during.release();
+    expect(desk.sync.view()).toMatchObject({ status: "synced", message: null, pending: 0 });
+    expect(saved()).toMatchObject({ queue: [], items: [{ text: "一" }] });
+
+    const on = await holdFile(file);
+    expect(() => desk.sync.change([{ op: "put", id: "t_c00000000000002", list: TODO_SHARED_LIST, text: "二", order: 1 }])).toThrow(expect.objectContaining({ code: "EPERM", syscall: "rename" }));
+    await on.release();
+    expect(saved().items).toHaveLength(1);
+    expect(readdirSync(desk.home)).toEqual(["todo-cache.json"]);
   });
 });
