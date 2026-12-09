@@ -277,7 +277,8 @@ export async function checkAgy(o: CheckOptions): Promise<EnvItemView> {
   if (!candidates.length) return item("agy", { state: "missing", path: null, version: null, note: "没找到：PATH、%LOCALAPPDATA%\\agy\\bin 和 winget 的目录里都没有 agy。只在用 Studio 的 Gemini 时要它。" });
   let failure: RunResult & { ok: false } = { ok: false, reason: "error" };
   for (const exe of candidates) {
-    const r = await (o.run ?? runProgram)(exe, ["--version"], { env: { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "1" }, timeoutMs: o.timeoutMs ?? TIMEOUT_MS });
+    // "true": agy 1.5.27 takes only that, not "1" (R5-15, 2026-12-09; Studio's install.ts agyEnv).
+    const r = await (o.run ?? runProgram)(exe, ["--version"], { env: { ...o.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true" }, timeoutMs: o.timeoutMs ?? TIMEOUT_MS });
     const version = r.ok ? versionIn(r.out) : null;
     if (version) {
       if (olderVersion(version, AGY_MIN_VERSION)) return item("agy", { state: "attention", path: exe, version, note: `太旧了：Studio 要 ${AGY_MIN_VERSION} 以上，点「更新」。` });

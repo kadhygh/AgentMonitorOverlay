@@ -61,7 +61,10 @@ export function agyEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     if (u.startsWith("GEMINI_") || u.startsWith("GOOGLE_")) continue;
     env[k] = v;
   }
-  env.AGY_CLI_DISABLE_AUTO_UPDATE = "1";
+  // "true", not "1" (R5-15, 2026-12-09, tried on agy 1.5.27): agy takes only "true". With "1" each `usage --json` 15
+  // minutes after the last still started agy's background updater, whose `agy --version` opened a console of its own
+  // (a Windows Terminal window flashed on the screen).
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
   return env;
 }
 

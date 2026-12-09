@@ -114,7 +114,7 @@ describe("agy runtime", () => {
     expect(list.map((i) => i.type)).toEqual(["user", "turn", "reasoning", "agent"]);
     expect((await state(host)).sessions.find((x) => x.id === s.id)?.runtimeRef).toMatch(/^[0-9a-f-]{36}$/);
     await send(host, s.id, "[[env]]");
-    expect(await lastReply(host, s.id, 2)).toBe("mode=accept-edits skip=false model=gemini-3.8-flash thought=high update=1 leaked=none");
+    expect(await lastReply(host, s.id, 2)).toBe("mode=accept-edits skip=false model=gemini-3.8-flash thought=high update=true leaked=none");
   });
 
   it("maps the permissions: 只读 = plan, 完全访问 = a process with --dangerously-skip-permissions", async () => {

@@ -180,8 +180,8 @@ describe("the checks", () => {
     const placed = file(join(dirs.local, "agy", "bin", "agy.exe"));
     const r = runner({ [placed]: { ok: true, out: "1.5.16\n" } });
     expect(await checkAgy({ env, run: r.run })).toMatchObject({ state: "ok", path: placed, version: "1.5.16" });
-    // Its own updater stays off while it is asked.
-    expect(r.calls[0]!.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("1");
+    // Its own updater stays off while it is asked ("true": agy does not take "1", R5-15).
+    expect(r.calls[0]!.env.AGY_CLI_DISABLE_AUTO_UPDATE).toBe("true");
     expect(await checkAgy({ env, run: runner({ [placed]: { ok: true, out: "1.4.9" } }).run })).toMatchObject({ state: "attention", note: expect.stringMatching(/1\.5\.0 以上/) });
     expect(await checkAgy({ env, run: runner({}).run })).toMatchObject({ state: "attention", path: placed, version: null });
     // In Google's place (and not there at all): the two sources; 最新 the newer of them.
