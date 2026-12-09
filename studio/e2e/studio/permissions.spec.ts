@@ -84,6 +84,7 @@ test("审批规则: Gemini's workflow script saved from its card; the next run g
 
   const card = page.locator('[data-testid="approval"][data-state="pending"]');
   await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card).toContainText(`脚本：${flow}`);
   await card.getByTestId("rule-open").click();
   const offer = card.getByTestId("rule-offer");
   await expect(offer.getByTestId("rule-text")).toHaveValue(flow);

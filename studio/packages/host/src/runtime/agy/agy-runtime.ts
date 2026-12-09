@@ -1291,7 +1291,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     // A sub-agent's request: the parent session's project counts (it is put to the parent), its id goes into the log.
     const rules = allow && ask ? this.options.approvalRules?.({ sessionId, approvalId, kind: ask.kind, text: ask.kind === "command" ? ask.text : ask.path, shell: "powershell", ...(ask.kind === "workflow" && ask.cwd ? { cwd: ask.cwd } : {}), ...(agent ? { agent } : {}) }) : null;
     if (allow && rules) {
-      this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
+      this.appendItem(sessionId, { type: "approval", approvalId, kind: shown.kind, summary: shown.summary, ...(shown.detail ? { detail: shown.detail } : {}), state: "accepted", rules }, { method, ...(p.toolCall?.toolCallId ? { itemId: p.toolCall.toolCallId } : {}), ...live.transcript.turnRef() });
       return { outcome: { outcome: "selected", optionId: allow.optionId } };
     }
     return new Promise((resolve) => {

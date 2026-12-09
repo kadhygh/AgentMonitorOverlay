@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PermissionProposal, PermissionRuleInput, PermissionRuleKind, PermissionRuleRef, SessionItem } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 
@@ -43,6 +43,33 @@ const KIND_NOTE: Partial<Record<PermissionRuleKind, string>> = {
   workflow: "这是 Gemini 的工作流脚本，AI 能改它：改过以后照样放行。只认这个文件；现写的工作流、用 python 跑这个脚本，照旧问。",
 };
 const errorText = (err: unknown) => (err instanceof HostApiError ? err.message : err instanceof Error ? err.message : String(err));
+
+/**
+ * The rule's text: one line that wraps and grows with it, so a workflow script's long path is read in full, not cut off
+ * (the lead, R5-3, 2026-12-09). Enter adds no line.
+ */
+function RuleText({ value, disabled, onChange }: { value: string; disabled: boolean; onChange(text: string): void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      className="field rule-text"
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\r?\n/g, " "))}
+      onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}
+      disabled={disabled}
+      aria-label="规则"
+      data-testid="rule-text"
+    />
+  );
+}
 
 /** 「这类以后都允许…」 under an approval card's buttons. */
 export function RuleOffer({ item, busy }: { item: ApprovalItem; busy: boolean }) {
@@ -114,7 +141,7 @@ export function RuleOffer({ item, busy }: { item: ApprovalItem; busy: boolean })
                     ))}
                   </div>
                 )}
-                <input className="field rule-text" value={texts[i]} onChange={(e) => setTexts((v) => v.map((x, j) => (j === i ? e.target.value : x)))} disabled={saving} aria-label="规则" data-testid="rule-text" />
+                <RuleText value={texts[i]!} disabled={saving} onChange={(text) => setTexts((v) => v.map((x, j) => (j === i ? text : x)))} />
                 {KIND_NOTE[kind] && <span className="rule-hint">{KIND_NOTE[kind]}</span>}
                 {note && <span className="rule-hint rule-warn" data-testid="rule-note-warn">{note}</span>}
               </div>

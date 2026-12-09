@@ -201,6 +201,15 @@ export class AgyTranscript {
     // A command is asked about as the command itself, even one read as a listing or a search (`dir` → "."): the person
     // approves what runs.
     const summary = (fields?.name === "shell" ? fields.input : fields?.summary) || tool?.summary || toolCall?.title || "agy 请求批准";
+    // run_workflow: the person approves a script, so the card names it in full under its description (the lead, R5-3,
+    // 2026-12-09); one written on the spot says so.
+    const said = toolCall ?? known?.said;
+    if (said && agyTool(said) === "run_workflow") {
+      const input = (toolCall?.rawInput ?? known?.rawInput ?? {}) as Record<string, unknown>;
+      const path = str(input.ScriptPath);
+      const detail = path && input.Script === undefined ? `脚本：${path}` : "脚本是这次现写的，没有文件（展开上面的工具行能看到）";
+      return { kind, summary, detail };
+    }
     return { kind, summary };
   }
 }

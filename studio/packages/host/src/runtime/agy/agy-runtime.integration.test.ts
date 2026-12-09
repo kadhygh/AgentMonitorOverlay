@@ -210,6 +210,8 @@ describe("agy runtime", () => {
     let card = pendingOf(await until(() => items(host, s.id), (l) => pendingOf(l).length === 1))[0]!;
     const offer = await call<{ parts: Array<{ choices: Array<{ kind: string; text: string }> }> }>(host, "GET", `/api/sessions/${s.id}/approvals/${card.approvalId}/proposal`);
     expect(offer.parts[0]!.choices).toEqual([{ kind: "workflow", text: flow }]);
+    // The card names the script in full under the workflow's description.
+    expect(card).toMatchObject({ summary: "fake workflow", detail: `脚本：${flow}` });
     await call(host, "POST", "/api/permissions/rules", { rules: [{ effect: "allow", ...offer.parts[0]!.choices[0], project: null }], approval: { sessionId: s.id, approvalId: card.approvalId } });
     expect(await lastReply(host, s.id, 2)).toBe("MOCK-AGY: workflow started");
     await idle(host, s.id);
