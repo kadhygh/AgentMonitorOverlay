@@ -45,6 +45,17 @@ export class PermissionsFeature extends Feature {
     }
   }
 
+  /** A read-only preflight for an atomic command batch: unlike check, it never records or waits for an approval. */
+  preview(ask: ApprovalAsk): PermissionRuleRef[] | null {
+    try {
+      const refs = this.decide(ask);
+      return refs?.length ? refs : null;
+    } catch (err) {
+      this.log(`permissions: ${ask.sessionId} preflight not checked (details omitted)`);
+      return null;
+    }
+  }
+
   private decide(ask: ApprovalAsk): PermissionRuleRef[] | null {
     if (!this.writable(ask.sessionId)) return null;
     const { project, home, unplaced } = this.placeOf(ask);

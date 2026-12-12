@@ -159,9 +159,9 @@ export function amoApprovalNote(tools: readonly AmoTool[], toolName: string, arg
 function keepOffRemoteCopies(service: HostService, tool: AmoTool): AmoTool {
   return {
     ...tool,
-    run: (args) => {
+    run: (args, signal) => {
       const copy = remoteCopyNamed(service, args);
-      if (!copy?.remote) return tool.run(args);
+      if (!copy?.remote) return tool.run(args, signal);
       return fail(`「${copy.title || "未命名任务"}」是 ${copy.remote.name}（${copy.remote.account}）授权给这台电脑的远程任务，在那台电脑上运行：这里的 AMO 工具不读也不改它（只能由人在 Studio 里打开它操作）。`);
     },
   };

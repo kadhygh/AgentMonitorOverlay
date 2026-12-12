@@ -84,6 +84,21 @@ describe("审批规则", () => {
     expect(ask("gone", "git diff")).toBeNull();
   });
 
+  it("previews a batch command without logging an approval or leaving a waiting request", async () => {
+    const { service, session, a, key, save } = setup();
+    const s = session(a.id);
+    await save({ text: "rg", project: key("a") });
+    const logBefore = service.store.listPermissionLog();
+    const file = join(a.path, "notes.md").replace(/\\/g, "/");
+    const allowed = service.permissions.preview({ sessionId: s, approvalId: "batch-allowed", kind: "command", text: `rg --no-config --files -- '${file}'`, shell: null, cwd: a.path });
+    expect(allowed).toEqual([{ id: expect.any(String), label: "rg …" }]);
+    expect(service.store.listPermissionLog()).toEqual(logBefore);
+
+    expect(service.permissions.preview({ sessionId: s, approvalId: "batch-denied", kind: "command", text: "python -c 'print(1)'", shell: "bash", cwd: a.path })).toBeNull();
+    expect(service.permissions.proposal(s, "batch-denied").parts).toEqual([]);
+    expect(service.store.listPermissionLog()).toEqual(logBefore);
+  });
+
   it("records what a rule let through with the whole command, and counts it", async () => {
     const { store, service, session, a, ask, save } = setup();
     await save({ text: "git diff" });

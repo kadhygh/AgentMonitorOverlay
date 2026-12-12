@@ -145,7 +145,7 @@ export class CodexRuntime extends RuntimeBase {
     const handle = await this.handleFor(profile.id);
     const options = input.options ?? {};
     // thread/start lists the AMO tools before the thread is bound: the token stands for the session until then.
-    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools });
+    const token = this.options.identities?.issue({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", runtime: "codex", tools: options.tools, permission: options.permission });
     const developerInstructions = token ? this.options.roleInstructions?.({ taskId: input.taskId, topicId: input.topicId, squadId: input.squadId, workspaceId: input.workspace.id, kind: "main", tools: options.tools }) : undefined;
     const started = await handle.client.request("thread/start", {
       cwd: input.workspace.path,
@@ -452,7 +452,7 @@ export class CodexRuntime extends RuntimeBase {
     if (!parent.runtimeRef) throw new Error(`session ${sessionId} has no thread yet`);
     const profile = this.profile(spec.profileId ?? parent.profileId);
     const handle = await this.handleFor(parent.profileId);
-    const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools });
+    const token = this.options.identities?.issue({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", runtime: "codex", tools: (spec.options ?? parent.options).tools, permission: (spec.options ?? parent.options).permission });
     // Its own card for when it is compacted; until then its conversation has the other's (core/role.ts, threadLoaded).
     const developerInstructions = token ? this.options.roleInstructions?.({ taskId: parent.taskId, topicId: parent.topicId, workspaceId: parent.workspaceId, kind: spec.peer ? "main" : "fork", tools: (spec.options ?? parent.options).tools }) : undefined;
     const r = await handle.client.request("thread/fork", { threadId: parent.runtimeRef, ...(spec.through ? { lastTurnId: spec.through.turnId } : {}), ...this.threadParams(profile, token), ...(developerInstructions ? { developerInstructions } : {}) });

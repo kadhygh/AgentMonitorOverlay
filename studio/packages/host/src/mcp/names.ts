@@ -1,3 +1,6 @@
+/** Tool results meant only for the model, not for Studio's persisted tool rows. */
+export const MEMORY_ONLY_TOOLS = new Set(["readonly_batch"]);
+
 // AMO MCP tools that write but only touch the caller's own task (or its mail), so they run without asking the person.
 // Shared by the tool definitions and the Codex server config (`tools.<name>.approval_mode = "approve"`).
 // Mail never enters a conversation by itself (the person forwards it), so sending and reading it need no approval.
@@ -19,4 +22,4 @@ export const AUTO_APPROVED_WRITE_TOOLS = ["amo_tools", "task_note_add", "session
 // (and so never for DSH, which leaves these out).
 // project_add / project_remove / project_group_save / project_group_delete (2026-11-18): the person's projects and
 // their groups — the same.
-export const PROMPTED_WRITE_TOOLS = ["canvas_group_create", "canvas_depend", "canvas_place", "mcp_server_save", "project_add", "project_remove", "project_group_save", "project_group_delete"] as const;
+export const PROMPTED_WRITE_TOOLS = ["canvas_group_create", "canvas_depend", "canvas_place", "mcp_server_save", "project_add", "project_remove", "project_group_save", "project_group_delete", "readonly_batch"] as const;

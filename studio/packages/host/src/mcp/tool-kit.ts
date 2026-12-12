@@ -38,7 +38,7 @@ export interface AmoTool {
    */
   approvalNote?(args: Record<string, unknown>): string | undefined;
   /** A write that waits for the runtime (session_start) answers with a promise. */
-  run(args: Record<string, unknown>): ToolResult | Promise<ToolResult>;
+  run(args: Record<string, unknown>, signal?: AbortSignal): ToolResult | Promise<ToolResult>;
   /**
    * A short description for Gemini on agy (mcp/agy-tools.ts), where a long tool definition may be why the tool does not
    * show (2026-11-25); there `description` comes with amo_guide's collab section instead. Other clients get `description`.

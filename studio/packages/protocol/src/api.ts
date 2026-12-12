@@ -302,7 +302,7 @@ export const OPTIONAL_FEATURES: readonly { id: OptionalFeature; label: string; h
  * "agy" (Gemini) left on 2026-12-09 (R5-18, the user: 比较稳定了，改成常规渠道): an "agy" still in someone's settings is
  * dropped when read, like any id no longer listed (config service experimentalFeatures).
  */
-export type ExperimentalFeature = "typing-hold" | "whiteboard" | "review-progress" | "desk";
+export type ExperimentalFeature = "typing-hold" | "whiteboard" | "review-progress" | "desk" | "readonly-batch";
 
 /**
  * `dev` (2026-11-09, the user: 给测试功能全景加一个开发中的标记): still being built, shown as 「开发中」 beside its name —
@@ -359,6 +359,13 @@ export const EXPERIMENTAL_FEATURES: readonly {
     label: "工作台",
     brief: "一页 AI 写的总览网页，加一个能替你跨任务派活的主控；小队也在这里。",
     hint: "左边栏多一个「工作台」：整个 AMO 一张，是本机的一个文件夹（默认在 Studio 的数据文件夹里的 desk，带本机 git 历史，开着时在这一页换位置），里面一页 AI 写的网页、各块区域的规则和记录；右边是工作台主控的对话。新建任务页多一个「工作台」选项卡，用来建工作台主控：它能替你在任何任务里开会话、建任务、归档，不用你每次同意；派出去的会话按它给的路径读写工作台里的文件。任务列表里它固定在最上面。还在开发中，关掉开关就都不见了（文件夹和任务留着）。",
+    stage: "dev",
+  },
+  {
+    id: "readonly-batch",
+    label: "Codex 只读合批",
+    brief: "让本地 Codex 一次读取或搜索多个文件，也能列出目录中的文件。",
+    hint: "本地 Codex 主会话一次最多读取、搜索或列出 4 项，可按行号读取。每项都要有相应的审批规则放行，否则整批不执行，提示改用原生工具。每项最多返回 16 KiB 内容，不运行 Git 或 shell。",
     stage: "dev",
   },
 ];

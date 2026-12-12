@@ -52,7 +52,7 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
  * scheduler's session, whiteboard_* to sessions with a 白板, desk_* to the 工作台's sessions, behind
  * 测试功能).
  */
-export const GIVEN_AS_BEFORE: readonly string[] = ["schedule_propose", "whiteboard_read", "whiteboard_update", "whiteboard_view", "desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_tell", "desk_squad_start", "desk_squad_update"];
+export const GIVEN_AS_BEFORE: readonly string[] = ["schedule_propose", "whiteboard_read", "whiteboard_update", "whiteboard_view", "desk_task_create", "desk_session_start", "desk_message", "desk_session_archive", "desk_task_archive", "desk_tell", "desk_squad_start", "desk_squad_update", "readonly_batch"];
 
 /**
  * Every session has these. mail too (2026-11-26, the 主控 of the slimming): a sub-session asks its starter with
@@ -74,7 +74,7 @@ export const groupOf = (tool: string): string | null => GROUP_OF.get(tool) ?? nu
 export const isGroup = (id: string): boolean => TOOL_GROUPS.some((g) => g.id === id);
 
 /** A session, or one about to start (McpIdentities.issue), as far as its tools go. */
-export type ToolsSubject = RoleSubject & { tools?: SessionTools | undefined };
+export type ToolsSubject = RoleSubject & { tools?: SessionTools | undefined; permission?: string | undefined };
 
 /**
  * The groups a session is listed. `only` replaces what its state gives (tasks, sessions; in a topic topics; a 主控

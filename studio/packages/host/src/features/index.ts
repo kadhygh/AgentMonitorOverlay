@@ -66,6 +66,7 @@ import { deskWindowRoutes, windowTools } from "./desk/windows.js";
 import { pendingRoutes } from "./pending/routes.js";
 import { titlesRoutes } from "./titles/routes.js";
 import { permissionsRoutes } from "./permissions/routes.js";
+import { readonlyBatchTools } from "./readonlybatch/mcp.js";
 
 /**
  * Every Host feature (features/<name>/): its service class lives on HostService, its routes and MCP tools are listed
@@ -121,6 +122,7 @@ export const FEATURES: readonly HostFeature[] = [
   { name: "reviewprogress", routes: reviewProgressRoutes },
   { name: "whiteboard", routes: whiteboardRoutes, tools: whiteboardTools },
   { name: "desk", routes: deskRoutes, tools: deskTools },
+  { name: "readonlybatch", routes: () => [], tools: readonlyBatchTools },
   { name: "deskwindows", routes: deskWindowRoutes, tools: windowTools },
   { name: "pending", routes: pendingRoutes },
   { name: "titles", routes: titlesRoutes },

@@ -60,7 +60,7 @@ export function createAmoMcpServer(service: HostService, caller: McpCaller | nul
   for (const t of runtime === "agy" ? agyTools(tools) : tools) {
     if (dsh && PROMPTED.has(t.name)) continue;
     const annotations = { readOnlyHint: t.readOnly, destructiveHint: false, openWorldHint: false };
-    server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>) => step(`tool ${t.name}`, () => t.run(args)));
+    server.registerTool(t.name, { title: t.title, description: t.description, inputSchema: t.inputSchema, annotations }, (args: Record<string, unknown>, extra) => step(`tool ${t.name}`, () => t.run(args, extra.signal)));
   }
   const key = how.listedAs ?? null;
   slimToolList(server, key && !how.calling ? (names) => noteListed(key, names) : undefined);

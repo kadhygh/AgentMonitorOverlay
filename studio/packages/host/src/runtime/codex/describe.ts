@@ -1,5 +1,6 @@
 import type { QuestionPrompt, ToolFields, ToolKind, ToolStatus, TurnUsage } from "@amo-studio/protocol";
 import { classifyCommand, contentText, fileDiff, formatInput, shortPath, tail, unwrapShell } from "../items.js";
+import { MEMORY_ONLY_TOOLS } from "../../mcp/names.js";
 
 // Codex's items as Studio's rows (stage 16 split out of codex-runtime.ts): tool calls, automatic reviews, plans, the
 // questions of request_user_input, and a turn's token usage.
@@ -124,8 +125,9 @@ export function describeTool(item: CodexItem, workspace?: string, done = true): 
       return { name: "edit", kind: "edit", summary: files.map((f) => f.path).join(", "), files, status };
     }
     case "mcpToolCall": {
-      const output = item.error?.message ?? contentText(item.result?.content);
-      const input = formatInput(item.arguments);
+      const privateCall = item.server === "amo" && MEMORY_ONLY_TOOLS.has(item.tool ?? "");
+      const output = privateCall ? undefined : item.error?.message ?? contentText(item.result?.content);
+      const input = privateCall ? undefined : formatInput(item.arguments);
       return {
         name: `${item.server ?? "mcp"}.${item.tool ?? ""}`,
         kind: "mcp",
