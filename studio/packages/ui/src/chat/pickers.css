@@ -61,6 +61,9 @@ kbd {
 .effort-bars button:hover:not(:disabled) { outline: 1px solid var(--text-faint); outline-offset: 1px; }
 .effort-bars button:disabled { cursor: default; }
 .effort-label { min-width: 2em; font-weight: 600; color: var(--primary); }
+/* R5-26: one listed effort is the channel's, not a choice: a quiet label, the listed value in the tooltip. */
+.effort.fixed { cursor: help; }
+.effort.fixed .effort-label { font-weight: 500; color: var(--text-dim); }
 /* 「Fast」 (stage 13): off reads as a quiet chip, on takes the accent. */
 .fast-toggle {
   display: inline-flex; align-items: center; gap: 4px; height: var(--ctl); padding: 0 10px; border: 1px solid var(--border);

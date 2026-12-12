@@ -1,5 +1,9 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Workspace } from "@amo-studio/protocol";
+import { MOCK_MODEL_CATALOG } from "@amo-studio/testkit";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
 // 型号 / 思考强度 / 权限: chosen for a new task, switched inside a session (panel or a 常用预设 chip), and each choice
@@ -113,6 +117,38 @@ test("Fast (stage 13): a Codex model with a fast tier runs at it from the next t
   await composer.press("Enter");
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: standard again", { timeout: 60_000 });
   expect(lastBody("standard again")?.service_tier ?? "default").toBe("default");
+});
+
+test("R5-26: a model whose catalog lists one effort reads 渠道固定, not 不思考, and Codex sends that one", async () => {
+  // GPT-Dxx-Fast's catalog (Sub2API) lists only "none" for gpt-6.3-astra; the channel thinks at its own fixed level.
+  const dir = mkdtempSync(join(tmpdir(), "amo-r526-"));
+  const catalog = JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8")) as { models: Array<Record<string, unknown>> };
+  catalog.models[0] = { ...catalog.models[0], supported_reasoning_levels: [{ effort: "none", description: "No reasoning" }], default_reasoning_level: "none" };
+  const fixedCatalog = join(dir, "fixed.models.json").replaceAll("\\", "/");
+  writeFileSync(fixedCatalog, JSON.stringify(catalog));
+  studio = await launchStudio({ env: { AMO_STUDIO_TEST_CATALOG: fixedCatalog } });
+  const { page, app } = studio;
+  const mock = studio.mock!;
+  await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const theme = (which: "light" | "dark") => page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), which);
+
+  await page.getByRole("button", { name: "+ 新任务" }).click();
+  await page.getByRole("group", { name: "模型" }).getByTestId("model-tile").filter({ hasText: "Mock 模型" }).click();
+  const effort = page.getByTestId("effort");
+  await expect(effort.getByTestId("effort-label")).toHaveText("渠道固定");
+  await expect(effort).toHaveAttribute("title", /型号目录只给了这一档（none）.*实际思考强度由渠道决定/);
+  await expect(effort.getByRole("button")).toHaveCount(0);
+  await page.getByLabel("第一句话").fill("fixed effort");
+  await page.getByRole("button", { name: "开始" }).click();
+  await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: fixed effort", { timeout: 60_000 });
+  expect((mock.requests.filter((r) => r.lastUserText === "fixed effort").at(-1)?.body as ResponsesBody | undefined)?.reasoning?.effort).toBe("none");
+
+  const summary = page.getByTestId("session-options");
+  await expect(summary.getByTestId("effort-label")).toHaveText("渠道固定");
+  await expect(summary).not.toContainText("不思考");
+  await screenshot(app, "studio", "effort-fixed", page);
+  await theme("dark");
+  await screenshot(app, "studio", "effort-fixed-dark", page);
 });
 
 test("Claude sessions offer Claude Code's models, efforts and permission modes", async () => {

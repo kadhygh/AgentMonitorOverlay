@@ -1,5 +1,5 @@
 import type { ProfileChoices, SessionOptions } from "@amo-studio/protocol";
-import { activeModel, defaultModel, effortLabel } from "../lib/choices.js";
+import { activeModel, defaultModel, effortLabel, FIXED_EFFORT_LABEL, fixedEffort, fixedEffortNote } from "../lib/choices.js";
 
 // 型号 / 思考强度 / 权限 for one profile, as its CLI offers them. Empty values mean the profile's defaults.
 
@@ -21,6 +21,7 @@ export function OptionsPicker({
   const model = activeModel(choices, value);
   const fallback = defaultModel(choices);
   const efforts = model?.efforts ?? [];
+  const fixed = fixedEffort(model);
   const permissionDefault = choices.permissions.find((p) => p.id === choices.defaultPermission);
   type Field = "model" | "effort" | "permission";
   const set = (patch: Partial<Record<Field, string>>) => {
@@ -51,9 +52,10 @@ export function OptionsPicker({
       </label>
       <label className="inline-field">
         思考强度
-        <select value={value.effort ?? ""} disabled={disabled || efforts.length === 0} onChange={(e) => set({ effort: e.target.value })}>
-          <option value="">默认{model?.defaultEffort ? `（${effortLabel(model.defaultEffort)}）` : ""}</option>
-          {efforts.map((e) => (
+        {/* One listed effort (R5-26): the channel's, shown as 渠道固定 and not chosen. */}
+        <select value={fixed ? "" : (value.effort ?? "")} disabled={disabled || efforts.length === 0 || !!fixed} title={fixed ? fixedEffortNote(fixed) : undefined} onChange={(e) => set({ effort: e.target.value })}>
+          <option value="">{fixed ? FIXED_EFFORT_LABEL : `默认${model?.defaultEffort ? `（${effortLabel(model.defaultEffort)}）` : ""}`}</option>
+          {!fixed && efforts.map((e) => (
             <option key={e} value={e}>
               {effortLabel(e)}
             </option>

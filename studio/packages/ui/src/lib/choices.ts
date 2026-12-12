@@ -10,6 +10,26 @@ import { readStoredJson, writeStoredJson } from "./stored.js";
 export const EFFORT_LABELS: Record<string, string> = { none: "不思考", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高", ultra: "极致" };
 export const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 
+/**
+ * R5-26 (the user, 2026-12-13): a model whose list offers a single effort leaves nothing to choose, and that one value
+ * is the channel's catalog speaking, not what the model does. GPT-Dxx-Fast's gpt-6.3-astra lists only "none" (its
+ * Sub2API catalog) while the channel thinks at its own fixed level: it read 「不思考」. Shown as 「渠道固定」, not clickable,
+ * with the listed value in the tooltip. Codex still sends that value (it is the model's default); nothing changes there.
+ */
+export const FIXED_EFFORT_LABEL = "渠道固定";
+
+/** The only effort a model lists, or null when it lists none or several. */
+export function fixedEffort(m: Pick<ModelOption, "efforts"> | null | undefined): string | null {
+  return m?.efforts.length === 1 ? m.efforts[0]! : null;
+}
+
+export const fixedEffortNote = (e: string) => `型号目录只给了这一档（${e}），Studio 照它发；实际思考强度由渠道决定`;
+
+/** An effort as shown next to a model: 「渠道固定」 for a model with only one. */
+export function modelEffortLabel(m: Pick<ModelOption, "efforts"> | null | undefined, e: string): string {
+  return fixedEffort(m) ? FIXED_EFFORT_LABEL : effortLabel(e);
+}
+
 // One request per profile for the page's life; a failed one is asked again next time. 设置 → 模型 (order, defaults)
 // and the channels themselves (a channel's model list, 10-22) change what the Host answers, so a change to either drops
 // the cache and the pickers ask again. `profiles.updated` does not say which channel changed: every profile is asked.
@@ -107,7 +127,7 @@ export function optionsSummary(choices: ProfileChoices | null, options: SessionO
   const model = activeModel(choices, options);
   const effort = options.effort ?? model?.defaultEffort;
   const permission = choices.permissions.find((p) => p.id === (options.permission ?? choices.defaultPermission));
-  return [model?.label ?? options.model ?? "默认模型", effort ? effortLabel(effort) : null, permission?.label].filter(Boolean).join(" · ");
+  return [model?.label ?? options.model ?? "默认模型", effort ? modelEffortLabel(model, effort) : null, permission?.label].filter(Boolean).join(" · ");
 }
 
 export const sameOptions = (a: SessionOptions, b: SessionOptions) => (a.model ?? "") === (b.model ?? "") && (a.effort ?? "") === (b.effort ?? "") && (a.permission ?? "") === (b.permission ?? "");

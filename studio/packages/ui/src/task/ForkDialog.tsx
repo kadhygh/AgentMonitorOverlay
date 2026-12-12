@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { capabilitiesOf, nameLine, type ForkRequest, type ForkTurn, type McpSessionState, type ModelProfile, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
-import { activeModel, effortLabel, useProfileChoices } from "../lib/choices.js";
+import { activeModel, modelEffortLabel, useProfileChoices } from "../lib/choices.js";
 import { EffortBars, FastToggle, Mark, PermissionTiles } from "../chat/pickers.js";
 import { McpPick, mcpToSend, type McpOfferLoad } from "../mcp/McpPick.js";
 
@@ -70,7 +70,7 @@ export function ForkDialog({ link, session, profile, turnId, remote, onClose, on
   };
   const changed = Object.keys(options).length;
   const permissionLabel = choices?.permissions.find((p) => p.id === (permission ?? choices.defaultPermission))?.label ?? "默认权限";
-  const summary = [current?.label ?? model ?? "默认型号", current?.efforts.length ? effortLabel(effort ?? current.defaultEffort ?? "") || "默认" : null, fast ? "Fast" : null, permissionLabel, mcpCount !== null && claude ? `MCP ${mcpCount} 个` : null].filter(Boolean).join(" · ");
+  const summary = [current?.label ?? model ?? "默认型号", current?.efforts.length ? modelEffortLabel(current, effort ?? current.defaultEffort ?? "") || "默认" : null, fast ? "Fast" : null, permissionLabel, mcpCount !== null && claude ? `MCP ${mcpCount} 个` : null].filter(Boolean).join(" · ");
 
   const pickModel = (id: string) => {
     setModel(id);

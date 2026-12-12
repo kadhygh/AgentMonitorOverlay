@@ -1,6 +1,6 @@
 import { useEffect, useRef, type MouseEvent } from "react";
 import type { ModelOption, ModelProfile, PermissionOption, ProfileChoices } from "@amo-studio/protocol";
-import { effortLabel, modelName } from "../lib/choices.js";
+import { effortLabel, FIXED_EFFORT_LABEL, fixedEffort, fixedEffortNote, modelName } from "../lib/choices.js";
 
 // One-click choosers for 型号 / 思考强度 / 权限 (design/ui-directions/new-task.html), shared by the new-task page, the
 // quick bar and the session composer. No dropdowns: everything that can be picked is on screen.
@@ -117,6 +117,17 @@ export function EffortBars({
     return () => el.removeEventListener("wheel", onWheel);
   }, [n > 0]);
   if (!efforts.length) return null;
+  // One listed effort (R5-26): nothing to choose, and the value is the channel's catalog, not what the model does.
+  const fixed = fixedEffort({ efforts: [...efforts] });
+  if (fixed)
+    return (
+      <span ref={box} className={small ? "effort small fixed" : "effort fixed"} role="group" aria-label="思考强度" title={fixedEffortNote(fixed)} data-testid="effort">
+        {showCaption && !small && <span className="effort-cap">思考</span>}
+        <span className="effort-label" data-testid="effort-label">
+          {FIXED_EFFORT_LABEL}
+        </span>
+      </span>
+    );
   return (
     <span ref={box} className={small ? "effort small" : "effort"} role="group" aria-label="思考强度" title="点竖条或滚动鼠标滚轮调整" data-testid="effort">
       {showCaption && !small && <span className="effort-cap">思考</span>}

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { DUTY_DONE_MARK, projectWorkspaces, type DutyAction, type DutyCheckOne, type DutyItem, type DutyItemInput, type DutyRun, type DutySchedule, type DutyState, type ModelProfile, type StateSnapshot } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { defaultModel, effortLabel, useProfileChoices } from "../lib/choices.js";
+import { defaultModel, effortLabel, FIXED_EFFORT_LABEL, fixedEffort, fixedEffortNote, useProfileChoices } from "../lib/choices.js";
 import { dutyTree, setDuty, useDuty } from "../duty/duty.js";
 
 // 设置 → 值守 (2026-10-31, plans/issues.md): items that run at set times — start a session with a set prompt, run a
@@ -308,7 +308,11 @@ function DutyForm({ link, ctx, items, item, onDone }: { link: HostLink; ctx: Dut
                       </option>
                     ))}
                   </select>
-                  {!!shownModel?.efforts.length && (
+                  {fixedEffort(shownModel) ? (
+                    <select className="field" value="" disabled title={fixedEffortNote(fixedEffort(shownModel)!)} aria-label="值守会话的思考强度">
+                      <option value="">{FIXED_EFFORT_LABEL}</option>
+                    </select>
+                  ) : !!shownModel?.efforts.length && (
                     <select className="field" value={effort} onChange={(e) => setEffort(e.target.value)} aria-label="值守会话的思考强度">
                       <option value="">默认{shownModel.defaultEffort ? `（${effortLabel(shownModel.defaultEffort)}）` : ""}</option>
                       {shownModel.efforts.map((x) => (

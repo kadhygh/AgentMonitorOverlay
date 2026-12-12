@@ -48,7 +48,8 @@ export function ModelDefaultsSection({ link, settings, profileId }: { link: Host
 
   const models = order.flatMap((id) => choices?.models.find((m) => m.id === id) ?? []);
   const defaultId = choices?.models.find((m) => m.isDefault)?.id ?? null;
-  const efforts = [...new Set(choices?.models.flatMap((m) => m.efforts) ?? [])];
+  // A model with one listed effort has nothing to choose (R5-26, 渠道固定): its value is not offered as everyone's default.
+  const efforts = [...new Set(choices?.models.flatMap((m) => (m.efforts.length > 1 ? m.efforts : [])) ?? [])];
 
   const dropOn = (id: string) => ({
     onDragOver: (e: DragEvent) => {
