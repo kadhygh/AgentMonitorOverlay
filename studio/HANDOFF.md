@@ -46,7 +46,6 @@
 | 审批规则（R5-3） | 第 1 步在分支 `studio/r5-3`（四家接上、审批卡、设置页），交领队审，没合 master：`plans/permissions.md`。第 2 步（领队提议）用过再做 |
 | 架构和维护流程评估 | 12-08 出了报告，结论是不做大的整理、改流程：`plans/architecture-review.md` |
 | 架构调整（R5-22） | `plans/core-plugins.md` 是草稿（12-10 谈的），按小迭代推进。第 0 版做完（R5-23，四个数见 `plans/core-plugins.md`），下一步第 1 版会话基础；普通会话的工具说明离上限（18400）只剩 18 字节，第 1 版要先处理 |
-| 全量 e2e 关卡（R5-16） | 前三步在 master；要自动打包的命令加 `--lane-dir` 才生效（等用户点头），Studio 里的模板也要同步。第 4 步（合并前只跑窄的）等关卡稳定一两天：`plans/e2e-flow.md` |
 | 文档整理 | 11-06 做完。每批文档改动后照 `plans/doc-architecture.md` 的 3 个问题复测 |
 | Host 结构 | 8a–8c 在 master；剩一个 8 个 feature 的环组没开工，拆法在 `plans/host-structure.md` |
 | 中间层主线 | 11-19 定先只试白板，由「AMO迭代」专题的主控推进；全景的原型在 `plans/later/userlayer/` |

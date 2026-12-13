@@ -36,6 +36,8 @@ describe("the line of a run", () => {
   });
 
   it("none when the lock was never taken; an unknown kind is other", () => {
+    expect(runLine({ start: runStart(5, 5), kind: "related", broad: "3", tests: [], status: "passed", studio: studio(), now: 9 })).toMatchObject({ broad: 3 });
+    expect(runLine({ start: runStart(5, 5), kind: "full", broad: "3", tests: [], status: "passed", studio: studio(), now: 9 })).not.toHaveProperty("broad");
     expect(runLine({ start: undefined, kind: "full", tests: [], status: "failed", studio: studio(), now: 1 })).toBeNull();
     expect(runLine({ start: "not json", kind: "full", tests: [], status: "failed", studio: studio(), now: 1 })).toBeNull();
     expect(runLine({ start: runStart(5, 5), kind: undefined, tests: [], status: "passed", studio: studio(), now: 9 })).toMatchObject({ kind: "other", waitMs: 0, ms: 4 });

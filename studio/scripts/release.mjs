@@ -24,7 +24,7 @@
 //                                                   发布打包 clicked in the 工作台 and writes there how things stand
 //                                                   (R4-24, desk-publish.mjs)
 //   … --lane-dir <the lane's folder> [--skip-e2e-gate]
-//                                                   the full e2e gate (R5-16, plans/e2e-flow.md), with auto --if-due or any
+//                                                   the full e2e gate (R5-16, plans/done/e2e-flow.md), with auto --if-due or any
 //                                                   release of tools: a master is built only once the e2e lane passed it
 //                                                   (e2e-lane.mjs laneVerdict: its own run, an earlier one's result when
 //                                                   only documents changed since, or --accept). Not run yet or running:
@@ -572,7 +572,7 @@ function lastFailed() {
 }
 
 /**
- * The full e2e gate (R5-16, plans/e2e-flow.md) for master at `sha`: null when there is none (no --lane-dir, or
+ * The full e2e gate (R5-16, plans/done/e2e-flow.md) for master at `sha`: null when there is none (no --lane-dir, or
  * --skip-e2e-gate), else { pass, fail, text }: pass: build; fail: the lane failed it (failed, or not finished twice), a
  * failed build; neither: wait for the lane. The lane's code is loaded only with --lane-dir: without it nothing changes.
  */
@@ -837,7 +837,7 @@ try {
         console.log("没有要合的：值守目录的提交都已经在 master 上");
         break;
       }
-      if (!gitOk("merge-base", "--is-ancestor", "master", head)) throw new Error("master 在这之后又有了提交：先 git rebase master，重新验证，再 land");
+      if (!gitOk("merge-base", "--is-ancestor", "master", head)) throw new Error("master 在这之后又有了提交：先 git rebase master；有冲突落在你改的文件上就重新验证，没有就直接再 land");
       const ff = spawnSync("git", ["merge", "--ff-only", "-q", head], { cwd: w.main, encoding: "utf8" });
       if (ff.status !== 0) throw new Error(`合不进 master（主工作区没提交的改动碰到了同样的文件）：提交留在值守目录，等人处理\n${ff.stderr.trim()}`);
       git("checkout", "-q", "--detach", "master");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classesOf, relatedSpecs, routePatterns, specUsesId, testIdsOf, toolNamesOf } from "./e2e-related.mjs";
+import { classesOf, masterLane, relatedSpecs, routePatterns, specUsesId, testIdsOf, toolNamesOf } from "./e2e-related.mjs";
 import { relayMayRun, withRetries } from "./e2e-full.mjs";
 import { LoadBook, parseSample } from "./e2e-load-reporter.mjs";
 import { testsOf, totals, withLoad } from "./e2e-timings.mjs";
@@ -55,15 +55,53 @@ describe("e2e-related", () => {
       { path: "e2e/studio/other.spec.ts", project: "studio", text: 'getByTestId("x")' },
       { path: "e2e/notes/notes-app.spec.ts", project: "notes", text: "" },
     ];
-    const pick = (changed) => relatedSpecs(changed, specs, { read, uiFiles });
-    const names = (changed) => pick(changed).specs.map((s) => s.path);
+    const pick = (changed, wide) => relatedSpecs(changed, specs, { read, uiFiles, wide });
+    const names = (changed, wide) => pick(changed, wide).specs.map((s) => s.path);
     expect(names(["packages/ui/src/board/TaskList.tsx"])).toEqual(["e2e/studio/task-list.spec.ts"]);
     expect(names(["packages/ui/src/shell/filter.ts"])).toEqual(["e2e/studio/task-list.spec.ts"]);
     expect(pick(["packages/ui/src/shell/filter.ts"]).broad).toEqual(["packages/ui/src/shell/filter.ts"]);
     expect(names(["packages/ui/src/board/list.css"])).toEqual(["e2e/studio/task-list.spec.ts"]);
     expect(names(["packages/host/src/features/titles/service.ts"])).toEqual(["e2e/studio/head.spec.ts"]);
-    expect(names(["packages/notes/src/main.ts", "e2e/studio/other.spec.ts"])).toEqual(["e2e/notes/notes-app.spec.ts", "e2e/studio/other.spec.ts"]);
+    expect(names(["packages/notes/src/main.ts", "e2e/studio/other.spec.ts"])).toEqual(["e2e/studio/other.spec.ts"]);
+    expect(names(["packages/notes/src/main.ts", "e2e/studio/other.spec.ts"], true)).toEqual(["e2e/notes/notes-app.spec.ts", "e2e/studio/other.spec.ts"]);
+    expect(pick(["packages/notes/src/main.ts"])).toMatchObject({ specs: [], indirect: 1, unmatched: [] });
     expect(pick(["packages/ui/src/nothing/Gone.tsx"]).unmatched).toEqual(["packages/ui/src/nothing/Gone.tsx"]);
+  });
+});
+
+// R5-16 step 4 (R6-4): a merge runs the direct specs only; --wide adds routes, tools and whole programs.
+describe("e2e-related, narrow and wide", () => {
+  const specs = [
+    { path: "e2e/studio/titles-list.spec.ts", project: "studio", text: "" },
+    { path: "e2e/studio/route.spec.ts", project: "studio", text: "api(`/api/titles/rename`)" },
+    { path: "e2e/studio/tool.spec.ts", project: "studio", text: 'call("title_set")' },
+    { path: "e2e/studio/page.spec.ts", project: "studio", text: 'getByTestId("title-box")' },
+    { path: "e2e/studio/other.spec.ts", project: "studio", text: "" },
+  ];
+  const files = {
+    "packages/host/src/features/titles/routes.ts": 'route("POST /api/titles/rename", f)',
+    "packages/host/src/features/titles/mcp.ts": '{ name: "title_set" }',
+    "packages/ui/src/task/Title.tsx": 'call(link, "POST /api/titles/rename");\n<input data-testid="title-box" />',
+  };
+  const read = (p) => files[p] ?? null;
+  const uiFiles = ["packages/ui/src/task/Title.tsx"];
+  const pick = (wide) => relatedSpecs(["packages/host/src/features/titles/service.ts"], specs, { read, uiFiles, wide });
+
+  it("takes the specs named after a feature and using its pages' ids; routes and tools only with wide", () => {
+    expect(pick(false).specs.map((s) => s.path)).toEqual(["e2e/studio/page.spec.ts", "e2e/studio/titles-list.spec.ts"]);
+    expect(pick(false).indirect).toBe(2);
+    expect(pick(true).specs.map((s) => s.path)).toEqual(["e2e/studio/page.spec.ts", "e2e/studio/route.spec.ts", "e2e/studio/titles-list.spec.ts", "e2e/studio/tool.spec.ts"]);
+    expect(pick(true).indirect).toBe(0);
+  });
+
+  it("says what the lane last found on master, passing over runs that did not finish", () => {
+    const line = (o) => ({ sha: "abcdef1234", startedAt: 0, failed: [], stopped: null, ...o });
+    expect(masterLane([])).toBeNull();
+    expect(masterLane([line({ stopped: "x" })])).toBeNull();
+    expect(masterLane([line({})])).toMatch(/^master 的车道：abcdef12 过了（/);
+    expect(masterLane([line({ failed: ["a.spec.ts:1 one"] }), line({ sha: "ffff", stopped: "构建失败" })])).toMatch(/abcdef12 挂了 1 条：a\.spec\.ts:1 one（/);
+    expect(masterLane([line({ failed: ["a", "b", "c", "d"] })])).toContain("挂了 4 条：a；b；c 等");
+    expect(masterLane([line({ failed: ["a"] }), line({ accepted: "不是这批的" })])).toContain("放行了：不是这批的");
   });
 });
 

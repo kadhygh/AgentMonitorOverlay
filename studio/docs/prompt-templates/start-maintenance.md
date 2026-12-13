@@ -56,7 +56,7 @@ action: {
 - 不开模型。每分钟看一次：哪个工具写了改动说明、最后一次改动后 30 分钟没有新改动（或最早的改动已经等了 2 小时），或者人在问题页点了「发布打包」，就在打包目录里跑测试、升版本、打包、发到测试通道，把这次修好的问题标成已发布。没事时什么都不输出。
 - 失败了，问题页的打包进度会写停在哪；日常值守的检查看到后开会话去查。同一个 master 上它不会自己再试。
 - 日常值守关掉时它也跟着关。
-- 车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 在时（见下一项），命令末尾加 ` --lane-dir G:/PROJECT/AgentMonitorOverlay-lane`：全量 e2e 成了打包前的关卡（2026-12-09，R5-16，`studio/plans/e2e-flow.md`），只发车道跑过、没挂的 master（或值守放行了的）。车道还没跑完就等，下一分钟再看；车道挂了算这次打包失败，照上一条交给值守。没有车道目录就不加。
+- 车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 在时（见下一项），命令末尾加 ` --lane-dir G:/PROJECT/AgentMonitorOverlay-lane`：全量 e2e 成了打包前的关卡（2026-12-09，R5-16，`studio/plans/done/e2e-flow.md`），只发车道跑过、没挂的 master（或值守放行了的）。车道还没跑完就等，下一分钟再看；车道挂了算这次打包失败，照上一条交给值守。没有车道目录就不加。
 
 **全量 e2e 车道**（挂在日常值守下面；2026-12-08，`studio/plans/e2e-lane.md`）：只在车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 已经有了时设。目录不存在就跳过这一项，不要自己建（要用户同意）。
 

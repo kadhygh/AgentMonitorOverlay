@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// The e2e specs a change touches (2026-12-01, the user: 全量越跑越慢 → 平时只跑相关的，全量留给打包). The full run
-// stays in `npm run release` and before a merge; while working, this picks the specs that use what changed:
+// The e2e specs a change touches (2026-12-01, the user: 全量越跑越慢 → 平时只跑相关的). The full run is the lane's, the
+// gate before packaging (R5-16, plans/done/e2e-flow.md): a merge needs only the specs that use what changed directly
+// (2026-12-09, the user; step 4 done 2026-12-13, R6-4):
 //
 //   - an e2e spec changed → that spec;
 //   - a UI file → the specs that use its test ids (`data-testid` / `testId`; a file without any: the ids of its folder);
-//   - a Host feature → the specs that call its routes or name its MCP tools, and the specs named after it;
-//   - the 便签 / Reviewer / 中转 / 平台 packages → that program's specs.
-// Files many pages share (protocol, the Host's core and runtimes, the shell, e2e/support…) are named as 影响面广: run the
-// full e2e for them.
+//   - a Host feature → the specs that use the test ids of the pages calling it, and the specs named after it.
+// --wide adds the ones only indirectly related: the specs that call the feature's routes or name its MCP tools, and all of
+// a program's for the 便签 / Reviewer / 中转 / 平台 packages.
+// Files many pages share (protocol, the Host's core and runtimes, the shell, e2e/support…) are named as 影响面广; the lane
+// runs the full set for them. The last result of the lane on master is printed: a spec failing there fails here too.
 //
-//   node scripts/e2e-related.mjs [--base <ref>] [--run] [--no-build] [--no-wait] [--why]
+//   node scripts/e2e-related.mjs [--base <ref>] [--wide] [--run] [--no-build] [--no-wait] [--why]
 //
 // Without --base: what is not committed yet (and new files). --base master: also what the branch committed since it
 // left master. --run builds (unless --no-build) and runs them at below-normal priority, 4 workers and one retry; --why
@@ -21,14 +23,16 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { constants, setPriority } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { withRetries } from "./e2e-full.mjs";
+import { laneFile, readLane, when } from "./e2e-lane.mjs";
 import { lockArgs } from "./e2e-lock.mjs";
+import { BROAD_ENV } from "./e2e-runs.mjs";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
 const E2E = join(STUDIO, "e2e");
 const PROJECTS = ["studio", "notes", "reviewer", "relay", "platform"];
 
-/** Paths (relative to studio/, forward slashes) whose change reaches most pages: the full e2e is the check for them. */
+/** Paths (relative to studio/, forward slashes) whose change reaches most pages: only the full e2e (the lane) checks them. */
 const BROAD = [/^packages\/protocol\//, /^packages\/host\/src\/(core|http|store|runtime|mcp)\//, /^packages\/host\/src\/service\.ts$/, /^packages\/ui\/src\/(App\.tsx|main\.tsx|features\.ts)$/, /^packages\/ui\/src\/(shell|styles|host|lib)\//, /^packages\/app\/src\//, /^packages\/(testkit|account)\//, /^e2e\/support\//, /^e2e\/playwright\.config\.ts$/];
 
 /** Packages that are one program's: all of that program's specs. */
@@ -116,13 +120,15 @@ export function loadSpecs() {
 /**
  * The specs for the changed files. `read(path)` gives a file's text (null when it is gone), `list(dir)` the files of
  * a folder (both relative to studio/). Returns the picked specs with their reasons, the broad files and what was not
- * matched.
+ * matched. Without `wide` only the specs with a direct reason are returned; `indirect` counts the others (unmatched is
+ * judged with them: a file they cover is not without e2e).
  */
-export function relatedSpecs(changed, specs, { read, uiFiles }) {
+export function relatedSpecs(changed, specs, { read, uiFiles, wide = false }) {
   const picked = new Map();
-  const pick = (spec, why) => {
-    const cur = picked.get(spec.path) ?? { ...spec, why: new Set() };
+  const pick = (spec, why, indirect = false) => {
+    const cur = picked.get(spec.path) ?? { ...spec, why: new Set(), direct: false };
     cur.why.add(why);
+    cur.direct ||= !indirect;
     picked.set(spec.path, cur);
   };
   const broad = [];
@@ -147,7 +153,7 @@ export function relatedSpecs(changed, specs, { read, uiFiles }) {
     }
     for (const [re, project] of PROGRAM_OF) {
       if (!re.test(file)) continue;
-      for (const s of specs.filter((x) => x.project === project)) pick(s, `${project} 的文件 ${file}`);
+      for (const s of specs.filter((x) => x.project === project)) pick(s, `${project} 的文件 ${file}`, true);
       hit = true;
     }
     if (/^packages\/ui\/src\/.+\.(tsx?|css)$/.test(file) && !/\.test\.tsx?$/.test(file)) {
@@ -177,9 +183,9 @@ export function relatedSpecs(changed, specs, { read, uiFiles }) {
       const telling = routes.filter((x) => specs.filter((s) => x.re.test(s.text)).length <= COMMON);
       for (const s of specs) {
         const r = telling.find((x) => x.re.test(s.text));
-        if (r) pick(s, `调 ${r.route}（Host 的 ${feature}）`);
+        if (r) pick(s, `调 ${r.route}（Host 的 ${feature}）`, true);
         const t = tools.find((n) => s.text.includes(n));
-        if (t) pick(s, `用到工具 ${t}（Host 的 ${feature}）`);
+        if (t) pick(s, `用到工具 ${t}（Host 的 ${feature}）`, true);
         if (s.path.split("/").pop().startsWith(`${feature}.`) || s.path.split("/").pop().startsWith(`${feature}-`)) pick(s, `以 ${feature} 命名`);
       }
       hit ||= [...picked.values()].some((p) => [...p.why].some((w) => w.includes(`Host 的 ${feature}`) || w === `以 ${feature} 命名`));
@@ -189,7 +195,23 @@ export function relatedSpecs(changed, specs, { read, uiFiles }) {
     }
     if (!hit && !broad.includes(file) && /^(packages|e2e)\//.test(file) && !/\.(test\.tsx?|test\.mjs|md|json)$/.test(file)) unmatched.push(file);
   }
-  return { specs: [...picked.values()].sort((a, b) => a.path.localeCompare(b.path)), broad, unmatched };
+  const all = [...picked.values()].sort((a, b) => a.path.localeCompare(b.path));
+  const taken = wide ? all : all.filter((s) => s.direct);
+  return { specs: taken, broad, unmatched, indirect: all.length - taken.length };
+}
+
+/**
+ * What the lane last said of master, so that a spec failing here is first looked up there (null: no record, as on another
+ * computer). A run that did not finish says nothing of the tests and is passed over.
+ */
+export function masterLane(lines) {
+  const l = lines.findLast((x) => !x.stopped);
+  if (!l) return null;
+  const head = `master 的车道：${l.sha.slice(0, 8)}`;
+  const at = `（${when(l.startedAt)}）`;
+  if (l.accepted) return `${head} 放行了：${l.accepted}${at}`;
+  if (!l.failed.length) return `${head} 过了${at}`;
+  return `${head} 挂了 ${l.failed.length} 条：${l.failed.slice(0, 3).join("；")}${l.failed.length > 3 ? " 等" : ""}${at}。这几条在你这里挂的话，多半是 master 本来就挂着`;
 }
 
 function git(args) {
@@ -222,14 +244,20 @@ function main(argv) {
   const uiFiles = walk(join(STUDIO, "packages", "ui", "src"), (n) => /\.(tsx?|css)$/.test(n)).map(rel);
   const cache = new Map();
   const cached = (p) => (cache.has(p) ? cache.get(p) : (cache.set(p, read(p)), cache.get(p)));
-  const { specs, broad, unmatched } = relatedSpecs(changed, loadSpecs(), { read: cached, uiFiles });
-  console.log(`改动 ${changed.length} 个文件，相关的 spec ${specs.length} 个：`);
+  const wide = argv.includes("--wide");
+  const { specs, broad, unmatched, indirect } = relatedSpecs(changed, loadSpecs(), { read: cached, uiFiles, wide });
+  console.log(`改动 ${changed.length} 个文件，${wide ? "相关" : "直接用到它们"}的 spec ${specs.length} 个：`);
   for (const s of specs) {
     console.log(`  ${s.path}`);
     if (argv.includes("--why")) for (const w of [...s.why].slice(0, 4)) console.log(`      ${w}`);
   }
-  if (broad.length) console.log(`\n影响面广（改了很多页面共用的部分），合并或打包前跑一次全量 npm run e2e：\n${broad.map((f) => `  ${f}`).join("\n")}`);
+  // R5-16: the narrow pick often finds nothing; said, so that it does not read as something missed.
+  if (!specs.length) console.log(`  没有${wide ? "相关" : "直接用到它"}的 spec，合并前只跑 typecheck 和 vitest；全量在打包前的关卡里跑`);
+  if (indirect) console.log(`\n另有 ${indirect} 个 spec 只是间接相关（整个程序的、调它的路由或 MCP 工具的），不用跑；想看加 --wide`);
+  if (broad.length) console.log(`\n影响面广（改了很多页面共用的部分）。不用自己跑全量：打包前车道会跑${wide ? "" : "；想先看一眼，用 --run --wide"}：\n${broad.map((f) => `  ${f}`).join("\n")}`);
   if (unmatched.length) console.log(`\n没找到用到它们的 spec（可能没有 e2e 覆盖）：\n${unmatched.map((f) => `  ${f}`).join("\n")}`);
+  const lane = masterLane(readLane(laneFile()));
+  if (lane) console.log(`\n${lane}`);
   if (!argv.includes("--run") || !specs.length) return;
   // One run on the machine at a time (R3-13): Playwright's global setup waits; said here before the build.
   const { stop } = lockArgs(argv);
@@ -239,6 +267,7 @@ function main(argv) {
   }
   // Its runs' record says how they were started (R5-16, e2e-runs.mjs); Playwright inherits the environment.
   process.env.AMO_E2E_KIND = "related";
+  process.env[BROAD_ENV] = String(broad.length);
   // Below normal (AGENTS.md: a normal-priority run makes the desktop lag); the build and Playwright inherit it.
   try {
     setPriority(constants.priority.PRIORITY_BELOW_NORMAL);

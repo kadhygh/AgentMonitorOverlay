@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The full e2e run's own lane on master (2026-12-08, R4-33, plans/e2e-lane.md). Step one only kept a record; since
-// R5-16 (2026-12-09, plans/e2e-flow.md) it is also the gate before packaging: release.mjs auto --if-due --lane-dir reads
+// R5-16 (2026-12-09, plans/done/e2e-flow.md) it is also the gate before packaging: release.mjs auto --if-due --lane-dir reads
 // laneVerdict() of the master it is about to build and builds only on one that passed.
 //
 //   node scripts/e2e-lane.mjs --if-due [--quiet 10] [--retry-after 30] [--timeout 50] [--dir-ok]   值守, every minute
@@ -41,7 +41,7 @@ export const KEEP = 200;
 /**
  * Minutes master has to be quiet. 30 in step one, when sessions still ran the full set themselves; 10 since it is the gate
  * before packaging (R5-16): master was quiet 10 minutes plus a run 8–16 times a day from 12-07 to 12-09, 30 minutes plus
- * a run only 3–4 times (plans/e2e-flow.md), fewer than the day's test packages.
+ * a run only 3–4 times (plans/done/e2e-flow.md), fewer than the day's test packages.
  */
 export const QUIET_MIN = 10;
 /** Minutes before a commit whose run did not finish is run again (R4-33 主导, plans/e2e-lane.md). */

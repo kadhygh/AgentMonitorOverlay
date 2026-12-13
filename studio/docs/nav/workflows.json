@@ -191,7 +191,7 @@
         { "label": "单测", "path": "studio/scripts/e2e-lane.test.mjs", "anchor": "a folder it may move" }
       ],
       "related": ["infra.e2e", "studio.duty"],
-      "next": ["studio/plans/e2e-lane.md", "studio/plans/e2e-flow.md"]
+      "next": ["studio/plans/e2e-lane.md", "studio/plans/done/e2e-flow.md"]
     },
     {
       "id": "infra.docs",

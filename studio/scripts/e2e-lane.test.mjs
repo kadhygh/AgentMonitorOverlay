@@ -318,7 +318,7 @@ describe("the record", () => {
   });
 });
 
-// R5-16 (plans/e2e-flow.md): the lane as the gate before packaging.
+// R5-16 (plans/done/e2e-flow.md): the lane as the gate before packaging.
 const gateLine = (sha, over = {}) => ({ sha, subject: `s ${sha}`, startedAt: 1, ms: 60_000, passed: 3, failed: [], flaky: [], skipped: 0, stopped: null, ...over });
 
 describe("the gate", () => {
@@ -328,9 +328,9 @@ describe("the gate", () => {
   });
 
   it("what ships nothing: documents, change notes, screenshots, release commits; a merge or an empty commit does", () => {
-    for (const p of ["studio/plans/e2e-flow.md", "AGENTS.md", "studio/packages/app/CHANGELOG.md", "studio/packages/app/changes/R5-16-x.md", "studio/docs/nav/studio.json", "studio/screenshots/studio/a.png", "studio/plans/x.html", "docs/a.png"]) expect(docsOnly(p), p).toBe(true);
+    for (const p of ["studio/plans/done/e2e-flow.md", "AGENTS.md", "studio/packages/app/CHANGELOG.md", "studio/packages/app/changes/R5-16-x.md", "studio/docs/nav/studio.json", "studio/screenshots/studio/a.png", "studio/plans/x.html", "docs/a.png"]) expect(docsOnly(p), p).toBe(true);
     for (const p of ["studio/packages/app/src/a.ts", "studio/e2e/studio/a.spec.ts", "studio/scripts/release.mjs", "package.json", ".github/workflows/ci.yml", "studio/package-lock.json"]) expect(docsOnly(p), p).toBe(false);
-    const docs = { subject: "docs(studio): R5-16 方案", parents: 1, files: ["studio/plans/e2e-flow.md"] };
+    const docs = { subject: "docs(studio): R5-16 方案", parents: 1, files: ["studio/plans/done/e2e-flow.md"] };
     const release = { subject: "chore(release): test channel — AMO Studio 0.9.90", parents: 1, files: ["studio/packages/app/package.json", "studio/package-lock.json"] };
     const code = { subject: "fix(studio): R5-1 x", parents: 1, files: ["studio/plans/a.md", "studio/packages/app/src/a.ts"] };
     expect(shipsNothing([docs, release])).toBe(true);

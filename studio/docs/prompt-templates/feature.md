@@ -27,7 +27,7 @@
 1. 改。代码风格跟周围保持一致；注释写「为什么」，可以带上日期和用户的决定。不要跑 prettier，不要用 shell 改含中文的文件。
 2. 验证。重的任务都用 BelowNormal 优先级，加 `--maxWorkers=6`：
    - `npm run typecheck`，再跑相关的单测；新的逻辑要补单测；
-   - 改了界面就跑相关的 e2e，截图放 `studio/screenshots/<程序>/`，自己看一遍。
+   - 改了界面就跑相关的 e2e，截图放 `studio/screenshots/<程序>/`，自己看一遍。合并前不跑全量，`e2e:related` 说「影响面广」也不用（全量在打包前的关卡里跑）。
 3. 提交到这个分支。只 add 你改的文件，提交信息照 `AGENTS.md`「提交信息」写（标题一行、不超过 100 字符，细节在正文）。方案里把这一步标成完成。
 4. 告诉人：做了什么、提交号、怎么验证的（自动测过的、只看过代码的、没验证的分开写）、下一步做什么。
 
@@ -37,9 +37,9 @@
 
 1. 写改动说明：在改动的工具包的 `changes/` 里加一个小文件 `<编号>-<短名>.md`，第一行以 `- ` 开头，给用户看的，具体、直白（工具和包见 `studio/scripts/amo-tools.mjs`）；不改 `CHANGELOG.md`。怎么做的、怎么验证的写进提交信息；`studio/HANDOFF.md` 只改「还开着的事」里受影响的行（做完的删掉，新开的加一行）。
 2. 人说可以合了才合：
-   - 在 worktree 里 `git rebase master`。有冲突自己解决，然后重跑 typecheck 和相关的测试；
+   - 在 worktree 里 `git rebase master`。有冲突自己解决；冲突落在你改的文件上才重跑 typecheck 和相关的测试，没有冲突不用重跑；
    - 在主工作区执行 `git merge --ff-only studio/<主题>`。它说主工作区没提交的改动碰到了同样的文件、合不进去时，停下告诉人；不要 stash 或丢掉别人的改动；
-   - 合进 master 以后不用你打包：自动打包开着的话，改动放够 30 分钟会自己发测试包（车道在那个 master 上跑过全量 e2e、没挂才发；挂了值守去查，2026-12-09，`studio/plans/e2e-flow.md`）。
+   - 合进 master 以后不用你打包：自动打包开着的话，改动放够 30 分钟会自己发测试包（车道在那个 master 上跑过全量 e2e、没挂才发；挂了值守去查，2026-12-09，`studio/plans/done/e2e-flow.md`）。
 3. worktree 和分支先留着，人说删了再删（`git worktree remove`、`git branch -d`）。
 
 ## 5. 不要做的事

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendLane } from "./e2e-lane.mjs";
 import { AT_ONCE, auto, closeRelease, dir, git, head, openRelease, repo, setup, shop, silent, team } from "./release-fixture.mjs";
 
-// The full e2e gate (R5-16, plans/e2e-flow.md): release.mjs with --lane-dir builds a master only once the e2e lane passed
+// The full e2e gate (R5-16, plans/done/e2e-flow.md): release.mjs with --lane-dir builds a master only once the e2e lane passed
 // it. The lane's record is a made-up one in the temporary folder (LOCALAPPDATA), the lane folder the made-up repository
 // (release-fixture.mjs); nothing of this machine's.
 beforeEach(openRelease);

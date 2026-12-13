@@ -1,4 +1,4 @@
-// Every e2e run of this machine, one line each (2026-12-09, R5-16 step 1, plans/e2e-flow.md「要加的记录」): until now the
+// Every e2e run of this machine, one line each (2026-12-09, R5-16 step 1, plans/done/e2e-flow.md「要加的记录」): until now the
 // lock kept only who runs now and each folder only its last report, so how long e2e took in all and how long runs waited
 // for one another was not known. %LOCALAPPDATA%\amo-dev\e2e\runs.jsonl, beside lane.jsonl and flaky.jsonl.
 //
@@ -11,6 +11,7 @@
 //   ms      from getting the lock to the end           status  Playwright's: passed / failed / timedout / interrupted
 //   kind    lane / full (npm run e2e) / related (e2e:related --run) / other (npx playwright test)
 //   files, tests  spec files and tests in the run; passed … skipped  by outcome (flaky: passed on a retry)
+//   broad   related only: how many changed files were 影响面广 (e2e-related.mjs)
 //
 //   npm run e2e:timings -- --runs [--since 7d] [--file <runs.jsonl>]
 
@@ -26,6 +27,7 @@ export const KINDS = ["lane", "full", "related", "other"];
 export const RUN_ENV = "AMO_E2E_RUN";
 /** Who started the run (e2e-full.mjs, e2e-related.mjs, e2e-lane.mjs set it for theirs). */
 export const KIND_ENV = "AMO_E2E_KIND";
+export const BROAD_ENV = "AMO_E2E_BROAD";
 
 export const runsFile = (env = process.env) => join(dirname(laneFile(env)), "runs.jsonl");
 
@@ -36,7 +38,7 @@ export const runStart = (askedAt, tookAt) => JSON.stringify({ askedAt, tookAt })
  * The line of a run, without the folder and the commit. start: RUN_ENV's text (null: the lock was never taken, no
  * line); tests: Playwright's TestCases; status: the run's result.
  */
-export function runLine({ start, kind, tests, status, studio, now }) {
+export function runLine({ start, kind, tests, status, studio, now, broad }) {
   let s;
   try {
     s = JSON.parse(start ?? "null");
@@ -58,13 +60,14 @@ export function runLine({ start, kind, tests, status, studio, now }) {
     failed: outcomes.unexpected,
     flaky: outcomes.flaky,
     skipped: outcomes.skipped,
+    ...(kind === "related" && broad !== undefined ? { broad: Number(broad) } : {}),
   };
 }
 
 /** At the end of a run (e2e-load-reporter.mjs). Never throws: a run does not fail on its record. */
 export function recordRun({ suite, status, repo, env = process.env, file = runsFile(env), now = Date.now(), log = console.log }) {
   try {
-    const line = runLine({ start: env[RUN_ENV], kind: env[KIND_ENV], tests: suite?.allTests() ?? [], status, studio: join(repo, "studio"), now });
+    const line = runLine({ start: env[RUN_ENV], kind: env[KIND_ENV], broad: env[BROAD_ENV], tests: suite?.allTests() ?? [], status, studio: join(repo, "studio"), now });
     if (!line) return;
     const { sha, dirty } = gitState(repo);
     appendLane(file, { ...line, dir: basename(repo), sha, dirty }, KEEP);

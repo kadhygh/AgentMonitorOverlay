@@ -34,12 +34,12 @@
 3. 修。改动保持小而集中，代码风格跟周围一致。注释写「为什么」，带上日期和「问题 #<编号>」。不要跑 prettier，不要用 shell 改含中文的文件。
 4. 验证，重的任务都用 BelowNormal 优先级加 `--maxWorkers=6`：
    - 每次都跑 `npm run typecheck`，再跑相关的单测；
-   - 改了界面就跑相关的 e2e 并截图，自己看一遍截图；
+   - 改了界面就跑相关的 e2e 并截图，自己看一遍截图。合并前不跑全量，`e2e:related` 说「影响面广」也不用（全量在打包前的关卡里跑）；
    - 能补测试就补一条，用来抓住这个问题。
 5. 写改动说明：在改动的工具包的 `changes/` 里加一个小文件 `issue-<编号>-<短名>.md`，第一行以 `- ` 开头，给用户看的写法要具体、直白（工具和包见 `studio/scripts/amo-tools.mjs`；中转服务是 `packages/relay/changes/`）；不改 `CHANGELOG.md`。
 6. 提交（只 add 你改的文件），提交信息照 `AGENTS.md`「提交信息」写（标题一行、不超过 100 字符，细节在正文），并写明 `问题 #<编号>`。然后 `npm run release -- land`，合进 master：
-   - 它说 master 又有了提交：`git rebase master`，重跑第 4 步，再 land；
-   - rebase 有冲突，或它说合不进（主工作区没提交的改动碰到了同样的文件）：**停下**。执行 `git branch issue/<编号>` 留住提交，再 `git checkout --detach master`；`issue_reply` 写清楚卡在哪、提交在分支 `issue/<编号>`，status 改成 `stuck`。
+   - 它说 master 又有了提交：`git rebase master`；有冲突落在你改的文件上，解完重跑第 4 步再 land，没有冲突直接再 land；
+   - rebase 的冲突解不了，或它说合不进（主工作区没提交的改动碰到了同样的文件）：**停下**。执行 `git branch issue/<编号>` 留住提交，再 `git checkout --detach master`；`issue_reply` 写清楚卡在哪、提交在分支 `issue/<编号>`，status 改成 `stuck`。
 7. `issue_reply` 写：修了什么、怎么验证的（哪些测试、截图），带上提交号（自动打包靠它判断这个问题在不在哪个包里）；有截图就附上；status 改成 `fixed`。再用 `issue_update` 把 worker 改成 ""。
 
 修不动时（验证一直不过、原因找不到、发现比想的大），不要硬合：没提交的改动用 `git stash` 收起来或丢掉（写明），`issue_reply` 写清楚试过什么、卡在哪，status 改成 `stuck`；发现比想的大时写清楚打算怎么做，改成 `asking`。
@@ -56,7 +56,7 @@
 
 ### 车道挂了（全量 e2e 的关卡）
 
-打包进度写的是「全量 e2e 在 <sha> 上挂了 N 条：……」或「车道在 <sha> 上 N 次都没跑完：……」时，是车道没让这个 master 过（2026-12-09，R5-16，`studio/plans/e2e-flow.md`）。车道是值守项「全量 e2e 车道」，在车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 里跑；自动打包只发车道过了的 master。车道目录不要动。
+打包进度写的是「全量 e2e 在 <sha> 上挂了 N 条：……」或「车道在 <sha> 上 N 次都没跑完：……」时，是车道没让这个 master 过（2026-12-09，R5-16，`studio/plans/done/e2e-flow.md`）。车道是值守项「全量 e2e 车道」，在车道目录 `G:\PROJECT\AgentMonitorOverlay-lane` 里跑；自动打包只发车道过了的 master。车道目录不要动。
 
 1. 在值守目录 `npm run e2e:lane` 看那一次：挂了哪几条，「从上一个过了的 <sha> 到这里的提交里找」是这批提交从哪里开始。
 2. 先照 AGENTS.md「测试失败先分清是不是偶发」：在值守目录同步到那个 sha（`npm run release -- sync`；master 已经又动了，就 `git checkout --detach <sha>`，查完再 sync 回来），`npm run build`，单独跑挂的 spec 两次：`npx playwright test -c e2e/playwright.config.ts <spec> --retries=0`（BelowNormal；relay 的 spec 先 `npm run relay:release`）。别的目录在跑 e2e 时它会等锁。跑完 `git checkout -- screenshots` 把截图还原。
