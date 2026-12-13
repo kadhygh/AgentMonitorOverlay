@@ -32,9 +32,11 @@
 //                                                   not finished twice: a failed build on 问题页, as any. A manual release
 //                                                   stops instead; --skip-e2e-gate builds anyway. Without --lane-dir
 //                                                   nothing of this: packaging as before.
-//   npm run release -- relay-service [--skip-tests] [--dry-run]
+//   npm run release -- relay-service [--skip-tests] [--skip-e2e] [--dry-run]
 //                                                   AMO 中转's service and client content (relay-release, deploy: the service
-//                                                   restarts when it changed), its version in packages/relay
+//                                                   restarts when it changed), its version in packages/relay. First the e2e
+//                                                   that starts a 中转 server (R6-6, relay-e2e.mjs): a failure deploys
+//                                                   nothing; --skip-e2e only to look into a problem
 //   npm run release -- ios [--minor] [--skip-tests] [--dry-run]
 //                                                   the iOS app to TestFlight (2026-11-02, plans/ios.md): like a tool —
 //                                                   its version in mobile/iosApp/Version.xcconfig, its CHANGELOG.md beside
@@ -782,14 +784,25 @@ async function release(ids) {
   }
 }
 
+/**
+ * R6-6 (2026-12-13, the user): the deploy is by hand, without the lane's gate, of the one server everyone uses, so the
+ * e2e that starts a 中转 server runs first (relay-e2e.mjs says which and why).
+ */
+function relayE2e() {
+  if (has("--skip-e2e")) return console.log("\n！！！ 跳过了中转的 e2e（--skip-e2e）：这次部署的中转没有跑过 e2e，只在排查问题时这样用 ！！！");
+  const res = spawnSync(process.execPath, [join(studio, "scripts", "relay-e2e.mjs")], { cwd: studio, stdio: "inherit" });
+  if (res.status !== 0) throw new Error("中转的 e2e 没过（见上面），没有部署");
+}
+
 /** 中转's service: its version committed, its content built and deployed (the service restarts). */
 async function publishService(w, base, plan, t) {
   await tests();
+  relayE2e();
   const fresh = plan.filter((p) => !p.resume);
   let sha = git("rev-parse", "HEAD");
   if (fresh.length) {
     sameMaster(base);
-    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
+    sha = commit(w, base, fresh.flatMap((p) => writeVersion(p.t, p.to)), `chore(release): 中转服务 ${fresh[0].to}${has("--skip-tests") ? "（没跑测试）" : ""}${has("--skip-e2e") ? "（没跑 e2e）" : ""}${has("--skip-e2e-gate") ? "（跳过了全量 e2e 关卡）" : ""}`);
     console.log(`\n已提交 ${sha.slice(0, 7)}，在 master 上`);
   }
   // The desktop client's zip only when its shell changed since the last deploy: relay-app, the shell API, and the

@@ -42,7 +42,12 @@ npm run release -- sync | land                值守目录：同步到 master �
 - **只从提交过的 master 打包**，从不读主工作区里没提交的文件。在主工作区跑 `release` 时有没提交的文件就停下，提示去值守目录打。
 - **依赖提示**：`status` / `due` 列「改了但没发」的工具时，把打进 Studio 的包（notes、reviewer、relay/light…）的改动也算到 Studio 头上。
 - **中转服务的版本**只在 `packages/relay/src/protocol.ts` 的 `RELAY_VERSION` 和 `packages/relay/CHANGELOG.md`，tag `relay-service-v<版本>`。`packages/relay/package.json` 保持 0.0.0：workspace 里互相依赖写的是 0.0.0，改了 npm ci 会去 registry 找，404。
-- **`release relay-service`**：`relay:release`（外壳版本变了才带 `--shell`）→ 部署（服务变了才重启，重启前备份数据库）→ 提交并打 tag。
+- **`release relay-service`**：单测 → 起中转服务的 e2e → 提交版本 → `relay:release`（外壳版本变了才带 `--shell`）→ 部署（服务变了才重启，重启前备份数据库）→ 打 tag。
+- **部署前的 e2e**（R6-6，2026-12-13 用户定「部署命令自己先跑一遍中转相关的 e2e，挂了不部署」）：部署是手动的、不过车道的关卡，而服务器只有一份、谁都在用。`scripts/relay-e2e.mjs` 跑所有起真的中转服务的 spec（文本里有 `startRelayServer(` 的：`e2e/relay` 全部，Studio 的协作、团队、远程、待办，便签的待办；`--list` 看清单）。
+  - 不按改动挑：中转的包在 `e2e:related` 里是程序级的，只挑得出客户端界面的那些，挑不出 Studio 这头经服务器做的事。
+  - 走 `npm run e2e` 那一套（`e2e-full.mjs`）：等 e2e 锁、低优先级、挂了重试一次；重试才过的列出来，照样部署。挂了、没跑完：不提交、不部署、不打 tag，列出挂了哪几条。跑完把它覆盖的截图还原（跑之前就改过的不动）。
+  - `--skip-e2e` 只给人排查时用：屏幕上打一行醒目的提示，提交标题带「（没跑 e2e）」。和 `--skip-tests`（单测）、`--skip-e2e-gate`（车道关卡）是三回事。
+  - 这几分钟里 master 往前走了，照旧这次不发（「master 在打包途中往前走了」），要重跑。
 - **中转服务只从提交过的代码部署**（2026-10-31 补）：服务器上只有一份构建，谁后部署谁的为准。那天上午另一个会话在主工作区直接 `relay:mac deploy` 了没提交的改动，下午从值守目录发 0.7.1 就把它冲掉了。所以改中转不要绕过 `release relay-service` 直接 deploy；它发之前看主工作区 `packages/relay`、`packages/relay-ui` 有没有没提交的改动，有就停下（先提交进 master；确定不要它们才加 `--main-dirty-ok`）。
 - **更新记录**（2026-11-06）：`relay:mac -- publish` 除了这一版的 `notes`，还把这个工具 `CHANGELOG.md` 里到这一版为止所有已发布的节（去掉「下一版」）作为 `history` 写进清单（`amo-tools.mjs` 的 `releasedSections`、`platform-publish.mjs` 的 `historyFor`），平台卡片上的「更新记录」读它。CHANGELOG 照旧写；改了已发布版本的说明，下次发布这个工具时才会带上。
 - 旧命令（`package:platform`、`relay:mac publish/deploy`、`relay:release`）保留，`release` 只是把它们串起来；AGENTS.md 和模板里只写 `npm run release -- …`。
@@ -89,7 +94,7 @@ npm run release -- sync | land                值守目录：同步到 master �
 
 ### 全量 e2e 的关卡（R5-16，2026-12-09 用户定「开工，按它的先后做」，方案 `plans/done/e2e-flow.md`）
 
-会话合并前只跑窄的 e2e（类型检查、单测、`e2e:related --run`，规矩在 `AGENTS.md`），全量在这里把关。中转服务（`release -- relay-service`）是手动部署、不带 `--lane-dir`，关卡管不到它。
+会话合并前只跑窄的 e2e（类型检查、单测、`e2e:related --run`，规矩在 `AGENTS.md`），全量在这里把关。中转服务（`release -- relay-service`）是手动部署、不带 `--lane-dir`，关卡管不到它，部署前自己跑 e2e（上面「部署前的 e2e」，R6-6）。
 
 带 `--lane-dir <车道目录>` 时，打包前先看车道（`scripts/e2e-lane.mjs` 的 `laneVerdict`）对要发的那个 master 怎么说。不带就和以前完全一样（车道的代码都不载入）；值守项的命令加不加这个参数要用户点头。
 

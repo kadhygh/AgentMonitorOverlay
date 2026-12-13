@@ -3,7 +3,7 @@
 > 状态：做完（2026-12-13）。方向 12-09 用户和第 5 轮领队谈定（下面「用户定的方向」）；用户 12-09 看过这份，选了「开工，按它的先后做」。接着 `plans/e2e-lane.md` 的「第二步」。
 > 下面「先后」的前三步 12-09 做了（R5-16）：每次 e2e 记一行（`scripts/e2e-runs.mjs`，`npm run e2e:timings -- --runs`）；车道的四样；`release.mjs` 的关卡、`issues-duty.md` 那一节、四份模板。关卡 12-09 打开后一直稳，用户 12-13 定做第 4 步（R6-4）：合并前只跑窄的。
 > 和方案不一样的：运行记录写在新文件 `e2e-runs.mjs`，不在 `e2e-lock.mjs`（它要用 `e2e-lane.mjs` 的读写，而 `e2e-lane.mjs` 引用 `e2e-lock.mjs`，会成环）；等车道时没往工作台的 `状态.json` 写「等车道跑完」，只在人点了「发布打包」时打一行；「我的看法」里「rebase 后都跑一次 typecheck」那条没写进规矩。
-> 关卡管不到的：`release -- relay-service` 是手动部署、不带 `--lane-dir`，而窄口径下只改中转的包挑不出 relay 的 spec（`--wide` 才挑）。
+> 关卡管不到 `release -- relay-service`（手动部署、不带 `--lane-dir`），而窄口径下只改中转的包挑不出 relay 的 spec：已补（R6-6，2026-12-13），部署命令自己先跑起中转服务的 e2e（`scripts/relay-e2e.mjs`，`plans/release.md`「部署前的 e2e」）。
 
 ## 用户定的方向（2026-12-09）
 

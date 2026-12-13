@@ -9,7 +9,8 @@
 // A line: { at, dir, sha, dirty, kind, waitMs, ms, status, files, tests, passed, failed, flaky, skipped }.
 //   at      when it asked for the lock (ms)            waitMs  how long it waited for another folder's run
 //   ms      from getting the lock to the end           status  Playwright's: passed / failed / timedout / interrupted
-//   kind    lane / full (npm run e2e) / related (e2e:related --run) / other (npx playwright test)
+//   kind    lane / full (npm run e2e) / related (e2e:related --run) / deploy (relay-service's, relay-e2e.mjs) / other
+//           (npx playwright test)
 //   files, tests  spec files and tests in the run; passed … skipped  by outcome (flaky: passed on a retry)
 //   broad   related only: how many changed files were 影响面广 (e2e-related.mjs)
 //
@@ -22,10 +23,10 @@ import { gitState } from "./e2e-flaky.mjs";
 
 export const KEEP = 2000;
 export const SINCE = "7d";
-export const KINDS = ["lane", "full", "related", "other"];
+export const KINDS = ["lane", "full", "related", "deploy", "other"];
 /** The runner's environment: when the run asked for the lock and when it got it (global-setup.ts). */
 export const RUN_ENV = "AMO_E2E_RUN";
-/** Who started the run (e2e-full.mjs, e2e-related.mjs, e2e-lane.mjs set it for theirs). */
+/** Who started the run (e2e-full.mjs, e2e-related.mjs, e2e-lane.mjs, relay-e2e.mjs set it for theirs). */
 export const KIND_ENV = "AMO_E2E_KIND";
 export const BROAD_ENV = "AMO_E2E_BROAD";
 
@@ -102,7 +103,7 @@ export function summarizeRuns(lines, from = 0) {
   };
 }
 
-const KIND_NAME = { lane: "车道", full: "全量（npm run e2e）", related: "相关（e2e:related）", other: "直接 playwright" };
+const KIND_NAME = { lane: "车道", full: "全量（npm run e2e）", related: "相关（e2e:related）", deploy: "中转部署前", other: "直接 playwright" };
 
 /** `npm run e2e:timings -- --runs`. */
 export function showRuns(argv, log = console.log, now = Date.now()) {

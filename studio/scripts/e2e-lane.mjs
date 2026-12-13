@@ -332,14 +332,16 @@ export const untrackedShots = (repo) => git(repo, "ls-files", "-z", "--others", 
  * What tidying after a run touches. status: `git status --porcelain` entries of tracked files; untracked / before: the
  * untracked screenshots now and before the run. restore: changed in the working tree under studio/screenshots. remove:
  * untracked screenshots that were not there before (without that list, none). other: every other tracked change, which
- * is left as it is and reported.
+ * is left as it is and reported. keep: paths changed before the run (relay-e2e.mjs, in a checkout someone works in),
+ * not touched.
  */
-export function cleanupPlan({ status, untracked, before }) {
+export function cleanupPlan({ status, untracked, before, keep = [] }) {
   const shot = (path) => path.startsWith(`${SHOTS}/`);
   const restore = [];
   const other = [];
   for (const entry of status) {
     const path = entry.slice(3);
+    if (keep.includes(path)) continue;
     // A staged change is somebody's doing, not a run's.
     (entry[0] === " " && shot(path) ? restore : other).push(path);
   }
@@ -349,9 +351,9 @@ export function cleanupPlan({ status, untracked, before }) {
 }
 
 /** Puts the screenshots a run wrote over back, deletes the ones it added; returns the other changed files. */
-export function restoreShots(repo, before) {
+export function restoreShots(repo, before, keep = []) {
   const status = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=no").split("\0").filter(Boolean);
-  const { restore, remove, other } = cleanupPlan({ status, untracked: untrackedShots(repo), before });
+  const { restore, remove, other } = cleanupPlan({ status, untracked: untrackedShots(repo), before, keep });
   // Exactly these paths, read from stdin (there can be more than a command line holds).
   if (restore.length) execFileSync("git", ["--literal-pathspecs", "checkout", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"], { cwd: repo, input: restore.join("\0"), stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   for (const path of remove) rmSync(join(repo, path), { force: true });

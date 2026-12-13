@@ -22,7 +22,9 @@
 | 服务 + 客户端界面（`relay`、`relay-ui`） | `npm run release -- relay-service`（会重启中转几秒） | 服务器下发，在线的客户端几秒内自己更新（下面） |
 | 桌面程序（外壳，`relay-app`） | `npm run release -- relay`（或 `auto`），试过后 `npm run release -- promote relay <版本>` | AMO 平台：「工具」里的 AMO 中转，和别的工具一样安装、更新、回滚、卸载 |
 
-`release -- relay-service` 内部依次跑的底层命令（只在排查时单独用）：
+`release -- relay-service` 部署前先跑所有起中转服务的 e2e（`scripts/relay-e2e.mjs`，别的目录在跑 e2e 时等它），挂了不部署、列出挂了哪几条；`--skip-e2e` 只在排查时用（`plans/release.md`「部署前的 e2e」）。
+
+过了以后内部依次跑的底层命令（只在排查时单独用）：
 
 ```
 npm run relay:release              # 界面 + 服务，生成 release/relay/
