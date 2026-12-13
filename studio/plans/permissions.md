@@ -95,7 +95,7 @@
 | 1c | 审批卡、设置页（按项目切换）、会话里那一行 | 1.5–2 天 |
 | 2（以后） | 领队的两个工具、提议卡片 | 1 天 |
 
-**会改**：`host/src/features/permissions/`（新）、`store/migrations.ts`、四个 `runtime/` 的审批入口、`protocol` 的审批条目（加一个可选字段，旧手机端照旧显示「已批准」）、`ui` 的 `chat/`、`settings/`。合并前跑一次全量 e2e。
+**会改**：`host/src/features/permissions/`（新）、`store/migrations.ts`、四个 `runtime/` 的审批入口、`protocol` 的审批条目（加一个可选字段，旧手机端照旧显示「已批准」）、`ui` 的 `chat/`、`settings/`。合并前跑 `npm run e2e:related -- --run`，全量交给打包前的关卡（`done/e2e-flow.md`）。
 
 ## 风险
 

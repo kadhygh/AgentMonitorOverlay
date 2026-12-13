@@ -118,7 +118,7 @@ Studio 这边：人的那一份 Host 照样读（`host/features/teamrelay/cowork
 - protocol 单测：`side` 去掉 address 的等待，不去掉 ask / manual / limit / studio。
 - 中转服务单测：AI `replyTo` 带着主人的回执、`byAgent` 记上；`handled` / `cowork_mark` 同样；事项里 AI 说话带着之前的 @；群聊里 AI 发进度不带；三条例外（知会、AI 自己 @ 主人、事项在等主人的 ask）；别人的 AI 处理不带我的；「关了」有 AI 只给 AI；`byAgent` 列表（3 天、20 条）。
 - e2e（relay，`e2e/relay/cowork.spec.ts`，AI 用 RelayClient 模拟）：对方 @ 我 → 要你看 1 → 我的 AI `replyTo` 回 → 列表和图标没有数字、折叠行写 1 条、展开看到是哪个 AI；同时知会我的一条还在。截图浅色、深色各一张。
-- 碰了 protocol，合并前跑一次全量 `npm run e2e`。
+- 合并前跑 `npm run e2e:related -- --run`；碰了 protocol 也不用自己跑全量，全量交给打包前的关卡（`done/e2e-flow.md`）。
 - 中转服务改动要部署（`npm run release -- relay-service`，重启中转几秒），部署前问用户。
 
 ## 以后可以想的（这次不做）
