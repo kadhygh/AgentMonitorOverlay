@@ -55,6 +55,7 @@
 | 工作台（desk） | 都在测试功能「工作台」后面，等用户真用：`plans/desk.md`、`plans/desk-squads.md`、`plans/squad-view.md`、`plans/done/desk-windows.md`、`plans/done/desk-components.md` |
 | 工作台开放 | `plans/desk-open.md`（R4-26）：服务借小队领队的身份调 AMO 工具，用户 12-08 定了照建议做第 1 步，服务这边没写代码。它接在 `plans/callers.md`（调用方身份）上，那边第 1 步做了（12-09），下一步见 `plans/r4-33.md`「交接」的 E |
 | 领队对话分流 | 三步做完（`plans/done/lead-talk.md`），等用户在真的小队里用 |
+| 小队计划 | `plans/squad-plan.md`：第一批（背景、角色预设、沟通规矩、进度摘要，R5-27）做完，等在真的小队里用，看领队照不照新规矩做。计划引擎在出规格，和用户细聊后再做 |
 | 协作（cowork） | 到 11-27 的改动都发了测试通道，还没用真模型跑过，等用户真用（`plans/cowork.md`） |
 | 协作「要你看」降噪 | 已部署，真协作里还没用过；用过没问题就把 `plans/cowork-attention.md` 挪进 `plans/done/` |
 | 交流框架 | 六步 11-25 都发了测试通道，等用户用后的反馈；后面几步等白板升到任务级（`plans/collab-framework.md`，`plans/amo-collab-next.md` 待确认） |
