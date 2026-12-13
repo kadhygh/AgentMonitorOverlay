@@ -125,6 +125,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "desk-handoff:", scope: "session", owner: "features/desk/squads.ts", what: "工作台的小队：会话最后一次 handoff_submit 在哪一轮、是不是卡住（R3-25）" },
   { key: "desk-told:", scope: "session", owner: "features/desk/lead-words.ts", what: "小队领队：「领队告诉你」的卡片，一件事一张（R4-14）" },
   { key: "desk-lead-chat:", scope: "session", owner: "features/desk/lead-words.ts", what: "小队领队：在聊天里最后说的话和时间（Focus 用，R4-14）" },
+  { key: "desk-digest:", scope: "session", owner: "features/desk/digest.ts", what: "小队领队：上次随人的消息告诉它小队进度是什么时候（R5-27）" },
   { key: "desk-report-turn:", scope: "session", owner: "features/desk/squads.ts", what: "工作台：写进 _amo/reports/ 的最后一轮" },
   { key: "desk-report-person:", scope: "session", owner: "features/desk/squads.ts", what: "工作台：人直接对队员说的话，写进 _amo/reports/ 写到了哪一条（seq）" },
   { key: "matters.relay-report:", scope: "session", owner: "features/collab/matters.ts", what: "传话（委派）读完那一轮要回报给主控" },

@@ -176,7 +176,7 @@ describe("a Claude session's role card (R3-28)", () => {
     expect(given.includes(service.desk.squadsView().squads[0]!.name)).toBe(true);
     // R5-6 (12-09): from its first turn it reads itself as the 领队, and has the desk_* it was given, those only.
     const deskTools = (what: string) => last(what).tools.filter((t) => t.startsWith("mcp__amo__desk_")).map((t) => t.slice("mcp__amo__".length)).sort();
-    const leadTools = ["desk_message", "desk_session_archive", "desk_session_start", "desk_task_archive", "desk_task_create", "desk_tell"];
+    const leadTools = ["desk_message", "desk_session_archive", "desk_session_start", "desk_squad_update", "desk_task_archive", "desk_task_create", "desk_tell"];
     expect(given).toContain("你在 AMO Studio 里的角色：小队领队");
     expect(given).not.toContain("你在 AMO Studio 里的角色：执行");
     expect(deskTools("lead this")).toEqual(leadTools);

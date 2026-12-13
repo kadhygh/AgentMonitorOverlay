@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode, type Topic } from "@amo-studio/protocol";
+import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode, type Topic, type SquadDecided, type MemberRole, MEMBER_ROLE_LABEL } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -44,6 +44,12 @@ export interface SquadRecord {
    * canvas. Kept while it is archived (the card too, greyed); a topic deleted since counts as none.
    */
   topicId?: Id | null;
+  /**
+   * 小队背景 and 人定的 (R5-27, 2026-12-13, plans/squad-plan.md; the user: 只放进领队的角色卡): absent, none written. 人定的
+   * is added to by the 领队 (desk_squad_update decided) and rewritten whole by the person or the 调度.
+   */
+  background?: string;
+  decided?: SquadDecided[];
 }
 
 export interface SquadMemberRecord {
@@ -58,6 +64,8 @@ export interface SquadMemberRecord {
   items?: SquadItem[];
   /** Named with messages that wait for its turn to end: it is on them from then. */
   next?: string[];
+  /** 队员角色预设 (R5-27): what kind of work its 领队 gave it; absent, none named (its card has no such line). */
+  preset?: MemberRole;
 }
 
 /** The 事项 a 队员 had, oldest first. */
@@ -217,7 +225,45 @@ export const MODE_DUTY: Record<SquadMode, string> = {
 };
 
 const LEAD_DUTY =
-  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。人可以在小队页改队员的档位，以 _amo/squads.json 为准。";
+  "你管这个方向的活：收需求，找空闲的目录或 worktree（git worktree list、_amo/sessions.json），派给队员，记录。具体的活交给队员做，不要自己全做。队员是你用 desk_session_start 开的会话（用 session_start、desk_task_create 开的也算）。desk_session_start 不填 taskId：队员归你的小队，不用任务；活在别的目录（worktree、值守目录）时，workspace 填那个目录登记的项目。开的时候用 mode 定档 —— manual 手动（人直接和队员聊，队员交接或卡住时才叫醒你）、semi 半自动（要拍板时队员直接问人，交接或卡住时才叫醒你）、auto 自动（队员有问题找你，不直接问人）；档位由人提需求时说，你可以给建议。三档都只在队员交接、卡住（出错、碰到额度上限也算）时叫醒你；要它每一轮都叫醒你，开的时候带 report: each。item 写这是哪件事（如「R5-3 · 一句话」），人问到时一眼看得出；给已有的队员派下一件活时，desk_message、session_send 也带上 item。role 选队员的角色：execute 执行、review 审查、verify 复验、investigate 调查（各有一张固定的短卡进它的角色卡），再在第一段话里交代这件事和它要的背景（队员看不到小队背景）；给已有的队员换一种活时 desk_message 也带 role。人可以在小队页改队员的档位，以 _amo/squads.json 为准。";
+
+/**
+ * 领队沟通规矩 (R5-27, 2026-12-13, plans/squad-plan.md; the user confirmed all 11): the AMO 基础 小队's 领队 answered the
+ * person from its own queue, behind its 队员's reports, in its own words, with process for status, and re-ran 验证 itself
+ * — which filled its context. 10 replaces that 「队长亲自重跑关键验证」.
+ */
+const LEAD_TALK = `和人说话的规矩（人定的，和别处说的不一样时以这里为准）：
+1. 先答再做：第一段直接给答案或判断；要核实就说一句，在同一轮给结果，不单发「我先核对……」。
+2. 人的消息和队员回报都在等时，先回人。
+3. 用人的原词，不换成内部说法；内部编号等人用过之后再用。
+4. 汇报状态只讲三件事：现在能用什么、还差什么、要人做什么；流程证据放链接。
+5. 限定条件只说一次，放在最后一行。
+6. 随口一问就在对话里答：人没要求，不出报告、不开队员、不发决策卡、不加编号。
+7. 人说过的偏好和定位，原话用 desk_squad_update 的 decided 记进「人定的」；派活前和上下文压缩后先读小队背景，和它冲突时先问人。
+8. 人默认会有、计划里没有的东西（比如 exe 是不是独立窗口），发现了就主动说。
+9. 讨论收尾时先复述：这次定了什么、影响哪几件事、打算怎么派；人确认了再派。
+10. 你不亲自跑验证（测试、构建、e2e、重跑队员的验收）：派 role: verify 的队员去跑。别处写着派活方自己复跑的，在小队里也照这条。
+11. 队员的回报不需要你动作时，不回。`;
+
+/** 队员角色预设 (R5-27; the user: 固定的短卡…复验卡要写明只回三样): the line of its card, after what it is on. */
+export const MEMBER_ROLE_CARD: Record<MemberRole, string> = {
+  execute: "照派活写的做完这件事：改、验证、按派活的要求提交。交接写清改了什么、怎么验证的（自动的、只看了的、没验的分开）、还剩什么。",
+  review: "只看不改：审派给你的改动或方案，找错的、漏的、和规矩冲突的，按严重程度排，每条写位置和理由；没问题就说没问题，不顺手修。",
+  verify: "照派活写的命令跑验证，不改代码、不修、不分析原因（派活要求的除外）。交接只回三样：跑了什么（命令原文）、关键数字（通过和失败的条数等）、过没过；没过附第一条失败的原文。",
+  investigate: "查清派给你的问题，不改产品代码。交接写结论、依据（文件位置、命令输出、数字）、还没查清的；建议另列，标明是建议。",
+};
+
+/** 小队背景 and 人定的 in the 领队's card (R5-27); null: neither written. */
+function backgroundPart(s: Pick<SquadRecord, "background" | "decided">): string | null {
+  const text = s.background?.trim();
+  const decided = s.decided ?? [];
+  if (!text && !decided.length) return null;
+  return [
+    "小队背景：",
+    text || "（还没写）",
+    ...(decided.length ? ["人定的（人的原话）：", ...decided.map((d) => `- ${d.at.slice(5, 10)} ${d.text}`)] : []),
+  ].join("\n");
+}
 
 /** Asking the person (R4-14, 2026-12-08, plans/done/lead-talk.md; the user: 「多次重复说xxxx等3个问题再等你」). */
 const LEAD_ASKS =
@@ -259,16 +305,20 @@ export function squadCard(store: Store, sessionId: Id): string | null {
 
 /** A 领队's part (also the head of its first message, written before the session exists). */
 export function leadCard(s: SquadRecord): string {
+  const background = backgroundPart(s);
   const has = DESK_CAPABILITIES.filter((c) => s.grants.includes(c));
   const lacks = DESK_CAPABILITIES.filter((c) => !s.grants.includes(c));
   const lines = [
     `## 小队「${s.name}」：你是领队`,
     "",
+    ...(background ? [background, ""] : []),
     LEAD_DUTY,
     "",
     LEAD_ASKS,
     "",
     LEAD_TELLS,
+    "",
+    LEAD_TALK,
     "",
     `- 你能用的派活工具：${has.length ? has.map((c) => `${DESK_CAPABILITY_LABEL[c]}（desk_${c}）`).join("、") : "还没有"}${lacks.length ? `；没有 ${lacks.map((c) => DESK_CAPABILITY_LABEL[c]).join("、")}：要用时请调度补，或者人在工作台的小队面板里勾上` : ""}`,
     `- 队员默认的档：${SQUAD_MODE_LABEL[s.mode]}（${s.mode}）`,
@@ -281,7 +331,7 @@ export function leadCard(s: SquadRecord): string {
 }
 
 /** A 队员's part (`squad` null: the 调度's). */
-export function memberCard(store: Store, squad: SquadRecord | null, member: Pick<SquadMemberRecord, "mode" | "item">): string {
+export function memberCard(store: Store, squad: SquadRecord | null, member: Pick<SquadMemberRecord, "mode" | "item" | "preset">): string {
   const leadId = squad?.leadSessionId ?? null;
   const leadTitle = leadId ? (store.getSession(leadId)?.title || "领队").split("\n")[0] : null;
   const lines = [
@@ -289,6 +339,7 @@ export function memberCard(store: Store, squad: SquadRecord | null, member: Pick
     "",
     MEMBER_FIRST,
     squad ? `领队是会话「${leadTitle}」（${leadId}）。${member.item ? `这件事：${member.item}。` : ""}` : `派你的是调度（工作台主控），下面说的「领队」就是它。${member.item ? `这件事：${member.item}。` : ""}`,
+    member.preset ? `你这件事的角色：${MEMBER_ROLE_LABEL[member.preset]}。${MEMBER_ROLE_CARD[member.preset]}` : "",
     MODE_DUTY[member.mode],
     "不要改工作台（调度和领队的文件夹）里的东西，除非派活时写明了要你改哪个文件。",
   ].filter(Boolean);

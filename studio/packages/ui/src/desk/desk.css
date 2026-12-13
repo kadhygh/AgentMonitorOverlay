@@ -118,3 +118,7 @@ body.desk-lead-dragging iframe { pointer-events: none; }
 .squad-start-template.bad { cursor: default; }
 .squad-start-template.bad .squad-start-tname, .squad-start-template.bad .squad-start-tnote { color: var(--error-text); white-space: normal; }
 .draft-squad-grants { flex-wrap: wrap; gap: 6px 12px; }
+/* R5-27: 背景 beside its label, as the rows above. */
+.draft-squad-background { flex-wrap: nowrap; align-items: flex-start; }
+.draft-squad-background .pick-lab { padding-top: 7px; }
+.draft-squad-background textarea { flex: 1 1 auto; min-width: 0; resize: vertical; }

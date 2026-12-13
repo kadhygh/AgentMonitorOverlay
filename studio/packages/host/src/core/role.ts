@@ -164,6 +164,21 @@ export function noteOwnDescription(host: RoleHost, sessionId: Id): void {
 }
 
 /**
+ * A 领队 wrote 人定的 itself (R5-27, desk_squad_update decided): its card's 小队 part changed with it, and it is not sent the
+ * whole part again for that. Other changes it was not told yet stay to tell.
+ */
+export function noteOwnSquadPart(host: RoleHost, sessionId: Id): void {
+  const raw = host.store.getKv(stampKey(sessionId))?.value;
+  if (!raw) return;
+  try {
+    const stamp = JSON.parse(raw) as RoleStamp;
+    host.store.setKv(stampKey(sessionId), JSON.stringify({ ...stamp, squad: squadStamp(host.store, sessionId) }));
+  } catch {
+    // A stamp it cannot read is replaced when the session is next told.
+  }
+}
+
+/**
  * What changed since the session was last told, one line each; `told()` once the message carrying them went out. A
  * session never told (one from before 2026-10-17, or a fork) is only noted: its card is what amo_whoami says — except its
  * 协作 roles, which it hears (拉进协作 is told this way, 2026-11-25).

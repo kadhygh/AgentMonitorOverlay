@@ -99,22 +99,39 @@ const firstLine = (text: string): string => {
   return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX)}…` : line;
 };
 
-/** 小结 from the reports' days since then and the 领队's rows. */
+/**
+ * 小结 from the reports' days since then and the 领队's rows; also what the Host tells the 领队 when the person writes to it
+ * (R5-27, digest.ts) — the same for both. Stuck (R5-27): a 队员 whose last word in that time was handoff_submit stuck, or a
+ * turn that failed or hit a usage limit — gone again with a handoff, or a turn after the one it was stuck in.
+ */
 export function recapOf(store: Store, squad: SquadView, reports: string, since: string, until = "9999"): SquadRecap {
   const inside = (at: string) => at > since && at <= until;
   const done = new Map<string, SquadRecapLine>();
+  const stuck = new Map<Id, SquadRecapLine & { turn: number | null }>();
   // A day's file is named by the local day: one day earlier is read too.
   const firstDay = new Date(Date.parse(since) - 86_400_000).toISOString().slice(0, 10);
   for (const name of existsSync(reports) ? readdirSync(reports).sort() : []) {
     if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) || name.slice(0, 10) < firstDay) continue;
     for (const raw of readFileSync(join(reports, name), "utf8").split("\n")) {
-      if (!raw.includes('"type":"handoff"')) continue;
+      if (!raw.includes('"type":"handoff"') && !raw.includes('"type":"stuck"') && !raw.includes('"type":"turn"')) continue;
       try {
-        const l = JSON.parse(raw) as { type: string; at: string; text?: string; session?: { id: Id; title?: string; role?: string; item?: string } };
-        if (l.type !== "handoff" || !inside(l.at) || !l.session || l.session.role !== "队员") continue;
-        const key = `${l.session.id}|${l.session.item ?? ""}`;
-        done.delete(key);
-        done.set(key, { sessionId: l.session.id, name: l.session.item || l.session.title?.split("\n")[0] || "队员", at: l.at, text: firstLine(l.text ?? "") });
+        const l = JSON.parse(raw) as { type: string; at: string; text?: string; turn?: number; state?: string; error?: string; session?: { id: Id; title?: string; role?: string; item?: string } };
+        if (!inside(l.at) || !l.session || l.session.role !== "队员") continue;
+        const who = { sessionId: l.session.id, name: l.session.item || l.session.title?.split("\n")[0] || "队员", at: l.at };
+        const was = stuck.get(l.session.id);
+        if (l.type === "handoff") {
+          const key = `${l.session.id}|${l.session.item ?? ""}`;
+          done.delete(key);
+          done.set(key, { ...who, text: firstLine(l.text ?? "") });
+          stuck.delete(l.session.id);
+        } else if (l.type === "stuck") {
+          stuck.delete(l.session.id);
+          stuck.set(l.session.id, { ...who, text: firstLine(l.text ?? ""), turn: null });
+        } else if (l.state === "failed" || l.state === "limit") {
+          stuck.delete(l.session.id);
+          stuck.set(l.session.id, { ...who, text: l.state === "limit" ? "碰到额度上限" : firstLine(l.error ?? "") || "出错停下了", turn: l.turn ?? null });
+        } else if (was && was.turn === null) was.turn = l.turn ?? null;
+        else if (was && typeof l.turn === "number" && was.turn !== null && l.turn > was.turn) stuck.delete(l.session.id);
       } catch {
         // a line cut short: left out
       }
@@ -129,5 +146,5 @@ export function recapOf(store: Store, squad: SquadView, reports: string, since: 
     const p = squad.sessions.find((x) => x.sessionId === from.origin.sessionId);
     asked.set(from.origin.sessionId, { sessionId: from.origin.sessionId, name: p?.item || p?.title.split("\n")[0] || from.origin.from, at: u.createdAt, text: firstLine(from.body) });
   }
-  return { done: [...done.values()].slice(-RECAP_ROWS), asked: [...asked.values()].slice(-RECAP_ROWS) };
+  return { done: [...done.values()].slice(-RECAP_ROWS), asked: [...asked.values()].slice(-RECAP_ROWS), stuck: [...stuck.values()].slice(-RECAP_ROWS).map(({ turn: _, ...l }) => l) };
 }

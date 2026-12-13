@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DESK_CAPABILITIES, REPORT_WHEN } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, MEMBER_ROLES, REPORT_WHEN } from "@amo-studio/protocol";
 import { startingLead } from "../../core/squads.js";
 import { leadTools } from "./squads.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
@@ -12,7 +12,10 @@ const startFields = {
   mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 档 (小队): manual 手动 — the person works with it directly, it tells you only at a handoff or when stuck; semi 半自动 — it asks the person itself (decision_request), tells you at a handoff or when stuck; auto 自动 — it asks you, not the person. Whichever 档, it wakes you only at a handoff or when stuck (report: each for every turn). Default: your 小队's (the 调度's: auto)"),
   item: z.string().optional().describe("which piece of work, short (e.g. 'R5-3 · 列表筛选'): shown with its reports"),
   report: z.union([z.boolean(), z.enum(REPORT_WHEN)]).optional().describe("when its turns wake you: each, handoff (only handoff_submit or stuck), none (true = each, false = none). Default: handoff, whatever the mode"),
+  role: z.enum(MEMBER_ROLES).optional().describe("小队: its 角色预设, a short fixed card in its role card — execute 执行, review 审查 (reads, does not change), verify 复验 (runs the checks you name, answers only what it ran, the key numbers, passed or not), investigate 调查"),
 };
+
+const role = startFields.role;
 
 const capability = z.enum(DESK_CAPABILITIES);
 
@@ -56,7 +59,7 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
       name: "desk_message",
       title: "工作台：传话",
       description: "调度, or a 领队 given it: a message into a session (sessionId) or a task's latest main session (taskId). It goes in at once, or once its turn is over; it is marked as from you and tells it how to answer you. item: when it gives one of your 队员 its next piece of work, which one.",
-      inputSchema: { taskId: z.string().optional(), sessionId: z.string().optional(), text: z.string(), item: z.string().optional() },
+      inputSchema: { taskId: z.string().optional(), sessionId: z.string().optional(), text: z.string(), item: z.string().optional(), role: role.describe("with item: the 角色预设 for this next piece of work (as desk_session_start's)") },
       readOnly: false,
       autoApprove: true,
       run: (args) => writeAsync(caller, (c) => service.desk.message(c.sessionId, args)),
@@ -110,6 +113,7 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
         permission: z.enum(["read-only", "write", "full"]).optional(),
         grants: z.array(capability).optional(),
         mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 队员's default 档 (default the template's)"),
+        background: z.string().optional().describe("小队背景: what this 小队 is for, in its 领队's card only (e.g. 日常的 AMO 维护：bug 修复和新功能)"),
       },
       readOnly: false,
       autoApprove: true,
@@ -123,7 +127,7 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
       name: "desk_squad_update",
       title: "工作台：改小队",
       description:
-        "调度 only: change a 小队 (squadId from _amo/squads.json; its name does when only one has it): grant / revoke capabilities of its 领队 (or grants: the whole set), name (what it is called, nothing else changes), mode (its 队员's default 档), lead (another session as its 领队), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message.",
+        "调度: change a 小队 (squadId from _amo/squads.json; its name does when only one has it): grant / revoke capabilities of its 领队 (or grants: the whole set), name (what it is called, nothing else changes), mode (its 队员's default 档), lead (another session as its 领队), background (小队背景, \"\" clears it), decided (a line added to 人定的), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message. A 领队: only decided, on its own 小队 — the person's words of a preference or position, as they said it.",
       inputSchema: {
         squadId: z.string(),
         grant: z.array(capability).optional(),
@@ -133,13 +137,15 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
         mode: z.enum(["manual", "semi", "auto"]).optional(),
         lead: z.string().optional(),
         end: z.boolean().optional(),
+        background: z.string().optional(),
+        decided: z.string().optional(),
       },
       readOnly: false,
       autoApprove: true,
       run: (args) =>
         writeAsync(caller, async (c) => {
           const s = await service.desk.updateSquad(c.sessionId, args.squadId, args);
-          return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt };
+          return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt, ...(s.background ? { background: s.background } : {}), ...(s.decided?.length ? { decided: s.decided } : {}) };
         }),
     },
   ];

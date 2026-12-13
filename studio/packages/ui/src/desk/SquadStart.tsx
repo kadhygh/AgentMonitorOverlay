@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type ModelProfile, type NewSessionInput, type Session, type SquadStartInput, type SquadView, type Task } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, SQUAD_BACKGROUND_MAX, SQUAD_TEMPLATE_DIR, type DeskCapability, type DeskSquads, type ModelProfile, type NewSessionInput, type Session, type SquadStartInput, type SquadView, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { SessionSetupFields, useSessionSetup } from "../sessionpick/SessionSetup.js";
@@ -15,6 +15,8 @@ export interface SquadPick {
   template: string;
   grants: DeskCapability[];
   name: string;
+  /** 小队背景 (R5-27): goes into the 领队's card only. */
+  background: string;
 }
 
 /** The templates and the pick, its grants starting from the template's 默认 (its `tools`) each time another is picked. */
@@ -25,14 +27,15 @@ export function useSquadPick(link: HostLink, initial?: string) {
   useEffect(() => {
     if (pick || !data) return;
     const first = usable.find((t) => t.file === initial || t.name === initial) ?? usable[0];
-    if (first) setPick({ template: first.file, grants: first.tools ?? [], name: "" });
+    if (first) setPick({ template: first.file, grants: first.tools ?? [], name: "", background: "" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
   const choose = (file: string) => {
     const t = data?.templates.find((x) => x.file === file);
-    if (t) setPick((cur) => ({ template: t.file, grants: t.tools ?? [], name: cur?.name ?? "" }));
+    if (t) setPick((cur) => ({ template: t.file, grants: t.tools ?? [], name: cur?.name ?? "", background: cur?.background ?? "" }));
   };
-  const body = (): Pick<SquadStartInput, "template" | "grants" | "name"> | null => (pick ? { template: pick.template, grants: pick.grants, ...(pick.name.trim() ? { name: pick.name.trim() } : {}) } : null);
+  const body = (): Pick<SquadStartInput, "template" | "grants" | "name" | "background"> | null =>
+    pick ? { template: pick.template, grants: pick.grants, ...(pick.name.trim() ? { name: pick.name.trim() } : {}), ...(pick.background.trim() ? { background: pick.background.trim() } : {}) } : null;
   return { data, pick, setPick, choose, body, usable };
 }
 export type SquadPicker = ReturnType<typeof useSquadPick>;
@@ -77,8 +80,19 @@ export function SquadFields({ picker, busy, compact }: { picker: SquadPicker; bu
           {template && <span className="settings-hint">按模板勾好了；队员默认 <ModeMark mode={template.mode ?? "semi"} />。以后在工作台的「小队」里也能改。</span>}
         </div>
       </div>
+      <div className="fork-field">
+        <span className="fork-label">背景</span>
+        <div>
+          <BackgroundInput value={pick?.background ?? ""} disabled={busy || !pick} onChange={(background) => pick && setPick({ ...pick, background })} testId="squad-start-background" />
+        </div>
+      </div>
     </>
   );
+}
+
+/** 小队背景 (R5-27, 2026-12-13): what the 小队 is for; only its 领队 reads it, in its role card. */
+export function BackgroundInput({ value, disabled, onChange, testId, rows = 2 }: { value: string; disabled?: boolean; onChange(v: string): void; testId: string; rows?: number }) {
+  return <textarea className="fork-input new-session-text" rows={rows} aria-label="小队背景" value={value} maxLength={SQUAD_BACKGROUND_MAX} placeholder="可不写：这个小队主要做什么，比如「日常的 AMO 维护，主要是 bug 修复和新功能开发」。只放进领队的角色卡，以后在小队页能改" disabled={disabled} onChange={(e) => onChange(e.target.value)} data-testid={testId} />;
 }
 
 const fail = (err: unknown) => (err instanceof HostApiError ? err.message : String(err));
@@ -240,6 +254,12 @@ export function DraftSquadRow({ picker, on, onToggle, busy }: { picker: SquadPic
             ))}
           </div>
           <span className="drawer-note">起的是小队，不建任务：开一个会话当领队，角色卡放在第一句话前面</span>
+        </div>
+      )}
+      {on && pick && (
+        <div className="pick-row draft-squad-background">
+          <span className="pick-lab">背景</span>
+          <BackgroundInput value={pick.background} disabled={busy} onChange={(background) => setPick({ ...pick, background })} testId="draft-squad-background" rows={1} />
         </div>
       )}
     </>

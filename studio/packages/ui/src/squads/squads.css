@@ -184,6 +184,7 @@ button.lead-ask-line:hover { background: var(--panel-raised); }
 .lead-recap dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; max-height: min(40vh, 360px); overflow-y: auto; scrollbar-width: thin; }
 .lead-recap dt { color: var(--text-dim); }
 .lead-recap dt.done { color: var(--running-text); }
+.lead-recap dt.stuck { color: var(--error-text); }
 .lead-recap dd { display: flex; flex-direction: column; margin: 0; min-width: 0; }
 .lead-recap dd button { min-width: 0; padding: 0 4px; border: none; border-radius: var(--r-m); background: none; color: var(--text); font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .lead-recap dd button:hover { background: var(--panel-raised); }
@@ -200,6 +201,11 @@ button.lead-ask-line:hover { background: var(--panel-raised); }
 .squad-topic-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .squad-topic-here { flex: none; font-size: 12px; color: var(--text-dim); }
 .squad-topic-actions { display: flex; align-items: center; gap: 8px; }
+/* 小队背景 (R5-27): the head's button and its dialog. */
+.squad-background.is-in { color: var(--text); }
+.squad-background-modal { width: 520px; }
+.squad-background-field { display: flex; flex-direction: column; gap: 4px; }
+.squad-background-field textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 96px; }
 /* R5-20: the 队员 on a card's 事项, opened from it. */
 .lead-told-who { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--fs-cap); }
 .lead-told-archived { color: var(--text-dim); font-size: var(--fs-cap); }

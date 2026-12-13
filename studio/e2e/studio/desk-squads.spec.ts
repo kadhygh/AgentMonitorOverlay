@@ -183,6 +183,8 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   await expect(start.getByTestId("squad-start-go")).toBeDisabled();
   await start.getByTestId("new-session-text").fill("把 alpha 的待办理一遍");
   await start.getByTestId("squad-start-name").fill("待办小队");
+  // R5-27: its background, for the 领队's card.
+  await start.getByTestId("squad-start-background").fill("alpha 的日常待办：理清、排优先级");
   await screenshot(app, "studio", "desk-squad-start-dialog", page);
   await darkShot(page, async () => {
     await page.waitForTimeout(200);
@@ -193,6 +195,7 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   await expect.poll(async () => (await squads()).squads.map((q) => q.name), { timeout: 15_000 }).toEqual(["AMO 维护", "待办小队"]);
   const made = (await squads()).squads.find((q) => q.name === "待办小队")!;
   expect(made.lead).toMatchObject({ title: "把 alpha 的待办理一遍", taskId: null, project: "alpha" });
+  expect(made.background).toBe("alpha 的日常待办：理清、排优先级");
   // Its page, on the 领队 (R4-2; its window before).
   const side = page.getByTestId("thread-head");
   await expect(side).toContainText("把 alpha 的待办理一遍", { timeout: 15_000 });
@@ -205,6 +208,7 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   await page.getByRole("group", { name: "项目" }).getByRole("button", { name: "alpha" }).click();
   await page.getByRole("group", { name: "模型" }).getByTestId("model-tile").filter({ hasText: "Mock 模型" }).click();
   await page.getByLabel("第一句话").fill("盯一下 alpha 的发版");
+  await page.getByTestId("draft-squad-background").fill("alpha 的发版");
   await screenshot(app, "studio", "desk-squad-new-task", page);
   await darkShot(page, async () => {
     await page.waitForTimeout(200);
@@ -215,7 +219,7 @@ test("工作台 小队: the person makes a 领队 from the session menu, starts 
   await expect(side).toContainText("盯一下 alpha 的发版", { timeout: 60_000 });
   await expect.poll(async () => (await squads()).squads.length, { timeout: 15_000 }).toBe(3);
   const third = (await squads()).squads.find((q) => q.lead.title === "盯一下 alpha 的发版")!;
-  expect(third).toMatchObject({ name: "通用小队", lead: { project: "alpha", taskId: null } });
+  expect(third).toMatchObject({ name: "通用小队", lead: { project: "alpha", taskId: null }, background: "alpha 的发版" });
   expect((await studio.api<StateSnapshot>("GET", "/api/state")).tasks).toHaveLength(tasksBefore);
 
   // Its 领队 sends two off without a task: listed in the panel by their 事项, as they stand; one waits for an approval.

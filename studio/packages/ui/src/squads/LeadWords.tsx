@@ -154,6 +154,13 @@ export function RecapCard({ got, squad, sessions, decisions }: { got: Recap; squ
             <dd>{lines(got.recap.asked)}</dd>
           </>
         )}
+        {/* R5-27: from the same reports as the 领队's 进度摘要 (stuck at its last word in that time). */}
+        {!!got.recap.stuck?.length && (
+          <>
+            <dt className="stuck">! 卡住过 {got.recap.stuck.length}</dt>
+            <dd>{lines(got.recap.stuck)}</dd>
+          </>
+        )}
       </dl>
       {stuck + all.length > 0 && <p>{[stuck ? `卡住 ${stuck} 件` : "", asks ? `${asks} 个问题等你回答` : "", waits ? `${waits} 条消息等你点头` : ""].filter(Boolean).join("、")}，在输入框上面。</p>}
     </section>

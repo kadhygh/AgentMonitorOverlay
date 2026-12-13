@@ -144,7 +144,7 @@ function firstOf(draft: TaskDraft, attachments: readonly string[], resumeFrom?: 
  * 「小队」 row (R3-4 第二批; R3-25, 2026-12-07: a 小队 instead of a task): the session started is its 领队, working in the
  * draft's project, its role card ahead of the first sentence. The draft's title names it.
  */
-export async function startSquadDraft(link: HostLink, draft: TaskDraft, squad: Pick<SquadStartInput, "template" | "grants" | "name">, attachments: readonly string[] = [], subsessions?: readonly SubsessionSetup[]): Promise<{ squad: SquadView; session: Session }> {
+export async function startSquadDraft(link: HostLink, draft: TaskDraft, squad: Pick<SquadStartInput, "template" | "grants" | "name" | "background">, attachments: readonly string[] = [], subsessions?: readonly SubsessionSetup[]): Promise<{ squad: SquadView; session: Session }> {
   const { firstSession } = firstOf(draft, attachments, undefined, subsessions);
   const made = await call(link, "POST /api/desk/squads", {}, { ...squad, ...(draft.projectId ? { workspaceId: draft.projectId } : {}), session: { ...firstSession, ...(draft.title.trim() ? { title: draft.title.trim() } : {}) } });
   rememberProfile(draft.pick.profileId);

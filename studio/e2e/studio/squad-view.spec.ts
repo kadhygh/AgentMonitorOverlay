@@ -388,6 +388,42 @@ test("小队加到专题 (R5-10): picked on its page, its card on the topic's ca
   await expect(button).toHaveText("加到专题…");
 });
 
+test("小队背景 (R5-27): seen and changed on its page, 人定的 one a line; the 领队's card has it, its 队员's not", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { squad, session } = await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, background: "日常的 AMO 维护，主要是 bug 修复和新功能开发", session: { profileId: "codex-mock", text: "你好" } });
+  expect(squad.background).toBe("日常的 AMO 维护，主要是 bug 修复和新功能开发");
+  const view = async () => (await studio!.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!;
+
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  const button = page.getByTestId("squad-background");
+  await expect(button).toHaveText("背景");
+  await expect(button).toHaveAttribute("title", /日常的 AMO 维护/);
+  await button.click();
+  const dialog = page.getByTestId("squad-background-dialog");
+  await expect(dialog.getByTestId("squad-background-text")).toHaveValue("日常的 AMO 维护，主要是 bug 修复和新功能开发");
+  await dialog.getByTestId("squad-background-decided").fill("token 就叫 token，不要换说法\nexe 要是独立窗口");
+  await screenshot(app, "studio", "squad-background", page);
+  await dark(page, () => screenshot(app, "studio", "squad-background-dark", page));
+  await dialog.getByTestId("squad-background-save").click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await view()).decided?.map((d) => d.text)).toEqual(["token 就叫 token，不要换说法", "exe 要是独立窗口"]);
+  await expect(button).toHaveAttribute("title", /人定的 2 条/);
+  // Cleared: the button asks for one again.
+  await button.click();
+  await dialog.getByTestId("squad-background-text").fill("");
+  await dialog.getByTestId("squad-background-decided").fill("");
+  await dialog.getByTestId("squad-background-save").click();
+  await expect(button).toHaveText("写背景…");
+  expect((await view()).background).toBeUndefined();
+  expect(session.squadId).toBe(squad.id);
+});
+
 test("左栏的顺序 (R5-10): 专题、小队、项目 by default; 设置 → 任务 moves them, every window follows", async () => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));

@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type SquadTopic, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type SquadTopic, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type MemberRole, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
@@ -39,7 +39,8 @@ export type ReportLine = { type: string; at: string } & Record<string, unknown>;
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** The desk_* tools a 小队's 领队 is listed; null: no 领队, none. */
-export const leadTools = (squad: SquadRecord | null): Set<string> => new Set(squad ? [...squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]), "desk_tell"] : []);
+// desk_squad_update too (R5-27), for 人定的 alone: updateSquad refuses a 领队 anything else.
+export const leadTools = (squad: SquadRecord | null): Set<string> => new Set(squad ? [...squad.grants.map((c) => DESK_CAPABILITY_TOOL[c]), "desk_tell", "desk_squad_update"] : []);
 
 export class SquadKeeper {
   private pruned = new Map<string, string>();
@@ -172,7 +173,7 @@ export class SquadKeeper {
   }
 
   /** A new 小队 record (its 领队 session already known; `id`: the one its 领队 was started in). */
-  add(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[]; leadSessionId: Id }): SquadRecord {
+  add(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[]; leadSessionId: Id; background?: string }): SquadRecord {
     const id = input.id ?? newId("sq");
     const folder = this.ctx.folder();
     const squad: SquadRecord = {
@@ -189,6 +190,7 @@ export class SquadKeeper {
       reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, id),
       createdAt: new Date().toISOString(),
       endedAt: null,
+      ...(input.background ? { background: input.background } : {}),
     };
     writeSquads(this.store, [...readSquads(this.store), squad]);
     this.ctx.changed();
@@ -196,12 +198,12 @@ export class SquadKeeper {
   }
 
   /** A record before it is stored (the first message of a 领队 not started yet). */
-  draft(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[] }): SquadRecord {
+  draft(input: { id?: Id; template: SquadTemplate; name: string; mode: SquadMode; grants: DeskCapability[]; background?: string }): SquadRecord {
     const folder = this.ctx.folder();
-    return { id: input.id ?? "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, input.id ?? "<小队 id>"), createdAt: "", endedAt: null };
+    return { id: input.id ?? "sq-new", name: input.name, template: input.template.file, mode: input.mode, grants: DESK_CAPABILITIES.filter((c) => input.grants.includes(c)), groups: input.template.groups, leadSessionId: "", leadText: input.template.lead, memberText: input.template.members, area: input.template.area ? join(folder, input.template.area) : null, reports: join(folder, DESK_SNAPSHOT_DIR, DESK_REPORTS_DIR, input.id ?? "<小队 id>"), createdAt: "", endedAt: null, ...(input.background ? { background: input.background } : {}) };
   }
 
-  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "firstName" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants" | "topicId">>): SquadRecord {
+  patch(id: Id, change: Partial<Pick<SquadRecord, "grants" | "name" | "firstName" | "mode" | "leadSessionId" | "endedAt" | "archivedGrants" | "topicId" | "background" | "decided">>): SquadRecord {
     let out: SquadRecord | null = null;
     writeSquads(
       this.store,
@@ -285,6 +287,15 @@ export class SquadKeeper {
    */
   give(sessionId: Id, item: string, later: boolean, since?: string): void {
     this.editMember(sessionId, (m) => (later ? { ...m, next: [...(m.next ?? []), item] } : onto(m, item, since)));
+  }
+
+  /**
+   * Its 角色预设 for the work it is given now (R5-27, desk_message's role): at once, so the message that gives it the work
+   * carries the card that changed (its role update) — a message that waits for its turn too.
+   */
+  setPreset(sessionId: Id, preset: MemberRole): void {
+    if (readMembers(this.store)[sessionId]?.preset === preset) return;
+    this.editMember(sessionId, (m) => ({ ...m, preset }));
   }
 
   /** Its turn is over: what waited for that is what it is on now. */
@@ -533,6 +544,8 @@ export class SquadKeeper {
         template: s.template,
         mode: s.mode,
         grants: s.grants,
+        ...(s.background ? { background: s.background } : {}),
+        ...(s.decided?.length ? { decided: s.decided } : {}),
         lead: { sessionId: s.leadSessionId, title: lead?.title ?? "（找不到这个会话）", taskId: task?.id ?? null, task: task?.title ?? null, project: ws ? (isCommon(ws) ? "公共" : ws.name) : null, ...(told.length ? { told } : {}), ...(chat ? { chat } : {}), archived: !!lead?.archivedAt },
         members,
         sessions: peopleOf(pass, s),
@@ -590,7 +603,7 @@ export class SquadKeeper {
     const membersOf = (squad: Id, lead: Id | null) =>
       Object.entries(members)
         .filter(([, m]) => m.squad === squad)
-        .map(([id, m]) => ({ ...sessionOf(id), mode: m.mode, item: m.item, since: m.since, items: itemsOf(m), startedBy: this.store.getSession(id)?.startedBy ?? openedForPersonBy(this.store, id) ?? lead }));
+        .map(([id, m]) => ({ ...sessionOf(id), mode: m.mode, item: m.item, since: m.since, items: itemsOf(m), ...(m.preset ? { preset: m.preset } : {}), startedBy: this.store.getSession(id)?.startedBy ?? openedForPersonBy(this.store, id) ?? lead }));
     const reportsOf = (id: Id) => `${DESK_SNAPSHOT_DIR}/${DESK_REPORTS_DIR}/${id}`;
     return {
       version: 1,
@@ -611,6 +624,9 @@ export class SquadKeeper {
         sessions: peopleOf(pass, s).map((p) => ({ ...p, stateLabel: SQUAD_STATE_LABEL[p.state] })),
         // R5-10: the topic it was put into ({ id, title, archived }), absent for none.
         ...this.topicOf(s),
+        // R5-27: 小队背景 and 人定的 ([{ at, text }]), absent when not written.
+        ...(s.background ? { background: s.background } : {}),
+        ...(s.decided?.length ? { decided: s.decided } : {}),
       })),
       archived: this.archivedViews(),
       dispatch: { id: DISPATCH_SQUAD, reports: reportsOf(DISPATCH_SQUAD), members: membersOf(DISPATCH_SQUAD, null) },

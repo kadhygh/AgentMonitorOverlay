@@ -129,6 +129,7 @@ export function personOf(pass: Pass, s: Session, role: SquadSession["role"], par
     mode: m?.mode ?? null,
     item: m?.item ?? null,
     items: m ? itemsOf(m) : [],
+    ...(m?.preset ? { preset: m.preset } : {}),
     state,
     ...(stuck ? { stuck } : {}),
     ...(waits ? { waits } : {}),

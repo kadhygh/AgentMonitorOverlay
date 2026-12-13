@@ -181,6 +181,76 @@ export interface SquadStartInput {
   text?: string;
   workspaceId?: Id;
   session?: import("./api.js").NewSessionInput;
+  /** 小队背景 (R5-27): what this 小队 is for, in the 领队's card only. */
+  background?: string;
+}
+
+// ---- 小队背景 and 队员角色预设 (R5-27, 2026-12-13, plans/squad-plan.md「用户定的」1、2) -------------------------------
+
+/**
+ * 小队背景 (the user 12-13: 起小队时写一段背景…之后能改; 只放进领队的角色卡): written by the person or the 调度. 人定的: what
+ * the person said of how they want things, in their own words (领队沟通规矩 7) — lines the 领队 adds (desk_squad_update's
+ * decided), the person and the 调度 may rewrite.
+ */
+export const SQUAD_BACKGROUND_MAX = 2000;
+export const SQUAD_DECIDED_MAX = 300;
+/** How many 人定的 lines a 小队 keeps, the newest. */
+export const SQUAD_DECIDED_KEPT = 30;
+export interface SquadDecided {
+  at: Timestamp;
+  text: string;
+}
+
+/**
+ * 队员角色预设 (the user 12-13: 执行、审查、复验、调查各一份固定的短卡，领队派活时选一个，再写这件事): one of these per 队员, its
+ * card's short text in host core/squads.ts. Absent on a 队员 from before (and when its 领队 named none): no such line.
+ */
+export const MEMBER_ROLES = ["execute", "review", "verify", "investigate"] as const;
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+export const MEMBER_ROLE_LABEL: Record<MemberRole, string> = { execute: "执行", review: "审查", verify: "复验", investigate: "调查" };
+
+// ---- 进度摘要 (R5-27, plans/squad-plan.md「用户定的」5) ---------------------------------------------------------------
+
+/**
+ * What a 小队 did since a time, counted by code (the user 12-13: 纯代码算，不经过模型): what the Host adds to the person's
+ * message to the 领队 (since it was last told), and what 小结 shows the person (since they were last there) — both from
+ * recapOf, so the two say the same. The plan engine (not built yet) is to add its steps and 待你验收 here.
+ */
+export interface SquadDigest {
+  since: Timestamp;
+  /** Handed over: each 事项 once. */
+  done: SquadRecapLine[];
+  /** Stuck at its last word since (handoff_submit stuck, a turn failed or at a usage limit), each 队员 once. */
+  stuck: SquadRecapLine[];
+  /** 队员 that came to the 领队 with something, each once. */
+  asked: SquadRecapLine[];
+  /** Questions of the 小队 to the person not answered now (not since: still open). */
+  open: number;
+  /** The plan engine's, once there: 事项 waiting for the person to accept them, steps done and stuck. Absent: no plan. */
+  toAccept?: number;
+  steps?: { done: number; stuck: number };
+}
+
+/** The names a digest line lists of a kind, at most. */
+const DIGEST_NAMES = 3;
+
+/** A digest in a line (「做完 3 件（a、b、c）；1 个卡住（d）…」), or null when nothing happened and nothing is open. */
+export function digestText(d: SquadDigest): string | null {
+  const names = (list: readonly SquadRecapLine[]) => {
+    const shown = list.slice(-DIGEST_NAMES).map((l) => l.name);
+    return `（${shown.join("、")}${list.length > shown.length ? " 等" : ""}）`;
+  };
+  const parts = [
+    d.steps && d.steps.done ? `做完 ${d.steps.done} 步` : "",
+    d.done.length ? `交接 ${d.done.length} 件${names(d.done)}` : "",
+    d.toAccept ? `${d.toAccept} 个事项待验收` : "",
+    d.steps && d.steps.stuck ? `${d.steps.stuck} 步卡住` : "",
+    d.stuck.length ? `${d.stuck.length} 个队员卡住${names(d.stuck)}` : "",
+    d.asked.length ? `${d.asked.length} 个队员来问过你${names(d.asked)}` : "",
+  ].filter(Boolean);
+  const open = d.open ? `现在 ${d.open} 个问题在等人回答` : "";
+  if (!parts.length && !open) return null;
+  return [parts.join("，"), open].filter(Boolean).join("；");
 }
 
 /** What a 队员's opener or 领队 told it, whole, from that session's own rows (小队动态, R4-14). */
@@ -233,6 +303,8 @@ export interface SquadRecap {
   done: SquadRecapLine[];
   /** Came to the 领队 with something, each 队员 once. */
   asked: SquadRecapLine[];
+  /** Stuck at its last word in that time, each 队员 once (R5-27; absent from a Host before). */
+  stuck?: SquadRecapLine[];
 }
 export interface SquadRecapLine {
   sessionId: Id;
@@ -279,6 +351,8 @@ export interface SquadSession {
   /** The 事项 it is on; null: none was named. */
   item: string | null;
   items: SquadItem[];
+  /** 队员角色预设 (R5-27); absent: none named. */
+  preset?: MemberRole;
   state: SquadState;
   /** With `stuck`: where, in a line or two (R4-14); absent when nothing was said. */
   stuck?: string;
@@ -312,6 +386,9 @@ export interface SquadView {
   createdAt: string;
   /** The topic it was put into (R5-10, 2026-12-09); absent: none (or that topic was deleted). */
   topic?: SquadTopic;
+  /** 小队背景 and 人定的 (R5-27); absent: none written. */
+  background?: string;
+  decided?: SquadDecided[];
 }
 
 /** A 小队's topic (R5-10): its card is on that topic's canvas; `archived`: the topic is, its sessions do not read it meanwhile. */

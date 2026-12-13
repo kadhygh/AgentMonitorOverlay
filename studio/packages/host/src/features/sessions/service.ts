@@ -165,10 +165,13 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     const cowork = coworkHint(this.store, sessionId);
     // 背景更新 (2026-11-25): what the session that opened this one forPerson added since, with the person's next message.
     const background = this.f.collab.matters.backgroundHint(sessionId);
+    // The person's own words (R5-27): what features this one does not know add to them (a 小队's progress for its 领队).
+    const forPerson = options.by?.kind === "person" ? this.personHintsFor(sessionId, text) : [];
     const update = {
-      lines: [...role.lines, ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? [])],
+      lines: [...role.lines, ...(board?.lines ?? []), ...(reading?.lines ?? []), ...(cowork?.lines ?? []), ...(background?.lines ?? []), ...forPerson.flatMap((h) => h.lines)],
       told: () => {
         role.told();
+        for (const h of forPerson) h.told();
         background?.told();
         cowork?.told();
         if (reading?.lines.length) {
@@ -202,6 +205,28 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
     // The person wrote: what the inbox held since they stopped the session goes in with it (inbox.ts, pause).
     this.inbox.resume(sessionId);
     return result;
+  }
+
+  /**
+   * What other features add to the person's own messages (R5-27, 2026-12-13: the 工作台's 进度摘要 for a 小队's 领队) — they
+   * depend on this one, so they register here rather than this one calling them. Not with a Claude `/` command.
+   */
+  private readonly personHints: Array<(sessionId: Id) => { lines: string[]; told: () => void } | null> = [];
+  addPersonHint(hint: (sessionId: Id) => { lines: string[]; told: () => void } | null): void {
+    this.personHints.push(hint);
+  }
+  private personHintsFor(sessionId: Id, text: string): Array<{ lines: string[]; told: () => void }> {
+    const s = this.store.getSession(sessionId);
+    if (!s || (s.runtime === "claude" && parseSlashCommand(text))) return [];
+    return this.personHints.flatMap((hint) => {
+      try {
+        const got = hint(sessionId);
+        return got ? [got] : [];
+      } catch (err) {
+        this.log(`${sessionId}: a hint for the person's message failed: ${err instanceof Error ? err.message : String(err)}`);
+        return [];
+      }
+    });
   }
 
   /** 立即发送 (2026-11-02): a message still waiting is read by the model now (see SessionRuntimeApi.sendNow). */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { inTurn, SQUAD_MODE_LABEL, type ArchivedSquad, type Session } from "@amo-studio/protocol";
+import { inTurn, MEMBER_ROLE_LABEL, SQUAD_MODE_LABEL, type ArchivedSquad, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { useSessionLatest } from "../board/sessionLatest.js";
 import { SquadsDialog, useSquads } from "../desk/SquadsPanel.js";
@@ -16,6 +16,7 @@ import { TreeState } from "../task/SessionTree.js";
 import { ackStuck, useStuckAcks } from "./ack.js";
 import { ModeButton } from "./ModeButton.js";
 import { SquadTopicButton } from "./SquadTopic.js";
+import { SquadBackgroundButton } from "./SquadBackground.js";
 import { extraPerson, isStuck, lasted, pathTo, personName, splitPeople, squadNow, squadOfSession, squadTree, stuckKey, type Person, type SquadNode } from "./model.js";
 import { askedBy, doingText, PersonName, renameSquad, SQUAD_NAME_MAX, SquadWords, StandWord, useNow } from "./parts.js";
 import { SquadDetail, SquadTreeLevel, useSquadFolds } from "./SquadTree.js";
@@ -141,6 +142,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   way.current = picked ? (pathTo(tree, picked.p.sessionId) ?? pathTo(restTree, picked.p.sessionId)) : null;
   const up = way.current?.at(-1) ?? null;
   const pickedNode = way.current && picked ? ((up?.kids ?? [...tree, ...restTree]).find((n) => n.id === picked.p.sessionId) ?? null) : null;
+  const answered = data?.squads.find((q) => q.id === squad.id) ?? squad;
   const level = (nodes: SquadNode[], depth: number) => <SquadTreeLevel link={link} nodes={nodes} depth={depth} picked={picked?.p.sessionId ?? null} folds={folds} tracked={tracking.has} tip={doing} onPick={pick} />;
 
   return (
@@ -164,8 +166,9 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
           </>
         ) : (
           <>
-            {/* R5-10: the answer to 加到专题 is here before the state has it. */}
-            <SquadTopicButton link={link} squadId={squad.id} name={squad.name} topic={(data?.squads.find((q) => q.id === squad.id) ?? squad).topic} topics={state.topics} onData={setData} />
+            {/* R5-10, R5-27: the answer to 加到专题 and to the background is here before the state has it (answered). */}
+            <SquadTopicButton link={link} squadId={squad.id} name={squad.name} topic={answered.topic} topics={state.topics} onData={setData} />
+            <SquadBackgroundButton link={link} squadId={squad.id} name={squad.name} background={answered.background} decided={answered.decided} onData={setData} />
             <button type="button" className="btn-ghost small" onClick={() => setTools(true)} title="领队能用哪些派活工具、小队模板" data-testid="squad-tools">
               能力…
             </button>
@@ -216,7 +219,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
               )}
             </>
           )}
-          {pickedNode && picked && <SquadDetail node={pickedNode} parent={up} doing={doing(picked)} mode={picked.p.mode ? `档位 ${SQUAD_MODE_LABEL[picked.p.mode]}` : null} />}
+          {pickedNode && picked && <SquadDetail node={pickedNode} parent={up} doing={doing(picked)} mode={[picked.p.mode ? `档位 ${SQUAD_MODE_LABEL[picked.p.mode]}` : "", picked.p.preset ? `角色 ${MEMBER_ROLE_LABEL[picked.p.preset]}` : ""].filter(Boolean).join(" · ") || null} />}
           <span className="spacer" />
           <Archived list={data?.archived ?? []} busy={busy} onRestore={(id) => void setEnd(id, false)} />
         </div>

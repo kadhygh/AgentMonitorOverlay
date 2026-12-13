@@ -141,7 +141,7 @@ describe("what a Codex session is told of AMO (R3-30)", () => {
     await until(() => replies(session.id) > 0 && idle(session.id), "the 领队");
     expect(input("developer").includes(`${CARD}：小队领队`)).toBe(true);
     expect(given("developer")).toEqual([1, 1, 1]);
-    expect(desk()).toEqual(["desk_session_start", "desk_tell"]);
+    expect(desk()).toEqual(["desk_session_start", "desk_tell", "desk_squad_update"]);
     await start(store().createTask({ title: "别的", workspaceId: ws.id }), "[[look up]]");
     expect(input().includes("mcp__amo__amo_whoami")).toBe(true);
     expect(desk()).toEqual([]);
