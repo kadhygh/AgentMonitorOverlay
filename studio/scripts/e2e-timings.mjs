@@ -16,10 +16,34 @@
 
 import { readFileSync } from "node:fs";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const STUDIO = resolve(fileURLToPath(import.meta.url), "..", "..");
+
+// Where a test failed and what it said (R6-7, 2026-12-13): the flaky record and the lane kept only the error's first line,
+// so the lane's lead-talk.spec.ts:291 of 12-10 could not be told apart between its two toBeInViewport (plans/maintenance.md).
+
+/** 「e2e/studio/a.spec.ts:322」 from Playwright's location ({ file, line }), the file relative to `root` (studio/); null without one. */
+export function placeOf(location, root = STUDIO) {
+  if (!location?.file || !location.line) return null;
+  const file = isAbsolute(location.file) ? relative(root, location.file) : location.file;
+  return `${file.replaceAll("\\", "/")}:${location.line}`;
+}
+
+export const MESSAGE_LINES = 4;
+export const MESSAGE_MAX = 400;
+
+/** An error's first lines that say something (no colours, no empty lines), cut short: never the whole call log or stack. */
+export function messageHead(text, lines = MESSAGE_LINES, max = MESSAGE_MAX) {
+  const head = String(text ?? "").replace(/\x1b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim()).slice(0, lines).join("\n");
+  return head.length > max ? `${head.slice(0, max - 1)}…` : head;
+}
+
+/** Where the first failed attempt of a test failed: { where, message } (where null when Playwright gave no place). */
+export function failureOf(error, root = STUDIO) {
+  return { where: placeOf(error?.location, root), message: messageHead(error?.message ?? error?.value) };
+}
 
 /** Every test of the report: file, title (describe › test), program, time of all attempts, attempts, last status. */
 export function testsOf(report) {
@@ -29,6 +53,10 @@ export function testsOf(report) {
     for (const spec of suite.specs ?? []) {
       for (const t of spec.tests ?? []) {
         const results = t.results ?? [];
+        // The first attempt that failed (R6-7): of a flaky test, the one before the retry.
+        const bad = results.find((r) => r.status && r.status !== (t.expectedStatus ?? "passed") && r.status !== "skipped" && r.status !== "interrupted");
+        const error = bad?.errors?.[0] ?? bad?.error;
+        const failure = bad && error ? failureOf({ ...error, location: error.location ?? bad.errorLocation }) : null;
         out.push({
           file: spec.file ?? here,
           title: [...path, spec.title].join(" › "),
@@ -39,6 +67,7 @@ export function testsOf(report) {
           // For the e2e lane (e2e-lane.mjs): where the test is written, and whether a run was cut off in it.
           line: spec.line,
           ...(results.some((r) => r.status === "interrupted") ? { interrupted: true } : {}),
+          ...(failure ? { failure } : {}),
         });
       }
     }

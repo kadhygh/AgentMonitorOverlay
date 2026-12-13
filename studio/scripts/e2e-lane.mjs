@@ -103,6 +103,13 @@ export const firstLine = (text) => String(text ?? "").replace(/\x1b\[[0-9;]*m/g,
 /** 「文件:行 标题」 */
 const nameOf = (t) => `${t.file}${t.line ? `:${t.line}` : ""} ${t.title}`;
 
+/**
+ * Where each test of failed / flaky failed (R6-7, 2026-12-13): { test: its entry there, where: 「e2e/studio/a.spec.ts:322」
+ * or null, message: the error's first lines }. Beside the two lists, not in them: e2e-related, relay-e2e and the gate
+ * read their entries as they are. Lines from before have none.
+ */
+const whereOf = (tests) => tests.filter((t) => t.failure && (t.status === "unexpected" || t.status === "flaky")).map((t) => ({ test: nameOf(t), ...t.failure }));
+
 const OUTSIDE = "（用例之外）";
 
 /**
@@ -124,6 +131,8 @@ export function laneLine({ sha, subject, startedAt, ms, report = null, exit = 0,
     skipped: tests.filter((t) => t.status === "skipped").length,
     stopped,
   };
+  const where = whereOf(tests);
+  if (where.length) line.where = where;
   if (line.stopped) return line;
   if (timedOut) line.stopped = `超过 ${timeoutMin} 分钟没跑完，停掉了`;
   else if (!report) line.stopped = `没跑到用例：停在 ${step ?? "开跑前"}${exit === null ? "" : `（退出码 ${exit}）`}`;
@@ -248,6 +257,13 @@ const minutesOf = (ms) => `${(ms / 60_000).toFixed(1)} 分钟`;
 /** 「过 300，挂 1，重试后过 2，跳过 0」 */
 const counts = (l) => `过 ${l.passed}，挂 ${l.failed.length}，重试后过 ${l.flaky.length}，跳过 ${l.skipped}`;
 
+/** Under a test of a run: where it failed and the error's first lines (R6-7); nothing for runs from before. */
+const placeLines = (l, test) => {
+  const w = l.where?.find((x) => x.test === test);
+  if (!w) return [];
+  return [`      在 ${w.where ?? "（没有位置）"}`, ...(w.message ? w.message.split("\n").map((m) => `        ${m}`) : [])];
+};
+
 /** The last `n` runs, newest first; a commit counted as passed (--accept) or taking an earlier run's result says so. */
 export function formatRuns(lines, n = 10) {
   return lines.slice(-n).reverse().flatMap((l) => {
@@ -256,7 +272,7 @@ export function formatRuns(lines, n = 10) {
     return [
       `${when(l.startedAt)}  ${l.sha.slice(0, 8)}  ${what}${l.ms ? `，用时 ${minutesOf(l.ms)}` : ""}  ${l.subject}`,
       // Copies: the run they come from shows them.
-      ...(l.accepted || l.inherited ? [] : [...l.failed.map((f) => `    挂：${f}`), ...l.flaky.map((f) => `    重试才过：${f}`)]),
+      ...(l.accepted || l.inherited ? [] : [...l.failed.flatMap((f) => [`    挂：${f}`, ...placeLines(l, f)]), ...l.flaky.flatMap((f) => [`    重试才过：${f}`, ...placeLines(l, f)])]),
       ...(l.from && l.failed.length && !l.accepted && !l.inherited ? [`    从上一个过了的 ${l.from.slice(0, 8)} 到这里的提交里找`] : []),
     ];
   });
@@ -277,6 +293,9 @@ export function summarize(lines, from = 0) {
         const name = entry.replace(/^(\S+?):\d+ /, "$1 ");
         const cur = by.get(name) ?? { name, failed: 0, flaky: 0 };
         cur[key] += 1;
+        // Where it failed, how often (R6-7); a test without any (runs from before) has no places.
+        const where = l.where?.find((x) => x.test === entry)?.where;
+        if (where) cur.places = { ...cur.places, [where]: (cur.places?.[where] ?? 0) + 1 };
         by.set(name, cur);
       }
     }
@@ -602,7 +621,10 @@ export async function main(argv, log = console.log) {
   const sum = summarize(lines, Date.now() - span);
   log(`最近 ${values.since}：跑完 ${sum.runs} 次，没跑完 ${sum.stopped} 次${sum.inherited ? `，只改文档或发布、没跑 ${sum.inherited} 次` : ""}${sum.accepted ? `，放行 ${sum.accepted} 次` : ""}`);
   if (!sum.tests.length) log("没有挂过、也没有重试过的用例");
-  for (const t of sum.tests) log(`  挂 ${t.failed} 次，重试才过 ${t.flaky} 次  ${t.name}`);
+  for (const t of sum.tests) {
+    log(`  挂 ${t.failed} 次，重试才过 ${t.flaky} 次  ${t.name}`);
+    if (t.places) log(`      挂在：${Object.entries(t.places).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([w, n]) => `${w}${n > 1 ? ` ×${n}` : ""}`).join("、")}`);
+  }
   return 0;
 }
 

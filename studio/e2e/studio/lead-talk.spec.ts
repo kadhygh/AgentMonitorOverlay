@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SessionItem, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { selectAndRelease } from "../support/selection.js";
 import { clickClosing, launchStudio, screenshot, turnOver, type Studio } from "../support/studio.js";
@@ -22,6 +22,43 @@ const dark = async (page: Page, shoot: () => Promise<unknown>) => {
   await shoot();
   await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
 };
+
+/**
+ * In view in its conversation; failing, the error also says where the conversation was scrolled and where `el` was (R6-7,
+ * 2026-12-13: the lane failed at one of these once and nothing said why; plans/maintenance.md). Passing, nothing more.
+ * A boxed step: the failure is put at the line that called it, not in here, so the record tells the two apart. Awaited in an
+ * async function: Playwright drops the first frame of the step's (async) stack, which has to be this one.
+ */
+async function inView(page: Page, el: Locator, what: string) {
+  await test.step(`${what}在视野里`, () => seen(page, el, what), { box: true });
+}
+
+async function seen(page: Page, el: Locator, what: string) {
+  try {
+    await expect(el).toBeInViewport();
+  } catch (err) {
+    const handle = await el.elementHandle({ timeout: 1_000 }).catch(() => null);
+    const at = await page
+      .evaluate((e) => {
+        const thread = (e?.closest('[data-testid="thread"]') ?? document.querySelector('[data-testid="squad-page"] [data-testid="thread"]')) as HTMLElement | null;
+        if (!thread) return "找不到对话框";
+        const t = thread.getBoundingClientRect();
+        const r = e?.getBoundingClientRect();
+        const box = `对话框 scrollTop ${Math.round(thread.scrollTop)}、scrollHeight ${thread.scrollHeight}、clientHeight ${thread.clientHeight}（离底 ${Math.round(thread.scrollHeight - thread.scrollTop - thread.clientHeight)}），在窗口里 ${Math.round(t.top)}–${Math.round(t.bottom)}`;
+        return `${box}；${r ? `它 ${Math.round(r.top)}–${Math.round(r.bottom)}（高 ${Math.round(r.height)}）` : "它不在页面上"}`;
+      }, handle)
+      .catch((e: Error) => `量不到：${e.message.split("\n")[0]}`);
+    await handle?.dispose();
+    if (err instanceof Error) {
+      // Right under the first line: the flaky record and the lane keep the error's first lines.
+      const said = `${what}：${at}`;
+      const [first, ...rest] = err.message.split("\n");
+      err.message = [first, said, ...rest].join("\n");
+      if (err.stack?.startsWith(`${err.name}: ${first}`)) err.stack = err.stack.replace(first!, `${first}\n${said}`);
+    }
+    throw err;
+  }
+}
 
 /** A Studio with 工作台 on and a 小队 whose 领队 is in no task, and what drives it: the mock's models call the tools they are told to. */
 async function withSquad() {
@@ -319,7 +356,7 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await expect(told).toContainText("12 份都试过", { timeout: 30_000 });
   await expect(told).toHaveCount(1);
   await idle(lead.id);
-  await expect(told).toBeInViewport();
+  await inView(page, told, "领队告诉你的卡片");
   await screenshot(app, "studio", "lead-talk-told", page);
   await told.getByTestId("lead-told-before").click();
   const feed = squadPage.getByTestId("lead-feed");
@@ -364,7 +401,7 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   await expect(recap).toContainText("R1 · 列表的筛选：筛选做完了，测试都过。");
   await expect(recap).toContainText("2 个问题等你回答");
   await expect(fb.getByTestId("focus-told")).toHaveCount(0);
-  await expect(recap).toBeInViewport();
+  await inView(page, recap, "小结");
   await screenshot(app, "studio", "lead-talk-recap", page);
   await dark(page, () => screenshot(app, "studio", "lead-talk-recap-dark", page));
   await recap.getByTestId("lead-recap-line").click();

@@ -20,7 +20,7 @@ function testCase(outcome, statuses, { title = "opens", describe = "a window", f
   return {
     outcome: () => outcome,
     expectedStatus,
-    results: statuses.map((status, i) => ({ status, errors: errors[i] ? [{ message: errors[i] }] : [] })),
+    results: statuses.map((status, i) => ({ status, errors: errors[i] ? [typeof errors[i] === "string" ? { message: errors[i] } : errors[i]] : [] })),
     location: { file: join(studio, file), line },
     parent: { project: () => ({ name: project }) },
     titlePath: () => ["", project, file, describe, title],
@@ -36,13 +36,35 @@ describe("what a run gives to record", () => {
       testCase("expected", ["passed"]),
       testCase("skipped", ["skipped"], { expectedStatus: "skipped" }),
       testCase("flaky", ["failed", "passed"], { errors: ["\x1b[31mError: not visible\x1b[39m\n\n  at a.spec.ts:9"] }),
-      testCase("unexpected", ["timedOut", "failed"], { title: "closes", line: 30, errors: [`Test timeout of 60000ms exceeded.${"x".repeat(300)}`, "second try"] }),
+      testCase("unexpected", ["timedOut", "failed"], { title: "closes", line: 30, errors: [`Test timeout of 60000ms exceeded.${"x".repeat(500)}`, "second try"] }),
     ], studio());
     expect(rows).toEqual([
-      { project: "studio", file: "e2e/studio/a.spec.ts", line: 7, title: "a window › opens", outcome: "flaky", attempts: 2, error: "Error: not visible" },
-      { project: "studio", file: "e2e/studio/a.spec.ts", line: 30, title: "a window › closes", outcome: "unexpected", attempts: 2, error: expect.stringMatching(/^Test timeout of 60000ms exceeded\.x+$/) },
+      { project: "studio", file: "e2e/studio/a.spec.ts", line: 7, title: "a window › opens", outcome: "flaky", attempts: 2, error: "Error: not visible", message: "Error: not visible\n  at a.spec.ts:9" },
+      { project: "studio", file: "e2e/studio/a.spec.ts", line: 30, title: "a window › closes", outcome: "unexpected", attempts: 2, error: expect.stringMatching(/^Test timeout of 60000ms exceeded\.x+$/), message: expect.stringMatching(/^Test timeout of 60000ms exceeded\.x+…$/) },
     ]);
     expect(rows[1].error).toHaveLength(200);
+    expect(rows[1].message).toHaveLength(400);
+  });
+
+  it("where the assertion failed and the error's first lines, not its call log (R6-7)", () => {
+    const message = [
+      "\x1b[31mError: expect(locator).toBeInViewport() failed\x1b[39m",
+      "",
+      "Locator:  getByTestId('thread').getByTestId('lead-told')",
+      "Expected: in viewport",
+      "Received: viewport ratio 0",
+      "Timeout:  5000ms",
+      "",
+      "Call log:",
+      "  - Expect \"toBeInViewport\" with timeout 5000ms",
+    ].join("\n");
+    const [row] = flakyRows([testCase("flaky", ["failed", "passed"], { line: 291, errors: [{ message, location: { file: join(studio(), "e2e", "studio", "a.spec.ts"), line: 322, column: 3 } }] })], studio());
+    expect(row).toMatchObject({ line: 291, where: "e2e/studio/a.spec.ts:322", error: "Error: expect(locator).toBeInViewport() failed" });
+    expect(row.message).toBe("Error: expect(locator).toBeInViewport() failed\nLocator:  getByTestId('thread').getByTestId('lead-told')\nExpected: in viewport\nReceived: viewport ratio 0");
+    // A failure Playwright gives no place for (a test's timeout): no where.
+    const [timeout] = flakyRows([testCase("unexpected", ["timedOut"], { errors: [{ message: "Test timeout of 90000ms exceeded." }] })], studio());
+    expect(timeout).not.toHaveProperty("where");
+    expect(timeout.message).toBe("Test timeout of 90000ms exceeded.");
   });
 
   it("not the ones a run was cut off in", () => {
@@ -145,7 +167,7 @@ describe("by test", () => {
   it("most often seen on a clean commit first; a test is its file and title", () => {
     const tests = summarizeFlaky(lines, 50);
     expect(tests.map((t) => t.title)).toEqual(["flaky one", "changed", "unknown"]);
-    expect(tests[0]).toEqual({ file: "e2e/studio/a.spec.ts", title: "flaky one", failed: 1, flaky: 1, clean: 2, dirty: 0, last: 105, dirs: ["lane", "main"] });
+    expect(tests[0]).toEqual({ file: "e2e/studio/a.spec.ts", title: "flaky one", failed: 1, flaky: 1, clean: 2, dirty: 0, last: 105, dirs: ["lane", "main"], places: [], message: "" });
     expect(tests[1]).toMatchObject({ failed: 3, flaky: 1, clean: 1, dirty: 3 });
     expect(summarizeFlaky(lines).map((t) => t.title)).toContain("old");
   });
@@ -175,5 +197,28 @@ describe("by test", () => {
     showFlaky(["--flaky", "--file", file, "--since", "1h"], log, now);
     expect(said).toEqual([expect.stringMatching("最近 1h 没有")]);
     expect(() => showFlaky(["--flaky", "--since", "two weeks"], log)).toThrow("--since");
+  });
+
+  it("where each failed, most often first, and the last error's first lines; lines from before have neither (R6-7)", () => {
+    const at = (where, n, message) => ({ ...entry("viewport", "flaky", false, n), ...(where ? { where } : {}), ...(message ? { message } : {}) });
+    const lines = [at(null, 100), at("e2e/studio/a.spec.ts:367", 101, "old one"), at("e2e/studio/a.spec.ts:322", 102, "Error: expect(locator).toBeInViewport() failed\nReceived: viewport ratio 0"), at("e2e/studio/a.spec.ts:322", 103)];
+    const [t] = summarizeFlaky(lines);
+    expect(t.places).toEqual([{ where: "e2e/studio/a.spec.ts:322", times: 2 }, { where: "e2e/studio/a.spec.ts:367", times: 1 }]);
+    expect(t.message).toBe("Error: expect(locator).toBeInViewport() failed\nReceived: viewport ratio 0");
+
+    const file = join(dir, "flaky.jsonl");
+    appendLane(file, lines, KEEP);
+    const said = [];
+    showFlaky(["--flaky", "--file", file], (l) => said.push(l), 200);
+    const text = said.join("\n");
+    expect(text).toContain("      挂在：e2e/studio/a.spec.ts:322 ×2、e2e/studio/a.spec.ts:367（更早的记录没有行号）");
+    expect(text).toContain("        Error: expect(locator).toBeInViewport() failed\n        Received: viewport ratio 0");
+    // Only lines from before: as before, no 挂在.
+    said.length = 0;
+    const old = join(dir, "old.jsonl");
+    appendLane(old, [entry("viewport", "flaky", false, 100)], KEEP);
+    showFlaky(["--flaky", "--file", old], (l) => said.push(l), 200);
+    expect(said.join("\n")).not.toContain("挂在");
+    expect(said).toHaveLength(3);
   });
 });

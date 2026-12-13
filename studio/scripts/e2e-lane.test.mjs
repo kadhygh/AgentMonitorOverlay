@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accept, appendLane, cleanupPlan, commitsBetween, dirProblem, docsOnly, formatRuns, ifDue, laneFile, laneLine, laneVerdict, lastPassed, lastStep, lockedOut, lookAtDir, main, notDue, QUIET_MIN, readLane, restoreShots, shipsNothing, sinceMs, summarize, untrackedShots, verdictOf, verdictText } from "./e2e-lane.mjs";
 import { lockArgs, takeE2eLock } from "./e2e-lock.mjs";
@@ -218,6 +219,47 @@ describe("the line of a run", () => {
       skipped: 1,
       stopped: null,
     });
+  });
+
+  it("where each failed and the error's first lines, beside the lists (R6-7)", () => {
+    const studio = resolve(fileURLToPath(import.meta.url), "..", "..");
+    const at = (line) => ({ file: join(studio, "e2e", "studio", "board.spec.ts"), line, column: 5 });
+    const failedAt = (line, message) => ({ status: "failed", duration: 1, errors: [{ message, location: at(line) }] });
+    const report = reportOf([
+      spec("a", 3, "expected"),
+      spec("b", 9, "unexpected", [failedAt(12, "Error: expect(locator).toHaveCount(expected) failed\n\nLocator: x\nExpected: 1\nReceived: 0\nCall log:")]),
+      // flaky: the attempt before the retry; the location may come as errorLocation only.
+      spec("c", 20, "flaky", [{ status: "failed", duration: 1, error: { message: "\u001b[31mError: not in view\u001b[39m" }, errorLocation: at(25) }, { status: "passed", duration: 1 }]),
+      spec("d", 40, "unexpected", [{ status: "timedOut", duration: 1, errors: [{ message: "Test timeout of 90000ms exceeded." }] }]),
+    ]);
+    const line = laneLine({ ...run, report, exit: 1 });
+    expect(line.failed).toEqual(["studio/board.spec.ts:9 b", "studio/board.spec.ts:40 d"]);
+    expect(line.where).toEqual([
+      { test: "studio/board.spec.ts:9 b", where: "e2e/studio/board.spec.ts:12", message: "Error: expect(locator).toHaveCount(expected) failed\nLocator: x\nExpected: 1\nReceived: 0" },
+      { test: "studio/board.spec.ts:20 c", where: "e2e/studio/board.spec.ts:25", message: "Error: not in view" },
+      { test: "studio/board.spec.ts:40 d", where: null, message: "Test timeout of 90000ms exceeded." },
+    ]);
+    const out = formatRuns([{ ...line, ms: 60_000 }]);
+    expect(out.slice(1)).toEqual([
+      "    挂：studio/board.spec.ts:9 b",
+      "      在 e2e/studio/board.spec.ts:12",
+      "        Error: expect(locator).toHaveCount(expected) failed",
+      "        Locator: x",
+      "        Expected: 1",
+      "        Received: 0",
+      "    挂：studio/board.spec.ts:40 d",
+      "      在 （没有位置）",
+      "        Test timeout of 90000ms exceeded.",
+      "    重试才过：studio/board.spec.ts:20 c",
+      "      在 e2e/studio/board.spec.ts:25",
+      "        Error: not in view",
+    ]);
+    // By test: where, how often; a run from before (no where) counts without a place.
+    const old = { ...run, startedAt: 2000, passed: 1, failed: [], flaky: ["studio/board.spec.ts:20 c"], skipped: 0, stopped: null };
+    const again = { ...line, startedAt: 3000, failed: [], flaky: ["studio/board.spec.ts:20 c"], where: [{ test: "studio/board.spec.ts:20 c", where: "e2e/studio/board.spec.ts:25", message: "" }] };
+    const c = summarize([line, old, again], 0).tests.find((t) => t.name === "studio/board.spec.ts c");
+    expect(c).toEqual({ name: "studio/board.spec.ts c", failed: 0, flaky: 3, places: { "e2e/studio/board.spec.ts:25": 2 } });
+    expect(summarize([old], 0).tests).toEqual([{ name: "studio/board.spec.ts c", failed: 0, flaky: 1 }]);
   });
 
   it("did not finish: no report, nothing ran, cut off, or out of time", () => {
