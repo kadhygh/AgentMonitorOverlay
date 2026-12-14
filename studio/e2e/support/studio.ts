@@ -167,6 +167,11 @@ export async function launchStudio(
         });
         await page.reload();
         await expect(tabs.getByRole("button", { name: "看板", exact: true })).toHaveAttribute("aria-current", "page");
+        // R6-12 (2026-12-14): the tabs show the saved place while the page is still connecting to the Host too, with the
+        // placeholder 「正在连接 Host…」 standing in the footer under the same test id `host-status` — a click on it right
+        // after this did nothing and the 额度 list never opened (settings.spec 「额度栏 A」, 3 of 24 on master). Enabled
+        // means connected, as before the reload.
+        await expect(tabs.getByRole("button", { name: "看板", exact: true })).toBeEnabled();
       }
     }
 
