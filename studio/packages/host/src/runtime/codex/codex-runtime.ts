@@ -172,6 +172,7 @@ export class CodexRuntime extends RuntimeBase {
       options,
     });
     if (token) this.options.identities!.bind(token, session.id);
+    this.sessionState(session.id).threadEffort = started.reasoningEffort ?? null;
     if (developerInstructions) this.options.roleGiven?.(session.id, "started");
     // MCP servers that are on but Codex cannot take (SSE) are left out of its config: say so instead of nothing (2026-11-09).
     const skipped = existing ? [] : (this.options.servers.unsupportedMcp?.() ?? []);
@@ -272,7 +273,9 @@ export class CodexRuntime extends RuntimeBase {
     // response arrives, so setting them here would leave the session stuck in "running".
     const turnsBefore = st.turns.size;
     try {
-      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      const effort = await this.keptEffort(session);
+      await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...effort, ...(await this.serviceTier(session)) });
+      this.noteEffort(st, session, effort);
       await this.turnShown(st, turnsBefore);
     } catch (err) {
       st.by.delete(clientId);
@@ -369,7 +372,9 @@ export class CodexRuntime extends RuntimeBase {
         // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
         await this.reloadForAmoTools(session, handle);
         const turnsBefore = st.turns.size;
-        await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+        const effort = await this.keptEffort(session);
+        await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...effort, ...(await this.serviceTier(session)) });
+        this.noteEffort(st, session, effort);
         await this.turnShown(st, turnsBefore);
       }
     } catch (err) {
@@ -532,6 +537,7 @@ export class CodexRuntime extends RuntimeBase {
     // thread/started for the fork may already have created the session (as a fork under the parent).
     let fork = this.findByThread(r.thread.id) ?? this.events.adoptThread(r.thread, parent, "fork", parent.profileId, spec.title);
     if (token) this.options.identities!.bind(token, fork.id);
+    this.sessionState(fork.id).threadEffort = r.reasoningEffort ?? null;
     if (spec.peer) fork = this.store.setSessionPlacement(fork.id, "main", null);
     if (developerInstructions) this.options.roleGiven?.(fork.id, { from: parent.id, cut: !!spec.through });
     if (spec.options) fork = this.updateSession(fork.id, { options: spec.options });
@@ -784,6 +790,7 @@ export class CodexRuntime extends RuntimeBase {
     const threadId = s.runtimeRef!;
     const developerInstructions = this.options.identities ? this.options.roleInstructions?.({ sessionId: s.id }) : undefined;
     const r = await handle.client.request("thread/resume", { threadId, excludeTurns: true, ...this.identityConfig(s.id), ...this.permissions(s.options), ...(developerInstructions ? { developerInstructions } : {}) });
+    this.sessionState(s.id).threadEffort = r.reasoningEffort ?? null;
     const before = developerInstructions ? await loaded : null;
     if (before && !before.has(threadId)) this.options.roleGiven?.(s.id, "resumed");
     return r;
@@ -860,6 +867,36 @@ export class CodexRuntime extends RuntimeBase {
     if (!models.some((m) => m.fast)) return {};
     const model = models.find((m) => m.id === session.options.model) ?? models.find((m) => m.isDefault);
     return { serviceTier: (session.options.fast && model?.fast?.tier) || STANDARD_TIER };
+  }
+
+  /**
+   * R6-15 (2026-12-14): the effort for turn/start when the session never chose one and its thread keeps one its model does
+   * not take now — the model's default then. A session started while a channel's catalog gave gpt-6.3-astra only "none"
+   * kept "none" on its thread after the person gave the model its efforts (R6-10): Codex sends what a thread keeps, even
+   * one its catalog no longer lists (checked 12-14 against a fake upstream), and the site refused it. An effort given
+   * in turn/start is taken and kept for later turns. Nothing when the session chose one (turnOptions sends that), the
+   * thread keeps none or one the model takes, or the model's efforts are not known.
+   */
+  private async keptEffort(session: Session): Promise<{ effort?: string }> {
+    if (session.options.effort) return {};
+    const kept = this.sessionState(session.id).threadEffort;
+    if (!kept) return {};
+    let models: ModelOption[];
+    try {
+      models = (await this.choices(session.profileId)).models;
+    } catch {
+      return {};
+    }
+    const model = models.find((m) => m.id === session.options.model) ?? models.find((m) => m.isDefault);
+    if (!model?.efforts.length || model.efforts.includes(kept) || !model.defaultEffort) return {};
+    this.emit("log", `${session.id}: its thread keeps effort ${kept}, which ${model.id} no longer takes; this turn goes with ${model.defaultEffort}`);
+    return { effort: model.defaultEffort };
+  }
+
+  /** What the thread keeps after a turn/start (R6-15): the effort it was given, the session's own or keptEffort's. */
+  private noteEffort(st: SessionState, session: Session, extra: { effort?: string }): void {
+    const given = session.options.effort || extra.effort;
+    if (given) st.threadEffort = given;
   }
 
   /**

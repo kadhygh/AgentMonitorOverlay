@@ -24,6 +24,8 @@ export interface FakeThread {
   archived: boolean;
   turns: FakeTurn[];
   activeTurn: FakeTurn | null;
+  /** The effort the thread keeps (thread/start, thread/resume and thread/fork report it; turn/start's effort sets it). */
+  effort: string | null;
 }
 
 export interface FakeTurn {
@@ -240,6 +242,11 @@ export interface FakeAppServerOptions {
   script?: TurnScript;
   /** Whether model/list offers a fast speed tier (stage 13). Default: only on the ChatGPT login ("openai"), as Codex does. */
   speedTiers?: boolean;
+  /**
+   * The effort a new thread keeps, as Codex's from config.toml's model_reasoning_effort (held to its catalog then: "none"
+   * when the catalog gave the model only that, R6-15). Default: none kept (null).
+   */
+  threadEffort?: string;
 }
 
 export interface FakeAppServer {
@@ -325,6 +332,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       archived: false,
       turns: [],
       activeTurn: null,
+      effort: options.threadEffort ?? null,
       ...extra,
     };
     threads.set(t.id, t);
@@ -337,6 +345,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     modelProvider: t.modelProvider,
     cwd: t.cwd,
     approvalPolicy: "on-request",
+    reasoningEffort: t.effort,
   });
 
   function emitItem(thread: FakeThread, turn: FakeTurn, item: Record<string, unknown>) {
@@ -533,7 +542,7 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
     },
     "thread/fork": (client, params) => {
       const parent = requireThread(params);
-      const t = newThread({ ...params, cwd: parent.cwd }, { forkedFromId: parent.id });
+      const t = newThread({ ...params, cwd: parent.cwd }, { forkedFromId: parent.id, effort: parent.effort });
       // lastTurnId (codex-cli 0.162): through that turn, inclusive; the turns after it are left out.
       const last = typeof params.lastTurnId === "string" ? parent.turns.findIndex((turn) => turn.id === params.lastTurnId) : -1;
       if (typeof params.lastTurnId === "string" && last < 0) throw rpcError(-32602, `no turn ${params.lastTurnId}`);
@@ -606,6 +615,8 @@ export async function startFakeAppServer(options: FakeAppServerOptions = {}): Pr
       const t = requireThread(params);
       if (t.activeTurn) throw rpcError(-32600, "a turn is already active");
       const userText = textOf(params.input);
+      // An effort given is kept for the thread's later turns, as Codex does.
+      if (typeof params.effort === "string") t.effort = params.effort;
       const turn: FakeTurn = { id: randomUUID(), status: "inProgress", items: [], steered: [], interrupted: false };
       t.turns.push(turn);
       t.activeTurn = turn;

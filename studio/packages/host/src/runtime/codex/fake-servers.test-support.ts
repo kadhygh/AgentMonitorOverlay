@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ModelProfile } from "@amo-studio/protocol";
-import { startFakeAppServer, type FakeAppServer } from "@amo-studio/testkit";
+import { startFakeAppServer, type FakeAppServer, type FakeAppServerOptions } from "@amo-studio/testkit";
 import type { CodexServers } from "./codex-runtime.js";
 import { CodexRpcClient } from "./rpc-client.js";
 import type { CodexServerHandle } from "./server-manager.js";
@@ -12,7 +12,10 @@ export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> im
   fakes = new Map<string, FakeAppServer>();
   handles = new Map<string, CodexServerHandle>();
 
-  constructor(private readonly profiles: readonly ModelProfile[]) {
+  constructor(
+    private readonly profiles: readonly ModelProfile[],
+    private readonly fakeOptions: FakeAppServerOptions = {},
+  ) {
     super();
   }
 
@@ -22,7 +25,7 @@ export class FakeServers extends EventEmitter<{ ready: [CodexServerHandle] }> im
     let fake = this.fakes.get(profileId);
     if (!fake) {
       const profile = this.profiles.find((p) => p.id === profileId)!;
-      fake = await startFakeAppServer({ defaultProvider: profile.provider ?? "openai" });
+      fake = await startFakeAppServer({ ...this.fakeOptions, defaultProvider: profile.provider ?? "openai" });
       this.fakes.set(profileId, fake);
     }
     const client = await CodexRpcClient.connect({ url: fake.url, token: fake.token });
