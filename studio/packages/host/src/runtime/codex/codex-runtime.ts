@@ -192,7 +192,7 @@ export class CodexRuntime extends RuntimeBase {
   }
 
   /** `extra`: more input (a skill); `again`: the row of a message sent again (重新发送), reused instead of a new one. */
-  private async send(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions = {}, again?: Id): Promise<{ mode: "start" | "steer" }> {
+  private async send(sessionId: Id, text: string, images: readonly Attachment[], extra: readonly codex.v2.UserInput[], options: SendOptions = {}, again?: Id, retried = false): Promise<{ mode: "start" | "steer" }> {
     const session = this.writable(sessionId);
     const handle = await this.threadReady(session);
     const st = this.sessionState(sessionId);
@@ -234,11 +234,26 @@ export class CodexRuntime extends RuntimeBase {
         return this.send(sessionId, text, images, extra, options, row);
       }
     }
+    let held = true;
+    const turnsBefore = st.turns.size;
     try {
       return await this.startWith(session, handle, st, input, row, options);
-    } finally {
+    } catch (err) {
       release?.();
+      held = false;
+      // A turn startClaim did not see coming (review/start, a compaction): once its turn/started is in, sent again —
+      // steered into it, or a turn of its own when it is over already.
+      if (!retried && /already active/i.test(err instanceof Error ? err.message : String(err)) && (await this.turnSeen(st, turnsBefore))) return this.send(sessionId, text, images, extra, options, row, true);
+      throw err;
+    } finally {
+      if (held) release?.();
     }
+  }
+
+  /** Whether, within a moment, a turn is active or another one was seen (its turn/started was on its way; it may be over already). */
+  private async turnSeen(st: SessionState, turnsBefore: number, ms = 2_000): Promise<boolean> {
+    for (const until = Date.now() + ms; !st.activeTurnId && st.turns.size === turnsBefore && Date.now() < until; ) await new Promise((r) => setTimeout(r, 10));
+    return !!st.activeTurnId || st.turns.size !== turnsBefore;
   }
 
   /** send's turn/start, the session held for it (startClaim). */

@@ -306,6 +306,16 @@ describe("CodexRuntime", () => {
     await until(() => idle(s.id)() && ["one", "two", "three"].every((t) => userRows(s.id, t).length === 1 && userRows(s.id, t)[0]!.delivery === undefined), "all read", 8000);
   });
 
+  it("a message sent as a compaction starts (its turn/started not in yet) goes into it, not refused (R6-14)", async () => {
+    // Compaction and review start their turns outside startClaim: the fake's compaction holds the thread at once and says
+    // turn/started 20 ms later, so a turn/start meanwhile is refused and falls back to steering.
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
+    await until(idle(s.id), "first turn");
+    await runtime.runCommand(s.id, "compact", "");
+    await runtime.sendMessage(s.id, "after compact");
+    await until(() => idle(s.id)() && userRows(s.id, "after compact").length === 1 && userRows(s.id, "after compact")[0]!.delivery === undefined, "read", 8000);
+  });
+
   it("插话 shows at once as waiting, and settles in place when Codex reads it", async () => {
     const s = await busy(600);
     expect(await runtime.sendMessage(s.id, "after the command")).toEqual({ mode: "steer" });
