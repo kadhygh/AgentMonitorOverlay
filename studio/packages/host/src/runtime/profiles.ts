@@ -1,6 +1,6 @@
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { BalanceConfig, codex, McpServerSpec, ModelProfile } from "@amo-studio/protocol";
+import type { BalanceConfig, codex, CodexModelEffort, McpServerSpec, ModelProfile } from "@amo-studio/protocol";
 import type { CredentialReader } from "./credentials.js";
 import { AUTO_APPROVED_WRITE_TOOLS, PROMPTED_WRITE_TOOLS } from "../mcp/names.js";
 
@@ -18,6 +18,11 @@ export interface CodexProviderDef {
   envKey: string;
   /** Model catalog file (absolute, or relative to packages/host/assets/codex), applied only on servers whose default is this provider. */
   catalog?: string;
+  /**
+   * A channel's models with the efforts the person gave them (R6-10). The server manager writes a catalog with them
+   * (channel-catalog.ts) and launches the channel's server with it as `catalog`.
+   */
+  modelEfforts?: CodexModelEffort[];
 }
 
 /**

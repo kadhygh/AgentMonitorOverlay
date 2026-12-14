@@ -292,6 +292,83 @@ test("a third-party DeepSeek channel run by DSH: its address, its own key and th
   await expect(rows.last()).toHaveAccessibleName("deepseek/deepseek-ocr，第 2 个");
 });
 
+test("a Codex channel's models with the efforts they really take, over a site catalog that gives only 「不思考」 (R6-10)", async () => {
+  // The relay's catalog for Codex (GET /models?client_version=…), as Sub2API answered it on 2026-12-14: gpt-6.3-astra
+  // with only "none". Only this key may read it.
+  const level = (effort: string) => ({ effort, description: effort });
+  // Sub2API gives every model the same model_messages; only the first has it here, the other borrows it (channel-catalog.ts).
+  const model_messages = { instructions_template: "You are Codex, a coding agent." };
+  const catalog = [
+    { slug: "gpt-6-astra", display_name: "gpt-6-astra", default_reasoning_level: "medium", supported_reasoning_levels: ["low", "medium", "high"].map(level), shell_type: "unified_exec", visibility: "list", supported_in_api: true, priority: 1, context_window: 272000, input_modalities: ["text"], model_messages },
+    { slug: "gpt-6.3-astra", display_name: "gpt-6.3-astra", default_reasoning_level: "none", supported_reasoning_levels: [level("none")], shell_type: "unified_exec", visibility: "list", supported_in_api: true, priority: 2, context_window: 272000, input_modalities: ["text"] },
+  ];
+  const asked: string[] = [];
+  const relay = createServer((req, res) => {
+    asked.push(req.url ?? "");
+    const ok = /^\/models\?client_version=\d+\.\d+\.\d+/.test(req.url ?? "") && req.headers.authorization === "Bearer sk-relay-fast";
+    res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+    res.end(JSON.stringify(ok ? { models: catalog } : { error: "no" }));
+  });
+  server = relay;
+  await listenInStudioRange(relay);
+  const relayUrl = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
+  studio = await launchStudio();
+  const { page, app } = studio;
+
+  await page.getByRole("button", { name: "设置" }).click();
+  const dialog = page.getByRole("dialog", { name: "设置" });
+  await dialog.getByRole("tab", { name: "模型" }).click();
+  await dialog.getByTestId("channel-add-codex").click();
+  const form = page.getByTestId("channel-dialog");
+  await form.getByTestId("channel-kind-codex").click();
+  await form.getByTestId("channel-label").fill("GPT-Fast");
+  await form.getByTestId("channel-url").fill(relayUrl);
+  await form.getByTestId("channel-key").fill("sk-relay-fast");
+  await form.getByTestId("channel-model").fill("gpt-6.3-astra");
+  // 从网址读型号: the catalog's models, the one with only 「不思考」 marked; clicking it adds a row with the usual four.
+  const efforts = form.getByTestId("channel-efforts");
+  await efforts.getByTestId("channel-efforts-read").click();
+  const site = efforts.getByTestId("channel-efforts-site").getByRole("button");
+  await expect(site).toHaveText(["gpt-6-astra", "! gpt-6.3-astra"]);
+  await site.filter({ hasText: "gpt-6.3-astra" }).click();
+  const row = efforts.getByTestId("channel-effort-row");
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId("channel-effort-model")).toHaveValue("gpt-6.3-astra");
+  await expect(row).toContainText("目录里：只有「不思考」");
+  const lit = async () => (await row.locator('.channel-effort-levels .chip[aria-pressed="true"]').allTextContents()).join(" ");
+  await expect.poll(lit).toBe("低 中 高 超高");
+  await row.getByTestId("channel-effort-low").click();
+  await row.getByTestId("channel-effort-max").click();
+  await row.getByTestId("channel-effort-default").selectOption("high");
+  await expect.poll(lit).toBe("中 高 超高 最高");
+  await efforts.scrollIntoViewIfNeeded();
+  await screenshot(app, "settings", "channel-efforts", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await screenshot(app, "settings", "channel-efforts-dark", page);
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  const catalogAsks = () => asked.filter((u) => u.startsWith("/models?client_version=")).length;
+  const askedBeforeSave = catalogAsks();
+  await form.getByTestId("channel-save").click();
+  await expect(form).toHaveCount(0);
+
+  const channel = (await studio.api<ModelChannel[]>("GET", "/api/channels")).find((c) => c.label === "GPT-Fast")!;
+  expect(channel.modelEfforts).toEqual([{ model: "gpt-6.3-astra", efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high" }]);
+  // Its Codex starts with its own catalog (asked of the site when it starts, which 设置 may already have made it do):
+  // the site's models, gpt-6.3-astra with the efforts given.
+  const choices = await studio.api<{ models: Array<{ id: string; efforts: string[]; defaultEffort?: string }> }>("GET", `/api/profiles/${channel.id}/choices`);
+  expect(catalogAsks()).toBeGreaterThan(askedBeforeSave);
+  expect(choices.models.find((m) => m.id === "gpt-6.3-astra")).toMatchObject({ efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high" });
+  expect(choices.models.find((m) => m.id === "gpt-6-astra")).toMatchObject({ efforts: ["low", "medium", "high"] });
+
+  // Editing again shows the row as saved; taking it away leaves the channel as before.
+  await dialog.getByTestId("channel-edit").click();
+  await expect(form.getByTestId("channel-effort-row").getByTestId("channel-effort-model")).toHaveValue("gpt-6.3-astra");
+  await form.getByTestId("channel-effort-row").getByRole("button", { name: "去掉 gpt-6.3-astra" }).click();
+  await form.getByTestId("channel-save").click();
+  await expect(form).toHaveCount(0);
+  expect((await studio.api<ModelChannel[]>("GET", "/api/channels")).find((c) => c.id === channel.id)!.modelEfforts).toEqual([]);
+});
+
 test("without a Claude Code client the Claude channels are unavailable, and 设置 says why (2026-10-24)", async () => {
   // The portable build ships no Claude Code; a path that does not exist stands for a machine without one.
   studio = await launchStudio({ env: { AMO_STUDIO_CLAUDE: "C:/amo-e2e/no-claude-code/claude.exe" } });

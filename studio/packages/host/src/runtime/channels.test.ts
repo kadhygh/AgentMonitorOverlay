@@ -42,6 +42,37 @@ describe("ChannelRegistry", () => {
     expect(Object.values(spec.env)).toContain("sk-relay");
   });
 
+  it("a Codex channel keeps the efforts the person gave its models, checks them, and hands them to its provider (R6-10)", () => {
+    const { r, codexProviders, store } = registry();
+    const c = r.create({ kind: "codex", label: "GPT-Fast", baseUrl: "https://relay.example", key: "sk-relay", modelEfforts: [{ model: "gpt-6.3-astra", efforts: ["high", "low", "medium"], defaultEffort: "medium" }] });
+    // Efforts come back in their own order, whatever order they were sent in.
+    expect(c.modelEfforts).toEqual([{ model: "gpt-6.3-astra", efforts: ["low", "medium", "high"], defaultEffort: "medium" }]);
+    expect(codexProviders[`amo-${c.id}`]!.modelEfforts).toEqual(c.modelEfforts);
+    // A channel saved before R6-10 has no such field: nothing given, its provider as before.
+    const plain = r.create({ kind: "codex", label: "GPT-Main", baseUrl: "https://relay.example", key: "sk-relay" });
+    expect(plain.modelEfforts).toEqual([]);
+    expect(codexProviders[`amo-${plain.id}`]!.modelEfforts).toBeUndefined();
+    expect(JSON.parse(store.getKv("modelChannels")!.value).find((x: { id: string }) => x.id === plain.id).modelEfforts).toBeUndefined();
+
+    const bad = (modelEfforts: unknown) => () => r.update(c.id, { modelEfforts: modelEfforts as never });
+    expect(bad([{ model: "gpt-6.3-astra", efforts: ["none"] }])).toThrow(/不认识/);
+    expect(bad([{ model: "gpt-6.3-astra", efforts: [] }])).toThrow(/至少要点亮一档/);
+    expect(bad([{ model: "gpt-6.3-astra", efforts: ["low"], defaultEffort: "high" }])).toThrow(/默认强度/);
+    expect(bad([{ model: "a", efforts: ["low"] }, { model: "a", efforts: ["high"] }])).toThrow(/两遍/);
+    expect(bad([{ model: "has space", efforts: ["low"] }])).toThrow(/空格/);
+    expect(bad(Array.from({ length: 31 }, (_, i) => ({ model: `m${i}`, efforts: ["low"] })))).toThrow(/最多 30/);
+
+    // Changing them restarts the channel's server (its catalog is read at launch); the same ones do not.
+    expect(r.update(c.id, { modelEfforts: c.modelEfforts }).routingChanged).toBe(false);
+    expect(r.update(c.id, { modelEfforts: [{ model: "gpt-6.3-astra", efforts: ["xhigh"] }] }).routingChanged).toBe(true);
+    const cleared = r.update(c.id, { modelEfforts: [] });
+    expect(cleared).toMatchObject({ routingChanged: true, channel: { modelEfforts: [] } });
+    expect(codexProviders[`amo-${c.id}`]!.modelEfforts).toBeUndefined();
+    // Only Codex channels take them.
+    const claude = r.create({ kind: "claude", label: "CC", baseUrl: "https://cc.example", modelEfforts: [{ model: "x", efforts: ["low"] }] });
+    expect(claude.modelEfforts).toBeUndefined();
+  });
+
   it("a Claude channel routes Claude Code: base URL, key variable, model and the quick model", () => {
     const { r, claudeProviders, credentials } = registry();
     const c = r.create({ kind: "claude", label: "中转 Claude", baseUrl: "https://cc.example/api", model: "claude-opus-5-5", smallModel: "claude-haiku-5-5", claudeAuth: "x-api-key", key: "sk-cc" });

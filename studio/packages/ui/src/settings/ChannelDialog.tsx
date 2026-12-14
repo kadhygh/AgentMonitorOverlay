@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { AMO_CHANNEL_KEYS, BALANCE_TEMPLATES, CHANNEL_KIND_LABEL, DSH_IMAGE_MODEL_NAMES, type BalanceConfig, type BalanceTemplate, type ChannelBalance, type ChannelInput, type ChannelKind, type ModelChannel } from "@amo-studio/protocol";
+import { AMO_CHANNEL_KEYS, BALANCE_TEMPLATES, CHANNEL_KIND_LABEL, DSH_IMAGE_MODEL_NAMES, type BalanceConfig, type BalanceTemplate, type ChannelBalance, type ChannelInput, type ChannelKind, type CodexModelEffort, type ModelChannel } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 import { FormError, formErr, type FormErr } from "./FormError.js";
 import { balanceText } from "../lib/balance.js";
 import { Modal } from "../lib/Modal.js";
+import { CodexEffortsField, type SiteModel } from "./CodexEffortsField.js";
 
 // 设置 → 模型 → 添加渠道 / 编辑: a third-party Claude (Anthropic-compatible, run by Claude Code) or Codex (Responses API,
 // run by Codex) endpoint — its name, address, key and model — and how to ask its site for the balance (CC Switch's
@@ -26,6 +27,8 @@ type Draft = {
   images: Record<string, boolean>;
   smallModel: string;
   claudeAuth: "bearer" | "x-api-key";
+  /** Codex (R6-10): models with the efforts they really take. */
+  efforts: CodexModelEffort[];
   key: string;
   keyFrom: string | null;
   template: BalanceTemplate | "none";
@@ -50,6 +53,7 @@ function draftOf(c: ModelChannel | null, kind: ChannelKind): Draft {
     images: {},
     smallModel: c?.smallModel ?? "",
     claudeAuth: c?.claudeAuth ?? "bearer",
+    efforts: c?.modelEfforts ?? [],
     key: "",
     keyFrom: c?.keyFrom ?? null,
     template: b?.template ?? "none",
@@ -116,6 +120,8 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
       ...(d.kind === "dsh" ? { models: modelLines(d.models), imageModels: modelLines(d.models).filter((m) => imageChecked(m, d.images, channel)) } : {}),
       balance: balanceOf(d),
       ...(d.kind === "claude" ? { smallModel: d.smallModel.trim() || null, claudeAuth: d.claudeAuth } : {}),
+      // A row whose name was left empty is dropped; the Host says what else is wrong (no effort lit, a name twice).
+      ...(d.kind === "codex" ? { modelEfforts: d.efforts.filter((r) => r.model.trim()) } : {}),
       ...(d.key.trim() ? { key: d.key.trim() } : { keyFrom: d.keyFrom }),
       ...(d.accessToken.trim() ? { accessToken: d.accessToken.trim() } : {}),
     };
@@ -168,6 +174,25 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
       if (!r.models.length) setError({ text: "网址回了一个空的模型列表" });
     } catch (err) {
       setError(formErr(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  /** Codex: 从网址读型号 (R6-10) — the site's catalog for Codex, each model with the efforts it lists. */
+  async function readCodexCatalog(): Promise<SiteModel[] | null> {
+    setError(null);
+    setBusy(true);
+    try {
+      const r = await call(link, "POST /api/channels/codex-catalog", {}, {
+        ...(channel ? { id: channel.id } : {}),
+        baseUrl: d.baseUrl,
+        ...(d.key.trim() ? { key: d.key.trim() } : d.keyFrom ? { keyFrom: d.keyFrom } : {}),
+      });
+      if (!r.models.length) setError({ text: "网址回了一个空的型号目录" });
+      return r.models;
+    } catch (err) {
+      setError(formErr(err));
+      return null;
     } finally {
       setBusy(false);
     }
@@ -234,6 +259,7 @@ export function ChannelDialog({ link, channel, kind = "claude", onClose, onSaved
             <input className="field mono" value={d.model} spellCheck={false} onChange={(e) => set({ model: e.target.value })} placeholder={d.kind === "claude" ? "留空用 Claude Code 自己的；例如 claude-opus-5-5" : "留空用 Codex 默认的；例如 gpt-5.6-sol"} aria-label="模型" data-testid="channel-model" />
           </label>
         )}
+        {d.kind === "codex" && <CodexEffortsField rows={d.efforts} onChange={(efforts) => set({ efforts })} readSite={readCodexCatalog} busy={busy || !d.baseUrl.trim()} />}
         {d.kind === "dsh" && (
           <>
             <div className="channel-field">

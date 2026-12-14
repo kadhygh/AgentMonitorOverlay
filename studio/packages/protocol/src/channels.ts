@@ -72,6 +72,8 @@ export interface ModelChannel {
   smallModel?: string | null;
   /** Claude: how the key is sent. "bearer" (ANTHROPIC_AUTH_TOKEN, most relays) or "x-api-key" (ANTHROPIC_API_KEY). */
   claudeAuth?: "bearer" | "x-api-key";
+  /** Codex (R6-10): the efforts the person gave models, over the site's catalog; [] = none given. */
+  modelEfforts?: CodexModelEffort[];
   keySaved: boolean;
   /** The key is old AMO's saved one (read only), e.g. "dxx"; null = the channel's own. */
   keyFrom: string | null;
@@ -112,6 +114,8 @@ export interface ChannelInput {
   imageModels?: string[];
   smallModel?: string | null;
   claudeAuth?: "bearer" | "x-api-key";
+  /** Codex: the models' efforts as the person gives them; [] removes them all. */
+  modelEfforts?: CodexModelEffort[];
   key?: string;
   /** Use old AMO's saved key with this id instead of the channel's own (only "dxx"). */
   keyFrom?: string | null;
@@ -124,8 +128,32 @@ export const AMO_CHANNEL_KEYS: ReadonlyArray<{ id: string; label: string; kind: 
   { id: "dxx", label: "旧 AMO 的 DXX Key", kind: "codex", baseUrl: "https://gorilla-api.dxxapi.com" },
 ];
 
-/** At most this many model names on a DSH channel. */
+/** At most this many model names on a DSH channel (and models with efforts on a Codex channel). */
 export const CHANNEL_MODELS_MAX = 30;
+
+/**
+ * R6-10 (2026-12-14, the user: 渠道里能给型号填思考强度, 按型号填「能用的档位 + 默认档」, 只做 Codex): a model of a Codex
+ * channel with the efforts it really takes. A site's catalog for Codex can get them wrong — Sub2API listed gpt-6.3-astra
+ * with only "none", Codex then sent effort "none" and the site's 极速版 group refused it (upstream_error). Codex also
+ * holds an effort to what the catalog lists, so Studio gives such a channel's app-server its own catalog
+ * (model_catalog_json): the site's, with these models' efforts put in (plans/channel-effort.md).
+ */
+export interface CodexModelEffort {
+  model: string;
+  /** In CODEX_EFFORT_LEVELS order, at least one; never "none". */
+  efforts: string[];
+  /** One of `efforts`; absent = medium when it is there, else the first. */
+  defaultEffort?: string;
+}
+
+/** The efforts a person can give a Codex channel's model, in order. "none" is left out: it was the problem. */
+export const CODEX_EFFORT_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh", "max", "ultra"];
+
+/** A model's default effort: the one given, else medium when it takes it, else its first. */
+export function codexDefaultEffort(entry: CodexModelEffort): string {
+  if (entry.defaultEffort && entry.efforts.includes(entry.defaultEffort)) return entry.defaultEffort;
+  return entry.efforts.includes("medium") ? "medium" : entry.efforts[0]!;
+}
 
 /**
  * The model names DSH's own catalog says take images (llm-deepseek's DEFAULT_MODELS: `deepseek-flash`, shown as
@@ -159,6 +187,11 @@ export interface ChannelRoutes {
   "DELETE /api/channels/:id": { req: void; res: { ok: true } };
   /** DSH channel (2026-10-19): the model names the site lists (GET {baseUrl}/v1/models), for the dialog's 从网址读取. */
   "POST /api/channels/models-test": { req: { id?: Id; baseUrl?: string; key?: string; keyFrom?: string | null }; res: { models: string[] } };
+  /**
+   * Codex channel (R6-10): the site's catalog for Codex (GET {baseUrl}/models?client_version=…), each model with the
+   * efforts the site says it takes ("none" included) and its default, for the dialog's 从网址读型号.
+   */
+  "POST /api/channels/codex-catalog": { req: { id?: Id; baseUrl?: string; key?: string; keyFrom?: string | null }; res: { models: Array<{ model: string; siteEfforts: string[]; siteDefault?: string }> } };
   /** Asks a balance with settings not saved yet (the 添加/编辑 dialog's 测试); `id` fills in what is stored. */
   "POST /api/channels/balance-test": { req: { id?: Id; kind?: ChannelKind; baseUrl?: string; balance: BalanceConfig; key?: string; keyFrom?: string | null; accessToken?: string }; res: ChannelBalance };
   "PUT /api/profiles/:id/hidden": { req: { hidden: boolean }; res: ModelProfile[] };

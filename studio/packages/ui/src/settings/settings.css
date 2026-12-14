@@ -163,10 +163,22 @@
 .channel-images .chip.mono { font-family: var(--font-code); font-size: 12px; }
 .channel-images .chip[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
 .channel-paths { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; padding-left: 104px; }
+/* A Codex channel's models with efforts (R6-10): name, the efforts lit or not, the default, ×; what the catalog says under it. */
+.channel-efforts { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.channel-efforts-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.channel-efforts .channel-site-models { margin-left: 0; }
+.channel-effort-row { display: grid; grid-template-columns: minmax(120px, 1fr) auto auto auto; align-items: center; gap: 6px; font-size: 13px; }
+.channel-effort-row .field.mono { font-family: var(--font-code); font-size: 12.5px; min-width: 0; }
+.channel-effort-levels { display: flex; flex-wrap: wrap; gap: 4px; }
+.channel-effort-levels .chip[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.channel-effort-default { display: flex; align-items: center; gap: 4px; color: var(--text-dim); }
+.channel-effort-default select { width: auto; }
+.channel-effort-site { grid-column: 1 / -1; font-size: 12px; color: var(--text-dim); }
 @media (max-width: 560px) {
   .channel-field { grid-template-columns: 1fr; }
   .channel-site-models { margin-left: 0; }
   .channel-paths { grid-template-columns: 1fr 1fr; padding-left: 0; }
+  .channel-effort-row { grid-template-columns: 1fr auto; }
   .channel-meta, .channel-endpoint { padding-left: 0; }
 }
 

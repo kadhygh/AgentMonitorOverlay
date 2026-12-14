@@ -8,8 +8,9 @@ import type { ModelProfile } from "@amo-studio/protocol";
 import type { CredentialReader } from "../credentials.js";
 import { withoutHostEnv } from "../agent-env.js";
 import { lowerAgentPriority } from "../priority.js";
-import { codexServerSpec, profileGone, type CodexProviderDef } from "../profiles.js";
-import { resolveCodexCommand, type CodexCommand } from "./command.js";
+import { CODEX_PROVIDERS, codexServerSpec, profileGone, type CodexProviderDef } from "../profiles.js";
+import { codexVersion, resolveCodexCommand, type CodexCommand } from "./command.js";
+import { clientVersionOf, prepareChannelCatalog, type PreparedCatalog } from "./channel-catalog.js";
 import { CodexRpcClient } from "./rpc-client.js";
 import { codexHomeOf, desktopHostedToolArgs } from "./desktop-tools.js";
 import { mcpFits } from "../mcp-launch.js";
@@ -61,6 +62,10 @@ export interface CodexServerManagerOptions {
   extraMcp?: () => Record<string, import("@amo-studio/protocol").McpServerSpec>;
   /** Variables under everything else, read when a server starts: 命令行适配 (agent-env.ts). */
   baseEnv?: () => Record<string, string>;
+  /** The `client_version` a channel's catalog is asked with (R6-10); default: the Codex command's own version. */
+  clientVersion?: () => string | null;
+  /** How a channel's catalog is fetched (tests); default fetchSiteCatalog. */
+  fetchCatalog?: Parameters<typeof prepareChannelCatalog>[0]["fetchCatalog"];
 }
 
 interface Entry {
@@ -76,6 +81,10 @@ interface Entry {
   healthyTimer: NodeJS.Timeout | null;
   /** Tail of the current process's stderr, for error messages. */
   stderr: string;
+  /** The channel's own catalog for this start (R6-10), when the person gave its models efforts. */
+  catalog: PreparedCatalog | null;
+  /** Codex's words when it could not read that catalog and the server started without it. */
+  catalogUnread: string | null;
 }
 
 export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
@@ -191,6 +200,8 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       restartTimer: null,
       healthyTimer: null,
       stderr: "",
+      catalog: null,
+      catalogUnread: null,
     };
     this.entries.set(profileId, entry);
     return entry;
@@ -208,6 +219,8 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       if (entry.pid && isOurServer(entry.pid, this.tokenFile(entry.profileId))) await killTree(null, entry.pid);
       entry.pid = null;
     }
+    entry.catalog = await this.prepareCatalog(entry.profileId);
+    entry.catalogUnread = null;
     for (let attempt = 1; ; attempt++) {
       // Keep the address when we can: attached TUIs reconnect to it. A killed server's socket can take a moment to be
       // released (seen under load), so wait briefly for it before moving to another port.
@@ -217,12 +230,76 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
       try {
         return await this.waitReady(entry);
       } catch (err) {
+        // A channel's own catalog Codex cannot read (R6-10) keeps the server from starting at all: start it without, so
+        // the channel still works on the site's catalog, and say so to its next sessions.
+        if (entry.catalog && !entry.child && /model_catalog_json/.test(entry.stderr)) {
+          const why = /model_catalog_json[^\n]*/.exec(entry.stderr)?.[0] ?? "";
+          this.emit("log", `app-server for ${entry.profileId} could not read its catalog, starting without it: ${why}`);
+          entry.catalogUnread = why;
+          entry.catalog = null;
+          continue;
+        }
         // An early exit is usually a socket still held by the previous process; retry a few times.
         if (attempt >= 3 || entry.child) throw err;
         this.emit("log", `app-server for ${entry.profileId} exited during startup, retrying (${attempt})`);
         await new Promise((r) => setTimeout(r, 1000 * attempt));
       }
     }
+  }
+
+  /**
+   * R6-10: a channel whose models the person gave efforts starts with its own catalog (channel-catalog.ts), written
+   * now: the site's, asked again at every start, with those efforts in. Null for every other profile, and when it
+   * could not be written at all (the server then starts as before rather than not at all).
+   */
+  private async prepareCatalog(profileId: string): Promise<PreparedCatalog | null> {
+    const profile = this.options.profiles.find((p) => p.id === profileId);
+    const def = profile?.provider ? (this.options.providers ?? CODEX_PROVIDERS)[profile.provider] : undefined;
+    if (!profile || !def?.modelEfforts?.length) return null;
+    try {
+      const prepared = await prepareChannelCatalog({
+        dir: join(this.options.dataDir, "catalogs"),
+        profileId,
+        baseUrl: def.baseUrl,
+        key: profile.credentialId ? this.options.credentials.read(profile.credentialId) : null,
+        clientVersion: this.clientVersion(),
+        modelEfforts: def.modelEfforts,
+        ...(this.options.fetchCatalog ? { fetchCatalog: this.options.fetchCatalog } : {}),
+      });
+      if (prepared.problem) this.emit("log", `catalog of ${profileId}: ${prepared.source === "saved" ? "the saved one" : "only the models with efforts"} (${prepared.problem})`);
+      return prepared;
+    } catch (err) {
+      this.emit("log", `catalog of ${profileId} could not be written: ${String(err)}`);
+      return null;
+    }
+  }
+
+  private versionRead = false;
+  private version: string | null = null;
+  private clientVersion(): string | null {
+    if (this.options.clientVersion) return this.options.clientVersion();
+    if (!this.versionRead) {
+      this.versionRead = true;
+      try {
+        this.version = clientVersionOf(codexVersion(this.options.codexCommand ?? resolveCodexCommand()));
+      } catch {
+        this.version = null;
+      }
+    }
+    return this.version;
+  }
+
+  /**
+   * What a new session on this profile is told about its catalog (R6-10): only when the site's catalog could not be had
+   * at all and the channel offers just the models given efforts.
+   */
+  catalogNotice(profileId: string): string | null {
+    const entry = this.entries.get(profileId);
+    const label = this.options.profiles.find((p) => p.id === profileId)?.label ?? profileId;
+    if (entry?.catalogUnread) return `「${label}」渠道设置里填的型号强度这次没有生效：Codex 读不了 Studio 给它写的型号目录（${entry.catalogUnread}），这个渠道按第三方自己的目录启动了。`;
+    const c = entry?.catalog;
+    if (c?.source !== "own") return null;
+    return `没拿到「${label}」网址上的 Codex 型号目录（${c.problem ?? "原因不明"}），这个渠道这次只有你在渠道设置里填了强度的型号。网址恢复后，在设置里保存一下这个渠道或重启 Studio 就会重新去拿。`;
   }
 
   /** A one-off `codex exec` (自动命名): the servers' command and environment, without a profile's channel. */
@@ -233,7 +310,10 @@ export class CodexServerManager extends EventEmitter<CodexServerManagerEvents> {
 
   private spawnServer(entry: Entry): void {
     const profile = this.options.profiles.find((p) => p.id === entry.profileId)!;
-    const spec = codexServerSpec(profile, this.options.profiles, this.options.credentials, { providers: this.options.providers, mcp: this.options.mcp?.() ?? null, extraMcp: this.extraMcp() });
+    // A channel's own catalog (R6-10) goes in as its provider's `catalog`, which codexServerSpec passes as model_catalog_json.
+    const providers = this.options.providers ?? CODEX_PROVIDERS;
+    const withCatalog = entry.catalog && profile.provider && providers[profile.provider] ? { ...providers, [profile.provider]: { ...providers[profile.provider]!, catalog: entry.catalog.path } } : this.options.providers;
+    const spec = codexServerSpec(profile, this.options.profiles, this.options.credentials, { providers: withCatalog, mcp: this.options.mcp?.() ?? null, extraMcp: this.extraMcp() });
     const cmd = this.options.codexCommand ?? resolveCodexCommand();
     const tokenFile = this.tokenFile(entry.profileId);
     // Not the Host's own variables (agent-env.ts); cmd.env puts ELECTRON_RUN_AS_NODE back when codex.js needs it.

@@ -39,6 +39,8 @@ export interface CodexServers {
   on(event: "ready", listener: (handle: CodexServerHandle) => void): unknown;
   /** Studio's MCP servers that are on but Codex cannot take (server-manager.ts). */
   unsupportedMcp?(): Array<{ name: string; type: string }>;
+  /** R6-10: what a new session is told about its channel's own catalog, or null (server-manager.ts). */
+  catalogNotice?(profileId: string): string | null;
   /** The command and environment a one-off `codex exec` runs with on this computer's login (自动命名, askOnce). */
   execSetup?(): { cmd: CodexCommand; env: NodeJS.ProcessEnv };
 }
@@ -127,6 +129,8 @@ export class CodexRuntime extends RuntimeBase {
       if (s.runtime === "codex" && !inTurn(s.status)) this.settleTurn(s.id, false);
     }
     options.servers.on("ready", (handle) => {
+      // A restarted server may list other models or efforts (a channel's catalog, R6-10): ask it again.
+      for (const key of [...this.modelCache.keys()]) if (key.startsWith(`${handle.profileId}|`)) this.modelCache.delete(key);
       this.attach(handle);
       void this.resubscribe(handle).catch((err: unknown) => this.emit("log", `resubscribe failed: ${String(err)}`));
     });
@@ -172,6 +176,8 @@ export class CodexRuntime extends RuntimeBase {
     // MCP servers that are on but Codex cannot take (SSE) are left out of its config: say so instead of nothing (2026-11-09).
     const skipped = existing ? [] : (this.options.servers.unsupportedMcp?.() ?? []);
     if (skipped.length) this.appendItem(session.id, { type: "notice", level: "warning", message: mcpSkippedNotice(skipped, "Codex") });
+    const catalogNote = existing ? null : (this.options.servers.catalogNotice?.(profile.id) ?? null);
+    if (catalogNote) this.appendItem(session.id, { type: "notice", level: "warning", message: catalogNote });
     if (input.text) await this.sendMessage(session.id, input.text, [], { by: input.by });
     return this.store.getSession(session.id)!;
   }

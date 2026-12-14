@@ -6,6 +6,8 @@ import { claudeCodeStatus } from "../../runtime/claude/executable.js";
 import { ChannelError, balanceConfig, type ChannelRegistry } from "../../runtime/channels.js";
 import { CredentialError } from "../../runtime/credentials.js";
 import { listSiteModels } from "../../runtime/site-models.js";
+import { clientVersionOf, fetchSiteCatalog, siteEfforts } from "../../runtime/codex/channel-catalog.js";
+import { codexVersion } from "../../runtime/codex/command.js";
 import { claudeEndpoint, codexEndpoint } from "../../runtime/endpoints.js";
 import { localClaudeHome } from "../../runtime/claude/claude-login.js";
 import { HostError } from "../../core/shared.js";
@@ -136,6 +138,42 @@ export class ChannelsFeature extends Feature {
   }
 
   /** A DSH channel's 从网址读取: the model names its site lists, with what is typed or what `id` has stored. */
+  /**
+   * A Codex channel's 从网址读型号 (R6-10): the site's catalog for Codex with each model's efforts as the site lists them,
+   * for a draft (the dialog's address and key) or a saved channel.
+   */
+  async codexCatalog(input: Record<string, unknown>): Promise<{ models: Array<{ model: string; siteEfforts: string[]; siteDefault?: string }> }> {
+    const { baseUrl, key } = this.draftSite(input);
+    let version: string | null = null;
+    try {
+      version = clientVersionOf(codexVersion());
+    } catch {
+      version = null;
+    }
+    if (!version) throw new HostError("bad_request", "读不出这台电脑上 Codex 的版本，没法向网址要 Codex 的型号目录");
+    try {
+      return { models: (await fetchSiteCatalog(baseUrl, key, version)).map(siteEfforts) };
+    } catch (err) {
+      throw new HostError("bad_request", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** The address and key of a draft (the dialog's), falling back to what the saved channel `input.id` has. */
+  private draftSite(input: Record<string, unknown>): { baseUrl: string; key: string } {
+    const id = typeof input.id === "string" && input.id ? input.id : undefined;
+    const stored = id ? this.run(() => this.registry.get(id)) : null;
+    const baseUrl = typeof input.baseUrl === "string" && input.baseUrl.trim() ? input.baseUrl.trim() : (stored?.baseUrl ?? "");
+    if (!baseUrl) throw new HostError("bad_request", "先填网址");
+    const { key } = this.run(() =>
+      this.registry.draftSecrets(id, {
+        ...(typeof input.key === "string" ? { key: input.key } : {}),
+        ...(typeof input.keyFrom === "string" ? { keyFrom: input.keyFrom } : {}),
+      }),
+    );
+    if (!key) throw new HostError("bad_request", "先填 API Key");
+    return { baseUrl, key };
+  }
+
   async siteModels(input: Record<string, unknown>): Promise<{ models: string[] }> {
     const id = typeof input.id === "string" && input.id ? input.id : undefined;
     const stored = id ? this.run(() => this.registry.get(id)) : null;

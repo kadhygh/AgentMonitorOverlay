@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { AMO_CHANNEL_KEYS, CHANNEL_MODELS_MAX, type BalanceConfig, type BalanceTemplate, type ChannelInput, type ChannelKind, type ModelChannel, type ModelOption, type ModelProfile } from "@amo-studio/protocol";
+import { AMO_CHANNEL_KEYS, CHANNEL_MODELS_MAX, CODEX_EFFORT_LEVELS, type BalanceConfig, type CodexModelEffort, type BalanceTemplate, type ChannelInput, type ChannelKind, type ModelChannel, type ModelOption, type ModelProfile } from "@amo-studio/protocol";
 import type { ClaudeProviderDef } from "./claude/claude-env.js";
 import { CLAUDE_BUILTIN_MODELS, CLAUDE_EFFORTS } from "./choices.js";
 import { tooLongForCredential, type CredentialReader, type CredentialStore } from "./credentials.js";
@@ -31,6 +31,8 @@ interface StoredChannel {
   imageModels?: string[];
   smallModel?: string | null;
   claudeAuth?: "bearer" | "x-api-key";
+  /** Codex (R6-10): the efforts the person gave models; absent or [] = none, the site's catalog as it is. */
+  modelEfforts?: CodexModelEffort[];
   keyFrom: string | null;
   balance: BalanceConfig | null;
   createdAt: string;
@@ -92,6 +94,35 @@ function channelImageModels(c: StoredChannel): string[] {
 /** The names of a DSH channel that take pictures, as sent: only the channel's own names count. */
 function imageList(value: unknown, models: readonly string[]): string[] {
   return modelList(value).filter((m) => models.includes(m));
+}
+
+/**
+ * A Codex channel's models with efforts (R6-10): one word each, no repeats, efforts from CODEX_EFFORT_LEVELS in that
+ * order and at least one, the default one of them (or left out); [] when none.
+ */
+export function modelEffortsInput(value: unknown): CodexModelEffort[] {
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) throw new ChannelError("bad_request", "modelEfforts 要是一组型号");
+  const out: CodexModelEffort[] = [];
+  for (const v of value) {
+    const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    const model = modelId(o.model, "型号");
+    if (!model) throw new ChannelError("bad_request", "填了强度的型号要写名字");
+    if (out.some((x) => x.model === model)) throw new ChannelError("bad_request", `型号 ${model} 写了两遍`);
+    const given = Array.isArray(o.efforts) ? o.efforts.filter((e): e is string => typeof e === "string") : [];
+    const unknown = given.find((e) => !CODEX_EFFORT_LEVELS.includes(e));
+    if (unknown) throw new ChannelError("bad_request", `${model} 的强度「${unknown}」不认识，只能是 ${CODEX_EFFORT_LEVELS.join("、")}`);
+    const efforts = CODEX_EFFORT_LEVELS.filter((e) => given.includes(e));
+    if (!efforts.length) throw new ChannelError("bad_request", `${model} 至少要点亮一档强度`);
+    const entry: CodexModelEffort = { model, efforts };
+    if (typeof o.defaultEffort === "string" && o.defaultEffort) {
+      if (!efforts.includes(o.defaultEffort)) throw new ChannelError("bad_request", `${model} 的默认强度要是点亮的档位之一`);
+      entry.defaultEffort = o.defaultEffort;
+    }
+    out.push(entry);
+  }
+  if (out.length > CHANNEL_MODELS_MAX) throw new ChannelError("bad_request", `填强度的型号最多 ${CHANNEL_MODELS_MAX} 个`);
+  return out;
 }
 
 /** A DSH channel's model names: one word each, no repeats; [] when none. */
@@ -219,6 +250,10 @@ export class ChannelRegistry {
       channel.smallModel = modelId(input.smallModel, "快速模型");
       channel.claudeAuth = input.claudeAuth === "x-api-key" ? "x-api-key" : "bearer";
     }
+    if (kind === "codex") {
+      const efforts = modelEffortsInput(input.modelEfforts);
+      if (efforts.length) channel.modelEfforts = efforts;
+    }
     if (kind === "dsh") {
       channel.models = modelList(input.models);
       if (input.imageModels !== undefined) channel.imageModels = imageList(input.imageModels, channel.models);
@@ -240,6 +275,11 @@ export class ChannelRegistry {
       if (input.smallModel !== undefined) c.smallModel = modelId(input.smallModel, "快速模型");
       if (input.claudeAuth !== undefined) c.claudeAuth = input.claudeAuth === "x-api-key" ? "x-api-key" : "bearer";
     }
+    if (c.kind === "codex" && input.modelEfforts !== undefined) {
+      const efforts = modelEffortsInput(input.modelEfforts);
+      if (efforts.length) c.modelEfforts = efforts;
+      else delete c.modelEfforts;
+    }
     if (c.kind === "dsh" && input.models !== undefined) c.models = modelList(input.models);
     if (c.kind === "dsh" && input.imageModels !== undefined) c.imageModels = imageList(input.imageModels, c.models ?? []);
     if (input.balance !== undefined) c.balance = balanceConfig(input.balance);
@@ -247,7 +287,7 @@ export class ChannelRegistry {
     const keyBefore = this.keyOf(before);
     this.applySecrets(c, input);
     this.save(this.stored().map((x) => (x.id === id ? c : x)));
-    const routingChanged = c.baseUrl !== before.baseUrl || c.model !== before.model || String(c.models ?? []) !== String(before.models ?? []) || c.label !== before.label || c.keyFrom !== before.keyFrom || this.keyOf(c) !== keyBefore;
+    const routingChanged = c.baseUrl !== before.baseUrl || c.model !== before.model || String(c.models ?? []) !== String(before.models ?? []) || c.label !== before.label || c.keyFrom !== before.keyFrom || this.keyOf(c) !== keyBefore || JSON.stringify(c.modelEfforts ?? []) !== JSON.stringify(before.modelEfforts ?? []);
     return { channel: this.view(c), routingChanged };
   }
 
@@ -401,6 +441,7 @@ export class ChannelRegistry {
       model: c.model,
       ...(c.kind === "claude" ? { smallModel: c.smallModel ?? null, claudeAuth: c.claudeAuth ?? "bearer" } : {}),
       ...(c.kind === "dsh" ? { models: c.models ?? [], imageModels: channelImageModels(c) } : {}),
+      ...(c.kind === "codex" ? { modelEfforts: c.modelEfforts ?? [] } : {}),
       keySaved: !!this.keyOf(c),
       keyFrom: c.keyFrom,
       balance: c.balance,
@@ -429,7 +470,8 @@ export class ChannelRegistry {
       const flags = { custom: true, ...(hidden.has(c.id) ? { hidden: true } : {}), ...(c.balance ? { balance: true } : {}) };
       if (c.kind === "codex") {
         const provider = codexProviderId(c.id);
-        codexProviders[provider] = { name: c.label, baseUrl: c.baseUrl, wireApi: "responses", envKey: `AMO_${c.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY` };
+        // Models with efforts (R6-10): the app-server gets its own catalog with them (server-manager.ts, channel-catalog.ts).
+        codexProviders[provider] = { name: c.label, baseUrl: c.baseUrl, wireApi: "responses", envKey: `AMO_${c.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY`, ...(c.modelEfforts?.length ? { modelEfforts: c.modelEfforts } : {}) };
         next.push({ id: c.id, label: c.label, runtime: "codex", provider, model: c.model, credentialId, ...flags });
       } else if (c.kind === "dsh") {
         // DSH talks to the channel's address with its key. Its models: the site's own names when the channel lists

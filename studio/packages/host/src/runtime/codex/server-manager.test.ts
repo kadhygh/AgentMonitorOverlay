@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ModelProfile } from "@amo-studio/protocol";
-import { mockCodexProvider, removeTempDir, startMockModel, type MockModelServer } from "@amo-studio/testkit";
+import { MOCK_MODEL_CATALOG, mockCodexProvider, removeTempDir, startMockModel, type MockModelServer } from "@amo-studio/testkit";
 import { StaticCredentialReader } from "../credentials.js";
 import { CodexServerManager, type CodexServerHandle } from "./server-manager.js";
 import { resolveCodexCommand } from "./command.js";
@@ -119,5 +119,67 @@ describe("CodexServerManager", () => {
     const fresh = await probe.ensure(PROFILE.id);
     expect(fresh.port).toBe(handle.port);
     await probe.stopAll();
+  }, 60_000);
+});
+
+// R6-10: a channel whose site's catalog gives its model only "none" (as Sub2API gave gpt-6.3-astra) and whose models the
+// person gave efforts: its server starts with its own catalog, lists those efforts, and sends the default one.
+describe("CodexServerManager: a channel's own catalog (R6-10)", () => {
+  it("launches with the person's efforts over the site's catalog and sends them", async () => {
+    const siteCatalog = (JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8")) as { models: Array<Record<string, unknown>> }).models.map((m) => ({ ...m, slug: String(m.slug), default_reasoning_level: "none", supported_reasoning_levels: [{ effort: "none", description: "" }] }));
+    const asked: Array<{ baseUrl: string; key: string; version: string }> = [];
+    const profile: ModelProfile = { id: "ch-efforts", label: "Efforts", runtime: "codex", provider: "amo-ch-efforts", model: "mock-model", credentialId: "mock" };
+    const { catalog: _, ...plain } = mockCodexProvider(mock.baseUrl);
+    const m = new CodexServerManager({
+      dataDir: join(root, "data-efforts"),
+      profiles: [profile],
+      credentials: new StaticCredentialReader({ mock: "mock-key" }),
+      cwd: root,
+      env: { CODEX_HOME: join(root, "codex-home") },
+      providers: { "amo-ch-efforts": { ...plain, modelEfforts: [{ model: "mock-model", efforts: ["low", "high"], defaultEffort: "high" }] } },
+      portRange: [47940, 47949],
+      codexCommand: CODEX,
+      clientVersion: () => "0.177.3",
+      fetchCatalog: async (baseUrl, key, version) => {
+        asked.push({ baseUrl, key, version });
+        return siteCatalog;
+      },
+    });
+    managers.push(m);
+    const h = await m.ensure(profile.id);
+    expect(asked).toEqual([{ baseUrl: mock.baseUrl, key: "mock-key", version: "0.177.3" }]);
+    expect(m.catalogNotice(profile.id)).toBeNull();
+    const listed = (await h.client.request("model/list", { includeHidden: true } as never)) as unknown as { data: Array<{ model: string; defaultReasoningEffort: string; supportedReasoningEfforts: Array<{ reasoningEffort: string }> }> };
+    const model = listed.data.find((x) => x.model === "mock-model")!;
+    expect(model.supportedReasoningEfforts.map((e) => e.reasoningEffort)).toEqual(["low", "high"]);
+    expect(model.defaultReasoningEffort).toBe("high");
+    const before = mock.requests.length;
+    const started = await h.client.request("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "read-only", modelProvider: "amo-ch-efforts", model: "mock-model" } as never);
+    expect((await runTurn(h, started.thread.id, "efforts please")).status).toBe("completed");
+    const sent = mock.requests.slice(before).find((r) => r.lastUserText.includes("efforts please"))!;
+    expect((sent.body.reasoning as { effort?: string }).effort).toBe("high");
+    await m.stopAll();
+  }, 60_000);
+  it("starts without its catalog when Codex cannot read it, and tells the next session", async () => {
+    const profile: ModelProfile = { id: "ch-broken", label: "Broken", runtime: "codex", provider: "amo-ch-broken", model: "mock-model", credentialId: "mock" };
+    const { catalog: _, ...plain } = mockCodexProvider(mock.baseUrl);
+    const m = new CodexServerManager({
+      dataDir: join(root, "data-broken"),
+      profiles: [profile],
+      credentials: new StaticCredentialReader({ mock: "mock-key" }),
+      cwd: root,
+      env: { CODEX_HOME: join(root, "codex-home") },
+      providers: { "amo-ch-broken": { ...plain, modelEfforts: [{ model: "mock-model", efforts: ["low"] }] } },
+      portRange: [47940, 47949],
+      codexCommand: CODEX,
+      clientVersion: () => "0.177.3",
+      // A field of the wrong kind: filling up missing fields cannot mend it.
+      fetchCatalog: async () => [{ slug: "mock-model", context_window: "a lot" }],
+    });
+    managers.push(m);
+    const h = await m.ensure(profile.id);
+    expect(h.client.isOpen).toBe(true);
+    expect(m.catalogNotice(profile.id)).toMatch(/没有生效.*model_catalog_json/);
+    await m.stopAll();
   }, 60_000);
 });
