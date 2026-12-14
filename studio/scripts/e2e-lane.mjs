@@ -12,7 +12,7 @@
 // --if-due says nothing unless it runs. A master whose commits since the last commit run here only change what ships
 // nothing (documents, change notes, screenshots: docsOnly) or are release commits is not run: it takes that run's result
 // (a line with `inherited`), at once. Otherwise it runs when master's tip was not run here yet, master has been quiet for --quiet
-// minutes, no folder runs e2e and the last lane run is over. It then checks that this folder may be moved (a linked
+// minutes (not at all once 发布打包 was clicked: R6-13), no folder runs e2e and the last lane run is over. It then checks that this folder may be moved (a linked
 // worktree on a detached HEAD, no uncommitted change, named *-lane or --dir-ok), checks out master here and runs
 // scripts/e2e-full.mjs --no-wait. One line per run goes to %LOCALAPPDATA%\amo-dev\e2e\lane.jsonl, shared by every folder
 // of this machine. Failed tests are a result (exit 0). A run that did not finish is `stopped` (exit 1): its commit is
@@ -53,15 +53,42 @@ export const laneFile = (env = process.env) => join(env.LOCALAPPDATA || join(hom
 
 // ---- whether to run
 
+const NOT_QUIET = "master 还没安静够";
+
+/**
+ * 发布打包 clicked (R6-13, 2026-12-14, the user: 点了发布打包，车道也不等 10 分钟安静): when 问题页's request was made (ms),
+ * the one release.mjs auto --if-due goes by (a click in the 工作台 is passed on to it there), read the same way, with
+ * this machine's platform login. It is cleared when the build went out. null without one, and when it cannot be read
+ * (no login, the server out of reach): then master is waited on as before. Never throws.
+ */
+export async function releaseRequestedAt({ account = platformAccount, fetch: f = fetch, timeoutMs = 10_000 } = {}) {
+  try {
+    const a = await account();
+    if (!a?.server || !a.key) return null;
+    // after: no issues, only how the release stands (as release.mjs asks).
+    const res = await f(`${a.server}/api/issues?after=1000000000000`, { headers: { authorization: `Bearer ${a.key}` }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    const at = (await res.json())?.release?.requestedAt;
+    return typeof at === "number" && Number.isFinite(at) && at > 0 ? at : null;
+  } catch {
+    return null;
+  }
+}
+
+async function platformAccount() {
+  const { readAccount } = await import("@amo-studio/account");
+  return readAccount();
+}
+
 /**
  * Why not to run now, or null to run. quietFor / quietNeeded / retryAfter in ms; stopped: the last run that did not
  * finish ({ sha, at }), which holds back its own commit only.
  */
-export function notDue({ tip, lastRan, stopped, now, retryAfter, quietFor, quietNeeded, e2eBusy, laneBusy }) {
+export function notDue({ tip, lastRan, stopped, now, retryAfter, quietFor, quietNeeded, e2eBusy, laneBusy, requested = false }) {
   if (laneBusy) return "车道上一次还在跑";
   if (tip === lastRan) return "master 这个提交跑过了";
   if (stopped?.sha === tip && now - stopped.at < retryAfter) return "这个提交上次没跑完，还没到再试的时间";
-  if (quietFor < quietNeeded) return "master 还没安静够";
+  if (!requested && quietFor < quietNeeded) return NOT_QUIET;
   if (e2eBusy) return "别的目录在跑 e2e";
   return null;
 }
@@ -464,7 +491,7 @@ async function runMaster(repo, timeoutMin) {
 }
 
 /** --if-due. Returns the exit code. */
-export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK_PATH, quietMin = QUIET_MIN, retryAfterMin = RETRY_AFTER_MIN, timeoutMin = TIMEOUT_MIN, dirOk = false, log = console.log, now = () => Date.now() } = {}) {
+export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK_PATH, quietMin = QUIET_MIN, retryAfterMin = RETRY_AFTER_MIN, timeoutMin = TIMEOUT_MIN, dirOk = false, log = console.log, now = () => Date.now(), requested = async () => null } = {}) {
   let gitDir;
   try {
     gitDir = git(repo, "rev-parse", "--absolute-git-dir");
@@ -512,7 +539,17 @@ export async function ifDue({ repo = REPO, file = laneFile(), e2eLock = E2E_LOCK
         return 0;
       }
     }
-    if (notDue({ tip, lastRan: state?.sha, stopped: state?.stopped, now: now(), retryAfter: retryAfterMin * 60_000, quietFor: now() - movedAt, quietNeeded: quietMin * 60_000, e2eBusy: Boolean(heldBy(e2eLock)) })) return 0;
+    const due = { tip, lastRan: state?.sha, stopped: state?.stopped, now: now(), retryAfter: retryAfterMin * 60_000, quietFor: now() - movedAt, quietNeeded: quietMin * 60_000, e2eBusy: Boolean(heldBy(e2eLock)) };
+    let why = notDue(due);
+    // Only waiting for quiet: 发布打包 clicked skips that (R6-13). The server is asked only then, not every minute.
+    if (why === NOT_QUIET) {
+      const at = await requested();
+      if (at) {
+        why = notDue({ ...due, requested: true });
+        if (!why) log(`车道：人点了发布打包（${new Date(at).toLocaleTimeString("zh-CN", { hour12: false })}），不等 master 安静，现在就跑 ${tip.slice(0, 8)}`);
+      }
+    }
+    if (why) return 0;
     const problem = dirProblem(place());
     if (problem) {
       log(`车道没跑：${problem}`);
@@ -605,7 +642,7 @@ export async function main(argv, log = console.log) {
     } catch {
       // Not allowed here: run as it is.
     }
-    return ifDue({ file, quietMin: number("quiet", QUIET_MIN), retryAfterMin: number("retry-after", RETRY_AFTER_MIN), timeoutMin: number("timeout", TIMEOUT_MIN), dirOk: values["dir-ok"] ?? false, log });
+    return ifDue({ file, quietMin: number("quiet", QUIET_MIN), retryAfterMin: number("retry-after", RETRY_AFTER_MIN), timeoutMin: number("timeout", TIMEOUT_MIN), dirOk: values["dir-ok"] ?? false, log, requested: releaseRequestedAt });
   }
   const lines = readLane(file);
   if (!lines.length) {

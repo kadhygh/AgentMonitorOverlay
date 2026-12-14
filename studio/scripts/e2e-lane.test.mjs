@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { accept, appendLane, cleanupPlan, commitsBetween, dirProblem, docsOnly, formatRuns, ifDue, laneFile, laneLine, laneVerdict, lastPassed, lastStep, lockedOut, lookAtDir, main, notDue, QUIET_MIN, readLane, restoreShots, shipsNothing, sinceMs, summarize, untrackedShots, verdictOf, verdictText } from "./e2e-lane.mjs";
+import { accept, appendLane, cleanupPlan, commitsBetween, dirProblem, docsOnly, formatRuns, ifDue, laneFile, laneLine, laneVerdict, lastPassed, lastStep, lockedOut, lookAtDir, main, notDue, QUIET_MIN, readLane, releaseRequestedAt, restoreShots, shipsNothing, sinceMs, summarize, untrackedShots, verdictOf, verdictText } from "./e2e-lane.mjs";
 import { lockArgs, takeE2eLock } from "./e2e-lock.mjs";
 
 // The e2e lane (R4-33, plans/e2e-lane.md): whether to run, the line a report gives, the record, and what keeps it from
@@ -37,6 +37,43 @@ describe("whether to run", () => {
     expect(notDue({ ...due, stopped })).toMatch("还没到再试的时间");
     expect(notDue({ ...due, stopped: { ...stopped, at: due.now - 30 * 60_000 } })).toBeNull();
     expect(notDue({ ...due, stopped, tip: "c" })).toBeNull();
+  });
+
+  it("does not wait for quiet once 发布打包 was clicked, and for everything else still (R6-13)", () => {
+    const loud = { ...due, quietFor: 0, requested: true };
+    expect(notDue(loud)).toBeNull();
+    expect(notDue({ ...loud, requested: false })).toMatch("还没安静够");
+    expect(notDue({ ...loud, laneBusy: true })).toMatch("上一次还在跑");
+    expect(notDue({ ...loud, lastRan: "b" })).toMatch("跑过了");
+    expect(notDue({ ...loud, e2eBusy: true })).toMatch("别的目录在跑 e2e");
+    expect(notDue({ ...loud, stopped: { sha: "b", at: due.now - 60_000 } })).toMatch("还没到再试的时间");
+  });
+});
+
+describe("发布打包 as the lane reads it (R6-13)", () => {
+  const account = async () => ({ server: "http://team.example", key: "k-1" });
+  const answer = (body, status = 200) => async (url, init) => {
+    answer.asked = { url, auth: init.headers.authorization };
+    return new Response(JSON.stringify(body), { status });
+  };
+
+  it("is when 问题页's request was made, asked as release.mjs asks", async () => {
+    const f = answer({ issues: [], release: { requestedAt: 1_765_700_000_000 } });
+    expect(await releaseRequestedAt({ account, fetch: f })).toBe(1_765_700_000_000);
+    expect(answer.asked).toEqual({ url: "http://team.example/api/issues?after=1000000000000", auth: "Bearer k-1" });
+  });
+
+  it("is null without a request", async () => {
+    expect(await releaseRequestedAt({ account, fetch: answer({ issues: [], release: { requestedAt: null } }) })).toBeNull();
+    expect(await releaseRequestedAt({ account, fetch: answer({ issues: [] }) })).toBeNull();
+  });
+
+  it("is null when it cannot be read, and never throws", async () => {
+    expect(await releaseRequestedAt({ account: async () => null, fetch: answer({ release: { requestedAt: 5 } }) })).toBeNull();
+    expect(await releaseRequestedAt({ account: async () => { throw new Error("加密的文件读不了"); }, fetch: answer({}) })).toBeNull();
+    expect(await releaseRequestedAt({ account, fetch: async () => { throw new TypeError("fetch failed"); } })).toBeNull();
+    expect(await releaseRequestedAt({ account, fetch: answer({ error: "no" }, 401) })).toBeNull();
+    expect(await releaseRequestedAt({ account, fetch: async () => new Response("<html>", { status: 200 }) })).toBeNull();
   });
 });
 
@@ -150,6 +187,27 @@ describe("on a real git folder", { timeout: 60_000 }, () => {
     const gitDir = git(tree, "rev-parse", "--absolute-git-dir").trim();
     writeFileSync(join(gitDir, "amo-e2e-lane.json"), JSON.stringify({ sha: git(tree, "rev-parse", "master").trim() }));
     expect(await ifDue({ ...options, quietMin: 0 })).toBe(0);
+    expect(said).toEqual([]);
+  });
+
+  it("--if-due asks for 发布打包 only when it waits for quiet, and a request does not run past the rest (R6-13)", async () => {
+    const { tree, git } = repoWithWorktree("x-duty");
+    const said = [];
+    let asked = 0;
+    const options = { repo: tree, file: join(dir, "lane.jsonl"), e2eLock: join(dir, "e2e.lock"), log: (l) => said.push(l), quietMin: 30 };
+    // Not quiet, no request (or none to read): nothing, as before.
+    expect(await ifDue({ ...options, requested: async () => (asked++, null) })).toBe(0);
+    expect(asked).toBe(1);
+    // A request, but another folder runs e2e: still nothing.
+    writeFileSync(options.e2eLock, JSON.stringify({ dir: "G:/B/studio", pid: process.ppid, startedAt: new Date().toISOString() }));
+    expect(await ifDue({ ...options, requested: async () => (asked++, Date.now()) })).toBe(0);
+    expect(asked).toBe(2);
+    rmSync(options.e2eLock);
+    // The tip run already: the server is not asked at all.
+    const gitDir = git(tree, "rev-parse", "--absolute-git-dir").trim();
+    writeFileSync(join(gitDir, "amo-e2e-lane.json"), JSON.stringify({ sha: git(tree, "rev-parse", "master").trim() }));
+    expect(await ifDue({ ...options, requested: async () => (asked++, Date.now()) })).toBe(0);
+    expect(asked).toBe(2);
     expect(said).toEqual([]);
   });
 

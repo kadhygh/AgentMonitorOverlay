@@ -170,7 +170,7 @@
       "category": "infra",
       "purpose": "一条不开模型的值守命令（e2e-lane.mjs --if-due）在专用的 -lane worktree 里给 master 的新提交跑全量 e2e，一次记一行到 %LOCALAPPDATA%\\amo-dev\\e2e\\lane.jsonl；`npm run e2e:lane` 看。R5-16 起也是打包前的关卡：release.mjs 带 --lane-dir 时只发车道过了的 master（laneVerdict），挂了算打包失败交给值守，值守查过可以 --accept 放行。",
       "steps": [
-        "什么时候跑：notDue（提交没跑过、master 安静够了、没有别的目录在跑 e2e、上一次跑完了）；能不能切这个目录：dirProblem。",
+        "什么时候跑：notDue（提交没跑过、master 安静够了（人点了发布打包时不等：releaseRequestedAt，R6-13）、没有别的目录在跑 e2e、上一次跑完了）；能不能切这个目录：dirProblem。",
         "结果那一行从 Playwright 的 JSON 报告算：laneLine。`stopped` 不为空的是没跑完，同一个提交隔 30 分钟再跑；别的目录抢了 e2e 锁不算一次（lockedOut）。",
         "跑完要把 studio/screenshots 还原（e2e 会覆盖已跟踪的截图），不然目录脏了不能再切：cleanupPlan 算清单，restoreShots 照做，别的路径不动。",
         "上次跑过之后只改了文档或只有发布提交的不跑，照上次的结果记一行 inherited：docsOnly、shipsNothing、commitsBetween。",
