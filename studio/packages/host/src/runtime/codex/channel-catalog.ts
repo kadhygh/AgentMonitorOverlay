@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { codexDefaultEffort, type CodexModelEffort } from "@amo-studio/protocol";
+import { CODEX_FAST_TIER, codexDefaultEffort, type CodexModelEffort } from "@amo-studio/protocol";
 
 // 渠道里给型号填思考强度 (R6-10, 2026-12-14, plans/channel-effort.md). A third-party site's catalog for Codex can list a
 // model's efforts wrong: Sub2API gave gpt-6.3-astra only "none", Codex sent effort "none" and the site's 极速版 group
@@ -78,6 +78,10 @@ export function mergeCatalog(site: readonly CatalogModel[], given: readonly Code
     supported_reasoning_levels: g.efforts.map((effort) => ({ effort, description: LEVEL_TEXT[effort] ?? effort })),
     default_reasoning_level: codexDefaultEffort(g),
     supports_reasoning_effort_updates: true,
+    // R6-11: Codex sends `service_tier: "priority"` only for a model whose entry lists the tier (checked 12-14 against a
+    // fake upstream: turn/start serviceTier "priority" on an entry without it went out as no tier at all). Unticked =
+    // the site's own tiers.
+    ...(g.fast ? { service_tiers: [...((m.service_tiers as Array<{ id?: unknown }> | undefined) ?? []).filter((t) => t?.id !== CODEX_FAST_TIER.id), { ...CODEX_FAST_TIER }] } : {}),
   });
   // Codex also refuses an entry with neither `base_instructions` nor `model_messages.instructions_template` (its system
   // prompt). Studio cannot write one, so such an entry, and a model the person added, borrows the first one the catalog

@@ -65,6 +65,10 @@ describe("ChannelRegistry", () => {
     // Changing them restarts the channel's server (its catalog is read at launch); the same ones do not.
     expect(r.update(c.id, { modelEfforts: c.modelEfforts }).routingChanged).toBe(false);
     expect(r.update(c.id, { modelEfforts: [{ model: "gpt-6.3-astra", efforts: ["xhigh"] }] }).routingChanged).toBe(true);
+    // R6-11: Fast is kept only when ticked (true); ticking it restarts the server too.
+    const fast = r.update(c.id, { modelEfforts: [{ model: "gpt-6.3-astra", efforts: ["xhigh"], fast: true }, { model: "gpt-6-astra", efforts: ["low"], fast: "yes" as never }] });
+    expect(fast.routingChanged).toBe(true);
+    expect(fast.channel.modelEfforts).toEqual([{ model: "gpt-6.3-astra", efforts: ["xhigh"], fast: true }, { model: "gpt-6-astra", efforts: ["low"] }]);
     const cleared = r.update(c.id, { modelEfforts: [] });
     expect(cleared).toMatchObject({ routingChanged: true, channel: { modelEfforts: [] } });
     expect(codexProviders[`amo-${c.id}`]!.modelEfforts).toBeUndefined();

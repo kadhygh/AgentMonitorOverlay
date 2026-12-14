@@ -119,6 +119,7 @@ export function modelEffortsInput(value: unknown): CodexModelEffort[] {
       if (!efforts.includes(o.defaultEffort)) throw new ChannelError("bad_request", `${model} 的默认强度要是点亮的档位之一`);
       entry.defaultEffort = o.defaultEffort;
     }
+    if (o.fast === true) entry.fast = true;
     out.push(entry);
   }
   if (out.length > CHANNEL_MODELS_MAX) throw new ChannelError("bad_request", `填强度的型号最多 ${CHANNEL_MODELS_MAX} 个`);

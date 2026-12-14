@@ -1,6 +1,6 @@
 # 渠道里给型号填思考强度（R6-10）
 
-状态：做完（2026-12-14 出方案，用户定了文末三件、说开工；同日写完。下面的「做法」是照做的样子）
+状态：做完（2026-12-14 出方案，用户定了文末三件、说开工；同日写完。下面的「做法」是照做的样子。同日 R6-11 加了 Fast，见「R6-11」那一节）
 
 ## 起因和用户的话
 
@@ -126,6 +126,17 @@ modelEfforts?: Array<{ model: string; efforts: string[]; defaultEffort?: string 
 1. 填到多细：**已定（2026-12-14，用户）：按型号填「能用的档位 + 默认档」**。
 2. 范围：**已定（2026-12-14，用户）：只做 Codex 渠道**。
 3. 目录从哪来：**已定（2026-12-14，用户）：启动时向网址要完整目录，只改人填的型号**。
+
+## R6-11：型号也能配 Fast（2026-12-14）
+
+用户定（12-14，领队转述）：配强度的那一行也能配「有 Fast」，前提是先确认供应商认。
+
+- 先试过（真实请求 4 次，`budget.json` 里记作 R6-11），都是 gpt-6.3-astra、强度 low：
+  - 极速版的 key：不带 `service_tier` 和带 `service_tier: "priority"` 都是 200、正常回复；回包里两次都写着 `"service_tier":"priority"`，看起来这个分组本来就一直走 Fast。
+  - 主 key：不带时回包里没有 `service_tier`，带 `priority` 时回 `"priority"`，说明 Fast 是认的、生效的。
+- Codex 怎么发（假上游实测，Codex 0.177.3）：会话开 Fast 时 turn/start 的 `serviceTier: "priority"`，变成请求体里的 `service_tier: "priority"`；**只有目录里这个型号的 `service_tiers` 列了 priority 才发**，没列的照样不带。Codex 自己目录里写的是 `{ id: "priority", name: "Fast" }`。
+- 做法：`CodexModelEffort` 加可选的 `fast: true`（旧数据没有这个字段，照旧读；只有 true 才存）。合目录时，勾了的型号的 `service_tiers` 里放上 `{ id: "priority", name: "Fast", description: "Priority processing for lower latency." }`（`CODEX_FAST_TIER`；目录里原有的别的档位留着，同 id 的换成这个），没勾的照目录。会话里的 Fast 开关本来就看 model/list 的 `serviceTiers`（`account.ts` 的 `fastTier`），所以勾了才出开关，开不开是会话自己选。
+- 界面：每一行默认强度后面一个「Fast」勾。
 
 ## 顺带记一笔（这次不做）
 

@@ -5,7 +5,8 @@ import { effortLabel } from "../lib/choices.js";
 // 渠道里给型号填思考强度 (R6-10, 2026-12-14, the user: 按型号填「能用的档位 + 默认档」, 只做 Codex): a Codex channel's
 // models with the efforts they really take, over what the site's catalog says (it gave gpt-6.3-astra only "none", and the
 // site refused that). Each row: the model's name, its efforts lit or not, the default among them. 从网址读型号 lists the
-// site's catalog to add from, each with what the catalog says.
+// site's catalog to add from, each with what the catalog says. R6-11 (2026-12-14, the user: 也能配「有 Fast」): a row's
+// Fast tick gives the model Codex's Fast tier, so sessions on it get the Fast switch.
 
 /** What a new row lights: the efforts nearly every GPT on a relay takes. */
 export const NEW_ROW_EFFORTS = ["low", "medium", "high", "xhigh"];
@@ -27,6 +28,12 @@ export function rowFromSite(m: SiteModel): CodexModelEffort {
   return { model: m.model, efforts, ...(m.siteDefault && efforts.includes(m.siteDefault) ? { defaultEffort: m.siteDefault } : {}) };
 }
 
+/** The row with Fast ticked or not (R6-11); unticked leaves the field out, as old data has it. */
+function withFast(r: CodexModelEffort, fast: boolean): CodexModelEffort {
+  const { fast: _old, ...rest } = r;
+  return fast ? { ...rest, fast: true } : rest;
+}
+
 export function CodexEffortsField({ rows, onChange, readSite, busy }: { rows: CodexModelEffort[]; onChange(rows: CodexModelEffort[]): void; readSite(): Promise<SiteModel[] | null>; busy: boolean }) {
   const [site, setSite] = useState<SiteModel[] | null>(null);
   const siteOf = (model: string) => site?.find((m) => m.model === model);
@@ -36,7 +43,7 @@ export function CodexEffortsField({ rows, onChange, readSite, busy }: { rows: Co
     const efforts = r.efforts.includes(effort) ? r.efforts.filter((e) => e !== effort) : CODEX_EFFORT_LEVELS.filter((e) => e === effort || r.efforts.includes(e));
     // The default stays one of the lit ones; with none lit the row is kept so the person can light another (save says so).
     const keepDefault = r.defaultEffort && efforts.includes(r.defaultEffort) ? { defaultEffort: r.defaultEffort } : {};
-    onChange(rows.map((x, j) => (j === i ? { model: x.model, efforts, ...keepDefault } : x)));
+    onChange(rows.map((x, j) => (j === i ? { model: x.model, efforts, ...keepDefault, ...(x.fast ? { fast: true } : {}) } : x)));
   };
   const addSite = (m: SiteModel) => {
     if (rows.some((r) => r.model === m.model)) onChange(rows.filter((r) => r.model !== m.model));
@@ -93,6 +100,16 @@ export function CodexEffortsField({ rows, onChange, readSite, busy }: { rows: Co
                 ))}
               </select>
             </label>
+            <button
+              type="button"
+              className="chip small channel-effort-fast"
+              aria-pressed={!!r.fast}
+              onClick={() => onChange(rows.map((x, j) => (j === i ? withFast(x, !x.fast) : x)))}
+              title="这个型号有 Fast（更快、更费额度）：勾了会话里才出 Fast 开关，开不开还是会话自己选；不勾照第三方的目录"
+              data-testid="channel-effort-fast"
+            >
+              Fast
+            </button>
             <button type="button" className="btn-ghost small" onClick={() => onChange(rows.filter((_, j) => j !== i))} aria-label={`去掉 ${r.model || "这一行"}`} title="去掉这一行">
               ×
             </button>
@@ -105,7 +122,7 @@ export function CodexEffortsField({ rows, onChange, readSite, busy }: { rows: Co
           + 加一个型号
         </button>
       </div>
-      <span className="settings-hint">第三方的型号目录有时会把型号的强度标错（比如只给「不思考」），会话一发就报错。在这里填它真正能用的档位：填了的型号按这里的来，没填的照第三方的目录。保存后这个渠道的 Codex 会重新启动（有会话在跑时，等它们停下）。</span>
+      <span className="settings-hint">第三方的型号目录有时会把型号的强度标错（比如只给「不思考」），会话一发就报错。在这里填它真正能用的档位：填了的型号按这里的来，没填的照第三方的目录。勾「Fast」的型号在会话里出 Fast 开关。保存后这个渠道的 Codex 会重新启动（有会话在跑时，等它们停下）。</span>
     </div>
   );
 }

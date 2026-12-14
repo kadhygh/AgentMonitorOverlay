@@ -46,13 +46,13 @@ function manager(dataDir = join(root, "data")) {
   return m;
 }
 
-async function runTurn(handle: CodexServerHandle, threadId: string, text: string) {
+async function runTurn(handle: CodexServerHandle, threadId: string, text: string, extra: Record<string, unknown> = {}) {
   const done = new Promise<{ status: string }>((resolve) => {
     handle.client.on("notification", (n) => {
       if (n.method === "turn/completed" && n.params.threadId === threadId) resolve(n.params.turn);
     });
   });
-  await handle.client.request("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }] } as never);
+  await handle.client.request("turn/start", { threadId, input: [{ type: "text", text, text_elements: [] }], ...extra } as never);
   return done;
 }
 
@@ -126,7 +126,7 @@ describe("CodexServerManager", () => {
 // person gave efforts: its server starts with its own catalog, lists those efforts, and sends the default one.
 describe("CodexServerManager: a channel's own catalog (R6-10)", () => {
   it("launches with the person's efforts over the site's catalog and sends them", async () => {
-    const siteCatalog = (JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8")) as { models: Array<Record<string, unknown>> }).models.map((m) => ({ ...m, slug: String(m.slug), default_reasoning_level: "none", supported_reasoning_levels: [{ effort: "none", description: "" }] }));
+    const siteCatalog = (JSON.parse(readFileSync(MOCK_MODEL_CATALOG, "utf8")) as { models: Array<Record<string, unknown>> }).models.map((m) => ({ ...m, slug: String(m.slug), default_reasoning_level: "none", supported_reasoning_levels: [{ effort: "none", description: "" }], service_tiers: [] }));
     const asked: Array<{ baseUrl: string; key: string; version: string }> = [];
     const profile: ModelProfile = { id: "ch-efforts", label: "Efforts", runtime: "codex", provider: "amo-ch-efforts", model: "mock-model", credentialId: "mock" };
     const { catalog: _, ...plain } = mockCodexProvider(mock.baseUrl);
@@ -136,7 +136,7 @@ describe("CodexServerManager: a channel's own catalog (R6-10)", () => {
       credentials: new StaticCredentialReader({ mock: "mock-key" }),
       cwd: root,
       env: { CODEX_HOME: join(root, "codex-home") },
-      providers: { "amo-ch-efforts": { ...plain, modelEfforts: [{ model: "mock-model", efforts: ["low", "high"], defaultEffort: "high" }] } },
+      providers: { "amo-ch-efforts": { ...plain, modelEfforts: [{ model: "mock-model", efforts: ["low", "high"], defaultEffort: "high", fast: true }] } },
       portRange: [47940, 47949],
       codexCommand: CODEX,
       clientVersion: () => "0.177.3",
@@ -149,15 +149,23 @@ describe("CodexServerManager: a channel's own catalog (R6-10)", () => {
     const h = await m.ensure(profile.id);
     expect(asked).toEqual([{ baseUrl: mock.baseUrl, key: "mock-key", version: "0.177.3" }]);
     expect(m.catalogNotice(profile.id)).toBeNull();
-    const listed = (await h.client.request("model/list", { includeHidden: true } as never)) as unknown as { data: Array<{ model: string; defaultReasoningEffort: string; supportedReasoningEfforts: Array<{ reasoningEffort: string }> }> };
+    const listed = (await h.client.request("model/list", { includeHidden: true } as never)) as unknown as { data: Array<{ model: string; defaultReasoningEffort: string; supportedReasoningEfforts: Array<{ reasoningEffort: string }>; serviceTiers?: Array<{ id: string; name: string }> }> };
     const model = listed.data.find((x) => x.model === "mock-model")!;
     expect(model.supportedReasoningEfforts.map((e) => e.reasoningEffort)).toEqual(["low", "high"]);
     expect(model.defaultReasoningEffort).toBe("high");
+    // R6-11: Fast ticked → the model lists Codex's Fast tier though the site gave none.
+    expect(model.serviceTiers?.map((t) => [t.id, t.name])).toEqual([["priority", "Fast"]]);
     const before = mock.requests.length;
     const started = await h.client.request("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "read-only", modelProvider: "amo-ch-efforts", model: "mock-model" } as never);
     expect((await runTurn(h, started.thread.id, "efforts please")).status).toBe("completed");
     const sent = mock.requests.slice(before).find((r) => r.lastUserText.includes("efforts please"))!;
     expect((sent.body.reasoning as { effort?: string }).effort).toBe("high");
+    expect(sent.body.service_tier).toBeUndefined();
+    // A session that turns Fast on: turn/start serviceTier "priority" goes out as the request's service_tier.
+    const fastThread = await h.client.request("thread/start", { cwd: root, approvalPolicy: "never", sandbox: "read-only", modelProvider: "amo-ch-efforts", model: "mock-model" } as never);
+    const fastBefore = mock.requests.length;
+    expect((await runTurn(h, fastThread.thread.id, "fast please", { serviceTier: "priority" })).status).toBe("completed");
+    expect(mock.requests.slice(fastBefore).find((r) => r.lastUserText.includes("fast please"))!.body.service_tier).toBe("priority");
     await m.stopAll();
   }, 60_000);
   it("starts without its catalog when Codex cannot read it, and tells the next session", async () => {

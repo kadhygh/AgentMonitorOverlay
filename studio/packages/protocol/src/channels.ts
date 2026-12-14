@@ -144,7 +144,15 @@ export interface CodexModelEffort {
   efforts: string[];
   /** One of `efforts`; absent = medium when it is there, else the first. */
   defaultEffort?: string;
+  /**
+   * R6-11 (2026-12-14): the model has Codex's Fast tier (`service_tiers` priority), so a session on it shows the Fast
+   * switch. Absent = whatever the site's catalog says.
+   */
+  fast?: boolean;
 }
+
+/** Codex's Fast tier as its own catalog writes it (id "priority", name "Fast"): what turn/start's serviceTier names. */
+export const CODEX_FAST_TIER = { id: "priority", name: "Fast", description: "Priority processing for lower latency." } as const;
 
 /** The efforts a person can give a Codex channel's model, in order. "none" is left out: it was the problem. */
 export const CODEX_EFFORT_LEVELS: readonly string[] = ["low", "medium", "high", "xhigh", "max", "ultra"];

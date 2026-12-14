@@ -340,6 +340,9 @@ test("a Codex channel's models with the efforts they really take, over a site ca
   await row.getByTestId("channel-effort-low").click();
   await row.getByTestId("channel-effort-max").click();
   await row.getByTestId("channel-effort-default").selectOption("high");
+  // R6-11: the row's Fast tick.
+  await row.getByTestId("channel-effort-fast").click();
+  await expect(row.getByTestId("channel-effort-fast")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(lit).toBe("中 高 超高 最高");
   await efforts.scrollIntoViewIfNeeded();
   await screenshot(app, "settings", "channel-efforts", page);
@@ -352,13 +355,14 @@ test("a Codex channel's models with the efforts they really take, over a site ca
   await expect(form).toHaveCount(0);
 
   const channel = (await studio.api<ModelChannel[]>("GET", "/api/channels")).find((c) => c.label === "GPT-Fast")!;
-  expect(channel.modelEfforts).toEqual([{ model: "gpt-6.3-astra", efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high" }]);
+  expect(channel.modelEfforts).toEqual([{ model: "gpt-6.3-astra", efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high", fast: true }]);
   // Its Codex starts with its own catalog (asked of the site when it starts, which 设置 may already have made it do):
   // the site's models, gpt-6.3-astra with the efforts given.
-  const choices = await studio.api<{ models: Array<{ id: string; efforts: string[]; defaultEffort?: string }> }>("GET", `/api/profiles/${channel.id}/choices`);
+  const choices = await studio.api<{ models: Array<{ id: string; efforts: string[]; defaultEffort?: string; fast?: { tier: string } }> }>("GET", `/api/profiles/${channel.id}/choices`);
   expect(catalogAsks()).toBeGreaterThan(askedBeforeSave);
-  expect(choices.models.find((m) => m.id === "gpt-6.3-astra")).toMatchObject({ efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high" });
+  expect(choices.models.find((m) => m.id === "gpt-6.3-astra")).toMatchObject({ efforts: ["medium", "high", "xhigh", "max"], defaultEffort: "high", fast: { tier: "priority" } });
   expect(choices.models.find((m) => m.id === "gpt-6-astra")).toMatchObject({ efforts: ["low", "medium", "high"] });
+  expect(choices.models.find((m) => m.id === "gpt-6-astra")!.fast).toBeUndefined();
 
   // Editing again shows the row as saved; taking it away leaves the channel as before.
   await dialog.getByTestId("channel-edit").click();

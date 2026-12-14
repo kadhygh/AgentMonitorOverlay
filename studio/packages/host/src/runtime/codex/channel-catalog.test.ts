@@ -45,6 +45,25 @@ describe("channel catalog (R6-10)", () => {
     expect(merged[1]!.model_messages).toEqual({ instructions_template: "You are Codex." });
     expect(merged[2]!.model_messages).toEqual({ instructions_template: "You are Codex." });
   });
+  it("gives a model Codex's Fast tier when the person ticked it, and leaves the site's tiers otherwise (R6-11)", () => {
+    const site = [
+      { slug: "a", service_tiers: [{ id: "ultrafast", name: "Ultrafast", description: "u" }] },
+      { slug: "b", service_tiers: [{ id: "priority", name: "Fast", description: "site's" }] },
+      { slug: "c", service_tiers: [{ id: "priority", name: "Fast", description: "site's" }] },
+    ];
+    const merged = mergeCatalog(site, [
+      { model: "a", efforts: ["low"], fast: true },
+      { model: "b", efforts: ["low"], fast: true },
+      { model: "c", efforts: ["low"] },
+      { model: "d", efforts: ["low"], fast: true },
+    ]);
+    const tiers = (i: number) => (merged[i]!.service_tiers as Array<{ id: string }>).map((t) => t.id);
+    expect(tiers(0)).toEqual(["ultrafast", "priority"]);
+    expect(tiers(1)).toEqual(["priority"]);
+    expect(merged[1]!.service_tiers).toEqual([{ id: "priority", name: "Fast", description: "Priority processing for lower latency." }]);
+    expect(merged[2]!.service_tiers).toEqual(site[2]!.service_tiers);
+    expect(tiers(3)).toEqual(["priority"]);
+  });
 
   it("asks the site the way Codex does, and never puts the key in an error", async () => {
     asked.length = 0;

@@ -922,7 +922,7 @@
     {
       "id": "studio.channels",
       "label": "模型渠道、账号和额度",
-      "aliases": ["渠道", "channel", "额度", "quota", "余额", "balance", "凭据管理器", "CredWrite", "Claude 多账号", "ClaudeAccounts", "profile", "UsageFooter", "思考强度", "modelEfforts", "model_catalog_json", "型号目录"],
+      "aliases": ["渠道", "channel", "额度", "quota", "余额", "balance", "凭据管理器", "CredWrite", "Claude 多账号", "ClaudeAccounts", "profile", "UsageFooter", "思考强度", "modelEfforts", "model_catalog_json", "型号目录", "渠道 Fast", "service_tiers"],
       "category": "host",
       "purpose": "会话能选的模型（profile）：内置的、用户加的第三方渠道（设置 → 模型）、Claude 和 Gemini 多账号；订阅额度和渠道余额的读取与缓存，左下角额度、额度页显示。Claude 只用本机 Claude Code 登录。",
       "anchors": [
@@ -938,7 +938,7 @@
         { "label": "多账号：会话在跑时切换（留在旧账号上的进程）", "path": "studio/packages/host/src/runtime/account-moves.ts", "anchor": "export class AccountMoves" },
         { "label": "内置 profile", "path": "studio/packages/host/src/runtime/profiles.ts", "anchor": "BUILTIN" },
         { "label": "额度栏", "path": "studio/packages/ui/src/board/UsageFooter.tsx" },
-        { "label": "Codex 渠道给型号填思考强度（R6-10）：渠道自己的型号目录（供应商的目录 + 人填的档位，model_catalog_json）", "path": "studio/packages/host/src/runtime/codex/channel-catalog.ts", "anchor": "export async function prepareChannelCatalog" },
+        { "label": "Codex 渠道给型号填思考强度和 Fast（R6-10、R6-11）：渠道自己的型号目录（供应商的目录 + 人填的档位和 Fast 档，model_catalog_json）", "path": "studio/packages/host/src/runtime/codex/channel-catalog.ts", "anchor": "export async function prepareChannelCatalog" },
         { "label": "渠道的 app-server 启动前写目录；拿不到时给新会话的提示", "path": "studio/packages/host/src/runtime/codex/server-manager.ts", "anchor": "private async prepareCatalog" },
         { "label": "设置里的「型号的思考强度」一块", "path": "studio/packages/ui/src/settings/CodexEffortsField.tsx", "anchor": "export function CodexEffortsField" }
       ],
