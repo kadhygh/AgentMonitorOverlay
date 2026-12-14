@@ -176,6 +176,8 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
 
   const led = session && !copy ? squads?.find((q) => q.lead.sessionId === session.id) : undefined;
   const leadTalk = useLeadTalk(led, session, sessions, items);
+  // R6-8 (the user 12-14): a 领队's @ sets up the model of a 队员; anyone else in a 小队 (its 队员, what they opened) sets up a sub-session.
+  const squadRole = led ? "lead" : session && !copy && (session.squadId || squadOfSession(squads, session.id, sessions)) ? "member" : null;
   useBeingThere(led ? led.lead.sessionId : null, led?.lead.told?.map((t) => t.at).join("|") ?? "");
   const recap = useRecaps(link, led ? [led] : []).get(led?.id ?? "");
   const squadJump = (id: string) => (led && onSquadJump ? onSquadJump(led.id, id) : onJump(id));
@@ -234,6 +236,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
         annotationRefs={annotationRefs}
         decisions={session ? decisions.filter((d) => d.sessionId === session.id) : []}
         notices={session && <Notices key={session.id} link={link} notices={noticesFor(session.id, led, sessions, notices)} {...(led ? { about: (d) => noticeAbout(d, led) } : {})} />}
+        squadRole={squadRole}
         {...(led ? { askDock: <LeadDock key={led.id} link={link} squad={led} sessions={sessions} decisions={decisions} onJump={squadJump} />, leadTalk, onSquadJump: squadJump, afterChat: recap && <RecapCard got={recap} squad={led} sessions={sessions} decisions={decisions} /> } : {})}
       />
       {startOverDialog}

@@ -141,6 +141,8 @@ interface ThreadProps {
   onSquadJump?(sessionId: string): void;
   /** Under the last turn (a 领队's 小结, squads/LeadWords). */
   afterChat?: ReactNode;
+  /** Its place in a 小队 (R6-8): the 领队's @ 开子会话… sets up a 队员 (派队员…); a 队员's says how to get session_start. */
+  squadRole?: "lead" | "member" | null;
   /**
    * 远程 (step 2): the session is a copy of one on another computer. `blocked`: why nothing can be sent or answered now
    * (that computer is away: the draft stays, the send button greys); `revoked`: the grant is gone, read only.
@@ -152,7 +154,7 @@ interface ThreadProps {
 const NO_DECISIONS: readonly DecisionRequest[] = [];
 
 /** Conversation of one session plus its composer. */
-export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, remote }: ThreadProps) {
+export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, squadRole = null, remote }: ThreadProps) {
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
   const told = leadTalk?.squad.lead.told;
@@ -249,6 +251,7 @@ export function Thread({ link, orStartOver, presets, session, firstMessage, prof
     onFind: (query) => setFinding({ query }),
     onMark: (ref) => attach.addRefs([ref]),
     ...(projects ? { projects } : {}),
+    squadRole,
   });
   // `/` at the start: the command menu (stage 12, S12-E).
   const slash = useSlashCommands({ link, session, text: draft, setText: setDraft, onRun: (command, args) => void runCommand(command, args) });
@@ -1043,6 +1046,7 @@ ${d}` : back));
           profiles={profiles}
           defaultPick={{ profileId: session.profileId, model: session.options.model ?? null }}
           notes={subsessionNotes}
+          member={mentions.forMember}
           onDone={(spec) => {
             const caret = mentions.finishSubsession(spec);
             requestAnimationFrame(() => {

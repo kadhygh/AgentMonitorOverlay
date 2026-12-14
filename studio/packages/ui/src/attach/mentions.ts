@@ -46,6 +46,11 @@ export interface SubSessionSpec {
   note?: string;
   /** 这一轮补充: the person's words for the sub-session itself. */
   extra?: string;
+  /**
+   * A 小队's 领队's (R6-8, the user 12-14: 对于队长来说，应该是指定队员用的模型): the model of a 队员 it sends out with
+   * desk_session_start, tagged 「@队员·模型·强度」. Absent: a sub-session (session_start).
+   */
+  member?: boolean;
 }
 
 /** A task, session, sub-session setup or 快速提交 picked with @: the text keeps "@name", the message says what it is. */
@@ -82,6 +87,14 @@ const PER_GROUP = 5;
 const SESSIONS_PER_TASK = 3;
 const contains = (name: string, q: string) => name.toLowerCase().includes(q);
 
+/**
+ * Whether a session's composer offers 开子会话… (R6-8, 2026-12-14): a main or forked session, not archived, of a task or
+ * of a 小队 (whose 领队 and 队员 have no task since 12-07, plans/squad-view.md).
+ */
+export function mayStartSubsessions(s: Pick<Session, "kind" | "taskId" | "squadId" | "archivedAt">): boolean {
+  return s.kind !== "sub" && !s.archivedAt && (!!s.taskId || !!s.squadId);
+}
+
 /** Sessions the person may want to point at: the same project, or the same topic, not this one and not subagents. */
 export function nearbySessions(sessions: readonly Session[], current: Session): Session[] {
   return sessions
@@ -110,8 +123,10 @@ export function mentionGroups(input: {
   files: readonly ProjectFile[];
   /** The project's file marks (S12-D), matched against their path and note. */
   marks?: readonly FileMark[];
-  /** 开子会话… is offered (the session may start sessions: a main or forked session of a task). */
+  /** 开子会话… is offered (the session may start sessions: a main or forked session of a task or 小队). */
   subsession?: boolean;
+  /** A 小队's 领队 (R6-8): 开子会话… is 派队员… — the setup is for a 队员 it sends out. */
+  lead?: boolean;
   /** 快速提交 is offered (a live session). */
   commit?: boolean;
   /** 提示词模板… is offered (2026-10-31: a composer with room for several lines). */
@@ -166,7 +181,7 @@ export function mentionGroups(input: {
     { kind: "file", heading: input.query ? "文件" : "最近改动的文件", options: files },
   ];
   const ext: MentionOption[] = [
-    ...(input.subsession ? [{ kind: "subsession" as const, id: "subsession", name: "开子会话…", hint: "选模型、强度，补充这轮的话" }] : []),
+    ...(input.subsession ? [input.lead ? { kind: "subsession" as const, id: "subsession", name: "派队员…", hint: "选队员用的模型、强度，补充这轮的话" } : { kind: "subsession" as const, id: "subsession", name: "开子会话…", hint: "选模型、强度，补充这轮的话" }] : []),
     ...(input.commit ? [{ kind: "commit" as const, id: "commit", name: QUICK_COMMIT, hint: "分条提交、拉取合并，可选推送　Ctrl+Shift+P" }] : []),
     ...(input.template ? [{ kind: "template" as const, id: "template", name: "提示词模板…", hint: "选一条存好的提示词，粘进输入框" }] : []),
   ].filter((o) => !q || contains(o.name, q));
@@ -177,8 +192,11 @@ export function mentionGroups(input: {
   ];
 }
 
-/** The message as sent: the text, then which AMO projects, tasks and sessions its @ names are (only those still in the text). */
-export function withMentionRefs(message: string, picked: ReadonlyMap<string, MentionPick>): string {
+/**
+ * The message as sent: the text, then which AMO projects, tasks and sessions its @ names are (only those still in the text).
+ * `squadMember` (R6-8): sent in a 小队's 队员, which may have no session_start yet (its tools are base, ask, view and mail).
+ */
+export function withMentionRefs(message: string, picked: ReadonlyMap<string, MentionPick>, opts: { squadMember?: boolean } = {}): string {
   // Named in full: 「@快速提交吧」 does not also name 「快速提交」.
   const named = new Set(mentionSpans(message, [...picked.keys()]).flatMap((part) => (part.mention ? [part.text.slice(1)] : [])));
   const refs = [...picked.entries()].filter(([name]) => named.has(name));
@@ -187,13 +205,18 @@ export function withMentionRefs(message: string, picked: ReadonlyMap<string, Men
   const sessions = refs.flatMap(([name, p]) =>
     p.kind === "session" ? [`- @${name}：AMO 会话 ${p.id}${p.taskId ? `，属于任务 ${p.taskId}（可以用 AMO 的 session_tree 查看）` : ""}`] : [],
   );
-  const subs = refs.flatMap(([name, p]) => (p.kind === "subsession" ? [`- @${name}：${subSessionArgs(name, p.spec)}${p.spec.note ? `。人对这个模型的说明：${p.spec.note.replace(/\s+/g, " ")}` : ""}`] : []));
+  const setupLine = (name: string, spec: SubSessionSpec) => `- @${name}：${subSessionArgs(name, spec)}${spec.note ? `。人对这个模型的说明：${spec.note.replace(/\s+/g, " ")}` : ""}`;
+  const subs = refs.flatMap(([name, p]) => (p.kind === "subsession" && !p.spec.member ? [setupLine(name, p.spec)] : []));
+  const members = refs.flatMap(([name, p]) => (p.kind === "subsession" && p.spec.member ? [setupLine(name, p.spec)] : []));
   const blocks = [
     projects.length ? `提到的项目：\n${projects.join("\n")}` : "",
     tasks.length ? `提到的任务：\n${tasks.join("\n")}` : "",
     sessions.length ? `提到的会话：\n${sessions.join("\n")}` : "",
     subs.length
-      ? `子会话的设定（人设好的子会话：要开时用 AMO 的 session_start 带 setup: "名字"，不要用你自带的子 agent。模型、思考强度、Fast、权限和人补充给它的话 Host 会照设定带上；什么时候开、开几个你定，第一句话照常写够让它能独立开工）：\n${subs.join("\n")}`
+      ? `子会话的设定（人设好的子会话：要开时用 AMO 的 session_start 带 setup: "名字"，不要用你自带的子 agent。${opts.squadMember ? "你是小队的队员：工具列表里没有 session_start 就先用 amo_tools 加载 sessions 组。" : ""}模型、思考强度、Fast、权限和人补充给它的话 Host 会照设定带上；什么时候开、开几个你定，第一句话照常写够让它能独立开工）：\n${subs.join("\n")}`
+      : "",
+    members.length
+      ? `队员的设定（人设好的队员：派队员时用 AMO 的 desk_session_start 带 setup: "名字"，不要用 session_start 或你自带的子 agent。模型、思考强度、Fast、权限和人补充给它的话 Host 会照设定带上；派给谁什么活、派几个你定，第一句话照常写够让它能独立开工）：\n${members.join("\n")}`
       : "",
     ...refs.flatMap(([, p]) => (p.kind === "commit" ? [quickCommitBrief(p.push)] : [])),
   ].filter(Boolean);
@@ -201,7 +224,7 @@ export function withMentionRefs(message: string, picked: ReadonlyMap<string, Men
 }
 
 /** Where withMentionRefs' blocks start, each after a blank line ("子会话的开法（": before 2026-11-05). */
-const REF_HEADS = ["提到的任务：\n", "提到的会话：\n", "子会话的开法（", `「@${QUICK_COMMIT}」是人要你现在做的事`, "提到的项目：\n", "子会话的设定（"];
+const REF_HEADS = ["提到的任务：\n", "提到的会话：\n", "子会话的开法（", `「@${QUICK_COMMIT}」是人要你现在做的事`, "提到的项目：\n", "子会话的设定（", "队员的设定（"];
 
 /**
  * A sent message read back (2026-10-28): the person's text, the @ names it picked (each with what the message said of
@@ -250,12 +273,12 @@ const PERMISSION_LABELS: Record<SubsessionPermission, string> = { "read-only": "
 /** What a setup is, for the model to read: session_start's `setup` and what it holds. */
 export function subSessionArgs(name: string, spec: SubSessionSpec): string {
   const parts = [`model "${spec.model}"（${spec.modelName}）`, `思考强度 ${spec.effort ?? "默认"}`, spec.fast ? "Fast 开" : "", spec.permission ? `权限 ${spec.permission}（${PERMISSION_LABELS[spec.permission]}）` : "", spec.extra ? "人补充了给它的话" : ""];
-  return `session_start 带 setup: "${name}"（${parts.filter(Boolean).join("，")}）`;
+  return `${spec.member ? "desk_session_start" : "session_start"} 带 setup: "${name}"（${parts.filter(Boolean).join("，")}）`;
 }
 
-/** The tag a setup shows in the text (the user, 11-05: 「子会话-模型名-思考强度」), without "@". */
-export function subSessionTag(spec: Pick<SubSessionSpec, "modelName" | "effort" | "fast">): string {
-  return `子会话·${spec.modelName}·${spec.effort ?? "默认强度"}${spec.fast ? "·Fast" : ""}`;
+/** The tag a setup shows in the text (the user, 11-05: 「子会话-模型名-思考强度」; a 领队's, R6-8: 「队员-…」), without "@". */
+export function subSessionTag(spec: Pick<SubSessionSpec, "modelName" | "effort" | "fast" | "member">): string {
+  return `${spec.member ? "队员" : "子会话"}·${spec.modelName}·${spec.effort ?? "默认强度"}${spec.fast ? "·Fast" : ""}`;
 }
 
 /** The setup's tag, numbered (2, 3…) where the text or the picks already have it. */
@@ -281,7 +304,7 @@ export function subSessionSetups(message: string, picked: ReadonlyMap<string, Me
 /** A setup in full, for the tag's tooltip. */
 export function subSessionDetail(spec: SubSessionSpec): string {
   return [
-    `子会话：${spec.modelName}（${spec.model}）`,
+    `${spec.member ? "队员" : "子会话"}：${spec.modelName}（${spec.model}）`,
     `思考强度：${spec.effort ?? "默认"}`,
     spec.fast !== undefined ? `Fast：${spec.fast ? "开" : "关"}` : "",
     `权限：${spec.permission ? PERMISSION_LABELS[spec.permission] : "默认"}`,

@@ -495,7 +495,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
    * folder to work in, as session_start's (startPeer checks it and says so in its first message) — a round's work stays
    * in one task instead of a task per folder.
    */
-  async startSession(fromId: Id, input: { taskId?: unknown; workspace?: unknown; text?: unknown; model?: unknown; effort?: unknown; permission?: unknown; report?: unknown; title?: unknown; mode?: unknown; item?: unknown; role?: unknown }, as: DeskCapability = "session_start"): Promise<Session> {
+  async startSession(fromId: Id, input: { taskId?: unknown; workspace?: unknown; text?: unknown; model?: unknown; effort?: unknown; setup?: unknown; fast?: unknown; permission?: unknown; report?: unknown; title?: unknown; mode?: unknown; item?: unknown; role?: unknown }, as: DeskCapability = "session_start"): Promise<Session> {
     const { session: from, squad } = this.caller(fromId, as);
     const inTask = input.taskId !== undefined && input.taskId !== null && input.taskId !== "";
     // The 调度's own 队员 stay in tasks (the user 12-07); only a 领队 has a 小队 to open them in.

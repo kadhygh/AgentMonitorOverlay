@@ -5,7 +5,7 @@ import { mentionAt, withoutMention } from "../newtask/draft.js";
 import { pinnedFirst, usePins } from "../lib/pins.js";
 import { useFileMarks } from "../marks/useFileMarks.js";
 import type { FileRefItem } from "./refs.js";
-import { mentionGroups, mentionSpans, QUICK_COMMIT, subSessionName, subSessionSetups, withMentionRefs, type MentionGroup, type MentionOption, type MentionPick, type SubSessionSpec } from "./mentions.js";
+import { mayStartSubsessions, mentionGroups, mentionSpans, QUICK_COMMIT, subSessionName, subSessionSetups, withMentionRefs, type MentionGroup, type MentionOption, type MentionPick, type SubSessionSpec } from "./mentions.js";
 
 /**
  * @ in a session's composer: tasks, sessions of the same project or topic, recently changed files (or, once something
@@ -49,6 +49,11 @@ export function useComposerMentions(input: {
    * that may start sub-sessions). A session's composer decides from `current`.
    */
   subsession?: boolean;
+  /**
+   * The session's place in a 小队 (R6-8, the user 12-14): a 领队's 开子会话… is 派队员… (the setup is a 队员's, for
+   * desk_session_start); a 队员's message says how to get session_start when it has not got it.
+   */
+  squadRole?: "lead" | "member" | null;
 }) {
   const { link, text, setText, tasks, sessions, current } = input;
   const [caret, setCaret] = useState<number | null>(null);
@@ -75,7 +80,8 @@ export function useComposerMentions(input: {
   const [commitAt, setCommitAt] = useState<number | null>(null);
   // 提示词模板…: likewise for the template's text.
   const [templateAt, setTemplateAt] = useState<number | null>(null);
-  const subsession = current ? current.kind !== "sub" && !!current.taskId && !current.archivedAt : !!input.subsession;
+  const subsession = current ? mayStartSubsessions(current) : !!input.subsession;
+  const squadRole = current ? (input.squadRole ?? null) : null;
   const commit = !!current && !current.archivedAt;
   const template = input.templates !== false && !current?.archivedAt;
 
@@ -114,12 +120,13 @@ export function useComposerMentions(input: {
       files: shownFiles?.files ?? [],
       marks: workspaceId ? (marks ?? []) : [],
       subsession,
+      lead: squadRole === "lead",
       commit,
       template,
       ...(projects && (query || projectsAlways) ? { projects: pinnedFirst(projects, pins.project, (w) => w.id) } : {}),
       ...(draftMode ? { sessionsUnderTasks: true, find: !!workspaceId } : {}),
     });
-  }, [query, tasks, pins, sessions, current, shownFiles, marks, workspaceId, subsession, commit, template, projects, projectsAlways, draftMode]);
+  }, [query, tasks, pins, sessions, current, shownFiles, marks, workspaceId, subsession, squadRole, commit, template, projects, projectsAlways, draftMode]);
   const flat = groups.flatMap((g) => g.options);
   const hl = Math.min(highlight, Math.max(flat.length - 1, 0));
 
@@ -190,12 +197,15 @@ export function useComposerMentions(input: {
     },
     /** 开子会话…'s dialog is up. */
     askingSubsession: subAt !== null,
+    /** A 领队's composer (R6-8): the dialog sets up a 队员 (派队员). */
+    forMember: squadRole === "lead",
     /** The dialog's answer: 「@子会话·模型·强度」 where @ was typed; the caret after it (null when cancelled). */
     finishSubsession(spec: SubSessionSpec | null): number | null {
       const at = Math.min(subAt ?? text.length, text.length);
       setSubAt(null);
       if (!spec) return null;
-      return insertPick(at, subSessionName(spec, text, picked.keys()), { kind: "subsession", spec });
+      const set = squadRole === "lead" ? { ...spec, member: true } : spec;
+      return insertPick(at, subSessionName(set, text, picked.keys()), { kind: "subsession", spec: set });
     },
     groups,
     /** The picked tasks' and sessions' names still in the text (coloured in the composer). */
@@ -228,7 +238,7 @@ export function useComposerMentions(input: {
     setups: (message: string) => subSessionSetups(message, picked),
     /** The message as sent (see withMentionRefs). Forgets the picks. */
     expand(message: string): string {
-      const out = withMentionRefs(message, picked);
+      const out = withMentionRefs(message, picked, { squadMember: squadRole === "member" });
       setPicked(() => new Map());
       return out;
     },

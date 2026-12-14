@@ -8,6 +8,9 @@ const startFields = {
   text: z.string().describe("its first message: enough to work on its own; name the 工作台 files it should read or write by their absolute paths"),
   model: z.string().optional().describe("a model's name or id from amo_whoami (default yours), or '<that name>/<one of its models>'"),
   effort: z.string().optional(),
+  // R6-8 (the user 12-14: 对于队长来说，应该是指定队员用的模型): the person's 「@队员·模型·强度」 reaches the 队员 as session_start's setup does.
+  setup: z.string().optional().describe("when the person's message names a 队员 they set up (「@队员·模型·强度」, its line under 队员的设定 gives the name), pass that name: the model, effort, Fast, permission and the person's own words for it come from there and win over yours; you still write text"),
+  fast: z.boolean().optional().describe("true for the model's Fast speed where it has one (Claude's is billed as extra usage: only when the person asked)"),
   permission: z.enum(["read-only", "write", "full"]).optional().describe("yours when left out; never wider than yours"),
   mode: z.enum(["manual", "semi", "auto"]).optional().describe("its 档 (小队): manual 手动 — the person works with it directly, it tells you only at a handoff or when stuck; semi 半自动 — it asks the person itself (decision_request), tells you at a handoff or when stuck; auto 自动 — it asks you, not the person. Whichever 档, it wakes you only at a handoff or when stuck (report: each for every turn). Default: your 小队's (the 调度's: auto)"),
   item: z.string().optional().describe("which piece of work, short (e.g. 'R5-3 · 列表筛选'): shown with its reports"),

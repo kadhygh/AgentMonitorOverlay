@@ -69,7 +69,7 @@
 | Android | 工程在 `mobile/`；真手机和 Tailscale 实网没测（`plans/done/android-studio.md`） |
 | iOS | 等 App Store Connect API Key；打包机上 LaunchAgent 的残留等用户点头删（`plans/ios.md`） |
 | AMO 平台 | `plans/amo-lan-platform.md`。「用完整包更新」没在用户机器上真点过；展示站统一的更新记录页没做 |
-| @ 子会话 | 在 master。真 Claude 开 Fast、真模型会不会带 `setup` 没验证（`plans/done/subsession-mention-2026-11-05.md`） |
+| @ 子会话 | 在 master，小队里也有（领队设定队员的模型，R6-8）。真 Claude 开 Fast、真模型会不会带 `setup`（领队用 `desk_session_start` 带）没验证（`plans/done/subsession-mention-2026-11-05.md`、`plans/done/squad-mention.md`） |
 | 以后推进 | 谈过、现在不做的在 `plans/later/`，`README.md` 有清单 |
 
 ## 已知问题

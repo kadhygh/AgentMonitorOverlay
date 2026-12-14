@@ -424,6 +424,68 @@ test("小队背景 (R5-27): seen and changed on its page, 人定的 one a line; 
   expect(session.squadId).toBe(squad.id);
 });
 
+test("小队里的 @ (R6-8): the 领队's composer sets up a 队员 (派队员…) that desk_session_start takes; a 队员's offers 开子会话…", async () => {
+  test.setTimeout(180_000);
+  const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
+  studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
+  const { page, app } = studio;
+  const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
+  await studio.api<DeskInfo>("POST", "/api/desk/setup");
+  const { squad, session: lead } = await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "你好" } });
+  // 12-07 on, the 领队 is in no task: before R6-8 its composer had no 开子会话… at all.
+  expect(lead.taskId).toBeNull();
+  const items = async (id: string) => (await studio!.api<Array<{ type: string; text?: string }>>("GET", `/api/sessions/${id}/items`)).filter((i) => i.type === "user");
+  const idle = (id: string) => expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === id)!.status, { timeout: 30_000 }).toBe("idle");
+  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  const squadPage = page.getByTestId("squad-page");
+  await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
+  await idle(lead.id);
+
+  const composer = squadPage.getByLabel("输入消息");
+  const suggest = page.getByTestId("suggest");
+  await composer.pressSequentially("这轮派 @");
+  await expect(suggest.getByRole("option", { name: /派队员…/ })).toBeVisible();
+  await expect(suggest.getByRole("option", { name: /开子会话…/ })).toHaveCount(0);
+  await suggest.getByRole("option", { name: /派队员…/ }).click();
+  const dialog = page.getByTestId("subsession-dialog");
+  await expect(dialog.locator(".modal-title")).toHaveText("派队员");
+  await dialog.getByTestId("subsession-extra").fill("只改 ui 包");
+  await expect(dialog.getByTestId("subsession-preview")).toContainText(/@队员·.+·默认强度$/);
+  await screenshot(app, "studio", "squad-mention-dialog", page);
+  await dark(page, () => screenshot(app, "studio", "squad-mention-dialog-dark", page));
+  await dialog.getByTestId("subsession-ok").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(composer).toHaveValue(/^这轮派 @队员·.+·默认强度 $/);
+  const tag = (await composer.inputValue()).slice("这轮派 @".length).trim();
+  // The mock 领队 does what the message says: desk_session_start with the setup's name.
+  await composer.fill(`${await composer.inputValue()}[[mcp: desk_session_start ${JSON.stringify({ text: "改列表", item: "R1 · 列表", setup: tag })}]]`);
+  const posted = page.waitForRequest((r) => r.method() === "POST" && r.url().includes(`/api/sessions/${lead.id}/messages`));
+  await composer.press("Enter");
+  expect((await posted).postDataJSON().subsessions).toEqual([{ name: tag, profileId: "codex-mock", model: null, extra: "只改 ui 包" }]);
+  await expect.poll(async () => (await items(lead.id)).at(-1)?.text ?? "", { timeout: 15_000 }).toContain(tag);
+  const sent = (await items(lead.id)).at(-1)!.text!;
+  expect(sent).toContain('队员的设定（人设好的队员：派队员时用 AMO 的 desk_session_start 带 setup: "名字"');
+  expect(sent).toContain(`- @${tag}：desk_session_start 带 setup: "${tag}"`);
+  const bubble = squadPage.getByTestId("msg-user").last();
+  await expect(bubble.getByTestId("msg-mention")).toHaveText([`@${tag}`]);
+  await expect(bubble.getByTestId("msg-mention-brief")).toHaveText("AMO：已附上队员设定");
+  // The 队员 it sent out has the person's words for it.
+  const member = async () => (await studio!.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!.sessions.find((s) => s.item === "R1 · 列表");
+  await expect.poll(async () => (await member())?.role, { timeout: 45_000 }).toBe("member");
+  const memberId = (await member())!.sessionId;
+  await expect.poll(async () => (await items(memberId))[0]?.text ?? "", { timeout: 15_000 }).toContain(`改列表\n\n【人对这个队员补充的话（@${tag}）】\n只改 ui 包`);
+  await screenshot(app, "studio", "squad-mention-sent", page);
+  await dark(page, () => screenshot(app, "studio", "squad-mention-sent-dark", page));
+
+  // A 队员's composer: 开子会话…, for its own sub-session.
+  await idle(memberId);
+  await squadPage.locator(`[data-testid="squad-row"][data-session="${memberId}"]`).click();
+  await composer.pressSequentially("@");
+  await expect(suggest.getByRole("option", { name: /开子会话…/ })).toBeVisible();
+  await expect(suggest.getByRole("option", { name: /派队员…/ })).toHaveCount(0);
+});
+
 test("左栏的顺序 (R5-10): 专题、小队、项目 by default; 设置 → 任务 moves them, every window follows", async () => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));

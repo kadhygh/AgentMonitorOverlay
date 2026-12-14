@@ -13,12 +13,12 @@ import { MessageFiles, MessageImages } from "../attach/MessageAttachments.js";
 import { splitFileRefItems } from "../attach/refs.js";
 import { mentionSpans, splitMentionRefs } from "../attach/mentions.js";
 
-/** The line under a message whose @ names were explained to the model (2026-11-05: sub-session setups named too). */
+/** The line under a message whose @ names were explained to the model (2026-11-05: sub-session setups named too; R6-8: a 领队's 队员 setups). */
 function mentionBrief(blocks: string): string {
   const kinds = ["项目", "任务", "会话"].filter((k) => blocks.includes(`提到的${k}：`));
-  const sub = blocks.includes("子会话的设定（") || blocks.includes("子会话的开法（");
-  if (!kinds.length && sub) return "AMO：已附上子会话设定";
-  return `AMO：已附上提到的${kinds.join("、") || "任务、会话"}说明${sub ? "和子会话设定" : ""}`;
+  const setups = [blocks.includes("子会话的设定（") || blocks.includes("子会话的开法（") ? "子会话设定" : "", blocks.includes("队员的设定（") ? "队员设定" : ""].filter(Boolean).join("、");
+  if (!kinds.length && setups) return `AMO：已附上${setups}`;
+  return `AMO：已附上提到的${kinds.join("、") || "任务、会话"}说明${setups ? `和${setups}` : ""}`;
 }
 import { TurnChanges } from "../files/ChangedFiles.js";
 import { QuestionRecord } from "./questions/QuestionRecord.js";

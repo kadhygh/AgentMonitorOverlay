@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileMark, Session, Task, Workspace } from "@amo-studio/protocol";
-import { quickCommitBrief, mentionGroups, mentionSpans, nearbySessions, splitMentionRefs, subSessionName, subSessionSetups, subSessionTag, withMentionRefs } from "./mentions.js";
+import { mayStartSubsessions, quickCommitBrief, mentionGroups, mentionSpans, nearbySessions, splitMentionRefs, subSessionName, subSessionSetups, subSessionTag, withMentionRefs } from "./mentions.js";
 
 const task = (id: string, title: string, extra: Partial<Task> = {}) => ({ id, title, column: "doing", archivedAt: null, workspaceId: "w1", topicId: null, ...extra }) as unknown as Task;
 const session = (id: string, title: string, extra: Partial<Session> = {}) =>
@@ -154,6 +154,34 @@ describe("开子会话… (2026-10-26)", () => {
     expect(quickCommitBrief(true)).toContain("git push 到上游");
     expect(quickCommitBrief(true)).toContain("不要 --force");
     expect(withMentionRefs("算了", picked)).toBe("算了");
+  });
+
+  it("in a 小队 (R6-8): offered in its sessions too; a 领队's is 派队员…, a 队员 setup for desk_session_start; a 队员 is told how to get session_start", () => {
+    // 12-07 on, a 小队's 领队 and 队员 have no task.
+    expect(mayStartSubsessions(session("a", "任务里的"))).toBe(true);
+    expect(mayStartSubsessions(session("b", "队员", { taskId: null, squadId: "sq1" }))).toBe(true);
+    expect(mayStartSubsessions(session("c", "子 agent", { kind: "sub" }))).toBe(false);
+    expect(mayStartSubsessions(session("d", "归档的", { taskId: null, squadId: "sq1", archivedAt: "2026-12-14T00:00:00Z" }))).toBe(false);
+    expect(mayStartSubsessions(session("e", "自由的", { taskId: null }))).toBe(false);
+    expect(mentionGroups({ ...input, subsession: true, lead: true }).at(-1)!.options.map((o) => o.name)).toEqual(["派队员…"]);
+    expect(mentionGroups({ ...input, query: "队员", subsession: true, lead: true }).at(-1)!.options.map((o) => o.name)).toEqual(["派队员…"]);
+
+    const member = { ...sonnet, member: true };
+    expect(subSessionTag(member)).toBe("队员·Sonnet·high·Fast");
+    const picked = new Map([["队员·Sonnet·high·Fast", { kind: "subsession" as const, spec: member }]]);
+    const out = withMentionRefs("这轮的队员用 @队员·Sonnet·high·Fast", picked);
+    expect(out).toContain('队员的设定（人设好的队员：派队员时用 AMO 的 desk_session_start 带 setup: "名字"，不要用 session_start 或你自带的子 agent');
+    expect(out).toContain('- @队员·Sonnet·high·Fast：desk_session_start 带 setup: "队员·Sonnet·high·Fast"（model "Claude/claude-sonnet"');
+    expect(out).not.toContain("子会话的设定");
+    // Sent to the Host as any setup; read back as a name with its line.
+    expect(subSessionSetups(out, picked)).toEqual([{ name: "队员·Sonnet·high·Fast", profileId: "claude", model: "claude-sonnet", effort: "high", fast: true, permission: "write", extra: "只改 ui 包" }]);
+    expect(splitMentionRefs(out)).toMatchObject({ text: "这轮的队员用 @队员·Sonnet·high·Fast" });
+    expect(splitMentionRefs(out).names.get("队员·Sonnet·high·Fast")).toContain("desk_session_start");
+
+    // A 队员's own sub-session: session_start, and how to get it (its tools are base, ask, view and mail).
+    const sub = new Map([["子会话·Sonnet·high·Fast", { kind: "subsession" as const, spec: sonnet }]]);
+    expect(withMentionRefs("@子会话·Sonnet·high·Fast", sub, { squadMember: true })).toContain("你是小队的队员：工具列表里没有 session_start 就先用 amo_tools 加载 sessions 组。");
+    expect(withMentionRefs("@子会话·Sonnet·high·Fast", sub)).not.toContain("小队");
   });
 
   it("names them 子会话·模型·强度, numbered where the same is already there (the user, 2026-11-05)", () => {

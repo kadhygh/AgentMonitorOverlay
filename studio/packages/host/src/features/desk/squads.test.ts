@@ -266,6 +266,24 @@ describe("小队", () => {
     for (const s of [member, auto, each, manual, own]) await idle(s.id);
   }, 60_000);
 
+  it("a 领队's 「@队员·…」 (R6-8): desk_session_start takes its setup — the person's model, permission and words win over the 领队's", async () => {
+    const { dispatch } = await ready();
+    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "通用小队", project: "alpha", text: "带 alpha" });
+    await idle(lead.id);
+    const start = amoToolsFor(service, { sessionId: lead.id }).find((t) => t.name === "desk_session_start")!;
+    // In the schema, or the MCP layer drops them before they reach startSession.
+    expect(Object.keys(start.inputSchema)).toEqual(expect.arrayContaining(["setup", "fast"]));
+    const answer = async (args: Record<string, unknown>) => (await start.run(args as never)) as { isError?: boolean; content: Array<{ text: string }> };
+    expect((await answer({ text: "改列表", setup: "队员·DS·默认强度" })).content[0]!.text).toMatch(/人还没在发给你的消息里 @ 过子会话/);
+    service.sessions.rememberSetups(lead.id, [{ name: "队员·DS·默认强度", profileId: "p-ds", model: null, permission: "read-only", extra: "只改 ui 包" }]);
+    const out = await answer({ text: "改列表", setup: "@队员·DS·默认强度", permission: "write", item: "R1 · 列表" });
+    expect(out.isError ? out.content[0]!.text : "ok").toBe("ok");
+    const member = store.listSessions().find((s) => s.title === "R1 · 列表")!;
+    expect(member).toMatchObject({ squadId: lead.squadId, profileId: "p-ds", options: { permission: "read-only" } });
+    expect(userTexts(member.id)[0]).toContain("改列表\n\n【人对这个队员补充的话（@队员·DS·默认强度）】\n只改 ui 包");
+    await idle(member.id);
+  });
+
   it("a 小队 without a task (R3-25): its 队员 are its own; 事项, states, 归档 and 恢复", async () => {
     const { dispatch, folder } = await ready();
     const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "通用小队", project: "alpha", text: "带 alpha" });

@@ -45,6 +45,7 @@ export function SubSessionDialog({
   profiles,
   defaultPick,
   notes = [],
+  member = false,
   onDone,
 }: {
   link: HostLink;
@@ -53,6 +54,8 @@ export function SubSessionDialog({
   notes?: readonly SubsessionNote[];
   /** The first choice when nothing usable is remembered: the composer's session's model, or the new task's. */
   defaultPick: ModelPick;
+  /** A 小队's 领队's composer (R6-8, the user 12-14): the setup is for a 队员 it sends out (派队员), not a sub-session. */
+  member?: boolean;
   /** The setup, or null when cancelled. */
   onDone(spec: SubSessionSpec | null): void;
 }) {
@@ -101,6 +104,7 @@ export function SubSessionDialog({
         ...(chosenPermission ? { permission: chosenPermission } : {}),
         ...(note ? { note } : {}),
         ...(extra.trim() ? { extra: extra.trim() } : {}),
+        ...(member ? { member: true } : {}),
       }
     : null;
 
@@ -117,9 +121,9 @@ export function SubSessionDialog({
   return (
     <Modal portal className="subsession-modal" labelledBy="subsession-title" testId="subsession-dialog" onClose={() => onDone(null)}>
       <span className="modal-title" id="subsession-title">
-        开子会话
+        {member ? "派队员" : "开子会话"}
       </span>
-      <span className="settings-hint">输入框里会放一个子会话标签。发出去后，主模型要开子会话时照这套设定开，你补充的话原样交给子会话。什么时候开、开几个，主模型自己定。</span>
+      <span className="settings-hint">{member ? "输入框里会放一个队员标签。发出去后，领队派队员时照这套设定开，你补充的话原样交给队员。派给谁什么活、派几个，领队自己定。" : "输入框里会放一个子会话标签。发出去后，主模型要开子会话时照这套设定开，你补充的话原样交给子会话。什么时候开、开几个，主模型自己定。"}</span>
       <div className="subsession-field">
         <span className="settings-label">模型</span>
         <ModelRow link={link} profiles={profiles} pick={pick} onPick={pickModel} drawer={drawer} onToggleDrawer={() => setDrawer(!drawer)} small />
@@ -158,7 +162,7 @@ export function SubSessionDialog({
                 {usageOpen ? "收起" : "展开"}
               </button>
             )}
-            <span className="settings-hint">设置 → 子会话 里写的，发出去时一起告诉主模型</span>
+            <span className="settings-hint">设置 → 子会话 里写的，发出去时一起告诉{member ? "领队" : "主模型"}</span>
             <button type="button" className="link-btn" onClick={toSettings} data-testid="subsession-to-settings">
               {note ? "去设置里改" : "去设置里写"}
             </button>
@@ -175,10 +179,10 @@ export function SubSessionDialog({
             value={extra}
             onChange={(e) => setExtra(e.currentTarget.value)}
             placeholder="可以不写。例如：这轮只改 ui 包，不动 host；改完跑 newtask 的 e2e，截图给我看。"
-            aria-label="这一轮补充给子会话的话"
+            aria-label={member ? "这一轮补充给队员的话" : "这一轮补充给子会话的话"}
             data-testid="subsession-extra"
           />
-          <span className="settings-hint">原样交给子会话，接在主模型写的第一句话后面</span>
+          <span className="settings-hint">{member ? "原样交给队员，接在领队写的第一句话后面" : "原样交给子会话，接在主模型写的第一句话后面"}</span>
         </div>
       </div>
       <details className="subsession-more">

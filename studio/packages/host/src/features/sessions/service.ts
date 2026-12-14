@@ -707,7 +707,8 @@ export class SessionsFeature extends Feature<"attachments" | "collab" | "config"
       ...(elsewhere ? [`（你在项目「${isCommon(workspace) ? "公共目录" : workspace.name}」的文件夹 ${workspace.path} 里工作，和任务本身的项目不同。）`] : []),
       ...(remote?.note ? [remote.note] : []),
       text,
-      ...(setup?.extra ? ["", `【人对这个子会话补充的话（@${setup.name}）】`, setup.extra] : []),
+      // A 领队's 「@队员·…」 (R6-8) is for a 队员 it sends out, not a sub-session.
+      ...(setup?.extra ? ["", `【人对这个${setup.name.startsWith("队员·") ? "队员" : "子会话"}补充的话（@${setup.name}）】`, setup.extra] : []),
       "",
       forPerson
         ? `（这个会话是${across ? opener : peer}（${from.id}）替人通过 AMO Studio 开的，之后听人的。${onHandoff ? `做完用 handoff_submit 交接、卡住了用 handoff_submit 带 stuck: true，它会收到；出错停下、碰到额度上限时也会告诉它。` : ""}要告诉那个会话什么，用 mailbox_send 给会话 ${from.id}。）`

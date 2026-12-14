@@ -84,7 +84,7 @@
       "purpose": "会话的生命周期和消息：新建、发送、排队（一轮在跑时）、立即发送、撤回、停止；agent 和 Studio 自己往会话里送的东西（中转回复、值守、传话）统一走会话收件箱；session_start 开的子会话和 @ 子会话的设定（setup）。具体怎么跑交给 runtime。",
       "steps": [
         "新的「往会话里送一句话」的来源：走 SessionInbox，不要直接调 runtime 发送（人停下的会话要先压着，见 message-delivery 方案）。",
-        "子会话的默认设定：sessions/setups.ts（kv subsession-setup:），界面在 设置 → 子会话。",
+        "子会话的默认设定：sessions/setups.ts（kv subsession-setup:），界面在 设置 → 子会话。@ 的「开子会话…」看 attach/mentions.ts 的 mayStartSubsessions（任务或小队里的会话）；小队的领队那里是「派队员…」（R6-8，设定带 member，消息叫它用 desk_session_start 带 setup），领队还是队员由 task/SessionThread.tsx 的 squadRole 定。",
         "会话列表的顺序（拖拽排序，2026-11-17）：Session.rank 定同一层里的先后（没有 rank 的按 createdAt 排在后面，所以新会话在最后），buildSessionTree / compareSessions 按它排，列表和 agent 的 session_tree 都跟着；保存走 PUT /api/tasks/:id/session-order → TasksFeature.orderSessions（只认同一层，用 sessionSiblings 找层，只写 rank 列、不动 updatedAt）。远程副本转给被控端 rt.order（RemoteTaskSnapshot.order，REMOTE_ORDER_SINCE），被控端的 session 推送把 rank 带回。界面：SessionTree 的 TreeLevel（拖放、Alt ↑/↓）。Focus 不跟这个顺序。",
         "新会话（2026-11-17）：任务页的「新会话」是弹窗 NewSessionDialog（名称、第一句话、模型、强度、审批、预设、MCP），远程副本用同一个；每个新会话都走 TasksFeature.startSession：名称截到 100 字，MCP 只校验这次要的（mcp.chooseFor，base {}），再把任务最近一个会话的选择垫在下面。可选的 MCP 由 GET /api/mcp/offer 给（McpFeature.offer）。",
         "选会话 / 新建会话的零件（2026-11-26，ui/src/sessionpick/）：rows.ts 列会话和任务、搜索框的规则（按任务名、会话名、项目、专题；贴「复制会话引用」、会话 id、任务编号由 protocol 的 pastedRef 认）；SearchList 是列表 + 搜索框；PlacePicker 是「建在哪」（新任务的项目、专题、任务名，或已有任务）；SessionSetup 是新会话那一套（NewSessionDialog 也用它）；SessionPicker 把「已有 / 就用现在这个 / 新开」拼起来，versions.ts 是各处的版本（转到我的会话、开这一方的主控、协作主控版）。新的用处：选一个版本或写一个 PickerVersion，useSessionPicker + SessionPickerFields 放进自己的弹窗，picker.picked() 给出 sessionId 或 NewSessionTarget（Host 的 handoff/accept 收 start）。",
