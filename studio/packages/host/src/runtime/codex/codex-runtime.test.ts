@@ -296,6 +296,16 @@ describe("CodexRuntime", () => {
     return s;
   };
 
+  it("messages sent at once to an idle session all go in: one starts the turn, the rest wait for it and are steered (R6-14)", async () => {
+    // Until a turn's turn/started is handled the session looks idle; a second turn/start then was refused by Codex
+    // ("a turn is already active": squads.test 进度摘要, under load, when the person wrote as two 结果 came in).
+    const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
+    await until(idle(s.id), "first turn");
+    const sent = await Promise.all(["one", "two", "three"].map((t) => runtime.sendMessage(s.id, t)));
+    expect(sent.filter((r) => r.mode === "start").length).toBeGreaterThanOrEqual(1);
+    await until(() => idle(s.id)() && ["one", "two", "three"].every((t) => userRows(s.id, t).length === 1 && userRows(s.id, t)[0]!.delivery === undefined), "all read", 8000);
+  });
+
   it("插话 shows at once as waiting, and settles in place when Codex reads it", async () => {
     const s = await busy(600);
     expect(await runtime.sendMessage(s.id, "after the command")).toEqual({ mode: "steer" });

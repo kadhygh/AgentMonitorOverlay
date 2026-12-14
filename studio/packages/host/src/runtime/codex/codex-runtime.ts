@@ -202,18 +202,21 @@ export class CodexRuntime extends RuntimeBase {
     this.asks.closeAsync(sessionId);
     const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     let row = again;
-    if (st.activeTurnId) {
+    // R6-14: a turn on its way counts as running — this goes into it (steered), not into a turn of its own.
+    const release = await this.startClaim(st);
+    const turnId = st.activeTurnId;
+    if (!release && turnId) {
       // Studio's row from the start; Codex echoes the id back with the message once it read it (events.ts).
       const clientId = randomUUID();
       if (row) setDelivery(row, "waiting");
       else {
         const pictures = images.map((a) => ({ id: a.id, path: a.path }));
-        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting", ...(options.by ? { by: options.by } : {}) }, { method: "user/steer", turnId: st.activeTurnId }).id;
+        row = this.appendItem(sessionId, { type: "user", text, ...(pictures.length ? { images: pictures } : {}), delivery: "waiting", ...(options.by ? { by: options.by } : {}) }, { method: "user/steer", turnId }).id;
       }
       const entry = { itemId: row, kind: "steer" as const, input };
       st.sent.set(clientId, entry);
       try {
-        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: st.activeTurnId, input, clientUserMessageId: clientId });
+        await handle.client.request("turn/steer", { threadId: session.runtimeRef!, expectedTurnId: turnId, input, clientUserMessageId: clientId });
         // An async question answered while its turn still runs: the session runs again (unless something else waits).
         if (this.store.getSession(sessionId)?.status === "awaiting-answer") this.asks.afterAnswer(sessionId);
         if (options.now) await this.sendNow(sessionId, row);
@@ -228,8 +231,19 @@ export class CodexRuntime extends RuntimeBase {
           setDelivery(row, "unsent");
           throw err;
         }
+        return this.send(sessionId, text, images, extra, options, row);
       }
     }
+    try {
+      return await this.startWith(session, handle, st, input, row, options);
+    } finally {
+      release?.();
+    }
+  }
+
+  /** send's turn/start, the session held for it (startClaim). */
+  private async startWith(session: Session, handle: CodexServerHandle, st: SessionState, input: codex.v2.UserInput[], row: Id | undefined, options: SendOptions): Promise<{ mode: "start" }> {
+    const setDelivery = (itemId: Id, delivery: UserDelivery | undefined) => this.updateItem(itemId, (it) => (it.type === "user" ? withDelivery(it, delivery) : it));
     // Its AMO tools follow its state (拉进协作, a topic, 主控, mail, loads) before the turn (plans/mcp-size.md).
     await this.reloadForAmoTools(session, handle);
     // A row shown already goes with an id, so its echo settles it rather than adding another; else the echo's row says whose it is.
@@ -241,8 +255,10 @@ export class CodexRuntime extends RuntimeBase {
     }
     // Status and the active turn come from turn/started and turn/completed: a short turn can finish before this
     // response arrives, so setting them here would leave the session stuck in "running".
+    const turnsBefore = st.turns.size;
     try {
       await handle.client.request("turn/start", { threadId: session.runtimeRef!, input, clientUserMessageId: clientId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      await this.turnShown(st, turnsBefore);
     } catch (err) {
       st.by.delete(clientId);
       if (row) {
@@ -252,6 +268,30 @@ export class CodexRuntime extends RuntimeBase {
       throw err;
     }
     return { mode: "start" };
+  }
+
+  /**
+   * One turn/start at a time per session (R6-14, 2026-12-14). Until a started turn's turn/started is handled the session
+   * looks idle (activeTurnId null), and a second turn/start then — the person's next message as two 结果 came in, under
+   * load: squads.test 进度摘要 failed 9 of 12 runs beside a full vitest — was refused by Codex: "a turn is already active".
+   * Waits for a start on its way; then null when a turn is running (steer into it), else the session is held until
+   * `release` (call it once that start's turn was seen or the start failed).
+   */
+  private async startClaim(st: SessionState): Promise<(() => void) | null> {
+    while (st.starting) await st.starting;
+    if (st.activeTurnId) return null;
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    st.starting = held;
+    return () => {
+      if (st.starting === held) st.starting = null;
+      release();
+    };
+  }
+
+  /** After turn/start's answer: its turn/started handled (usually before the answer), or a moment for it (a short turn may be over already: a new turn item). */
+  private async turnShown(st: SessionState, turnsBefore: number, ms = 2_000): Promise<void> {
+    for (const until = Date.now() + ms; !st.activeTurnId && st.turns.size === turnsBefore && Date.now() < until; ) await new Promise((r) => setTimeout(r, 10));
   }
 
   /**
@@ -301,16 +341,28 @@ export class CodexRuntime extends RuntimeBase {
     for (const [clientId, m] of rest) st.sent.set(clientId, m);
     this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, undefined) : it));
     let handle: CodexServerHandle;
+    // R6-14: held like send's start. Another turn started meanwhile (a message sent as this one ended): steered into it.
+    const release = await this.startClaim(st);
     try {
       handle = await this.handleFor(session.profileId);
-      // Its AMO tools too, as a turn send starts: a message steered as the turn that loaded a group ended went on with
-      // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
-      await this.reloadForAmoTools(session, handle);
-      await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+      if (!release) {
+        st.sent.set(firstId, first);
+        this.updateItem(first.itemId, (it) => (it.type === "user" ? withDelivery(it, "waiting") : it));
+        await handle.client.request("turn/steer", { threadId: session.runtimeRef, expectedTurnId: st.activeTurnId!, input: first.input, clientUserMessageId: firstId });
+      } else {
+        // Its AMO tools too, as a turn send starts: a message steered as the turn that loaded a group ended went on with
+        // the old list (2026-12-04, R3-9: canvas-mini-focus.spec.ts, canvas_items_post missing, 1 of 120 runs).
+        await this.reloadForAmoTools(session, handle);
+        const turnsBefore = st.turns.size;
+        await handle.client.request("turn/start", { threadId: session.runtimeRef, input: first.input, clientUserMessageId: firstId, ...this.turnOptions(session.options), ...(await this.serviceTier(session)) });
+        await this.turnShown(st, turnsBefore);
+      }
     } catch (err) {
       this.emit("log", `could not send the unread messages of ${sessionId}: ${String(err)}`);
       for (const [clientId] of left) st.sent.delete(clientId);
       return lost(0);
+    } finally {
+      release?.();
     }
     for (const [clientId, m] of rest) {
       if (st.sent.get(clientId) !== m) continue;
