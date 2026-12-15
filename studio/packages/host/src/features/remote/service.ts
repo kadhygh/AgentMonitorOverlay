@@ -14,6 +14,7 @@ import { TaskAsks, TaskRequests } from "./requests.js";
 import { RemoteCreates } from "./create.js";
 import { sendAlong, UploadInbox } from "./uploads.js";
 import { RemoteUsageCopies, RemoteUsageSender } from "./usage.js";
+import { decisionPage } from "./decisions.js";
 
 // 远程, step 1 (plans/done/remote-session.md, 2026-10-29): this computer as a device on the team server — the AMO platform's
 // login and device.json, read by the Host's team link (core/teamlink.ts since 2026-11-05) — and the devices paired with
@@ -40,6 +41,8 @@ interface StoredPair {
   name: string;
   role: "owner" | "guest";
   pairedAt: string;
+  /** Only this owner pairing, for the login on this server. Never copied by shareWith. */
+  decisionServer?: string;
 }
 
 /** With the team link's options: remote starts the link with them when nothing started it yet (tests). */
@@ -114,6 +117,9 @@ export class RemoteFeature extends Feature<RemoteUses> {
   readonly usage = new RemoteUsageCopies();
   readonly asks = new TaskAsks(this.context, (peer, kind, body, timeoutMs, offline) => this.copies.ask(peer, kind, body, timeoutMs, offline));
 
+  /** Wired by the Host: collab already reaches remote through sessions. */
+  onDecision?: (body: Record<string, unknown>) => { ok: true };
+
   constructor(host: FeatureHost<RemoteUses>) {
     super(host);
     // 撤回 (R3-5, 2026-12-03): a device takes back a waiting message of the person's in a granted task's session. Said
@@ -125,6 +131,9 @@ export class RemoteFeature extends Feature<RemoteUses> {
     try {
       this.grants.onHostEvent(e);
       this.creates.onHostEvent(e);
+      if (e.type === "decision.upserted") {
+        for (const p of this.pairs()) if (this.sharesDecisions(p)) this.grants.push(p, { type: "decisions", on: true });
+      }
     } catch (err) {
       console.log(`remote: ${String(err)}`);
     }
@@ -303,6 +312,11 @@ export class RemoteFeature extends Feature<RemoteUses> {
       return;
     }
     const reply = (answer: Answer) => this.link?.send({ type: "relay", to: f.from, id: `r_${f.id}`.slice(0, 64), kind: answer.kind, re: f.id, body: answer.body });
+    // Recheck before command deduplication. Never retain the contents of open cards in the replay log.
+    if (f.kind === REMOTE_KINDS.decisions || f.kind === REMOTE_KINDS.decisionAnswer) {
+      if (!this.decisionShare(f.from)) return void reply({ kind: "error", body: { code: "read_only", message: "这台电脑没有向你开放决策卡" } });
+      if (f.kind === REMOTE_KINDS.decisions) return void this.answerFrame(f).then(reply);
+    }
     const before = this.answered.get(f.from, f.id);
     if (before) return void reply(before);
     const key = `${f.from.account}\n${f.from.device}\n${f.id}`;
@@ -333,6 +347,8 @@ export class RemoteFeature extends Feature<RemoteUses> {
         return failed(err);
       }
     };
+    if (f.kind === REMOTE_KINDS.decisions) return said(() => decisionPage(this.store, body.after));
+    if (f.kind === REMOTE_KINDS.decisionAnswer && this.onDecision) return said(() => this.onDecision!(body));
     // 远程创建 (2026-10-29): what the device may pick, and the task made here now.
     if (f.kind === REMOTE_KINDS.catalog) return said(() => this.creates.serveCatalog(f.from));
     if (f.kind === REMOTE_KINDS.createTemplates) return said(() => ({ templates: this.creates.templates(f.from, body.workspaceId) }));
@@ -344,7 +360,11 @@ export class RemoteFeature extends Feature<RemoteUses> {
     if (f.kind === REMOTE_KINDS.withdraw) return said(() => (this.taskRequests.withdraw(f.from, body.requestId), { ok: true }));
     if (f.kind === REMOTE_KINDS.list) {
       const answer = await this.grants.serve(f.from, f.kind, f.body);
-      if (answer.kind === REMOTE_KINDS.ok) (answer.body as RemoteListAnswer).requests = this.taskRequests.of(f.from);
+      if (answer.kind === REMOTE_KINDS.ok) {
+        const list = answer.body as RemoteListAnswer;
+        list.requests = this.taskRequests.of(f.from);
+        list.decisionShare = this.decisionShare(f.from);
+      }
       return answer;
     }
     if (f.kind.startsWith("rt.")) return this.grants.serve(f.from, f.kind, f.body);
@@ -520,7 +540,8 @@ export class RemoteFeature extends Feature<RemoteUses> {
     const online = connection.state === "online";
     const peers: RemotePeer[] = this.pairs().map((p) => {
       const pr = this.presence.get(`${p.account}\n${p.device}`);
-      return { ...p, online: online ? (pr?.online ?? false) : null, lastSeen: pr?.lastSeen ? iso(pr.lastSeen) : null };
+      const { decisionServer, ...peer } = p;
+      return { ...peer, ...(decisionServer && this.sharesDecisions(p) ? { decisionShare: true } : {}), online: online ? (pr?.online ?? false) : null, lastSeen: pr?.lastSeen ? iso(pr.lastSeen) : null };
     });
     const incoming: RemoteIncomingRequest[] = this.incoming.map((r) => ({ id: r.id, account: r.from.account, device: r.from.device, name: r.from.name, createdAt: iso(r.createdAt), expiresAt: iso(r.expiresAt) }));
     const outgoing: RemoteOutgoingRequest[] = this.outgoing.map((r) => ({ id: r.id, to: r.to, ...(r.toDevice ? { toDevice: { device: r.toDevice.device, name: r.toDevice.name } } : {}), state: r.state === "refused" ? "refused" : "pending", answeredBy: r.answeredBy?.name ?? null, createdAt: iso(r.createdAt), expiresAt: iso(r.expiresAt) }));
@@ -707,6 +728,29 @@ export class RemoteFeature extends Feature<RemoteUses> {
     if (!p) throw new HostError("not_found", "没有和这台设备配对（要这台电脑允许过它）");
     if (this.account && p.account === this.account.name) throw new HostError("bad_request", "同一个账号的设备默认就能看额度，不用设置");
     this.usageOut.setShared(to, on);
+    this.changed();
+    return this.state();
+  }
+
+  private sharesDecisions(p: StoredPair): boolean {
+    const a = this.account;
+    return !!a && p.role === "owner" && p.account === a.name && p.decisionServer === a.server;
+  }
+
+  private decisionShare(peer: DeviceRef): boolean {
+    return this.pairs().some((p) => same(p, peer) && this.sharesDecisions(p));
+  }
+
+  setDecisionShare(peer: DeviceRef, on: boolean): RemoteState {
+    const account = this.account;
+    if (!account || peer.account !== account.name) throw new HostError("bad_request", "只能给同账号的设备开放决策卡");
+    const pairs = this.pairs();
+    const p = pairs.find((x) => x.role === "owner" && same(x, peer));
+    if (!p) throw new HostError("not_found", "这台电脑没有允许过该设备配对");
+    if (on) p.decisionServer = account.server;
+    else delete p.decisionServer;
+    this.savePairs(pairs);
+    this.grants.push(p, { type: "decisions", on });
     this.changed();
     return this.state();
   }

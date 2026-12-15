@@ -79,6 +79,7 @@ class StudioRepository(private val platform: Platform) {
     private var closed = false
     private data class Pending(val peer: String, val result: CompletableDeferred<JSONObject>)
     private val pending = mutableMapOf<String, Pending>()
+    private val decisionReads = mutableMapOf<String, Job>()
     /** rt.task answers by task key (peer/task). */
     private val snapshots = mutableMapOf<String, JSONObject>()
     /** Session histories in memory by peer/session; read from the cache when first opened. */
@@ -192,6 +193,7 @@ class StudioRepository(private val platform: Platform) {
     fun refresh(force: Boolean = false) = launch {
         refreshDevices()
         if (state.value.connected && (force || now() - lastSync > 15_000)) syncAll()
+        else if (state.value.connected) state.value.peers.filter { it.role == "guest" && it.online && it.identity in state.value.decisions }.forEach { refreshDecisions(it, true) }
     }
     fun requestPair(account: String, device: String? = null) = launch {
         val a = state.value.account ?: error("请先登录")
@@ -225,13 +227,15 @@ class StudioRepository(private val platform: Platform) {
         val online = http(a.server, a.key, "/api/devices/online$query").objects("devices").map { Peer(a.name, it.str("device"), it.str("name"), true) }
         val requests = http(a.server, a.key, "/api/devices/pair$query").objects("outgoing")
         if (epoch != generation || state.value.account != a) return
+        val available = pairs.filter { it.online && it.role == "guest" && it.account == a.name }.map { it.identity }.toSet()
+        for (id in decisionReads.keys - available) decisionReads.remove(id)?.cancel()
         val wasOnline = state.value.peers.filter { it.online }.map { it.identity }.toSet()
         update { s ->
             fun refreshed(t: RemoteTask): RemoteTask = t.copy(peer = pairs.find { it.identity == t.peer.identity } ?: t.peer.copy(online = false), revoked = t.revoked || pairs.none { it.identity == t.peer.identity })
             val guests = pairs.filter { it.role == "guest" }
             // One computer: it is the one new tasks go to, without picking it first.
             val selected = pairs.find { it.identity == s.selectedPeer?.identity } ?: guests.singleOrNull()
-            s.copy(peers = pairs, onlineDevices = online, pairing = requests, selectedPeer = selected, tasks = s.tasks.map(::refreshed), selectedTask = s.selectedTask?.let(::refreshed), message = if (s.message == "配对请求已发送，请在电脑上确认" && requests.none { it.str("state") == "pending" }) null else s.message)
+            s.copy(peers = pairs, decisions = s.decisions.filterKeys { it in available }, onlineDevices = online, pairing = requests, selectedPeer = selected, tasks = s.tasks.map(::refreshed), selectedTask = s.selectedTask?.let(::refreshed), message = if (s.message == "配对请求已发送，请在电脑上确认" && requests.none { it.str("state") == "pending" }) null else s.message)
         }
         // A computer that came online: what it granted may have changed meanwhile.
         if (state.value.connected && state.value.peers.any { it.online && it.role == "guest" && it.identity !in wasOnline }) syncAll()
@@ -239,11 +243,12 @@ class StudioRepository(private val platform: Platform) {
     }
     private fun disconnect() {
         generation++; retryJob?.cancel(); socketJob?.cancel(); socketJob = null; socket?.cancel(); socket = null; syncJob = null
+        decisionReads.values.forEach { it.cancel() }; decisionReads.clear()
         // Completing a deferred can resume its command immediately on Main.immediate; detach before callbacks run.
         val abandoned = pending.values.toList()
         pending.clear()
         abandoned.forEach { it.result.completeExceptionally(IllegalStateException("连接断了，结果未确认；请先同步状态再决定是否重试")) }
-        update { it.copy(connected = false, connecting = false, loadingItems = false) }
+        update { it.copy(connected = false, connecting = false, loadingItems = false, decisions = emptyMap()) }
     }
     private fun connect() {
         val a = state.value.account ?: return
@@ -347,6 +352,7 @@ class StudioRepository(private val platform: Platform) {
             if (epoch != generation) return
             try {
                 val list = command(peer, "rt.list")
+                refreshDecisions(peer, list.optBoolean("decisionShare"))
                 val ids = list.objects("tasks").map { it.str("taskId") }.toSet()
                 update { s -> s.copy(
                     tasks = s.tasks.map { if (it.peer.identity == peer.identity && it.id !in ids) it.copy(revoked = true) else it },
@@ -498,9 +504,45 @@ class StudioRepository(private val platform: Platform) {
     fun answer(item: JSONObject, reply: JSONObject) = sessionCommand("rt.answer", JSONObject().put("itemId", item.str("id")).put("reply", reply))
     fun interrupt() = sessionCommand("rt.interrupt")
 
+    // A newer push supersedes even a multi-page read in progress. Only the current read can publish its result.
+    private fun refreshDecisions(peer: Peer, on: Boolean) {
+        val id = peer.identity
+        decisionReads.remove(id)?.cancel()
+        if (!on || state.value.account?.name != peer.account || state.value.peers.none { it.identity == id && it.online && it.role == "guest" }) {
+            update { it.copy(decisions = it.decisions - id) }
+            return
+        }
+        decisionReads[id] = launch {
+            try {
+                val cards = readDecisions(peer) { command(peer, "rt.decisions", it) }
+                update { it.copy(decisions = it.decisions + (id to cards)) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                update { it.copy(decisions = it.decisions - id) }
+                throw e
+            }
+        }
+    }
+
+    internal fun respond(card: RemoteDecision, action: String, answers: List<String>, reason: String) = mutate {
+        val peer = card.peer
+        val id = peer.identity
+        val epoch = generation
+        check(state.value.decisions[id]?.contains(card) == true) { "卡片已变化，请刷新" }
+        try {
+            command(peer, "rt.decision-answer", card.reply(action, answers, reason))
+            update { s -> s.copy(decisions = s.decisions.mapValues { (key, cards) -> if (key == id) cards.filterNot { it.id == card.id } else cards }) }
+        } catch (e: Exception) {
+            // The answer may already have arrived. Only repeat the read, never the write.
+            if (epoch == generation && id in state.value.decisions) refreshDecisions(peer, true)
+            throw e
+        }
+    }
+
     private fun push(peer: Peer, body: JSONObject) {
         val task = state.value.selectedTask
         when (body.str("type")) {
+            "decisions" -> refreshDecisions(peer, body.optBoolean("on"))
             "revoked" -> update { s -> s.copy(tasks = s.tasks.map { if (it.id == body.str("taskId") && it.peer.identity == peer.identity) it.copy(revoked = true) else it }, selectedTask = s.selectedTask?.let { if (it.id == body.str("taskId") && it.peer.identity == peer.identity) it.copy(revoked = true) else it }, message = body.str("reason", "任务授权已撤回")).also { markTasks() } }
             "granted" -> launch { fetchTask(peer, body.str("taskId")) }
             "request" -> {

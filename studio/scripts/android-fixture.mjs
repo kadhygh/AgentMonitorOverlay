@@ -161,6 +161,7 @@ try {
   await until(() => store.listItems(session.id), items => items.some(i => i.type === 'agent' && i.markdown?.includes(realDxx ? 'ANDROID-DXX-OK' : 'FAKE: Android fixture ready')), 'initial model reply', realDxx ? 180000 : 15000);
   const long = seedLong ? seedLongTask(service, store, project.id, profiles[0].id) : null;
   const granted = new Set();
+  let decisionId;
   let pairing = false;
   timer = setInterval(async () => {
     if (pairing || closing) return; pairing = true;
@@ -183,7 +184,20 @@ try {
       const body = raw ? JSON.parse(raw) : {};
       if (path === '/shutdown') { res.end('{"ok":true}'); setTimeout(() => void close().finally(() => process.exit(0)), 50); return; }
       if (path === '/reconnect') { await service.remote.setEnabled(false); setTimeout(() => void service.remote.setEnabled(true), 1200); }
-      else if (path === '/revoke' || path === '/regrant') {
+      else if (path === '/decision' || path === '/decision-check') {
+        if (realDxx) throw new Error('Synthetic controls require mock mode');
+        const on = path === '/decision';
+        for (const peer of service.remote.state().peers.filter(p => p.account === account && p.role === 'owner')) service.remote.setDecisionShare(peer, on);
+        if (on) {
+          decisionId = service.collab.requestDecisionFromSession(session.id, '确认下一步', [], undefined, [
+            { text: '先验证哪一端？', detail: '两端共用同一份代码，先选一端检查界面。', options: ['iOS', 'Android'], recommend: 'iOS' },
+            { text: '还要关注什么？' },
+          ]).id;
+        } else {
+          const decision = store.getDecision(decisionId);
+          if (decision?.state !== 'answered' || decision.answers?.join('/') !== 'iOS/窄屏') throw new Error('Unexpected decision');
+        }
+      } else if (path === '/revoke' || path === '/regrant') {
         for (const peer of service.remote.state().peers.filter(p => p.account === account && p.role === 'owner')) {
           if (path === '/revoke') service.remote.revoke(task.id, peer); else service.remote.grant(task.id, peer);
         }

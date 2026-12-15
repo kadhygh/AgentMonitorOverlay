@@ -156,11 +156,20 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await expect(cardB.getByTestId("remote-usage-share-box")).toBeDisabled();
   await expect(cardC.getByTestId("remote-usage-share")).toContainText("它的远程任务页上会显示这台电脑已经读到的 Claude / GPT 额度和渠道余额");
   await expect(cardC.getByTestId("remote-usage-share-box")).not.toBeChecked();
+  const decisions = cardB.getByTestId("remote-decision-share");
+  await expect(cardC.getByTestId("remote-decision-share")).toHaveCount(0);
+  await expect(decisions).not.toBeChecked();
+  await decisions.check();
+  await expect(decisions).toBeChecked();
+  await expect.poll(async () => (await a.api<RemoteState>("GET", "/api/remote")).peers.find((p) => p.account === "我" && p.role === "owner")?.decisionShare).toBe(true);
   await cardC.scrollIntoViewIfNeeded();
   await screenshot(a.app, "studio", "remote-usage-share", a.page);
   await theme(a.page, "dark");
+  await a.page.waitForTimeout(200);
   await screenshot(a.app, "studio", "remote-usage-share-dark", a.page);
   await theme(a.page, "light");
+  await decisions.uncheck();
+  await expect(decisions).not.toBeChecked();
   await new Promise((r) => setTimeout(r, 500));
   expect((await c.api<RemoteState>("GET", "/api/remote")).usage ?? []).toEqual([]);
 

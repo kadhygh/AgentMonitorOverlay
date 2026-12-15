@@ -635,7 +635,7 @@ ${taskId}`, ask, () => answerView({ host: this.ctx.host, task, root }, ask)));
 
   // ---- what A tells the devices unasked
 
-  private push(g: RemoteGrant, body: RemotePush): void {
+  push(g: DeviceRef, body: RemotePush): void {
     const link = this.ctx.link();
     // Nobody to tell while the device is away: it asks for everything again when it is back.
     if (!link || link.state !== "online" || !this.ctx.peer(g)?.online) return;

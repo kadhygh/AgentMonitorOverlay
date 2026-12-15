@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 fun StudioUi(state: StudioState, repo: StudioRepository) {
     val stack = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf("home") }
     var sheet by rememberSaveable { mutableStateOf("") }
+    var decisionKey by remember { mutableStateOf<String?>(null) }
     var handledSession by rememberSaveable { mutableStateOf(state.selectedSession?.id) }
     var resumed by rememberSaveable { mutableStateOf(false) }
     fun go(page: String) { if (stack.lastOrNull() != page) stack.add(page) }
@@ -65,6 +66,8 @@ fun StudioUi(state: StudioState, repo: StudioRepository) {
     }
     @OptIn(ExperimentalComposeUiApi::class)
     BackHandler(state.file != null || state.fileLoading != null || sheet.isNotEmpty() || stack.size > 1) { back() }
+    val card = if (page == "decision") state.decisions.values.asSequence().flatten().find { it.key == decisionKey } else null
+    LaunchedEffect(page, card == null) { if (page == "decision" && card == null) back() }
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().safeDrawingPadding()) {
             Column(Modifier.fillMaxSize()) {
@@ -72,9 +75,10 @@ fun StudioUi(state: StudioState, repo: StudioRepository) {
                     state.account == null -> Login(state, repo)
                     state.file != null -> { TopBar(state.file.name, state.file.path.takeIf { it != state.file.name }, back = repo::closeFile); Box(Modifier.weight(1f)) { FileViewer(state.file) { repo.openFile(it) } } }
                     page == "settings" -> Settings(state, repo) { back() }
+                    card != null -> key(card.key, card.revision) { DecisionScreen(card, state.busy, ::back) { action, answers, reason -> repo.respond(card, action, answers, reason) } }
                     page == "chat" && state.selectedSession != null -> ChatScreen(state, repo, back = { back() }, newSession = { sheet = "session" }, openTask = { back() })
                     (page == "task" || page == "chat") && state.selectedTask != null -> TaskPage(state, repo, back = { stack.clear(); stack.add("home"); repo.leaveTask() }) { sheet = "session" }
-                    else -> Home(state, repo, settings = { go("settings") }, create = { sheet = "task" }, open = { task, session -> repo.selectTask(task); if (session != null) repo.selectSession(session) else go("task") })
+                    else -> Home(state, repo, settings = { go("settings") }, create = { sheet = "task" }, decide = { decisionKey = it.key; go("decision") }, open = { task, session -> repo.selectTask(task); if (session != null) repo.selectSession(session) else go("task") })
                 }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.TopCenter))
@@ -102,9 +106,12 @@ private fun taskTone(t: RemoteTask): Tone {
     }
 }
 
-@Composable private fun Home(state: StudioState, repo: StudioRepository, settings: () -> Unit, create: () -> Unit, open: (RemoteTask, RemoteSession?) -> Unit) {
+@Composable private fun Home(state: StudioState, repo: StudioRepository, settings: () -> Unit, create: () -> Unit, decide: (RemoteDecision) -> Unit, open: (RemoteTask, RemoteSession?) -> Unit) {
     val computers = state.peers.filter { it.role == "guest" }
     var filter by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(computers) { if (computers.none { it.identity == filter }) filter = "" }
+    val inbox = state.decisions.filterKeys { filter.isEmpty() || it == filter }
+    val cards = inbox.values.flatten().sortedBy { it.revision }
     val shown = state.tasks.filter { filter.isEmpty() || it.peer.identity == filter }.sortedByDescending { it.activeAt }
     val waiting = shown.filterNot { it.revoked }.flatMap { t -> t.sessions.filter { !it.archived && needsYou(it.state) }.map { t to it } }.sortedByDescending { it.second.updatedAt }
     val subtitle = when {
@@ -125,8 +132,13 @@ private fun taskTone(t: RemoteTask): Tone {
                         computers.forEach { p -> Chip(p.name, filter == p.identity, if (p.online) Tone.Running else Tone.Quiet) { filter = p.identity; repo.selectPeer(p) } }
                     }
                 }
-                if (waiting.isNotEmpty()) {
-                    item("waiting-head") { SectionHeader("等你处理 · ${waiting.size}") }
+                if (waiting.isNotEmpty() || inbox.isNotEmpty()) {
+                    item("waiting-head") { SectionHeader("等你处理 · ${waiting.size + cards.size}") }
+                    if (waiting.isEmpty() && cards.isEmpty()) item("caught-up") { Empty("暂时没有待处理的卡片") }
+                    items(cards, key = { "decision-${it.key}" }) { card ->
+                        val kind = if (card.notice) "知会" else if (card.questions.size > 1) "${card.questions.size} 个问题" else "等你决定"
+                        ListRow(card.questions.first().text, "$kind · ${card.peer.name} · ${card.source}", if (card.notice) Tone.Quiet else Tone.Attention, shortTime(card.revision), tag = "decision-row", highlight = !card.notice) { decide(card) }
+                    }
                     items(waiting, key = { "w-" + it.first.key + "/" + it.second.id }) { (t, s) -> ListRow(s.title.ifBlank { "未命名会话" }, "${sessionStatusLabel(s.state)} · ${t.title}", Tone.Attention, shortTime(s.updatedAt), tag = "attention-row", highlight = true) { open(t, s) } }
                 }
                 item("tasks-head") { SectionHeader(if (shown.isEmpty()) "任务" else "任务 · ${shown.size}") }

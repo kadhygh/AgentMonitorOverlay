@@ -180,6 +180,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.collab.watchPending();
     this.sessions.watchReports();
     this.collab.watchAnswers();
+    this.remote.onDecision = (body) => this.collab.respondToDecision(body);
     this.tasks.watchColumns();
     this.titles.watchFirstTurns();
     this.permissions.watch();

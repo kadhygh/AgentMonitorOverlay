@@ -6,9 +6,9 @@
 
 为了出 iOS 版（`../plans/ios.md`），工程从 `studio/android` 改名为 `studio/mobile`，改成 Kotlin Multiplatform：
 
-- `shared/`：协议、数据层和全部 Compose 界面（KMP 模块，Compose Multiplatform 1.11.1；Android 上用的仍是 androidx compose 1.11.x / material3 1.4.0）。现在代码还都在 `src/androidMain`，之后一步步挪进 `commonMain`，再加 iOS。
+- `shared/`：协议、数据层和全部 Compose 界面（KMP 模块，Compose Multiplatform 1.11.1；Android 上用的仍是 androidx compose 1.11.x / material3 1.4.0）。两端共用 `src/commonMain`，各自的平台适配在 `androidMain` 和 `iosMain`。
 - `app/`：Android 外壳，只有 `MainActivity`、Manifest、图标和样式；applicationId、版本号、APK 路径和以前一样。
-- `iosApp/`（以后）：Xcode 工程，在 Mac 上编。
+- `iosApp/`：Xcode 工程，在 Mac 上编。
 
 ## 构建
 
@@ -31,6 +31,7 @@ Windows 在本目录执行：
 2. 手机填写可达的团队服务器地址，登录自己的账号；从同账号在线设备列表选择电脑申请配对。
 3. 在电脑确认配对；手机进入设备的任务页，新建任务，或打开电脑已授权的任务。
 4. 在会话内收发消息、处理审批与提问、打开模型回复里的文件链接。切到后台不会停止电脑的任务；回到应用后同步状态。
+5. 决策卡：电脑「远程」里，在同账号、已配对的这台手机上打开「让它查看和回答所有决策卡」（默认关）。打开 App 在工作台「等你处理」里看小队和普通任务的待答卡、知会。这个开关也包括没有单独授权的任务，但不开放它们的会话和文件。没有系统通知；卡片不写进手机缓存。
 
 Wi-Fi 地址和 Tailscale IP/MagicDNS 地址均可填写。两端必须连接同一团队服务器；Tailscale 不代替 AMO 的登录和配对。推荐稳定的服务器地址，避免将同一服务的地址别名当成可自动迁移的账号空间。
 

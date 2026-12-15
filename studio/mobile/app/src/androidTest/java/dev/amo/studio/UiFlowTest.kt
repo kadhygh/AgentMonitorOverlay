@@ -19,6 +19,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONTokener
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
@@ -105,21 +108,25 @@ class UiFlowTest {
         }
         // A semantic node can survive while SurfaceFlinger still displays the old
         // orientation. Wait for the new window's frames and settled accessibility.
-        val drawn = CountDownLatch(1)
-        instrumentation.runOnMainSync { val decor = compose.activity.window.decorView; decor.postInvalidateOnAnimation(); decor.postOnAnimation { decor.postOnAnimation { drawn.countDown() } } }
-        assertTrue("Rotated window produced frames", drawn.await(10, TimeUnit.SECONDS))
-        instrumentation.uiAutomation.waitForIdle(500, 10_000)
-        compose.waitForIdle()
+        awaitFrames()
         waitFor(hasTestTag("chat-input"))
         compose.onNodeWithTag("chat-input").assertIsDisplayed()
         compose.onNodeWithTag("chat-send").assertIsDisplayed()
         phase("rotation ready: $expected")
     }
 
+    private fun awaitFrames() {
+        val drawn = CountDownLatch(1)
+        instrumentation.runOnMainSync { val decor = compose.activity.window.decorView; decor.postInvalidateOnAnimation(); decor.postOnAnimation { decor.postOnAnimation { drawn.countDown() } } }
+        assertTrue("Window produced frames", drawn.await(10, TimeUnit.SECONDS))
+        instrumentation.uiAutomation.waitForIdle(500, 10_000)
+        compose.waitForIdle()
+    }
+
     private fun back() { compose.onNodeWithTag("back").performClick(); compose.waitForIdle() }
     private fun pressBack() { instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK); compose.waitForIdle() }
 
-    @Test fun loginPairCreateChatViewAndThemes() {
+    private fun loginAndPair(): JSONObject {
         val descriptor = instrumentation.uiAutomation.executeShellCommand("cat /data/local/tmp/amo-android-test.json")
         val credentials = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { JSONObject(it.readText()) }
         compose.waitUntil(60_000) { exists(hasTestTag("login-server")) || exists(hasTestTag("settings")) || exists(hasTestTag("back")) }
@@ -150,6 +157,35 @@ class UiFlowTest {
         phase("waiting for paired fixture host online")
         waitFor(online)
         waitFor(hasTestTag("task-row"))
+        return credentials
+    }
+
+    @Test fun answerDecision() {
+        val control = loginAndPair().getString("control").trimEnd('/')
+        val client = OkHttpClient()
+        fun post(path: String) {
+            client.newCall(Request.Builder().url(control + path).post("{}".toRequestBody()).build()).execute().use { check(it.isSuccessful) { "$path failed (${it.code})" } }
+        }
+        post("/decision")
+        waitFor(hasTestTag("decision-row"))
+        // Semantics can be ready a frame before takeScreenshot sees the newly pushed card.
+        compose.onNodeWithTag("decision-row").assertIsDisplayed()
+        awaitFrames()
+        screenshot("decision-list")
+        compose.onNodeWithTag("decision-row").performClick()
+        compose.onNodeWithTag("decision-send").assertIsNotEnabled()
+        compose.onNodeWithText("iOS（建议）").performClick()
+        fill("decision-text-1", "窄屏")
+        hideKeyboard()
+        screenshot("decision-reply")
+        compose.onNodeWithTag("decision-send").performScrollTo().performClick()
+        waitFor(hasText("暂时没有待处理的卡片"))
+        post("/decision-check")
+        compose.waitUntil(15_000) { !exists(hasText("暂时没有待处理的卡片")) }
+    }
+
+    @Test fun loginPairCreateChatViewAndThemes() {
+        loginAndPair()
         screenshot("home-light")
         waitEnabled("task-create")
         compose.onNodeWithTag("task-create").performClick()

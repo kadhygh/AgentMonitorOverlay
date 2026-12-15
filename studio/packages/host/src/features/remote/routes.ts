@@ -36,6 +36,11 @@ export function remoteRoutes(service: HostService): Route[] {
     // 远程创建 (2026-10-29): 远端允许的项目 on A; on B, a paired device's catalog and creating a task on it.
     route("PUT /api/remote/allowed-projects", ({ body }) => service.remote.setAllowedProjects(body)),
     route("PUT /api/remote/security", ({ body }) => service.remote.setSecurity(body)),
+    route("PUT /api/remote/decision-share", ({ body }) => {
+      const on = obj(body).on;
+      if (typeof on !== "boolean") throw new HostError("bad_request", "on must be true or false");
+      return service.remote.setDecisionShare(peer(body), on);
+    }),
     route("PUT /api/remote/usage-share", ({ body }) => {
       const on = obj(body).on;
       if (typeof on !== "boolean") throw new HostError("bad_request", "on must be true or false");

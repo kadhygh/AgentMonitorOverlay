@@ -260,14 +260,15 @@
     {
       "id": "studio.collab",
       "label": "进度、交接、邮件、等你决定、清单",
-      "aliases": ["collab", "CollabFeature", "mailbox", "邮件", "decision_request", "等你决定", "handoff_submit", "checklist", "task_note_add"],
+      "aliases": ["collab", "CollabFeature", "mailbox", "邮件", "decision_request", "决策卡", "等你决定", "handoff_submit", "checklist", "task_note_add"],
       "category": "host",
       "purpose": "任务之间、agent 和人之间的协作数据：进度备注、交接、邮件（mailbox_*）、要人拍板的问题（等你决定）、任务清单。",
       "anchors": [
         { "label": "CollabFeature", "path": "studio/packages/host/src/features/collab/service.ts", "anchor": "export class CollabFeature" },
+        { "label": "手机答决策卡：先核对问题有没有改，再走本机的回答、不答或知道了", "path": "studio/packages/host/src/features/collab/service.ts", "anchor": "respondToDecision(" },
         { "label": "给 agent 的工具", "path": "studio/packages/host/src/features/collab/mcp.ts", "anchor": "decision_request" }
       ],
-      "related": ["studio.tasks", "studio.relays", "studio.sessions"],
+      "related": ["studio.tasks", "studio.relays", "studio.sessions", "tool.mobile"],
       "next": ["studio/plans/done/stage-5.md"]
     },
     {

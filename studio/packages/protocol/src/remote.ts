@@ -3,7 +3,7 @@
 // Needs the AMO platform's login (%APPDATA%\AMO\account.json): Studio has no login of its own.
 
 import type { ApprovalDecision } from "./api.js";
-import type { AccountUsage, Id, MessageSender, Session, SessionItem, SessionRuntime, TaskColumn, Timestamp } from "./entities.js";
+import type { AccountUsage, DecisionQuestion, Id, MessageSender, Session, SessionItem, SessionRuntime, TaskColumn, Timestamp } from "./entities.js";
 import type { ChannelBalance } from "./channels.js";
 import type { QuestionReply } from "./questions.js";
 import type { McpChoices, McpOffer, McpOfferEntry } from "./mcp.js";
@@ -40,6 +40,8 @@ export interface RemotePeer {
   /** "owner": this computer allowed it (it may reach this one); "guest": it allowed this computer. */
   role: "owner" | "guest";
   pairedAt: Timestamp;
+  /** Explicitly granted to this particular controller, never inherited from another device. */
+  decisionShare?: boolean;
   /** null: not known (this computer is not connected to the server). */
   online: boolean | null;
   /** When it was last connected, as far as the server knows; null when it has not seen it. */
@@ -290,6 +292,8 @@ export function remoteHeldTasks(state: Pick<RemoteState, "grants" | "peers"> | n
 export const REMOTE_KINDS = {
   /** B → A: which of A's tasks are granted to B. → RemoteListAnswer */
   list: "rt.list",
+  decisions: "rt.decisions",
+  decisionAnswer: "rt.decision-answer",
   /** B → A: one granted task with its sessions. {taskId} → RemoteTaskSnapshot */
   task: "rt.task",
   /** B → A: a session's items after `since` (its last seq), in pieces. {sessionId, since} → RemoteItemsAnswer */
@@ -446,8 +450,24 @@ export interface RemoteTaskSnapshot {
 
 export interface RemoteListAnswer {
   tasks: Array<{ taskId: Id; grantedAt: Timestamp }>;
+  /** Missing on older computers. Independent of task grants. */
+  decisionShare?: boolean;
   /** Step 4: the asking device's requests as A has them (an older A leaves it out). */
   requests?: RemoteTaskRequest[];
+}
+
+/** Open cards only. No conversation, task paths or delivery metadata. */
+export interface RemoteDecision {
+  id: Id;
+  revision: Timestamp;
+  source: string;
+  questions: DecisionQuestion[];
+  notice: boolean;
+}
+
+export interface RemoteDecisionPage {
+  cards: RemoteDecision[];
+  after?: Id;
 }
 
 export interface RemoteItemsAnswer {
@@ -504,6 +524,8 @@ export interface RemoteForkAsk {
 /** What each command carries. */
 export interface RemoteCommandBodies {
   "rt.list": Record<string, never>;
+  "rt.decisions": { after?: Id };
+  "rt.decision-answer": { id: Id; revision: Timestamp } & ({ action: "answer"; answers: string[] } | { action: "decline"; reason?: string } | { action: "seen" });
   "rt.task": { taskId: Id };
   "rt.items": { sessionId: Id; since: number };
   /** `by` (R4-27): whose word it is when not the person's; absent: theirs (or an older B). */
@@ -530,6 +552,7 @@ export interface RemoteCommandBodies {
 
 /** A → B, unasked. B checks seq: a gap (or anything it cannot place) makes it ask for what it missed. */
 export type RemotePush =
+  | { type: "decisions"; on: boolean }
   /** A granted B a task: B asks for it (rt.task). */
   | { type: "granted"; taskId: Id; grantedAt: Timestamp }
   | { type: "revoked"; taskId: Id; reason: string }
@@ -959,6 +982,7 @@ export interface RemoteRoutes {
   "PUT /api/remote/security": { req: RemoteSecurity; res: RemoteState };
   /** 远程额度 (2026-11-06), on A: whether a paired device of another account sees this computer's quota (off: it is cleared there at once). */
   "PUT /api/remote/usage-share": { req: { account: string; device: string; on: boolean }; res: RemoteState };
+  "PUT /api/remote/decision-share": { req: { account: string; device: string; on: boolean }; res: RemoteState };
   /** 远程创建, on B: what a paired device (one that allowed this computer) lets this computer pick creating a task there. `?account=&device=` */
   "GET /api/remote/catalog": { req: void; res: RemoteCatalog };
   /** 远程创建, on B (问题 #1): the device's templates for a task created there in that project (rt.createTemplates). `?account=&device=&workspace=` (no workspace: the common folder) */

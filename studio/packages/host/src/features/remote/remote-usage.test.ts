@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { remoteProfileId, type AccountUsage, type ChannelBalance, type ModelProfile, type RemoteState } from "@amo-studio/protocol";
+import { remoteProfileId, type AccountUsage, type ChannelBalance, type ModelProfile, type RemoteDecisionPage, type RemoteListAnswer, type RemoteState } from "@amo-studio/protocol";
 import { saveAccount, type Protector } from "@amo-studio/account";
 import { RelayStore, startRelayServer } from "@amo-studio/relay";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -94,6 +94,69 @@ async function three() {
 }
 
 const read = (at: string | null, used = 62): AccountUsage => ({ profileId: "p", label: "P", windows: [{ label: "5 小时", usedPercent: used, resetsAt: null }], note: null, updatedAt: at });
+
+describe("决策卡按设备授权（R6-17）", () => {
+  it("only the chosen controller gets cards and invalidations, even without task grants", async () => {
+    const { a, b, c, aDevice, toB, toC } = await three();
+    const toA = { account: toB.account, device: aDevice };
+    const list = () => b.remote.copies.ask<RemoteListAnswer>(toA, "rt.list", {});
+    const read = () => b.remote.copies.ask<RemoteDecisionPage>(toA, "rt.decisions", {});
+    const pushes = vi.spyOn(b.remote.copies, "apply");
+    const other = vi.spyOn(c.remote.copies, "apply");
+    expect(await list()).toMatchObject({ tasks: [], decisionShare: false });
+    await expect(read()).rejects.toThrow("没有向你开放");
+    expect(() => b.remote.setDecisionShare(toA, true)).toThrow("没有允许");
+    expect(() => a.remote.setDecisionShare(toC, true)).toThrow("同账号");
+    a.remote.setDecisionShare(toB, true);
+    expect(await list()).toMatchObject({ tasks: [], decisionShare: true });
+    await expect(c.remote.copies.ask(toA, "rt.decisions", {})).rejects.toThrow("没有向你开放");
+    const { session } = await a.service.tasks.createTask({ title: "未授权的任务", firstSession: { profileId: "p", text: "第一句" } });
+    const d = a.service.collab.requestDecisionFromSession(session!.id, "选一个", ["甲", "乙"]);
+    const post = (revision: string) => b.remote.copies.ask(toA, "rt.decision-answer", { id: d.id, revision, action: "answer", answers: ["乙"] });
+    expect((await read()).cards).toEqual([{ id: d.id, revision: d.createdAt, source: "未授权的任务", notice: false, questions: [{ text: "选一个", options: ["甲", "乙"] }] }]);
+    expect(pushes.mock.calls.filter(([, body]) => (body as { type: string }).type === "decisions")).toHaveLength(2);
+    expect(other).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "decisions" }));
+    await expect(b.remote.copies.ask(toA, "rt.items", { sessionId: session!.id, since: 0 })).rejects.toThrow();
+    const edited = a.service.collab.editDecision(d.id, "换一题", []);
+    await expect(post(d.createdAt)).rejects.toThrow("已修改");
+    await expect(post(edited.editedAt!)).resolves.toEqual({ ok: true });
+    expect(a.store.getDecision(d.id)?.answer).toBe("乙");
+    await expect(post(edited.editedAt!)).rejects.toThrow("已处理");
+    expect((await read()).cards).toEqual([]);
+    a.remote.setDecisionShare(toB, false);
+    await expect(read()).rejects.toThrow("没有向你开放");
+    await expect(post(d.createdAt)).rejects.toThrow("没有向你开放");
+    expect(pushes).toHaveBeenCalledWith(expect.anything(), { type: "decisions", on: false });
+    a.remote.setDecisionShare(toB, true);
+    await a.remote.unpair(toB);
+    expect(() => a.remote.setDecisionShare(toB, true)).toThrow("没有允许");
+  });
+
+  it("preserves all answers, declines with a reason, and acknowledges a notice without mail", async () => {
+    const { a, b, aDevice, toB } = await three();
+    const toA = { account: toB.account, device: aDevice };
+    a.remote.setDecisionShare(toB, true);
+    const { session } = await a.service.tasks.createTask({ title: "多问", firstSession: { profileId: "p", text: "第一句" } });
+    const ask = (notice = false) => a.service.collab.requestDecisionFromSession(session!.id, "问题", [], undefined, notice ? undefined : [{ text: "第一题", options: ["选项"], recommend: "选项" }, { text: "第二题" }], undefined, notice);
+    const post = (d: ReturnType<typeof ask>, body: object) => b.remote.copies.ask(toA, "rt.decision-answer", { id: d.id, revision: d.createdAt, ...body });
+    const d = ask();
+    await expect(post(d, { action: "answer", answers: ["漏一题"] })).rejects.toThrow("逐题");
+    await expect(post(d, { action: "seen" })).rejects.toThrow("不支持");
+    await post(d, { action: "answer", answers: ["选项", "补充"] });
+    expect(a.store.getDecision(d.id)?.answers).toEqual(["选项", "补充"]);
+    const declined = ask();
+    await post(declined, { action: "decline", reason: "不需要了" });
+    expect(a.store.getDecision(declined.id)).toMatchObject({ state: "declined", declineReason: "不需要了" });
+    const notice = ask(true);
+    await post(notice, { action: "seen" });
+    expect(a.store.getDecision(notice.id)).toMatchObject({ state: "answered", answer: null });
+    expect(a.store.getDecision(notice.id)?.mailId).toBeUndefined();
+    const desktop = ask();
+    a.service.collab.answerDecision(desktop.id, "已经处理");
+    await expect(post(desktop, { action: "decline" })).rejects.toThrow("已处理");
+    expect(a.store.getDecision(desktop.id)?.answer).toBe("已经处理");
+  });
+});
 
 describe("远程额度", () => {
   it("A pushes only what it has cached, for the task's models, to its own account's device; B keeps it", async () => {

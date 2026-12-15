@@ -274,6 +274,23 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (d?.cowork) this.store.putDecision({ ...d, cowork: { ...d.cowork, recordedSeq: seq } });
   }
 
+  /** A phone may still be showing the previous wording. Check and commit in the same turn. */
+  respondToDecision(body: Record<string, unknown>): { ok: true } {
+    const d = typeof body.id === "string" && this.store.getDecision(body.id);
+    if (!d || d.state !== "open") throw new HostError("conflict", "这张卡已处理或已撤回");
+    if (body.revision !== (d.editedAt ?? d.createdAt)) throw new HostError("conflict", "问题已修改，请看过新内容再答");
+    if (body.action === "seen" && d.notice) this.seeNotice(d.id);
+    else if (body.action === "decline" && !d.notice) this.declineDecision(d.id, body.reason);
+    else if (body.action === "answer") {
+      const answers = body.answers;
+      if (!Array.isArray(answers) || answers.length !== (d.questions?.length || 1) || answers.some((a) => typeof a !== "string" || !a.trim() || a.length > MAX_QUESTION_CHARS)) {
+        throw new HostError("bad_request", `请逐题回答，每题最多 ${MAX_QUESTION_CHARS} 字`);
+      }
+      this.answerDecision(d.id, answers[0], answers);
+    } else throw new HostError("bad_request", "这张卡不支持该操作");
+    return { ok: true };
+  }
+
   answerDecision(id: Id, answerIn: unknown, answersIn?: unknown): DecisionRequest {
     const d = this.store.getDecision(id);
     if (!d) throw new HostError("not_found", `decision ${id} not found`);

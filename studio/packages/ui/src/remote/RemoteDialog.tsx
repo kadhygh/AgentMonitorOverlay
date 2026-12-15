@@ -37,14 +37,18 @@ interface Device {
   peer: RemotePeer;
   owner: boolean;
   guest: boolean;
+  decisionShare: boolean;
 }
 
 function devicesOf(peers: readonly RemotePeer[]): Device[] {
   const by = new Map<string, Device>();
   for (const p of peers) {
     const k = peerKey(p);
-    const d = by.get(k) ?? { key: k, peer: p, owner: false, guest: false };
-    if (p.role === "owner") d.owner = true;
+    const d = by.get(k) ?? { key: k, peer: p, owner: false, guest: false, decisionShare: false };
+    if (p.role === "owner") {
+      d.owner = true;
+      d.decisionShare = !!p.decisionShare;
+    }
     else d.guest = true;
     // The guest entry carries what 在它上面新建任务 needs; either says who and whether it is online.
     if (p.role === "guest") d.peer = p;
@@ -383,7 +387,7 @@ export function RemoteDialog({
               </span>
             ) : (
               <div className="remote-peer-grid">
-                {devices.map(({ key, peer: p, owner, guest }) => {
+                {devices.map(({ key, peer: p, owner, guest, decisionShare }) => {
                   const pr = pings[key];
                   const online = peerPresence(p) === "online";
                   return (
@@ -400,6 +404,15 @@ export function RemoteDialog({
                       {/* 远程额度 (2026-11-06, the user): only a device this computer allowed can be granted tasks, so only it
                           can be shown the quota; the same account's always is (said so, not hidden). */}
                       {owner && <UsageShare peer={p} own={remote.account?.name ?? null} shared={(remote.usageShare ?? []).some((d) => peerKey(d) === key)} busy={busy} onChange={(on) => void run(() => call(link, "PUT /api/remote/usage-share", {}, { account: p.account, device: p.device, on }), on ? `${p.name} 的远程任务页上会显示这台电脑的额度` : `${p.name} 不再显示这台电脑的额度，已经发过去的清掉了`)} />}
+                      {owner && p.account === remote.account?.name && (
+                        <label className="remote-usage-share">
+                          <input type="checkbox" data-testid="remote-decision-share" checked={decisionShare} disabled={busy} onChange={(e) => {
+                            const on = e.target.checked;
+                            void run(() => call(link, "PUT /api/remote/decision-share", {}, { account: p.account, device: p.device, on }), on ? `已允许 ${p.name} 处理决策卡` : `已收回 ${p.name} 的决策卡权限`);
+                          }} />
+                          <span>让它查看和回答所有决策卡<span className="settings-hint">包括小队和未单独授权的任务。不会因此开放对话或文件。</span></span>
+                        </label>
+                      )}
                       {pr && pr !== "busy" && (
                         <span className={pr.ok ? "remote-ping ok" : "remote-ping error"} role="status" data-testid="remote-ping-result">
                           {pr.message}
