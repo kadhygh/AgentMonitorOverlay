@@ -147,7 +147,7 @@ describe("只读小队和决策卡按设备授权（R6-17）", () => {
   });
 
   it("keeps long lists and details within a frame, with no history, commands or waiting message text", () => {
-    const sessions = Array.from({ length: 350 }, (_, i) => ({ sessionId: `s${i}`, title: "甲".repeat(500), role: "member" as const, parentId: null, mode: null, item: "乙".repeat(1000), items: [], state: "idle" as const, waits: [{ kind: "mail" as const, text: "不能发" }], background: [], folder: null, project: null, taskId: null }));
+    const sessions = Array.from({ length: 350 }, (_, i) => ({ sessionId: `s${i}`, title: "甲".repeat(500), role: "member" as const, parentId: null, mode: null, item: "乙".repeat(1000), items: [], state: "stuck" as const, stuck: "戊".repeat(1200), waits: [{ kind: "mail" as const, text: "不能发" }], background: [], folder: null, project: null, taskId: null }));
     const told = Array.from({ length: 50 }, (_, i) => ({ key: `k${i}`, item: `事项 ${i}`, at: "now", placedAt: "now", text: "丙".repeat(2000), before: [] }));
     const s = { id: "q", name: "丁".repeat(500), template: "", mode: "semi" as const, grants: [], lead: { sessionId: "lead", title: "领队", taskId: null, task: null, project: null, archived: false, told }, members: sessions.length, sessions, createdAt: "now" };
     const list = squadPage(Array.from({ length: 600 }, (_, i) => ({ ...s, id: `q${i}`, sessions: [], lead: { ...s.lead, told: [] } })), {});
@@ -161,6 +161,7 @@ describe("只读小队和决策卡按设备授权（R6-17）", () => {
       expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(1024 * 1024);
       expect(page.told).toHaveLength(after ? 0 : 50);
       expect(page.people[0]?.mail).toBe(1);
+      expect(page.people[0]?.stuck).toBe("戊".repeat(1000));
       expect(JSON.stringify(page)).not.toContain("不能发");
       ids.push(...page.people.map((p) => p.sessionId));
       after = page.after;

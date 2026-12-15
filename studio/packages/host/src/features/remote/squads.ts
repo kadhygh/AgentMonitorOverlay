@@ -6,7 +6,7 @@ import { HostError } from "../../core/shared.js";
 function person(p: SquadSession): RemoteSquadPerson {
   return {
     sessionId: p.sessionId, title: p.title.slice(0, 500), role: p.role, item: p.item?.slice(0, 1000) ?? null,
-    state: p.state, stateLabel: SQUAD_STATE_LABEL[p.state], ...(p.stuck ? { stuck: p.stuck } : {}),
+    state: p.state, stateLabel: SQUAD_STATE_LABEL[p.state], ...(p.stuck ? { stuck: p.stuck.slice(0, 1000) } : {}),
     mode: p.mode ? SQUAD_MODE_LABEL[p.mode] : "", preset: p.preset ? MEMBER_ROLE_LABEL[p.preset] : "",
     relay: p.waits?.filter((w) => w.kind === "relay").length ?? 0, mail: p.waits?.filter((w) => w.kind === "mail").length ?? 0,
   };
