@@ -408,9 +408,9 @@ export function RemoteDialog({
                         <label className="remote-usage-share">
                           <input type="checkbox" data-testid="remote-decision-share" checked={decisionShare} disabled={busy} onChange={(e) => {
                             const on = e.target.checked;
-                            void run(() => call(link, "PUT /api/remote/decision-share", {}, { account: p.account, device: p.device, on }), on ? `已允许 ${p.name} 处理决策卡` : `已收回 ${p.name} 的决策卡权限`);
+                            void run(() => call(link, "PUT /api/remote/decision-share", {}, { account: p.account, device: p.device, on }), on ? `已允许 ${p.name} 查看小队和处理决策卡` : `已收回 ${p.name} 的小队和决策卡权限`);
                           }} />
-                          <span>让它查看和回答所有决策卡<span className="settings-hint">包括小队和未单独授权的任务。不会因此开放对话或文件。</span></span>
+                          <span>让它查看小队、回答所有决策卡<span className="settings-hint">可看队员状态和「领队告诉你」。决策卡包括未单独授权的任务。不会因此开放对话或文件。</span></span>
                         </label>
                       )}
                       {pr && pr !== "busy" && (

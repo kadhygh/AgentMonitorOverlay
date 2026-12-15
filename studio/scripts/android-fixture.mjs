@@ -49,6 +49,7 @@ const fixtureFiles = Object.fromEntries(['sample.html', 'sample.md', 'sample.txt
 process.env.AMO_HOME = home;
 process.env.AMO_LOCAL_HOME = join(root, 'amo-local');
 process.env.AMO_STUDIO_DATA_DIR = join(root, 'data');
+process.env.AMO_STUDIO_DESK_DIR = join(root, 'desk');
 process.env.AMO_STUDIO_TEST = '1';
 const env = { AMO_HOME: home, AMO_LOCAL_HOME: process.env.AMO_LOCAL_HOME, COMPUTERNAME: 'Android fixture host' };
 let profiles = [{ id: 'android-mock', label: 'Android Mock', runtime: 'codex', provider: 'fixture', model: 'mock-model' }];
@@ -74,6 +75,7 @@ let closing = false;
 async function close() {
   if (closing) return; closing = true; clearInterval(timer);
   service?.remote.stop();
+  service?.desk.close();
   await dsh?.closeAll();
   await servers.close();
   await relay?.close(); relayStore?.close(); store?.close();
@@ -162,6 +164,7 @@ try {
   const long = seedLong ? seedLongTask(service, store, project.id, profiles[0].id) : null;
   const granted = new Set();
   let decisionId;
+  let leadId;
   let pairing = false;
   timer = setInterval(async () => {
     if (pairing || closing) return; pairing = true;
@@ -184,6 +187,20 @@ try {
       const body = raw ? JSON.parse(raw) : {};
       if (path === '/shutdown') { res.end('{"ok":true}'); setTimeout(() => void close().finally(() => process.exit(0)), 50); return; }
       if (path === '/reconnect') { await service.remote.setEnabled(false); setTimeout(() => void service.remote.setEnabled(true), 1200); }
+      else if (path === '/squad' || path === '/squad-tell' || path === '/squad-revoke') {
+        if (realDxx) throw new Error('Synthetic controls require mock mode');
+        if (path === '/squad' && !leadId) {
+          service.config.updateSettings({ experimentalFeatures: ['desk'] });
+          await service.desk.setup();
+          const lead = await service.desk.startSquadByPerson({ template: '通用小队', name: '手机端验收', workspaceId: project.id, session: { profileId: profiles[0].id, title: '验收领队', text: '检查手机界面' } });
+          const member = await service.desk.startSession(lead.session.id, { title: '界面复验', text: '核对窄屏', item: 'R1 · 工作台窄屏排版', role: 'verify' });
+          await until(() => store.getSession(member.id)?.status, s => s === 'idle', 'member finished');
+          service.desk.squads.handoff(store.getSession(member.id), '还缺一张横屏截图', true, false);
+          leadId = lead.session.id;
+        }
+        if (path !== '/squad-revoke') service.desk.tell(leadId, { item: 'R1 · 工作台窄屏排版', text: path === '/squad' ? '竖屏排版已检查，正在等横屏截图。' : '横屏截图已收到，准备复验。' });
+        if (path !== '/squad-tell') for (const peer of service.remote.state().peers.filter(p => p.account === account && p.role === 'owner')) service.remote.setDecisionShare(peer, path === '/squad');
+      }
       else if (path === '/decision' || path === '/decision-check') {
         if (realDxx) throw new Error('Synthetic controls require mock mode');
         const on = path === '/decision';

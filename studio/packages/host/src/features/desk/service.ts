@@ -887,13 +887,18 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     return next;
   }
 
+  /** R6-17（2026-12-15）：领队告诉你不写进 _amo/squads.json，单独通知手机重读。 */
+  onTold?: () => void;
+
   /** desk_tell (R4-14): 领队告诉你, for a 领队 whatever it was given. */
   tell(fromId: Id, input: { item?: unknown; text?: unknown; sessions?: unknown }): { item: string; changed: boolean } {
     this.requireEnabled();
     const s = this.store.getSession(fromId);
     const squad = s && s.kind !== "sub" ? squadLedBy(this.store, fromId) : null;
     if (!s || !squad) throw new HostError("bad_request", "只有小队的领队能用 desk_tell");
-    return this.squads.tell(s, squad, input);
+    const result = this.squads.tell(s, squad, input);
+    this.onTold?.();
+    return result;
   }
 
   /** GET /api/desk/squads/:id/recap: 小结 since the person was last there. */

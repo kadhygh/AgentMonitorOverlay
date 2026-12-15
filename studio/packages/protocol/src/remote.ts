@@ -5,6 +5,7 @@
 import type { ApprovalDecision } from "./api.js";
 import type { AccountUsage, DecisionQuestion, Id, MessageSender, Session, SessionItem, SessionRuntime, TaskColumn, Timestamp } from "./entities.js";
 import type { ChannelBalance } from "./channels.js";
+import type { SquadSession, SquadTold } from "./desk.js";
 import type { QuestionReply } from "./questions.js";
 import type { McpChoices, McpOffer, McpOfferEntry } from "./mcp.js";
 import { composeGitReviewMessage } from "./gitreview.js";
@@ -296,6 +297,8 @@ export const REMOTE_KINDS = {
   decisions: "rt.decisions",
   /** B → A: answer, decline or acknowledge a card. {id, revision, action, answers?, reason?} → {ok: true} */
   decisionAnswer: "rt.decision-answer",
+  /** B → A: live squads, or the people and 领队告诉你 of one. {squadId?, after?} → RemoteSquadPage */
+  squads: "rt.squads",
   /** B → A: one granted task with its sessions. {taskId} → RemoteTaskSnapshot */
   task: "rt.task",
   /** B → A: a session's items after `since` (its last seq), in pieces. {sessionId, since} → RemoteItemsAnswer */
@@ -454,6 +457,8 @@ export interface RemoteListAnswer {
   tasks: Array<{ taskId: Id; grantedAt: Timestamp }>;
   /** R6-17（2026-12-15）：独立于任务授权，旧电脑没有这个字段。 */
   decisionShare?: boolean;
+  /** R6-17，用户 2026-12-15：沿用决策卡的开关。旧电脑、工作台关闭时不取小队。 */
+  squadShare?: boolean;
   /** Step 4: the asking device's requests as A has them (an older A leaves it out). */
   requests?: RemoteTaskRequest[];
 }
@@ -471,6 +476,30 @@ export interface RemoteDecisionPage {
   cards: RemoteDecision[];
   after?: Id;
 }
+
+export interface RemoteSquad {
+  id: Id;
+  name: string;
+  mode: string;
+  members: number;
+  working: number;
+  waiting: number;
+  stuck: number;
+  toldCount: number;
+  revision: string;
+}
+
+/** R6-17（2026-12-15）：只读。等放行的留言只报状态，不传正文；领队告诉你只给每件事最近一次。 */
+export interface RemoteSquadPerson extends Pick<SquadSession, "sessionId" | "title" | "role" | "item" | "state" | "stuck"> {
+  stateLabel: string;
+  mode: string;
+  preset: string;
+  relay: number;
+  mail: number;
+}
+export type RemoteSquadPage =
+  | { squads: RemoteSquad[]; after?: Id }
+  | { people: RemoteSquadPerson[]; told: Pick<SquadTold, "item" | "text" | "at">[]; after?: Id };
 
 export interface RemoteItemsAnswer {
   items: SessionItem[];
@@ -527,6 +556,7 @@ export interface RemoteForkAsk {
 export interface RemoteCommandBodies {
   "rt.list": Record<string, never>;
   "rt.decisions": { after?: Id };
+  "rt.squads": { squadId?: Id; after?: Id };
   "rt.decision-answer": { id: Id; revision: Timestamp } & ({ action: "answer"; answers: string[] } | { action: "decline"; reason?: string } | { action: "seen" });
   "rt.task": { taskId: Id };
   "rt.items": { sessionId: Id; since: number };
@@ -555,6 +585,7 @@ export interface RemoteCommandBodies {
 /** A → B, unasked. B checks seq: a gap (or anything it cannot place) makes it ask for what it missed. */
 export type RemotePush =
   | { type: "decisions"; on: boolean }
+  | { type: "squads"; on: boolean }
   /** A granted B a task: B asks for it (rt.task). */
   | { type: "granted"; taskId: Id; grantedAt: Timestamp }
   | { type: "revoked"; taskId: Id; reason: string }

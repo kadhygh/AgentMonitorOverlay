@@ -160,12 +160,41 @@ class UiFlowTest {
         return credentials
     }
 
-    @Test fun answerDecision() {
+    private fun fixtureControl(): (String) -> Unit {
         val control = loginAndPair().getString("control").trimEnd('/')
         val client = OkHttpClient()
-        fun post(path: String) {
+        return { path ->
             client.newCall(Request.Builder().url(control + path).post("{}".toRequestBody()).build()).execute().use { check(it.isSuccessful) { "$path failed (${it.code})" } }
         }
+    }
+
+    @Test fun inspectSquad() {
+        val post = fixtureControl()
+        post("/squad")
+        waitFor(hasTestTag("squad-row"))
+        awaitFrames()
+        screenshot("squad-list")
+        compose.onNodeWithTag("squad-row").performClick()
+        waitFor(hasText("还缺一张横屏截图"))
+        compose.onNodeWithText("卡住").assertIsDisplayed()
+        compose.onNodeWithText("队员 · 复验 · 半自动").assertIsDisplayed()
+        awaitFrames()
+        screenshot("squad-members")
+        compose.onNodeWithTag("squad-told").performClick()
+        waitFor(hasText("竖屏排版已检查，正在等横屏截图。"))
+        post("/squad-tell")
+        waitFor(hasText("横屏截图已收到，准备复验。"))
+        compose.onNodeWithText("竖屏排版已检查，正在等横屏截图。").assertDoesNotExist()
+        awaitFrames()
+        screenshot("squad-told")
+        post("/squad-revoke")
+        waitFor(hasTestTag("tasks"))
+        compose.onNodeWithTag("squad-row").assertDoesNotExist()
+        compose.onNodeWithTag("squad-told").assertDoesNotExist()
+    }
+
+    @Test fun answerDecision() {
+        val post = fixtureControl()
         post("/decision")
         waitFor(hasTestTag("decision-row"))
         // R6-17（2026-12-15）：新推送的卡片在语义树里出现时，截图可能还停在前一帧。

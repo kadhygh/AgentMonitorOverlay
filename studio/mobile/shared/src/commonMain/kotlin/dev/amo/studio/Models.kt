@@ -55,6 +55,7 @@ data class StudioState(
     val tasks: List<RemoteTask> = emptyList(),
     /** R6-17，用户 2026-12-15：逐台授权。仅在线时保留，空列表表示已授权但暂无卡片。 */
     val decisions: Map<String, List<RemoteDecision>> = emptyMap(),
+    val squads: Map<String, List<RemoteSquad>> = emptyMap(),
     val selectedPeer: Peer? = null,
     val selectedTask: RemoteTask? = null,
     val sessions: List<RemoteSession> = emptyList(),

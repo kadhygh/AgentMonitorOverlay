@@ -12,6 +12,7 @@ import { HostService } from "../../service.js";
 import { Store } from "../../store/store.js";
 import { Backoff } from "./link.js";
 import { RemoteUsageCopies, sharesUsage } from "./usage.js";
+import { squadPage } from "./squads.js";
 
 // 远程额度 (2026-11-06): A pushes the quota it already has (never asking an account or a site for it) for the models of
 // the tasks it granted, only to a device of its own account; B keeps it and its remote state shows it. Hosts through a
@@ -95,7 +96,79 @@ async function three() {
 
 const read = (at: string | null, used = 62): AccountUsage => ({ profileId: "p", label: "P", windows: [{ label: "5 小时", usedPercent: used, resetsAt: null }], note: null, updatedAt: at });
 
-describe("决策卡按设备授权（R6-17）", () => {
+describe("只读小队和决策卡按设备授权（R6-17）", () => {
+  it("shares live squads only, rereads a changed desk_tell, and stops at revocation", async () => {
+    const { a, b, c, aDevice, toB } = await three();
+    const toA = { account: toB.account, device: aDevice };
+    const list = () => b.remote.copies.ask<RemoteListAnswer>(toA, "rt.list", {});
+    const read = (squadId?: string) => b.remote.copies.ask(toA, "rt.squads", { squadId });
+    const pushes = vi.spyOn(b.remote.copies, "apply");
+    const other = vi.spyOn(c.remote.copies, "apply");
+    await expect(read()).rejects.toThrow("没有向你开放");
+    a.remote.setDecisionShare(toB, true);
+    expect(await list()).toMatchObject({ decisionShare: true, squadShare: false });
+    await expect(read()).rejects.toThrow("没有开启工作台");
+    const folder = tempDir("squads");
+    vi.stubEnv("AMO_STUDIO_DESK_DIR", join(folder, "desk"));
+    cleanups.push(() => { a.service.desk.close(); vi.unstubAllEnvs(); });
+    a.service.config.updateSettings({ experimentalFeatures: ["desk"] });
+    await a.service.desk.setup();
+    const workspace = a.store.addWorkspace({ name: "测试", path: tempDir("project") });
+    const { squad, session } = await a.service.desk.startSquadByPerson({ template: "通用小队", name: "手机端", workspaceId: workspace.id, session: { profileId: "p", text: "先看列表" } });
+    const member = await a.service.desk.startSession(session.id, { text: "看一下", item: "R1 · 列表", role: "review" });
+    await until(() => a.store.getSession(member.id)?.status, (s) => s === "idle", "member finished");
+    a.service.desk.squads.handoff(a.store.getSession(member.id)!, "缺少截图", true, false);
+    expect(await list()).toMatchObject({ tasks: [], decisionShare: true, squadShare: true });
+    await expect(c.remote.copies.ask(toA, "rt.squads", { squadId: squad.id })).rejects.toThrow("没有向你开放");
+    await expect(read("absent")).rejects.toThrow("小队已归档或不存在");
+    a.service.desk.tell(session.id, { item: "R1 · 列表", text: "旧消息" });
+    const first = await read();
+    expect(first).toMatchObject({ squads: [{ id: squad.id, name: "手机端", members: 1, stuck: 1, toldCount: 1 }] });
+    expect(JSON.stringify(first)).not.toContain("旧消息");
+    pushes.mockClear();
+    a.service.desk.tell(session.id, { item: "R1 · 列表", text: "请补充截图" });
+    await until(() => pushes.mock.calls, (calls) => calls.some(([, body]) => (body as { type: string }).type === "squads"));
+    expect(pushes).toHaveBeenCalledWith(expect.anything(), { type: "squads", on: true });
+    expect(other).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "squads" }));
+    expect(await read()).not.toEqual(first);
+    const details = await read(squad.id);
+    expect(details).toMatchObject({ people: expect.arrayContaining([expect.objectContaining({ role: "member", item: "R1 · 列表", state: "stuck", stuck: "缺少截图", preset: "审查" })]), told: [{ item: "R1 · 列表", text: "请补充截图" }] });
+    expect(JSON.stringify(details)).not.toMatch(/旧消息|"folder"|"taskId"|"background"|"chat"|"workspaceId"|"before"/);
+    await expect(b.remote.copies.ask(toA, "rt.items", { sessionId: member.id, since: 0 })).rejects.toThrow();
+    await until(() => a.store.getSession(session.id)?.status, (s) => s === "idle", "lead finished");
+    pushes.mockClear();
+    await a.service.desk.updateSquad(null, squad.id, { end: true });
+    await until(() => pushes.mock.calls, (calls) => calls.some(([, body]) => (body as { type: string }).type === "squads"), "squad snapshot changed");
+    expect(await read()).toEqual({ squads: [] });
+    await expect(read(squad.id)).rejects.toThrow("小队已归档或不存在");
+    a.remote.setDecisionShare(toB, false);
+    await expect(read(squad.id)).rejects.toThrow("没有向你开放");
+    expect(pushes).toHaveBeenCalledWith(expect.anything(), { type: "squads", on: false });
+  });
+
+  it("keeps long lists and details within a frame, with no history, commands or waiting message text", () => {
+    const sessions = Array.from({ length: 350 }, (_, i) => ({ sessionId: `s${i}`, title: "甲".repeat(500), role: "member" as const, parentId: null, mode: null, item: "乙".repeat(1000), items: [], state: "idle" as const, waits: [{ kind: "mail" as const, text: "不能发" }], background: [], folder: null, project: null, taskId: null }));
+    const told = Array.from({ length: 50 }, (_, i) => ({ key: `k${i}`, item: `事项 ${i}`, at: "now", placedAt: "now", text: "丙".repeat(2000), before: [] }));
+    const s = { id: "q", name: "丁".repeat(500), template: "", mode: "semi" as const, grants: [], lead: { sessionId: "lead", title: "领队", taskId: null, task: null, project: null, archived: false, told }, members: sessions.length, sessions, createdAt: "now" };
+    const list = squadPage(Array.from({ length: 600 }, (_, i) => ({ ...s, id: `q${i}`, sessions: [], lead: { ...s.lead, told: [] } })), {});
+    expect(list.after).toBeTruthy();
+    expect(Buffer.byteLength(JSON.stringify(list))).toBeLessThan(1024 * 1024);
+    let after: string | undefined;
+    const ids: string[] = [];
+    do {
+      const page = squadPage([s], { squadId: "q", after });
+      if (!("people" in page)) throw new Error("expected squad details");
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(1024 * 1024);
+      expect(page.told).toHaveLength(after ? 0 : 50);
+      expect(page.people[0]?.mail).toBe(1);
+      expect(JSON.stringify(page)).not.toContain("不能发");
+      ids.push(...page.people.map((p) => p.sessionId));
+      after = page.after;
+    } while (after);
+    expect(ids).toEqual(sessions.map((p) => p.sessionId));
+    expect(() => squadPage([s], { squadId: "q", after: "gone" })).toThrow("请刷新");
+  });
+
   it("only the chosen controller gets cards and invalidations, even without task grants", async () => {
     const { a, b, c, aDevice, toB, toC } = await three();
     const toA = { account: toB.account, device: aDevice };

@@ -181,6 +181,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.sessions.watchReports();
     this.collab.watchAnswers();
     this.remote.onDecision = (body) => this.collab.respondToDecision(body);
+    this.remote.squadSource = { enabled: () => this.desk.enabled(), views: () => this.desk.squads.views() };
+    this.desk.onTold = () => this.remote.squadsChanged();
     this.tasks.watchColumns();
     this.titles.watchFirstTurns();
     this.permissions.watch();

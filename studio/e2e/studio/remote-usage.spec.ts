@@ -157,6 +157,7 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await expect(cardC.getByTestId("remote-usage-share")).toContainText("它的远程任务页上会显示这台电脑已经读到的 Claude / GPT 额度和渠道余额");
   await expect(cardC.getByTestId("remote-usage-share-box")).not.toBeChecked();
   const decisions = cardB.getByTestId("remote-decision-share");
+  await expect(decisions).toHaveAccessibleName(/查看小队、回答所有决策卡/);
   await expect(cardC.getByTestId("remote-decision-share")).toHaveCount(0);
   await expect(decisions).not.toBeChecked();
   await decisions.check();

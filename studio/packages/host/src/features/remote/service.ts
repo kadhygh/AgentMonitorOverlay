@@ -15,6 +15,7 @@ import { RemoteCreates } from "./create.js";
 import { sendAlong, UploadInbox } from "./uploads.js";
 import { RemoteUsageCopies, RemoteUsageSender } from "./usage.js";
 import { decisionPage } from "./decisions.js";
+import { squadPage } from "./squads.js";
 
 // 远程, step 1 (plans/done/remote-session.md, 2026-10-29): this computer as a device on the team server — the AMO platform's
 // login and device.json, read by the Host's team link (core/teamlink.ts since 2026-11-05) — and the devices paired with
@@ -119,6 +120,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
 
   /** R6-17（2026-12-15）：collab 已经通过 sessions 依赖 remote，由 Host 接上回调，避免循环依赖。 */
   onDecision?: (body: Record<string, unknown>) => { ok: true };
+  squadSource?: { enabled: () => boolean; views: () => import("@amo-studio/protocol").SquadView[] };
 
   constructor(host: FeatureHost<RemoteUses>) {
     super(host);
@@ -134,6 +136,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
       if (e.type === "decision.upserted") {
         for (const p of this.pairs()) if (this.sharesDecisions(p)) this.grants.push(p, { type: "decisions", on: true });
       }
+      if (e.type === "settings.updated" || (e.type === "desk.changed" && e.paths.includes("_amo/squads.json"))) this.squadsChanged();
     } catch (err) {
       console.log(`remote: ${String(err)}`);
     }
@@ -313,9 +316,9 @@ export class RemoteFeature extends Feature<RemoteUses> {
     }
     const reply = (answer: Answer) => this.link?.send({ type: "relay", to: f.from, id: `r_${f.id}`.slice(0, 64), kind: answer.kind, re: f.id, body: answer.body });
     // R6-17（2026-12-15）：在命令去重之前重查授权，待答卡的内容不进重放记录。
-    if (f.kind === REMOTE_KINDS.decisions || f.kind === REMOTE_KINDS.decisionAnswer) {
-      if (!this.decisionShare(f.from)) return void reply({ kind: "error", body: { code: "read_only", message: "这台电脑没有向你开放决策卡" } });
-      if (f.kind === REMOTE_KINDS.decisions) return void this.answerFrame(f).then(reply);
+    if (f.kind === REMOTE_KINDS.decisions || f.kind === REMOTE_KINDS.decisionAnswer || f.kind === REMOTE_KINDS.squads) {
+      if (!this.decisionShare(f.from)) return void reply({ kind: "error", body: { code: "read_only", message: "这台电脑没有向你开放小队和决策卡" } });
+      if (f.kind !== REMOTE_KINDS.decisionAnswer) return void this.answerFrame(f).then(reply);
     }
     const before = this.answered.get(f.from, f.id);
     if (before) return void reply(before);
@@ -348,6 +351,10 @@ export class RemoteFeature extends Feature<RemoteUses> {
       }
     };
     if (f.kind === REMOTE_KINDS.decisions) return said(() => decisionPage(this.store, body.after));
+    if (f.kind === REMOTE_KINDS.squads) return said(() => {
+      if (!this.squadSource?.enabled()) throw new HostError("read_only", "这台电脑没有开启工作台");
+      return squadPage(this.squadSource.views(), body);
+    });
     if (f.kind === REMOTE_KINDS.decisionAnswer && this.onDecision) return said(() => this.onDecision!(body));
     // 远程创建 (2026-10-29): what the device may pick, and the task made here now.
     if (f.kind === REMOTE_KINDS.catalog) return said(() => this.creates.serveCatalog(f.from));
@@ -364,6 +371,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
         const list = answer.body as RemoteListAnswer;
         list.requests = this.taskRequests.of(f.from);
         list.decisionShare = this.decisionShare(f.from);
+        list.squadShare = list.decisionShare && !!this.squadSource?.enabled();
       }
       return answer;
     }
@@ -741,6 +749,11 @@ export class RemoteFeature extends Feature<RemoteUses> {
     return this.pairs().some((p) => same(p, peer) && this.sharesDecisions(p));
   }
 
+  squadsChanged(): void {
+    if (!this.link) return;
+    for (const p of this.pairs()) if (this.sharesDecisions(p)) this.grants.push(p, { type: "squads", on: !!this.squadSource?.enabled() });
+  }
+
   setDecisionShare(peer: DeviceRef, on: boolean): RemoteState {
     const account = this.account;
     if (!account || peer.account !== account.name) throw new HostError("bad_request", "只能给同账号的设备开放决策卡");
@@ -751,6 +764,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
     else delete p.decisionServer;
     this.savePairs(pairs);
     this.grants.push(p, { type: "decisions", on });
+    this.grants.push(p, { type: "squads", on: on && !!this.squadSource?.enabled() });
     this.changed();
     return this.state();
   }

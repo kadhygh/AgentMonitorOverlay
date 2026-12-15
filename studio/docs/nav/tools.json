@@ -255,12 +255,14 @@
     {
       "id": "tool.mobile",
       "label": "手机版（Android / iOS，KMP）",
-      "aliases": ["Android", "iOS", "手机", "mobile", "APK", "TestFlight", "KMP", "Kotlin", "决策卡", "rt.decisions", "rt.decision-answer"],
+      "aliases": ["Android", "iOS", "手机", "mobile", "APK", "TestFlight", "KMP", "Kotlin", "决策卡", "rt.decisions", "rt.decision-answer", "手机端小队", "rt.squads"],
       "category": "tool",
       "purpose": "手机上的 AMO Studio：Kotlin Multiplatform（shared + app + iosApp），登录后经中转的设备通道连电脑，用 Host 的 rt.* 命令看和操作任务与会话。APK 发到团队服务器，iOS 走 TestFlight（`npm run release -- ios`）。",
       "anchors": [
         { "label": "工程说明", "path": "studio/mobile/README.md" },
-        { "label": "只给同账号、已配对的单台设备开放决策卡，独立于任务授权", "path": "studio/packages/host/src/features/remote/service.ts", "anchor": "setDecisionShare(" },
+        { "label": "只给同账号、已配对的单台设备开放小队和决策卡，独立于任务授权", "path": "studio/packages/host/src/features/remote/service.ts", "anchor": "setDecisionShare(" },
+        { "label": "只读小队列表、队员状态和领队告诉你", "path": "studio/packages/host/src/features/remote/squads.ts", "anchor": "function squadPage" },
+        { "label": "手机小队详情，按需读取，不标已读", "path": "studio/mobile/shared/src/commonMain/kotlin/dev/amo/studio/SquadUi.kt", "anchor": "fun SquadScreen" },
         { "label": "电脑发给手机的待答卡", "path": "studio/packages/host/src/features/remote/decisions.ts", "anchor": "function decisionPage" },
         { "label": "手机收到推送后按当前权限刷新", "path": "studio/mobile/shared/src/commonMain/kotlin/dev/amo/studio/StudioRepository.kt", "anchor": "fun refreshDecisions" },
         { "label": "手机答题界面", "path": "studio/mobile/shared/src/commonMain/kotlin/dev/amo/studio/DecisionUi.kt", "anchor": "fun DecisionScreen" },
@@ -271,7 +273,7 @@
         { "label": "手机用的命令", "path": "studio/packages/protocol/src/remote.ts", "anchor": "rt.rename" }
       ],
       "related": ["studio.remote", "tool.relayService"],
-      "next": ["studio/plans/mobile-squads.md", "studio/plans/ios.md", "studio/plans/done/android-mobile-redesign.md"]
+      "next": ["studio/plans/done/mobile-squads.md", "studio/plans/ios.md", "studio/plans/done/android-mobile-redesign.md"]
     }
   ]
 }
