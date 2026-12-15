@@ -1,6 +1,6 @@
 # iOS 版 AMO Studio：方案
 
-> 状态：进行中。第 0–2c 步做完；2d 在打包机的模拟器里能启动（只看了登录页）；签名和导出 ipa 11-03 在普通 SSH 下跑通。**等 App Store Connect API Key**（打包机 `~/.amo-ios/config` 两个 ID 空着、没有 .p8），之后 validate、问过用户再第一次上传 TestFlight，再在真机上走一遍、外网实测。打包机上 LaunchAgent 的残留还等用户点头删。还没发过版（`Version.xcconfig` 是 0.0.0，没有 `ios-v*` tag）。逐步的验证记录 2026-11-06 删掉了，原文见 git 历史（提交 f46907f2 之前的版本）。
+> 状态：进行中。第 0–2c 步做完；2d 在打包机的模拟器里能启动（只看了登录页）；签名和导出 ipa 11-03 在普通 SSH 下跑通。12-15 起出包走打包机上的 Jenkins Job **`AMOMobile_IOS`**（见「Jenkins Job」），上传用 Jenkins 现成的凭据，不再等 API Key；第一次构建后在真机上走一遍、外网实测。还没发过版（`Version.xcconfig` 12-15 起是 0.1.0，没有 `ios-v*` tag）。逐步的验证记录 2026-11-06 删掉了，原文见 git 历史（提交 f46907f2 之前的版本）。
 
 目标：AMO Studio 手机端的 iOS 版，用 TestFlight 内部测试装到我们自己的设备上，**不上架 App Store**。功能范围跟 Android 版一样（`plans/done/android-studio.md`、`plans/done/android-mobile-redesign.md`、`mobile/README.md`）：登录，通过中转的 devices 协议和 Host 的 `rt.*` 命令连上电脑，查看和操作任务与会话（对话、审批、提问、停止、文件）。没有通知，也不在后台常驻。以后要一直更新，所以打包上传要有一套**从头到尾不用 AI 介入**的脚本流程（见「发布流程」）。
 
@@ -13,8 +13,9 @@
 | 目录 | `studio/android` 改名为 `studio/mobile`（第 1 步已做） |
 | App 记录 | **已建好**（用户经日常维护会话转来）：App 名称 `AMOStudio`，Bundle ID **`com.gorilla.amo`**，Team ID `D39JR23NC7`，Apple ID（App 的编号）`6829620999`，描述文件 `AMOStudio_AppStore`。iOS 用这个 Bundle ID；Android 的 applicationId 仍是 `dev.amo.studio`，不改 |
 | 测试人员 | 先不管：先把包打好、传上 TestFlight，之后用户让 wunaiyu 邀请测试的人 |
-| 发布 | 接进 `npm run release`，新工具 id `ios`；Windows 通过 `ssh mac` 驱动打包机；不上 Jenkins。细节见「发布流程」 |
-| 上传凭据 | App Store Connect API Key（.p8），**只放在 Mac 上**（`~/.appstoreconnect/private_keys/`），Key ID 和 Issuer ID 放在 Mac 上的配置文件里；不进仓库，也不通过环境变量从 Windows 传。Key 由用户或 wunaiyu 在 App Store Connect 里生成（App Manager 权限） |
+| 发布 | 接进 `npm run release`，新工具 id `ios`；Windows 通过 `ssh mac` 驱动打包机。细节见「发布流程」。**12-15 改**（wunaiyu 经用户）：主要走 Jenkins Job `AMOMobile_IOS`，点构建就出包、传 TestFlight，见「Jenkins Job」 |
+| 上传凭据 | 原定 App Store Connect API Key（.p8），**只放在 Mac 上**（`~/.appstoreconnect/private_keys/`），Key ID 和 Issuer ID 放在 Mac 上的配置文件里；不进仓库，也不通过环境变量从 Windows 传。**12-15 改**：Jenkins 里游戏上传用的凭据 `coffee-ci-ios-upload`（Apple ID 加专用密码）也给 AMO 用，Key 不再必需；`build-on-mac.sh` 两种都认，有 Key 先用 Key |
+| 版本号（12-15） | 每次出包构建号都变大：Jenkins 出的包是「master 的提交数.Jenkins 构建号」（如 1712.3）；版本号（0.1.0）照旧跟仓库的 `Version.xcconfig` 走 |
 | 打包机 | 装软件这类事用户自己能做主；到那一步时我先问一声 |
 | 钥匙串（11-03） | 只解锁 Jenkins 的 jenkins-build 钥匙串来签名（wunaiyu 在 SSH 下试过可行），见「发布流程 · 钥匙串」 |
 
@@ -26,11 +27,13 @@
 
 ## 打包机上和 iOS 有关的
 
-- macOS 27.0.1，arm64，Xcode 27.2（27B52），iOS SDK 和模拟器 SDK 27.2；48 GB 内存、15 核（2026-11-02 只读检查）。
+- macOS 27.0.1，arm64，48 GB 内存、15 核（2026-11-02 只读检查）。Xcode 从 App Store 装、会自动更新：12-15 06:00 自动升到 27.3（27C47），首次启动组件没跟着装（CoreSimulator 还是 1174.21，模拟器起不来；打包、签名、上传不受影响）。用户 12-15 定了关掉自动更新、补首次启动组件（`sudo xcodebuild -runFirstLaunch`），要管理员密码，用户自己做。
+- Jenkins 2.555.3（http://172.16.8.85:8080/，开了权限控制），**只有一个执行器**：游戏的 SurvivorTD_* 和 AMOMobile_IOS 排队跑，不会同时跑。
 - 签名身份：`Apple Distribution: Wu Naiyu (D39JR23NC7)`、`Apple Development: Wu Naiyu (333GJH539J)`。
 - **`AMOStudio_AppStore` 已装好**（11-02，用户通过 RustDesk 在 Xcode 里下载）：App ID `D39JR23NC7.com.gorilla.amo`；App Store 类型（没有登记设备，`get-task-allow` false，`beta-reports-active` true，可以走 TestFlight）；里面的证书是 `Apple Distribution: Wu Naiyu (D39JR23NC7)`，打包机上有它的私钥；**2027-06-10 到期**。远程桌面用 RustDesk 直连 `172.16.8.85`（端口 21118），没有开 macOS 自带的屏幕共享。
 - JDK：11-02 装了 Temurin 21.0.13 在 `~/amo-ios-build/jdk`（用户级）。没有 xcodegen 和 tuist（工程是手写的 pbxproj）。
 - 11-02 装了 iOS 27.2 模拟器运行时（用户同意），有 iPhone 18 Pro 等设备。
+- 11-03 放弃的「iOS 自己的钥匙串」留下的私钥和 CSR，12-15 用户定了挪进 `~/.amo-ios/backups/unused-signing-20261215/`（没删）。
 - **钥匙串**：搜索列表是 `jenkins-build.keychain-db` + `login.keychain-db`。分发证书和私钥在 **jenkins-build** 里（不在 login 里），这个钥匙串平时锁着，Jenkins（`homebrew.mxcl.jenkins-lts`，LaunchAgent，跑在桌面会话里）打包时自己解锁；私钥**导不出来**（用户 11-02 试过）。
 
 ## 工程结构（KMP）
@@ -93,6 +96,17 @@ studio/mobile/
 - **出口合规**：Info.plist 写 `ITSAppUsesNonExemptEncryption = NO`（只用系统自带的加密），这样每次上传不用回答出口合规问题。
 - **构建 90 天过期**：TestFlight 的构建 90 天后不能再装，到期前要重新发一次。
 
+## Jenkins Job（`AMOMobile_IOS`，12-15）
+
+wunaiyu 经用户要的：打包机的 Jenkins 里一个 Job，点「构建」就自动更新远端 git、出包、传 TestFlight；每次出包号都变大；**不能影响 SurvivorTD_IOS 等游戏的 Job**；可以用打包机上的证书和签名。
+
+- **Job 本身只做一件事**（配置在 `mobile/iosApp/jenkins-job.xml`，改了要重新提交给 Jenkins；Freestyle，只手动触发，不并发，留 30 次）：在 `~/amo-ios-build/git/AgentMonitorOverlay.git` 维护 GitHub 仓库的裸镜像（`--filter=blob:none`，第一次自动 clone），`fetch` master，取出 master 上的 `studio/mobile/iosApp/jenkins-build.sh` 跑。其余都在仓库里，改流程不用改 Job。
+- **`jenkins-build.sh`**：版本号读 master 的 `Version.xcconfig`；构建号 = `git rev-list --count master` + `.` + Jenkins 的 `BUILD_NUMBER`，同一个提交重打也变大，也比 `ios-release.mjs` 给同一提交的纯提交数大；`git archive` 出 `studio/mobile` 到 `~/amo-ios-build/src/<短号>-j<构建号>/`，再 `nice -n 10` 跑 `build-on-mac.sh`（下面那 8 步，一步不少）。
+- **上传凭据**：Job 把 Jenkins 凭据 `coffee-ci-ios-upload` 绑成 `IOS_UPLOAD_USER` / `IOS_UPLOAD_PASSWORD`，传给 `build-on-mac.sh` 的 `AMO_ALTOOL_USER` / `AMO_ALTOOL_PASSWORD`；altool 用 `-p @env:AMO_ALTOOL_PASSWORD` 从环境读密码，不上命令行。
+- **不影响游戏的 Job**：Jenkins 只有一个执行器，不会和游戏的构建同时跑（代价是 AMO 出包时游戏的构建排在后面等）；钥匙串照游戏的做法只解锁、不改；Gradle 用自己的 `~/amo-ios-build/gradle-home`，不碰游戏用的 `~/.gradle`；工作目录都在 `~/amo-ios-build/` 和 Job 自己的 workspace 里；不改游戏 Job 的任何配置。
+- **Jenkins 拉的是 GitHub**：本地 master 的提交推到 GitHub 之后才会进包。
+- `npm run release -- ios`（经 ssh 打包上传）还留着，它要 API Key 才能上传；以后要不要改成触发这个 Job，等用起来再定。
+
 ## 发布流程（`npm run release -- ios`）
 
 要求：一条命令从头跑到尾，不用 AI 介入；只从提交过的 master 打包；每一步失败都停下，写清卡在哪一步，输出存日志。以后「自动打包」值守的 `auto --if-due` 也能带上它。
@@ -135,7 +149,7 @@ Mac 上的配置文件 `~/.amo-ios/config`（权限 600，不进仓库）只放 
 - **只解锁、不锁回去**：Jenkins 也从不锁回去，所以两边不会在对方签名时把钥匙串锁上。第 1 步遇到 Unity 出包或别的 `xcodebuild` 在跑就不开始。
 - **会断的情况**：有人改了 jenkins-build 的密码，或者换了密码文件的位置，iOS 打包会停在第 2 步「解不开 …」，不影响 Jenkins。证书到期（2027-06-10）或被吊销时，iOS 和游戏一起受影响。
 
-11-02 试过、后来放弃的：在桌面会话里经 LaunchAgent `com.amo.ios-build` 跑（会弹窗要 jenkins-build 的密码，用户不想动 jenkins-build 的设置），以及 iOS 自己的钥匙串 `setup-keychain.sh`（私钥导不出来，走不通）。这两套代码 11-03 已删。打包机上 LaunchAgent 的残留（`~/Library/LaunchAgents/com.amo.ios-build.plist`、`~/amo-ios-build/agent`、`queue`、`jobs`）**还没卸**：自动审批拦下了删除，等用户点头。卸的命令：`launchctl bootout gui/$(id -u)/com.amo.ios-build`，再删上面这几样。
+11-02 试过、后来放弃的：在桌面会话里经 LaunchAgent `com.amo.ios-build` 跑（会弹窗要 jenkins-build 的密码，用户不想动 jenkins-build 的设置），以及 iOS 自己的钥匙串 `setup-keychain.sh`（私钥导不出来，走不通）。这两套代码 11-03 已删。打包机上 LaunchAgent 的残留 12-15 查过已经卸了（launchctl 里没有，`agent`、`queue`、`jobs` 都不在），备份在 `~/.amo-ios/backups/legacy-agent-20261103-192151/`。
 
 ## 步骤
 
@@ -150,6 +164,7 @@ Mac 上的配置文件 `~/.amo-ios/config`（权限 600，不进仓库）只放 
 | 4 | `ios` 接进 `npm run release` | ◐ 脚本写完、单测过、`due` 和 dry-run 试过；整条还没跑过（要等 API Key，而且会上传） |
 | 5 | 问过用户后第一次上传（`npm run release -- ios --minor`）；用户的设备通过 TestFlight 装上，Wi-Fi 下跑一次完整的对话、审批和文件查看 | ○ |
 | 6 | 外网（Tailscale）实测；`auto --if-due` 带上 ios | ○ |
+| 7 | Jenkins Job `AMOMobile_IOS`（12-15） | ◐ 脚本写完，打包机上手动试过不上传的打包；Job 等 Jenkins 的 API Token 建；第一次构建会上传 |
 
 ## Mac 能不能打 Android 包
 

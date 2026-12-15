@@ -67,7 +67,7 @@
 | 中转「传文件」 | 做完；两台真电脑之间、大文件、断网续传没试过，等用户用（`plans/done/relay-file-transfer.md`） |
 | 远程会话 | 已发布，等用户用两台真电脑验收（`plans/done/remote-session.md`）。以后的方向「整机远程」：`plans/later/remote-machine.md`，12-09 照成品谈了一轮后用户定以后推进（先用一周、先铺好底层），没开工 |
 | Android | 工程在 `mobile/`；真手机和 Tailscale 实网没测（`plans/done/android-studio.md`） |
-| iOS | 等 App Store Connect API Key；打包机上 LaunchAgent 的残留等用户点头删（`plans/ios.md`） |
+| iOS | 12-15 改走打包机 Jenkins 的 AMOMobile_IOS（点构建出包、传 TestFlight，用游戏的上传凭据）；Job 等 Jenkins API Token 建、第一次构建后真机验（`plans/ios.md`「Jenkins Job」） |
 | AMO 平台 | `plans/amo-lan-platform.md`。「用完整包更新」没在用户机器上真点过；展示站统一的更新记录页没做 |
 | @ 子会话 | 在 master，小队里也有（领队设定队员的模型，R6-8）。真 Claude 开 Fast、真模型会不会带 `setup`（领队用 `desk_session_start` 带）没验证（`plans/done/subsession-mention-2026-11-05.md`、`plans/done/squad-mention.md`） |
 | 以后推进 | 谈过、现在不做的在 `plans/later/`，`README.md` 有清单 |

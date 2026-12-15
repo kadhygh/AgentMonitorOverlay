@@ -1,11 +1,16 @@
 #!/bin/bash
 # The iOS build on the build Mac (plans/ios.md「发布流程」): Kotlin framework → archive → .ipa → check → TestFlight.
-# Windows runs it through ssh (scripts/ios-release.mjs, npm run release -- ios) on the code of one commit:
+# Windows runs it through ssh (scripts/ios-release.mjs, npm run release -- ios) on the code of one commit, and the
+# Jenkins job AMOMobile_IOS through jenkins-build.sh (2026-12-15):
 #   nice -n 10 bash build-on-mac.sh <studio/mobile folder> <version> <build number> [--no-upload]
-# --no-upload stops after the .ipa (and the check, when the API key is there): for trying signing by hand.
+# --no-upload stops after the .ipa (and the check, when there is a way to sign in to Apple): for trying signing by hand.
 # Every step logs to ~/amo-ios-build/logs/<version>-<build>/NN-<step>.log and stops the build when it fails; the exit
 # code says where (10 + the step). It never makes, changes or removes certificates or profiles (they also sign the
-# team's games), and never prints the API key: altool gets only its ID and finds the .p8 by itself.
+# team's games), and never prints a secret.
+# Signing in to App Store Connect, either: the API key (~/.amo-ios/config's two IDs; altool finds the .p8 by itself), or
+# an Apple ID in AMO_ALTOOL_USER with its app-specific password in AMO_ALTOOL_PASSWORD, which altool reads from the
+# environment (-p @env:…) so it is never on a command line. Jenkins sets those two from its credential
+# coffee-ci-ios-upload, the one the game's upload uses (2026-12-15, wunaiyu via the user: use what is on this Mac).
 # Signing (2026-11-03, the user, after wunaiyu tried it over ssh): with the distribution certificate and key already in
 # Jenkins' jenkins-build keychain, unlocked the way Jenkins' own ~/.jenkins/bin/xcodebuild does it (its password file;
 # only unlock — Jenkins never locks it again either, so the two do not get in each other's way). Nothing in that keychain
@@ -55,8 +60,18 @@ JAVA_HOME=$(value JAVA_HOME)
 export JAVA_HOME
 [ -x "$JAVA_HOME/bin/java" ] || fail "JAVA_HOME 不对：$JAVA_HOME"
 HAVE_KEY=0
-if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -f "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8" ]; then HAVE_KEY=1; fi
-if [ $UPLOAD = 1 ] && [ $HAVE_KEY = 0 ]; then fail "上传要 App Store Connect API Key：~/.amo-ios/config 里的 ASC_KEY_ID、ASC_ISSUER_ID，和 ~/.appstoreconnect/private_keys/AuthKey_<KeyID>.p8"; fi
+AUTH=()
+if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -f "$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8" ]; then
+  HAVE_KEY=1
+  AUTH=(--apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID")
+  AUTH_WHAT="API Key"
+elif [ -n "${AMO_ALTOOL_USER:-}" ] && [ -n "${AMO_ALTOOL_PASSWORD:-}" ]; then
+  HAVE_KEY=1
+  export AMO_ALTOOL_PASSWORD
+  AUTH=(-u "$AMO_ALTOOL_USER" -p @env:AMO_ALTOOL_PASSWORD)
+  AUTH_WHAT="Apple ID"
+fi
+if [ $UPLOAD = 1 ] && [ $HAVE_KEY = 0 ]; then fail "上传要能登录 App Store Connect：~/.amo-ios/config 里的 ASC_KEY_ID、ASC_ISSUER_ID 和 ~/.appstoreconnect/private_keys/AuthKey_<KeyID>.p8，或者 Jenkins 传进来的 AMO_ALTOOL_USER、AMO_ALTOOL_PASSWORD"; fi
 PROFILE=""
 for f in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision; do
   [ -f "$f" ] || continue
@@ -69,7 +84,7 @@ KEYCHAIN_PW=$HOME/.jenkins/secrets/build-keychain-password
 security unlock-keychain -p "$(cat "$KEYCHAIN_PW")" "$KEYCHAIN" >>"$LOG" 2>&1 || fail "解不开 $KEYCHAIN（密码文件 $KEYCHAIN_PW 是不是过时了）"
 IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Distribution: .*(D39JR23NC7)"$/\1/p' | head -n 1)
 [ -n "$IDENTITY" ] || fail "$KEYCHAIN 里没有 Apple Distribution (D39JR23NC7) 的签名身份"
-say "  描述文件、签名身份都在$([ $HAVE_KEY = 1 ] && echo '，API Key 在' || echo '；没有 API Key，只打包不校验')"
+say "  描述文件、签名身份都在$([ $HAVE_KEY = 1 ] && echo "，用 $AUTH_WHAT 登录 App Store Connect" || echo '；没有登录 App Store Connect 的方式，只打包不校验')"
 
 step 3 kotlin "编译共用的 Kotlin 代码（Shared.framework）"
 : >"$LOG"
@@ -124,16 +139,16 @@ say "  $IPA"
 step 6 validate "让苹果校验这个包"
 : >"$LOG"
 if [ $HAVE_KEY = 1 ]; then
-  run xcrun altool --validate-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+  run xcrun altool --validate-app -f "$IPA" -t ios "${AUTH[@]}"
   say "  通过"
 else
-  say "  跳过：没有 API Key"
+  say "  跳过：没有登录 App Store Connect 的方式"
 fi
 
 step 7 upload "上传到 TestFlight"
 : >"$LOG"
 if [ $UPLOAD = 1 ]; then
-  run xcrun altool --upload-app -f "$IPA" -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+  run xcrun altool --upload-app -f "$IPA" -t ios "${AUTH[@]}"
   say "  已上传：$VERSION ($BUILD)，苹果处理完（通常十几分钟）会出现在 TestFlight 里"
 else
   say "  跳过（--no-upload）"

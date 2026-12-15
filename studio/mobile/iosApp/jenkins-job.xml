@@ -1,0 +1,56 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<project>
+  <actions/>
+  <description>AMO Studio 手机端 iOS 版：点「构建」从 GitHub kadhygh/AgentMonitorOverlay 的 master 出包，签名后传到 TestFlight（App：AMOStudio，com.gorilla.amo，描述文件 AMOStudio_AppStore）。
+版本号取仓库的 studio/mobile/iosApp/Version.xcconfig；构建号 = master 的提交数.这次 Jenkins 构建号，每次都变大。
+脚本在仓库里：studio/mobile/iosApp/jenkins-build.sh → build-on-mac.sh；方案 studio/plans/ios.md。
+不影响 SurvivorTD_* 的 Job：Jenkins 只有一个执行器，不会同时跑；jenkins-build 钥匙串只解锁、不改；Gradle 用自己的 ~/amo-ios-build/gradle-home；上传用凭据 coffee-ci-ios-upload。</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <jenkins.model.BuildDiscarderProperty>
+      <strategy class="hudson.tasks.LogRotator">
+        <daysToKeep>-1</daysToKeep>
+        <numToKeep>30</numToKeep>
+        <artifactDaysToKeep>-1</artifactDaysToKeep>
+        <artifactNumToKeep>-1</artifactNumToKeep>
+      </strategy>
+    </jenkins.model.BuildDiscarderProperty>
+  </properties>
+  <scm class="hudson.scm.NullSCM"/>
+  <canRoam>true</canRoam>
+  <disabled>false</disabled>
+  <blockBuildWhenDownstreamBuilding>false</blockBuildWhenDownstreamBuilding>
+  <blockBuildWhenUpstreamBuilding>false</blockBuildWhenUpstreamBuilding>
+  <triggers/>
+  <concurrentBuild>false</concurrentBuild>
+  <builders>
+    <hudson.tasks.Shell>
+      <command>#!/bin/bash
+# AMOMobile_IOS：更新 GitHub 仓库的镜像，再照 master 上的 studio/mobile/iosApp/jenkins-build.sh 出包、传 TestFlight。
+set -eu
+REPO=https://github.com/kadhygh/AgentMonitorOverlay.git
+MIRROR=&quot;$HOME/amo-ios-build/git/AgentMonitorOverlay.git&quot;
+if [ ! -d &quot;$MIRROR&quot; ]; then
+  mkdir -p &quot;$(dirname &quot;$MIRROR&quot;)&quot;
+  git clone --bare --filter=blob:none &quot;$REPO&quot; &quot;$MIRROR&quot;
+fi
+git -C &quot;$MIRROR&quot; fetch --prune origin &quot;+refs/heads/master:refs/heads/master&quot;
+git -C &quot;$MIRROR&quot; show master:studio/mobile/iosApp/jenkins-build.sh &gt; &quot;$WORKSPACE/jenkins-build.sh&quot;
+bash &quot;$WORKSPACE/jenkins-build.sh&quot; &quot;$MIRROR&quot;
+</command>
+      <configuredLocalRules/>
+    </hudson.tasks.Shell>
+  </builders>
+  <publishers/>
+  <buildWrappers>
+    <org.jenkinsci.plugins.credentialsbinding.impl.SecretBuildWrapper plugin="credentials-binding">
+      <bindings>
+        <org.jenkinsci.plugins.credentialsbinding.impl.UsernamePasswordMultiBinding>
+          <credentialsId>coffee-ci-ios-upload</credentialsId>
+          <usernameVariable>IOS_UPLOAD_USER</usernameVariable>
+          <passwordVariable>IOS_UPLOAD_PASSWORD</passwordVariable>
+        </org.jenkinsci.plugins.credentialsbinding.impl.UsernamePasswordMultiBinding>
+      </bindings>
+    </org.jenkinsci.plugins.credentialsbinding.impl.SecretBuildWrapper>
+  </buildWrappers>
+</project>

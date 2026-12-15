@@ -257,7 +257,7 @@
       "label": "手机版（Android / iOS，KMP）",
       "aliases": ["Android", "iOS", "手机", "mobile", "APK", "TestFlight", "KMP", "Kotlin", "决策卡", "rt.decisions", "rt.decision-answer", "手机端小队", "rt.squads"],
       "category": "tool",
-      "purpose": "手机上的 AMO Studio：Kotlin Multiplatform（shared + app + iosApp），登录后经中转的设备通道连电脑，用 Host 的 rt.* 命令看和操作任务与会话。APK 发到团队服务器，iOS 走 TestFlight（`npm run release -- ios`）。",
+      "purpose": "手机上的 AMO Studio：Kotlin Multiplatform（shared + app + iosApp），登录后经中转的设备通道连电脑，用 Host 的 rt.* 命令看和操作任务与会话。APK 发到团队服务器，iOS 走 TestFlight：打包机 Jenkins 的 AMOMobile_IOS 点构建就出包上传（12-15），`npm run release -- ios` 也还在。",
       "anchors": [
         { "label": "工程说明", "path": "studio/mobile/README.md" },
         { "label": "只给同账号、已配对的单台设备开放小队和决策卡，独立于任务授权", "path": "studio/packages/host/src/features/remote/service.ts", "anchor": "setDecisionShare(" },
@@ -269,6 +269,7 @@
         { "label": "iOS 版本号", "path": "studio/mobile/iosApp/Version.xcconfig" },
         { "label": "发 APK", "path": "studio/scripts/android-publish.mjs", "anchor": "export function androidRelease" },
         { "label": "发 iOS", "path": "studio/scripts/ios-release.mjs", "anchor": "export async function releaseIos" },
+        { "label": "Jenkins 出 iOS 包（AMOMobile_IOS 跑的脚本，Job 配置在旁边的 jenkins-job.xml）", "path": "studio/mobile/iosApp/jenkins-build.sh", "anchor": "BUILD=$COUNT.$BUILD_NUMBER" },
         { "label": "测试用的假电脑", "path": "studio/scripts/android-fixture.mjs" },
         { "label": "手机用的命令", "path": "studio/packages/protocol/src/remote.ts", "anchor": "rt.rename" }
       ],

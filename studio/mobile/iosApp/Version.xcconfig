@@ -1,4 +1,6 @@
-// The version TestFlight shows (CFBundleShortVersionString); npm run release -- ios raises it (0.0.0 = never released:
-// the first release, with --minor, is 0.1.0). The build number (CFBundleVersion) is the commit count, given at archive time.
-MARKETING_VERSION = 0.0.0
+// The version TestFlight shows (CFBundleShortVersionString); npm run release -- ios raises it. 0.1.0 from the start
+// (2026-12-15): the Jenkins job AMOMobile_IOS uploads whatever is here, and 0.0.0 should not be what TestFlight shows.
+// The build number (CFBundleVersion) is given at archive time: the commit count (ios-release.mjs), or
+// <commit count>.<Jenkins build number> (jenkins-build.sh).
+MARKETING_VERSION = 0.1.0
 CURRENT_PROJECT_VERSION = 1
