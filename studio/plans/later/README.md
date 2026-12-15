@@ -23,7 +23,6 @@
 | [claude-account-safety-fixes.md](claude-account-safety-fixes.md) | Claude 官方账号用 AMO：额度不再读令牌、挡住别人用订阅、说明改写等 8 条（R5-12 的报告 [claude-account-safety-report.md](claude-account-safety-report.md) 和它的建议） | 12-09 报告做完，用户定先不做，没开工 |
 | [fastshell.md](fastshell.md) | 快速命令：Host 里的 `shell_run` / `shell_batch`，常驻 Git Bash 并行跑一批命令（别人那份 AMO 的交接文档 [fastshell-implementation.md](fastshell-implementation.md)） | 12-09 用户定先登记不搬；没写代码，重新开工前先用自己的 Codex 工作做小试 |
 | [remote-machine.md](remote-machine.md) | 整机远程：自己的另一台电脑和手机用这台的整个 Studio（一个窗口按电脑筛，手机合并列表），成品预览 `remote-machine-preview.html`（不提交） | 12-08 定了方向，12-09 照成品谈了一轮；用户定先用一周、先铺好底层再想，没开工。`plans/callers.md` 第 1 步已合 |
-| [mobile-squads.md](mobile-squads.md) | 手机端（主要是 iOS）扩展小队：决策卡、小队状态、领队告诉你、和领队对话、小队动态，每样差多少 | 12-15 调查做完（R6-16），待用户看；推荐先做手机上回答决策卡 + 只读小队状态，前置是 iOS 先发出第一版、定下要不要在 `rt.*` 上加 |
 | [codex-account-switch.md](codex-account-switch.md) | 换了 GPT 账号后看不到额度（R5-24）：换号后自动换掉空闲的 Codex 进程，GPT 那一行写「邮箱 · 套餐」 | 12-12 原因查清（Codex 后台进程只在启动时读一次登录，重启 Studio 就好）；12-13 用户定先不做，回头在新版里处理 |
 | [tracks.md](tracks.md) | 脉络：会话里同时推进几件事时记台账、楼、事项清单、会话弹窗 | 11-20 冻结，12-10 归档（R5-23）：代码从主线拿掉，留在标签 `archive/panorama-tracks`，说明在 `docs/archive/panorama-tracks.md` |
 | [userlayer/](userlayer/README.md) | 三层架构和 9 种表达（`README.md`）、全景（`panorama.md`）、全景的框架（`framework.md`），连同原型和预览脚本 | 11-20 从 `plans/userlayer/` 挪来：11-19 用户定中间层先只试白板。全景停在 P1，测试功能开关留着，会话抽屉在分支 `studio/panorama` 没合 |
