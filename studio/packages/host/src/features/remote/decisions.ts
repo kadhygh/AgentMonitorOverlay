@@ -2,7 +2,7 @@ import type { RemoteDecision, RemoteDecisionPage } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import type { Store } from "../../store/store.js";
 
-/** A page leaves room for the relay envelope in a 1 MiB frame. A single card has at most ten bounded questions. */
+/** R6-17，用户 2026-12-15：按设备开放全机的卡，不限于已授权任务。分页给中转的 1 MiB 帧留出信封空间。 */
 export function decisionPage(store: Store, after: unknown): RemoteDecisionPage {
   const open = store.listDecisions({ state: "open" });
   const start = after === undefined ? 0 : open.findIndex((d) => d.id === after) + 1;

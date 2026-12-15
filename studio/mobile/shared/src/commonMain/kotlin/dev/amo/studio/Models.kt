@@ -53,7 +53,7 @@ data class StudioState(
     val onlineDevices: List<Peer> = emptyList(),
     val pairing: List<JSONObject> = emptyList(),
     val tasks: List<RemoteTask> = emptyList(),
-    /** By computer, only while connected. An empty list means access is on but nothing is waiting. */
+    /** R6-17，用户 2026-12-15：逐台授权。仅在线时保留，空列表表示已授权但暂无卡片。 */
     val decisions: Map<String, List<RemoteDecision>> = emptyMap(),
     val selectedPeer: Peer? = null,
     val selectedTask: RemoteTask? = null,

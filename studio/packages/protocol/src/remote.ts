@@ -40,7 +40,7 @@ export interface RemotePeer {
   /** "owner": this computer allowed it (it may reach this one); "guest": it allowed this computer. */
   role: "owner" | "guest";
   pairedAt: Timestamp;
-  /** Explicitly granted to this particular controller, never inherited from another device. */
+  /** R6-17，用户 2026-12-15：同账号已配对的控制端逐台授权，默认关，不从其他设备继承。 */
   decisionShare?: boolean;
   /** null: not known (this computer is not connected to the server). */
   online: boolean | null;
@@ -292,7 +292,9 @@ export function remoteHeldTasks(state: Pick<RemoteState, "grants" | "peers"> | n
 export const REMOTE_KINDS = {
   /** B → A: which of A's tasks are granted to B. → RemoteListAnswer */
   list: "rt.list",
+  /** B → A: open decision cards on A, one page at a time. {after?} → RemoteDecisionPage */
   decisions: "rt.decisions",
+  /** B → A: answer, decline or acknowledge a card. {id, revision, action, answers?, reason?} → {ok: true} */
   decisionAnswer: "rt.decision-answer",
   /** B → A: one granted task with its sessions. {taskId} → RemoteTaskSnapshot */
   task: "rt.task",
@@ -450,13 +452,13 @@ export interface RemoteTaskSnapshot {
 
 export interface RemoteListAnswer {
   tasks: Array<{ taskId: Id; grantedAt: Timestamp }>;
-  /** Missing on older computers. Independent of task grants. */
+  /** R6-17（2026-12-15）：独立于任务授权，旧电脑没有这个字段。 */
   decisionShare?: boolean;
   /** Step 4: the asking device's requests as A has them (an older A leaves it out). */
   requests?: RemoteTaskRequest[];
 }
 
-/** Open cards only. No conversation, task paths or delivery metadata. */
+/** R6-17（2026-12-15）：只传待处理卡，不含会话内容、任务路径或投递记录。 */
 export interface RemoteDecision {
   id: Id;
   revision: Timestamp;

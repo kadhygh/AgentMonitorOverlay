@@ -168,7 +168,7 @@ class UiFlowTest {
         }
         post("/decision")
         waitFor(hasTestTag("decision-row"))
-        // Semantics can be ready a frame before takeScreenshot sees the newly pushed card.
+        // R6-17（2026-12-15）：新推送的卡片在语义树里出现时，截图可能还停在前一帧。
         compose.onNodeWithTag("decision-row").assertIsDisplayed()
         awaitFrames()
         screenshot("decision-list")

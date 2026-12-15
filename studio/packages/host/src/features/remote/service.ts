@@ -41,7 +41,7 @@ interface StoredPair {
   name: string;
   role: "owner" | "guest";
   pairedAt: string;
-  /** Only this owner pairing, for the login on this server. Never copied by shareWith. */
+  /** R6-17，用户 2026-12-15：只给同账号，逐台开，默认关。绑定登录服务器，不随 shareWith 复制。 */
   decisionServer?: string;
 }
 
@@ -117,7 +117,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
   readonly usage = new RemoteUsageCopies();
   readonly asks = new TaskAsks(this.context, (peer, kind, body, timeoutMs, offline) => this.copies.ask(peer, kind, body, timeoutMs, offline));
 
-  /** Wired by the Host: collab already reaches remote through sessions. */
+  /** R6-17（2026-12-15）：collab 已经通过 sessions 依赖 remote，由 Host 接上回调，避免循环依赖。 */
   onDecision?: (body: Record<string, unknown>) => { ok: true };
 
   constructor(host: FeatureHost<RemoteUses>) {
@@ -312,7 +312,7 @@ export class RemoteFeature extends Feature<RemoteUses> {
       return;
     }
     const reply = (answer: Answer) => this.link?.send({ type: "relay", to: f.from, id: `r_${f.id}`.slice(0, 64), kind: answer.kind, re: f.id, body: answer.body });
-    // Recheck before command deduplication. Never retain the contents of open cards in the replay log.
+    // R6-17（2026-12-15）：在命令去重之前重查授权，待答卡的内容不进重放记录。
     if (f.kind === REMOTE_KINDS.decisions || f.kind === REMOTE_KINDS.decisionAnswer) {
       if (!this.decisionShare(f.from)) return void reply({ kind: "error", body: { code: "read_only", message: "这台电脑没有向你开放决策卡" } });
       if (f.kind === REMOTE_KINDS.decisions) return void this.answerFrame(f).then(reply);

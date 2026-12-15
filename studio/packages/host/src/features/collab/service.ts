@@ -274,7 +274,7 @@ export class CollabFeature extends Feature<"pending" | "sessions"> {
     if (d?.cowork) this.store.putDecision({ ...d, cowork: { ...d.cowork, recordedSeq: seq } });
   }
 
-  /** A phone may still be showing the previous wording. Check and commit in the same turn. */
+  /** R6-17（2026-12-15）：手机上可能还是修改前的问题，核对版本和提交回答之间不能让出执行权。 */
   respondToDecision(body: Record<string, unknown>): { ok: true } {
     const d = typeof body.id === "string" && this.store.getDecision(body.id);
     if (!d || d.state !== "open") throw new HostError("conflict", "这张卡已处理或已撤回");

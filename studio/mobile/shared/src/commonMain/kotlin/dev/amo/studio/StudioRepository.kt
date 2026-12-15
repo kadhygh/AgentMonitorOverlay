@@ -504,7 +504,7 @@ class StudioRepository(private val platform: Platform) {
     fun answer(item: JSONObject, reply: JSONObject) = sessionCommand("rt.answer", JSONObject().put("itemId", item.str("id")).put("reply", reply))
     fun interrupt() = sessionCommand("rt.interrupt")
 
-    // A newer push supersedes even a multi-page read in progress. Only the current read can publish its result.
+    // R6-17（2026-12-15）：新推送取代还在翻页的旧读取，只有最后一次读取可以更新界面。
     private fun refreshDecisions(peer: Peer, on: Boolean) {
         val id = peer.identity
         decisionReads.remove(id)?.cancel()
@@ -533,7 +533,7 @@ class StudioRepository(private val platform: Platform) {
             command(peer, "rt.decision-answer", card.reply(action, answers, reason))
             update { s -> s.copy(decisions = s.decisions.mapValues { (key, cards) -> if (key == id) cards.filterNot { it.id == card.id } else cards }) }
         } catch (e: Exception) {
-            // The answer may already have arrived. Only repeat the read, never the write.
+            // R6-17（2026-12-15）：回答可能已经送达，只重读，不重发。
             if (epoch == generation && id in state.value.decisions) refreshDecisions(peer, true)
             throw e
         }
