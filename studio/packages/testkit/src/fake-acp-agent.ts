@@ -29,7 +29,7 @@
 // is refused when they were not offered.
 // Sessions are kept in $DSH_HOME/fake-sessions.json, so another process can resume them.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
@@ -37,6 +37,8 @@ interface McpServer {
   type?: string;
   name: string;
   url?: string;
+  command?: string;
+  args?: string[];
   headers?: Array<{ name: string; value: string }>;
 }
 interface Stored {
@@ -342,8 +344,12 @@ async function goalRounds(a: Active, n: number, slow: boolean): Promise<void> {
 
 /** As DSH does (2026-11): a server in a transport it did not offer (mcpCapabilities: http only) refuses the whole request. */
 function checkMcp(params: Record<string, unknown>): void {
-  const list = (params.mcpServers as Array<{ type?: string; name?: string; url?: string }> | undefined) ?? [];
+  const list = (params.mcpServers as McpServer[] | undefined) ?? [];
   list.forEach((s, i) => {
+    // As DSH does (0.2.1-rc.2 on): a stdio command that is not a full path refuses the whole request. `--refused` in a
+    // server's args stands for anything else it does not take in one server's declaration (2026-12-16, R6-30).
+    if (!s.type && !isAbsolute(s.command ?? "")) throw new RpcError(-32602, `Invalid params: mcpServers[${i}].command must be an absolute path`);
+    if (!s.type && s.args?.includes("--refused")) throw new RpcError(-32602, `Invalid params: mcpServers[${i}] is invalid: fake schema error`);
     if (s.type && s.type !== "http" && s.type !== "stdio") throw new RpcError(-32602, `Invalid params: mcpServers[${i}] transport ${s.type} is not supported`);
   });
   // A server DSH cannot connect to fails the whole session/new (DSH 0.2.1-rc.5 with Figma's MCP, which wants OAuth;

@@ -48,7 +48,7 @@ import { blockText, DshTranscript, toolOutput, type AcpUpdate } from "./transcri
 import { DshSubagents } from "./subagents.js";
 import { grantFailurePath, windowsFolderAccess, type FolderAccess, type FolderAccessState } from "./folder-access.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
-import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
+import { fitMcp, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 
 // DeepSeek sessions on a DeepSeek Harness source clone (stage 17, plans/done/stage-17-dsh.md). Each session runs its own
 // `node <clone>/apps/cli/lib/bin.js --profile acp` in its workspace: DSH's sandbox follows the process's working
@@ -298,9 +298,10 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     try {
       const init = await this.initialize(conn);
       image = init.image;
-      const fit = fitMcp(extra.specs, init.mcp);
+      const fit = fitMcp(extra.specs, init.mcp, input.workspace.path, this.options.env ?? process.env);
       skipped = fit.skipped;
-      const created = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...list] }));
+      const amo = this.mcpServers(token);
+      const created = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ sessionId: string; configOptions?: ConfigOption[] }>("session/new", { cwd: input.workspace.path, mcpServers: [...amo, ...list] }), amo.length);
       this.remember(created.configOptions, profile, conn);
       session = this.createSession({
         taskId: input.taskId,
@@ -695,10 +696,10 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
       try {
         const init = await this.initialize(conn);
         image = init.image;
-        const fit = fitMcp(extra.specs, init.mcp);
+        const fit = fitMcp(extra.specs, init.mcp, workspace.path, this.options.env ?? process.env);
         skipped = fit.skipped;
-        const token = this.options.identities?.tokenFor(session.id);
-        const resumed = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...list] }));
+        const amo = this.mcpServers(this.options.identities?.tokenFor(session.id));
+        const resumed = await withoutFailingMcp(fit, skipped, (list) => conn.request<{ configOptions?: ConfigOption[] }>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...amo, ...list] }), amo.length);
         this.remember(resumed.configOptions, this.profile(session.profileId), conn);
       } catch (err) {
         conn.kill();
@@ -1480,17 +1481,6 @@ export function dshModels(config: readonly ConfigOption[]): ModelOption[] {
   }));
 }
 
-/** The servers DSH can take in ACP's shape, and the ones it cannot (it refuses the whole session for one, 2026-11-09). */
-export function fitMcp(specs: ReadonlyArray<[string, McpServerSpec]>, transports: McpTransports): { list: Array<Record<string, unknown>>; skipped: McpSkipped[] } {
-  const list: Array<Record<string, unknown>> = [];
-  const skipped: McpSkipped[] = [];
-  for (const [name, spec] of specs) {
-    if (mcpFits(spec, transports)) list.push(acpServer(name, spec));
-    else skipped.push({ name, type: spec.type });
-  }
-  return { list, skipped };
-}
-
 /**
  * The MCP server DSH names when it could not connect to one: it fails the whole session/new (or resume) with
  * `{code: -32603, message: "Internal error", data: {details: "mcp-client(figma): initial connection or tool synchronization
@@ -1504,6 +1494,18 @@ export function failingMcpOf(err: unknown, names: readonly string[]): { name: st
   return { name: hit[1]!, why: hit[2]!.trim().slice(0, 200) };
 }
 
+/**
+ * The MCP server whose declaration DSH would not take, by its place in `mcpServers`: it checks them all before starting
+ * any and refuses the whole session/new (or resume) with `Invalid params: mcpServers[1].command must be an absolute path`
+ * (2026-12-16, R6-30).
+ */
+export function refusedMcpOf(err: unknown): { index: number; why: string } | null {
+  if (!(err instanceof AcpError) || err.code !== -32602) return null;
+  const hit = /mcpServers\[(\d+)\][\s.]*(.*)/.exec(`${err.message}\n${acpDetails(err)}`);
+  if (!hit) return null;
+  return { index: Number(hit[1]), why: hit[2]!.trim().slice(0, 200) };
+}
+
 /** `data.details` of a DSH error, the part that says what failed ("" when there is none). */
 function acpDetails(err: AcpError): string {
   const data = err.data as { details?: unknown } | undefined;
@@ -1511,21 +1513,23 @@ function acpDetails(err: AcpError): string {
 }
 
 /**
- * Opens a DSH session with the servers that fit, leaving out each one DSH says it could not connect to and trying again
+ * Opens a DSH session with the servers that fit, leaving out each one DSH says it could not connect to or would not take
+ * (`before`: how many servers `open` puts ahead of the list, which DSH's indexes count) and trying again
  * (2026-11-09, the user: 不应当要人去关掉 project 里指定的 MCP，应该在会话里处理 — one server it cannot reach is no
  * reason to have no session). What was left out goes into `skipped`, for the session to say.
  */
-export async function withoutFailingMcp<T>(fit: { list: ReadonlyArray<Record<string, unknown>> }, skipped: McpSkipped[], open: (list: ReadonlyArray<Record<string, unknown>>) => Promise<T>): Promise<T> {
+export async function withoutFailingMcp<T>(fit: { list: ReadonlyArray<Record<string, unknown>> }, skipped: McpSkipped[], open: (list: ReadonlyArray<Record<string, unknown>>) => Promise<T>, before = 0): Promise<T> {
   let list = [...fit.list];
   for (;;) {
     try {
       return await open(list);
     } catch (err) {
       const bad = failingMcpOf(err, list.map((s) => String(s.name)));
-      if (!bad) throw err;
-      const server = list.find((s) => s.name === bad.name)!;
+      const refused = bad ? null : refusedMcpOf(err);
+      const server = bad ? list.find((s) => s.name === bad.name) : refused ? list[refused.index - before] : undefined;
+      if (!server) throw err;
       list = list.filter((s) => s !== server);
-      skipped.push({ name: bad.name, type: typeof server.type === "string" ? server.type : "stdio", failed: bad.why });
+      skipped.push({ name: String(server.name), type: typeof server.type === "string" ? server.type : "stdio", ...(bad ? { failed: bad.why } : { refused: refused!.why }) });
     }
   }
 }

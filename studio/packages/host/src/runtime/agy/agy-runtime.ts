@@ -21,7 +21,7 @@ import { withDelivery } from "../items.js";
 import { AcpConnection, AcpError } from "../acp.js";
 import { AccountMoves, inUseText } from "../account-moves.js";
 import { shellHelpEnv, withoutHostEnv } from "../agent-env.js";
-import { acpServer, mcpFits, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
+import { fitMcp, mcpSkippedNotice, type McpSkipped, type McpSource, type McpTransports } from "../mcp-launch.js";
 import { rotateLog } from "../dsh/dsh-runtime.js";
 import { AGY_ALLOW, AGY_CHECK_KEY, AGY_MODE_OPTION, AGY_MODEL_OPTION, AGY_OPTIONS_KEY, AGY_QUOTA_KEY, AGY_REJECT, AGY_THOUGHT_OPTION, AGY_TIER_KEY, AGY_USAGE_KEY, agyEnv, readAgyModels, readAgyQuota, readAgyTier, resolveAgy } from "./install.js";
 import { AGY_DEFAULT_ACCOUNT, AgyAccounts, accountKey, type AgyHome } from "./accounts.js";
@@ -219,7 +219,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
     try {
       const init = await this.initialize(conn);
       image = init.image;
-      const fit = fitMcp(extra.specs, init.mcp);
+      const fit = fitMcp(extra.specs, init.mcp, input.workspace.path, this.options.env ?? process.env);
       skipped = fit.skipped;
       const created = await conn.request<{ sessionId: string } & SessionSetup>("session/new", { cwd: input.workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
       this.remember(created);
@@ -1008,7 +1008,7 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
       try {
         const init = await this.initialize(conn);
         image = init.image;
-        const fit = fitMcp(extra.specs, init.mcp);
+        const fit = fitMcp(extra.specs, init.mcp, workspace.path, this.options.env ?? process.env);
         skipped = fit.skipped;
         const token = this.options.identities?.tokenFor(session.id);
         const resumed = await conn.request<SessionSetup>("session/resume", { sessionId: session.runtimeRef, cwd: workspace.path, mcpServers: [...this.mcpServers(token), ...fit.list] });
@@ -1538,13 +1538,3 @@ function takeQueue(live: Live): { text: string; images: ImageBlock[]; items: Id[
   return { text: queued.map((q) => q.text).filter(Boolean).join("\n\n"), images: queued.flatMap((q) => q.images), items: queued.map((q) => q.itemId) };
 }
 
-/** The servers agy takes in ACP's shape, and the ones it cannot. */
-function fitMcp(specs: ReadonlyArray<[string, McpServerSpec]>, transports: McpTransports): { list: Array<Record<string, unknown>>; skipped: McpSkipped[] } {
-  const list: Array<Record<string, unknown>> = [];
-  const skipped: McpSkipped[] = [];
-  for (const [name, spec] of specs) {
-    if (mcpFits(spec, transports)) list.push(acpServer(name, spec));
-    else skipped.push({ name, type: spec.type });
-  }
-  return { list, skipped };
-}

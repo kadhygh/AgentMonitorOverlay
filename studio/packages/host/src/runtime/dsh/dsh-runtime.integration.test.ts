@@ -9,7 +9,8 @@ import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
 import { AcpError } from "../acp.js";
-import { failingMcpOf } from "./dsh-runtime.js";
+import { failingMcpOf, refusedMcpOf, withoutFailingMcp } from "./dsh-runtime.js";
+import type { McpSkipped } from "../mcp-launch.js";
 import { noteLoaded } from "../../mcp/groups.js";
 import { writeCoworkCards } from "../../core/cowork.js";
 import { GIT_NOTE } from "../../features/permissions/match.js";
@@ -375,6 +376,69 @@ describe("DSH runtime", () => {
     await until(() => items(host, s.id), (l) => replies(l).length === 2);
     expect(replies(await items(host, s.id))[1]).toBe("MCP-LIST amo:http");
     expect((await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"))).toHaveLength(1);
+  });
+
+  it("gives DSH the full path of a command name, and leaves out a server whose program is not here (2026-12-16, R6-30)", async () => {
+    // The fake refuses a command that is not an absolute path, as DSH does: `node` itself would fail the whole session.
+    const host = await boot();
+    await call(host, "POST", "/api/mcp/servers", { name: "img", spec: { command: "node", args: ["img-mcp.mjs"] } });
+    await call(host, "POST", "/api/mcp/servers", { name: "gone", spec: { command: "amo-no-such-program", args: [] } });
+    const s = await start(host, "[[mcp-list]]");
+    await idle(host, s.id);
+    expect(replies(await items(host, s.id))[0]).toBe("MCP-LIST amo:http,img:stdio");
+    const told = (await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"));
+    expect(told.map((i) => (i.type === "notice" ? i.message : ""))).toEqual(["这个会话没带上 MCP：gone（找不到命令 amo-no-such-program）。这台电脑上没找到要启动它的程序，其他 MCP 照常可用；装好它（Studio 开着时装的，要重开 Studio 才认得），或在 设置 → MCP 里把命令写成程序的完整路径。"]);
+  });
+
+  it("leaves out the server whose declaration DSH refuses, by its place in the list, on session/new and on resume (2026-12-16, R6-30)", async () => {
+    const host = await boot();
+    await call(host, "POST", "/api/mcp/servers", { name: "img", spec: { command: process.execPath, args: ["img-mcp.mjs"] } });
+    await call(host, "POST", "/api/mcp/servers", { name: "odd", spec: { command: process.execPath, args: ["--refused"] } });
+    await call(host, "POST", "/api/mcp/servers", { name: "web", spec: { command: process.execPath, args: ["web-mcp.mjs"] } });
+    const s = await start(host, "[[mcp-list]]");
+    await idle(host, s.id);
+    expect(replies(await items(host, s.id))[0]).toBe("MCP-LIST amo:http,img:stdio,web:stdio");
+    const told = (await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"));
+    expect(told.map((i) => (i.type === "notice" ? i.message : ""))).toEqual([expect.stringContaining("odd（is invalid: fake schema error）。DeepSeek 不接受它现在的配置")]);
+    await call(host, "PUT", `/api/sessions/${s.id}/mcp`, { choices: { img: false } });
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[mcp-list]]" });
+    await until(() => items(host, s.id), (l) => replies(l).length === 2);
+    expect(replies(await items(host, s.id))[1]).toBe("MCP-LIST amo:http,web:stdio");
+    expect((await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"))).toHaveLength(1);
+  });
+
+  it("reads which server DSH refused and takes that one out, counting the servers put ahead of the list", async () => {
+    const refusal = (i: number) => new AcpError(`Invalid params: mcpServers[${i}].command must be an absolute path`, -32602);
+    expect(refusedMcpOf(refusal(1))).toEqual({ index: 1, why: "command must be an absolute path" });
+    expect(refusedMcpOf(new AcpError("Invalid params", -32602, { details: "mcpServers[2] transport sse is not supported" }))).toEqual({ index: 2, why: "transport sse is not supported" });
+    expect(refusedMcpOf(new AcpError("Invalid params: unknown session x", -32602))).toBeNull();
+    expect(refusedMcpOf(new AcpError("mcpServers[1] something", -32603))).toBeNull();
+    const list = [{ name: "a" }, { name: "b" }, { name: "c" }];
+    const open = (before: number, at: number[]) => {
+      const tried: string[][] = [];
+      return {
+        tried,
+        run: async (l: ReadonlyArray<Record<string, unknown>>) => {
+          tried.push(l.map((x) => String(x.name)));
+          const i = at.shift();
+          if (i !== undefined) throw refusal(i);
+          return before;
+        },
+      };
+    };
+    // With amo at 0, DSH's [2] is the second of the list; after it is gone, [1] is the first.
+    const withAmo = open(1, [2, 1]);
+    const skipped: McpSkipped[] = [];
+    await withoutFailingMcp({ list }, skipped, withAmo.run, 1);
+    expect(withAmo.tried).toEqual([["a", "b", "c"], ["a", "c"], ["c"]]);
+    expect(skipped.map((x) => [x.name, x.refused])).toEqual([["b", "command must be an absolute path"], ["a", "command must be an absolute path"]]);
+    // Without amo the indexes are the list's own.
+    const bare = open(0, [2]);
+    await withoutFailingMcp({ list }, [], bare.run, 0);
+    expect(bare.tried).toEqual([["a", "b", "c"], ["a", "b"]]);
+    // amo itself, or a place the list does not have: nothing to take out, the error stands.
+    await expect(withoutFailingMcp({ list }, [], open(1, [0]).run, 1)).rejects.toThrow(/mcpServers\[0\]/);
+    await expect(withoutFailingMcp({ list }, [], open(1, [4]).run, 1)).rejects.toThrow(/mcpServers\[4\]/);
   });
 
   it("says what DSH said failed, not only「Internal error」", () => {
