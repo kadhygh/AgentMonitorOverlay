@@ -133,6 +133,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
   "templates": [{ "file": "小队模板/AMO 维护.md", "name": "AMO 维护", "brief": "…", "error": null /* 坏了：哪一行、为什么 */ }]
 }
 // Session: { sessionId, title, taskId, task, projectId, project, status, archived,
+//            model /* 12-16（R6-23）：和 sessions.json 一样的写法；找不到会话是 null */, effort /* 12-16：思考强度，没选过是 null */,
 //            lastTurn: { at, turn /* 第几轮 */, state: "done" | "stopped" | "failed" | "limit" } | null,
 //            // 12-07 加的：
 //            state: "approval" 等你批准 | "asking" 在问你 | "running" 在跑 | "stuck" 卡住 | "background" 等后台 | "handed" 交接了 | "idle" 空闲 | null /* 归档了 */,

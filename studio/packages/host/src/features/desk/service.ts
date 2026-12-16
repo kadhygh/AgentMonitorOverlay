@@ -1101,7 +1101,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
 
   /** The files of _amo/ as AMO is now, by name (snapshot.ts, squads.ts). */
   private snapshotFiles(): DeskData {
-    return { ...deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles }), "squads.json": this.squads.snapshot() };
+    return { ...deskSnapshot({ workspaces: this.store.listWorkspaces(), topics: this.store.listTopics(), tasks: this.store.listTasks(), sessions: this.store.listSessions(), profiles: this.profiles }), "squads.json": this.squads.snapshot(this.profiles) };
   }
 
   /** The same for a page's amo.data (R3-21 B), without the disk; `files` (names, with commas): only those. */

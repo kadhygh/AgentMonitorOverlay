@@ -16,6 +16,12 @@ export interface DeskSnapshotInput {
   profiles: readonly ModelProfile[];
 }
 
+/** A session's model as _amo/ names it (sessions.json, and squads.json's lead and members). */
+export function modelOf(s: Session, profiles: readonly ModelProfile[]): string {
+  const name = profiles.find((x) => x.id === s.profileId)?.label ?? s.profileId;
+  return s.options.model ? `${name} · ${s.options.model}` : name;
+}
+
 /** The three files of _amo/, by name. */
 export function deskSnapshot(input: DeskSnapshotInput, at = new Date()): Record<string, unknown> {
   const projects = input.workspaces.filter((w) => !w.archivedAt);
@@ -28,11 +34,6 @@ export function deskSnapshot(input: DeskSnapshotInput, at = new Date()): Record<
   };
   const taskOf = new Map(input.tasks.map((t) => [t.id, t]));
   const titleOf = new Map(input.sessions.map((s) => [s.id, s.title]));
-  const model = (s: Session) => {
-    const p = input.profiles.find((x) => x.id === s.profileId);
-    const name = p?.label ?? s.profileId;
-    return s.options.model ? `${name} · ${s.options.model}` : name;
-  };
   const generatedAt = at.toISOString();
   return {
     "projects.json": {
@@ -74,7 +75,7 @@ export function deskSnapshot(input: DeskSnapshotInput, at = new Date()): Record<
         task: (s.taskId && taskOf.get(s.taskId)?.title) || null,
         ...(s.squadId ? { squadId: s.squadId } : {}),
         project: projectName(s.workspaceId),
-        model: model(s),
+        model: modelOf(s, input.profiles),
         status: s.status,
         running: RUNNING.has(s.status),
         ...(s.startedBy ? { startedBy: s.startedBy, startedByTitle: titleOf.get(s.startedBy) ?? null } : {}),

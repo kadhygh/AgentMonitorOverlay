@@ -1,12 +1,13 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type SquadTopic, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type Session, type SessionItem, type SquadMode, type MemberRole, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
+import { asyncAnswerText, DESK_CAPABILITIES, DESK_CAPABILITY_TOOL, DESK_REPORTS_DIR, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, SQUAD_STATE_LABEL, SQUAD_TEMPLATE_DIR, isCommon, type ArchivedSquad, type SquadTopic, type DeskCapability, type DeskSquads, type DecisionRequest, type Id, type ModelProfile, type Session, type SessionItem, type SquadMode, type MemberRole, type SquadRecap, type SquadTemplateInfo, type SquadView } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { newId, type Store } from "../../store/store.js";
 import { itemsOf, personTyped, readLast, readMembers, readSquads, SQUAD_HANDOFF_KEY, SQUAD_LAST_KEY, squadLedBy, squadPlace, writeMembers, writeSquads, type SquadHandoff, type SquadLastTurn, type SquadMemberRecord, type SquadRecord } from "../../core/squads.js";
 import { openedForPersonBy, personToldFromNow, reportWhenFor } from "../sessions/service.js";
 import { handoffOf, peopleOf, personOf, readPass } from "./people.js";
 import { membersOn, noteLeadChat, readLeadChat, readTold, recapOf, tell, toldWho } from "./lead-words.js";
+import { modelOf } from "./snapshot.js";
 import { capabilityOf, parseTemplate, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
 
 // 小队 (R3-4 第一批, 2026-12-03, plans/desk-squads.md): the 工作台's side of them — its 小队模板/, the records (kept in
@@ -603,7 +604,7 @@ export class SquadKeeper {
    * _amo/squads.json (plans/desk-squads.md「对外接口」, the user 12-03: 页面以后可能连本机别的服务…格式按对外接口来定):
    * what a page needs to draw the 小队 itself, versioned.
    */
-  snapshot(at = new Date()): Record<string, unknown> {
+  snapshot(profiles: readonly ModelProfile[], at = new Date()): Record<string, unknown> {
     const pass = readPass(this.store);
     const { members } = pass;
     const last = readLast(this.store);
@@ -623,6 +624,9 @@ export class SquadKeeper {
         task: task?.title ?? null,
         projectId: ws?.id ?? null,
         project: ws ? (isCommon(ws) ? "公共" : ws.name) : null,
+        // R6-23 (2026-12-16): what it runs on, as sessions.json names it; effort null: none chosen for it.
+        model: s ? modelOf(s, profiles) : null,
+        effort: s?.options.effort ?? null,
         status: s?.status ?? null,
         archived: !!s?.archivedAt,
         lastTurn: last[id] ?? null,

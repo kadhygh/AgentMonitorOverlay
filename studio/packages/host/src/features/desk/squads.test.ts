@@ -347,7 +347,7 @@ describe("小队", () => {
     expect(of(b.id).state).toBe("asking");
     expect(question.taskId).toBeNull();
     expect(decisionPage(store, undefined).cards).toContainEqual(expect.objectContaining({ id: question.id, source: expect.stringContaining(`${squad.name} · 队员`) }));
-    const json = service.desk.squads.snapshot() as { squads: Array<{ members: unknown[]; sessions: unknown[] }> };
+    const json = service.desk.squads.snapshot(PROFILES) as { squads: Array<{ members: unknown[]; sessions: unknown[] }> };
     expect(json.squads[0]!.members).toContainEqual(expect.objectContaining({ sessionId: b.id, state: "asking", stateLabel: "在问你", folder: beta.path, startedBy: lead.id, handoff: expect.objectContaining({ stuck: true }) }));
     expect(json.squads[0]!.sessions).toHaveLength(4);
 
@@ -1125,6 +1125,23 @@ describe("小队 第二批", () => {
     expect(assigns(dispatch.id)).toEqual([]);
     await Promise.all([idle(b.id), idle(c!.id), idle(lead.id)]);
   }, 60_000);
+
+  it("squads.json says what its 领队 and 队员 run on, and at which effort (R6-23)", async () => {
+    const { dispatch, folder } = await ready();
+    const { session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const member = await service.desk.startSession(lead.id, { text: "查一下", mode: "semi" });
+    await idle(member.id);
+    const s = store.getSession(member.id)!;
+    store.updateSession(member.id, { options: { ...s.options, model: "ds-max", effort: "high" } });
+    store.updateSession(lead.id, { options: {} });
+    service.desk.writeSnapshot();
+    const read = (file: string) => JSON.parse(readFileSync(join(folder, "_amo", file), "utf8"));
+    const squad = read("squads.json").squads[0];
+    expect(squad.lead).toMatchObject({ sessionId: lead.id, model: "DS", effort: null });
+    expect(squad.members[0]).toMatchObject({ sessionId: member.id, model: "DS · ds-max", effort: "high" });
+    expect(read("sessions.json").sessions.find((x: { id: string }) => x.id === member.id).model).toBe("DS · ds-max");
+  }, 30_000);
 
   it("the person starts a 小队 with its background (R5-27)", async () => {
     await ready();
