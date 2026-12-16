@@ -1,3 +1,0 @@
-- 修好了：项目里有用 `npx`、`node` 这类命令名启动的 MCP 时，DeepSeek 会话整个起不来（「Invalid params: mcpServers[1].command must be an absolute path」）。
-  - Studio 会在这台电脑的 PATH 里找到这个程序，把完整路径交给 DeepSeek。
-  - 找不到这个程序，或 DeepSeek 不接受某一个 MCP 的配置时，会话照常开，只少这一个 MCP，会话里会说是哪个、为什么。

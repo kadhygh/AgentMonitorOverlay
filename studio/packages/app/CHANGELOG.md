@@ -4,6 +4,13 @@
 
 ## 下一版
 
+## 0.9.150（2026-12-16）
+
+- 修好了：项目里有用 `npx`、`node` 这类命令名启动的 MCP 时，DeepSeek 会话整个起不来（「Invalid params: mcpServers[1].command must be an absolute path」）。
+  - Studio 会在这台电脑的 PATH 里找到这个程序，把完整路径交给 DeepSeek。
+  - 找不到这个程序，或 DeepSeek 不接受某一个 MCP 的配置时，会话照常开，只少这一个 MCP，会话里会说是哪个、为什么。
+- 修好了：名字里有中文、点、空格，或超过 32 个字符的 MCP 连不上时，DeepSeek 会话整个起不来。现在只少这一个 MCP，会话照常开，会话里用你起的名字说是哪个。
+
 ## 0.9.149（2026-12-16）
 
 - Studio 不再占着 DeepSeek Harness 桌面版的文件：以前 Studio 开着时，DeepSeek Harness 的自动更新会一直失败。更新 Studio 并重启后生效。
