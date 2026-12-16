@@ -1,1 +1,0 @@
-- AMO 平台不再占着 DeepSeek Harness 桌面版的文件：以前平台开着时，DeepSeek Harness 的自动更新会一直失败。

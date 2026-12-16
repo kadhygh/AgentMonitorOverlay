@@ -4,6 +4,10 @@
 
 ## 下一版
 
+## 0.9.32（2026-12-16）
+
+- AMO 平台不再占着 DeepSeek Harness 桌面版的文件：以前平台开着时，DeepSeek Harness 的自动更新会一直失败。
+
 ## 0.9.31（2026-12-09）
 
 - 环境页检查 Antigravity CLI（agy）版本时，传给 agy 的「关掉自动更新」改成了 agy 认的写法（之前写的值 agy 不认），和 Studio 保持一致。
