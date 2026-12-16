@@ -414,8 +414,17 @@ test("小队背景 (R5-27): seen and changed on its page, 人定的 one a line; 
   await expect(dialog).toHaveCount(0);
   await expect.poll(async () => (await view()).decided?.map((d) => d.text)).toEqual(["token 就叫 token，不要换说法", "exe 要是独立窗口"]);
   await expect(button).toHaveAttribute("title", /人定的 2 条/);
+  // One more is written down while the dialog is open (R6-25): saving it keeps that one, and still drops the line deleted here.
+  await button.click();
+  await expect(dialog.getByTestId("squad-background-decided")).toHaveValue("token 就叫 token，不要换说法\nexe 要是独立窗口");
+  await studio.api("PATCH", `/api/desk/squads/${squad.id}`, { decided: ["token 就叫 token，不要换说法", "exe 要是独立窗口", "弹窗要能用 Esc 关"] });
+  await dialog.getByTestId("squad-background-decided").fill("token 就叫 token，不要换说法");
+  await dialog.getByTestId("squad-background-save").click();
+  await expect(dialog).toHaveCount(0);
+  expect((await view()).decided?.map((d) => d.text)).toEqual(["token 就叫 token，不要换说法", "弹窗要能用 Esc 关"]);
   // Cleared: the button asks for one again.
   await button.click();
+  await expect(dialog.getByTestId("squad-background-decided")).toHaveValue("token 就叫 token，不要换说法\n弹窗要能用 Esc 关");
   await dialog.getByTestId("squad-background-text").fill("");
   await dialog.getByTestId("squad-background-decided").fill("");
   await dialog.getByTestId("squad-background-save").click();

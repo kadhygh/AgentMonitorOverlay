@@ -1143,6 +1143,31 @@ describe("小队 第二批", () => {
     expect(read("sessions.json").sessions.find((x: { id: string }) => x.id === member.id).model).toBe("DS · ds-max");
   }, 30_000);
 
+  it("人定的 (R6-25): a line added while the person's 背景 dialog was open stays when they save it", async () => {
+    const { dispatch } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const kept = () => readSquads(store).find((q) => q.id === squad.id)!.decided ?? [];
+    await service.desk.updateSquad(null, squad.id, { decided: ["留着的", "要删的", "要改的"] });
+    const opened = kept();
+    expect((await tool(lead.id, "desk_squad_update", { squadId: squad.id, decided: "开着的时候领队记的" })).error).toBe(false);
+    const came = kept().at(-1)!;
+    // They deleted one, rewrote one, wrote a new one.
+    const theirs = ["留着的", "改好的", "新写的"];
+    await service.desk.updateSquad(null, squad.id, { decided: theirs, decidedSeen: opened });
+    expect(kept().map((d) => d.text)).toEqual([...theirs, "开着的时候领队记的"]);
+    expect(kept()[0]).toEqual(opened[0]);
+    expect(kept().at(-1)).toEqual(came);
+    // The same save again (its answer was lost): nothing twice.
+    await service.desk.updateSquad(null, squad.id, { decided: theirs, decidedSeen: opened });
+    expect(kept().map((d) => d.text)).toEqual([...theirs, "开着的时候领队记的"]);
+    // Opened again it is among what they see, and can be deleted; all of them too.
+    await service.desk.updateSquad(null, squad.id, { decided: theirs, decidedSeen: kept() });
+    expect(kept().map((d) => d.text)).toEqual(theirs);
+    await service.desk.updateSquad(null, squad.id, { decided: [], decidedSeen: kept() });
+    expect(kept()).toEqual([]);
+  }, 30_000);
+
   it("the person starts a 小队 with its background (R5-27)", async () => {
     await ready();
     const { squad, session } = await service.desk.startSquadByPerson({ template: "通用小队", workspaceId: alpha.id, background: "  做导表工具  ", session: { profileId: "p-ds", text: "开工" } });

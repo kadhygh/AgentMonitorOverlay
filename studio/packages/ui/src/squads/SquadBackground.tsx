@@ -14,17 +14,20 @@ export function SquadBackgroundButton({ link, squadId, name, background, decided
   const [busy, setBusy] = useState(false);
   const [text, setText] = useState("");
   const [lines, setLines] = useState("");
+  // 人定的 as the dialog opened: the 领队 may add to it meanwhile, and saving must not take those out (R6-25).
+  const [seen, setSeen] = useState<readonly SquadDecided[]>([]);
   const written = !!background?.trim() || !!decided?.length;
   const show = () => {
     setText(background ?? "");
     setLines((decided ?? []).map((d) => d.text).join("\n"));
+    setSeen(decided ?? []);
     setOpen(true);
   };
   async function save() {
     setBusy(true);
     try {
       const list = lines.split("\n").map((l) => l.trim()).filter(Boolean);
-      onData(await call(link, "PATCH /api/desk/squads/:id", { id: squadId }, { background: text.trim(), decided: list }));
+      onData(await call(link, "PATCH /api/desk/squads/:id", { id: squadId }, { background: text.trim(), decided: list, decidedSeen: [...seen] }));
       setOpen(false);
     } catch (err) {
       showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });

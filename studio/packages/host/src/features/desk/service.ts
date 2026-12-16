@@ -795,7 +795,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
    * (grants), or some given (grant) or taken (revoke) — its name, its 队员's default 档, another 领队, or 归档 (end: true) and 恢复 (end: false).
    * The 调度 needs no one's word for it (the user took the suggestion, 12-03): every change is a line of its reports.
    */
-  async updateSquad(by: Id | null, id: unknown, input: { grants?: unknown; grant?: unknown; revoke?: unknown; name?: unknown; mode?: unknown; lead?: unknown; end?: unknown; background?: unknown; decided?: unknown }): Promise<SquadRecord> {
+  async updateSquad(by: Id | null, id: unknown, input: { grants?: unknown; grant?: unknown; revoke?: unknown; name?: unknown; mode?: unknown; lead?: unknown; end?: unknown; background?: unknown; decided?: unknown; decidedSeen?: unknown }): Promise<SquadRecord> {
     this.requireEnabled();
     // A 领队 is listed it for 人定的 alone (R5-27, 领队沟通规矩 7).
     const leading = by && !this.isDispatch(by) ? squadLedBy(this.store, by) : null;
@@ -834,7 +834,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       if (background !== (squad.background ?? "")) change.background = background || undefined;
     }
     if (input.decided !== undefined && input.decided !== null) {
-      const decided = decidedOf(squad.decided ?? [], input.decided);
+      const decided = decidedOf(squad.decided ?? [], input.decided, input.decidedSeen);
       if (JSON.stringify(decided) !== JSON.stringify(squad.decided ?? [])) change.decided = decided;
     }
     if (!Object.keys(change).length) return squad;
@@ -1248,9 +1248,11 @@ function backgroundOf(v: unknown): string {
 
 /**
  * 人定的 after a change (R5-27): a line (string) added — the 领队's and the 调度's way — or the whole as lines (the person's
- * edit in the 小队页), those unchanged keeping when they were said. However many there are, all stay (R6-21).
+ * edit in the 小队页), those unchanged keeping when they were said. However many there are, all stay (R6-21). `seen`: what
+ * that whole was edited from (the dialog as it opened). A line not among them came while it was open — the 领队's, most
+ * often — and the person said nothing of it: it stays, after theirs (R6-25). Without `seen`, the whole is the whole.
  */
-function decidedOf(before: readonly SquadDecided[], v: unknown): SquadDecided[] {
+function decidedOf(before: readonly SquadDecided[], v: unknown, seen?: unknown): SquadDecided[] {
   const now = new Date().toISOString();
   const line = (t: unknown) => {
     if (typeof t !== "string") throw new HostError("bad_request", "decided 写人的原话（一行），或者整份的行数组");
@@ -1264,14 +1266,20 @@ function decidedOf(before: readonly SquadDecided[], v: unknown): SquadDecided[] 
     return [...before, { at: now, text }];
   }
   if (!Array.isArray(v)) throw new HostError("bad_request", "decided 写人的原话（一行），或者整份的行数组");
-  const pool = [...before];
-  return v
+  if (seen !== undefined && seen !== null && !Array.isArray(seen)) throw new HostError("bad_request", "decidedSeen 写改之前看到的那几条（[{ at, text }]）");
+  const key = (d: unknown) => JSON.stringify([(d as SquadDecided | null)?.at, (d as SquadDecided | null)?.text]);
+  const known = Array.isArray(seen) ? new Set(seen.map(key)) : null;
+  const came = known ? before.filter((d) => !known.has(key(d))) : [];
+  const pool = before.filter((d) => !came.includes(d));
+  const out = v
     .map(line)
     .filter(Boolean)
     .map((text) => {
       const at = pool.findIndex((d) => d.text === text);
       return at >= 0 ? pool.splice(at, 1)[0]! : { at: now, text };
     });
+  // Not one they wrote themselves in the same words (a save sent twice, too).
+  return [...out, ...came.filter((d) => !out.some((x) => x.text === d.text))];
 }
 
 /** 队员角色预设 from desk_*'s role (R5-27): an id or its label; null when none was given. */
