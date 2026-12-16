@@ -21,7 +21,7 @@
 | [desk-team.md](desk-team.md) | 团队共享工作台（放在团队服务器上） | 12-02 只提了想法；先做单机的工作台（`plans/desk.md`），没开工 |
 | [model-switch.md](model-switch.md) | 换模型接着做（R3-27）：分支到别家的模型，带一份挑过的对话记录 | 12-07 方案和草图做完，三条推荐用户同意过；当天用户定四家之间切换先不做，没写代码 |
 | [claude-account-safety-fixes.md](claude-account-safety-fixes.md) | Claude 官方账号用 AMO：额度不再读令牌、挡住别人用订阅、说明改写等 8 条（R5-12 的报告 [claude-account-safety-report.md](claude-account-safety-report.md) 和它的建议） | 12-09 报告做完，用户定先不做，没开工 |
-| [fastshell.md](fastshell.md) | 快速命令：Host 里的 `shell_run` / `shell_batch`，常驻 Git Bash 并行跑一批命令（别人那份 AMO 的交接文档 [fastshell-implementation.md](fastshell-implementation.md)） | 12-09 用户定先登记不搬；没写代码，重新开工前先用自己的 Codex 工作做小试 |
+| [fastshell.md](fastshell.md) | 快速命令：Host 里的 `shell_run` / `shell_batch`，常驻 Git Bash 并行跑一批命令（别人那份 AMO 的交接文档 [fastshell-implementation.md](fastshell-implementation.md)） | 12-09 用户定先登记不搬；12-16 R6-29 查了 pcx 的新版（内置 fastsh Rust 核心），推荐在「Codex 只读合批」上补一个小切片，用户定放以后推进；没写代码，5 个点待用户定 |
 | [remote-machine.md](remote-machine.md) | 整机远程：自己的另一台电脑和手机用这台的整个 Studio（一个窗口按电脑筛，手机合并列表），成品预览 `remote-machine-preview.html`（不提交） | 12-08 定了方向，12-09 照成品谈了一轮；用户定先用一周、先铺好底层再想，没开工。`plans/callers.md` 第 1 步已合 |
 | [codex-account-switch.md](codex-account-switch.md) | 换了 GPT 账号后看不到额度（R5-24）：换号后自动换掉空闲的 Codex 进程，GPT 那一行写「邮箱 · 套餐」 | 12-12 原因查清（Codex 后台进程只在启动时读一次登录，重启 Studio 就好）；12-13 用户定先不做，回头在新版里处理 |
 | [pcx-amo-review.md](pcx-amo-review.md) | 调查同事改过的 AMO（panchangxin/amo，R6-19）：它的 iOS / Android 能不能接我们的 master，amo-base 能借鉴什么 | 12-16 调查做完，用户看过：手机端先不换（继续 KMP，先让 iOS 跑起来，借他的思路），不试接；多端等新 amo 做完后再和他谈 |
