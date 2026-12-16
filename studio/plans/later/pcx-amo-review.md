@@ -1,23 +1,23 @@
 # panchangxin/amo 调查：手机端能不能对接、amo-base 能借鉴什么（R6-19）
 
-> 状态：调查（待用户看）。2026-12-16，只读调查，没改任何项目的代码。对方代码克隆在 `G:\PROJECT\_research\pcx-amo\amo`（分支 `feat/voice-ios-native`，HEAD `0018cff1`），通读版 `pcx-amo-review.html`（同目录，不提交）。
+> 状态：调查做完（用户 12-16 看过）。2026-12-16，只读调查，没改任何项目的代码。对方代码克隆在 `G:\PROJECT\_research\pcx-amo\amo`（分支 `feat/voice-ios-native`，HEAD `0018cff1`），通读版 `pcx-amo-review.html`（同目录，不提交）。能借进 amo-base 的逐条整理在 [pcx-amo-for-amo-base.md](pcx-amo-for-amo-base.md)。
 
 ## 结论
 
 1. **对方已经把 AMO 改成另一个独立产品「AMO Studio Next」**：从我们 11-23 的 `a8a9b37a` 分出，12-08～12-16 共 643 个提交，删了平台、便签、中转客户端和独立 Reviewer，Studio 自己登录、自己更新，中转也改了名字。它的 AGENTS.md 写明「不做跨产品登录、数据迁移或兼容」。所以两边不是一个产品的两个分支，没法整体合并。
 2. **问题 1：它的 iOS / Android 能连我们现在的 master，但只能用基础功能。** 设备通道（v1 信封、登录、配对接口）和我们一样，30 种 `rt.*` 两边同名。挡路的主要是一处：App 登录时只认 `app == "amo-studio-next-relay"`，改几行就能过。改完以后，任务、对话、审批、提问、新建、分支、文件、上传这些能用。它的卖点（语音主控、侧聊、小队派活、跨模型交接、整机访问）靠的是我们电脑端没有的功能，要补得按周算。另外 iOS 最低要 26。
 3. **建议：手机端继续用我们自己的 KMP（R6-18 刚接上 TestFlight），不换成它的 App**，只挑几样搬：iOS 的同步做法（按会话缓存、补缺口按修订号去重）、系统听写和 VAD 这类独立语音部件、Widget。
-4. **问题 2：它的架构本身对 amo-base 没有新东西**（Host 还是我们原来的 feature 环），**但有 6 个具体做法值得借**：每种能力标「从哪版起」加能力位、发消息带「期望状态」防止按过期画面操作、会话事件订阅（限范围、限数量、靠续约回收）、跨模型交接的绑定代次和挡迟到写入、语音主控用「普通会话 + 订阅 + 插话」拼出来、Pi 扩展桥接 MCP。
+4. **问题 2：它的架构本身对 amo-base 没有新东西**（Host 还是我们原来的 feature 环），**但有几个具体做法值得借**：发消息带「期望状态」防止按过期画面操作、会话事件订阅（限范围、限数量、靠续约回收）、跨模型交接的绑定代次和挡迟到写入、语音主控用「普通会话 + 订阅 + 插话」拼出来、Pi 扩展桥接 MCP。另外，对端版本不齐时的降级（每种能力标「从哪版起」，再加能力位）也该带进 amo-base，但这是我们自己 11-12 起就有的做法（`926949df`），他只是沿用。（12-16 更正：第一版报告把它算成了他的做法。）各条细节见 [pcx-amo-for-amo-base.md](pcx-amo-for-amo-base.md)。
 5. **amo-base 和新 Studio 做完后，它的手机端接过去不算快**：amo-base 缺中转隧道、设备配对和按任务授权、任务、文件和上传、分支。补齐这些以后，会话类操作写一个兼容桥约几天，其余要几周（推测）。更干净的做法是让手机直接说 amo-base 的协议，到时可以参考它的连接层和数据层重写。
 
-## 要你定的
+## 用户定的（12-16）
 
-| # | 事 | 推荐 |
-|---|---|---|
-| 1 | 手机端换不换成对方的原生 iOS / Android | 不换。继续 KMP，只挑上面三样搬 |
-| 2 | 要不要先跟 panchangxin 谈：两边怎么分工，以后借他的代码和做法行不行 | 谈。他已经声明不兼容，借代码前最好当面说清楚 |
-| 3 | 下面「amo-base 可借鉴」的 6 条，要不要转给「AMO 基础」小队，写进设计稿 | 转。前两条（能力位、期望状态）最好在远程协议定型之前定下来 |
-| 4 | 想不想先试接一次：把对方 iOS 的 health 检查放宽，接我们的测试中转，只用基础功能 | 可以不做。KMP 已经覆盖基础功能；只有想看它的界面和交互时才值得 |
+| # | 事 | 我当时的推荐 | 用户定的（原话） |
+|---|---|---|---|
+| 1 | 手机端换不换成对方的原生 iOS / Android | 不换。继续 KMP，只挑上面三样搬 | 先不换：「按你建议，先不换，我们先试着让 ios 跑起来，但是后续知道他的思路来」 |
+| 2 | 要不要先跟 panchangxin 谈：两边怎么分工，以后借他的代码和做法行不行 | 谈。他已经声明不兼容，借代码前最好当面说清楚 | 已经谈过：「我已经和他说好了，未来等新 amo 之后再讨论多端的问题。」 |
+| 3 | 「amo-base 可借鉴」的几条，要不要转给「AMO 基础」小队 | 转 | 先不转。各条收进一份文档 [pcx-amo-for-amo-base.md](pcx-amo-for-amo-base.md)：「你列的这些内容都进一个文档，回头我再 amobase 那边的执行再专门每项细聊」 |
+| 4 | 要不要先试接一次：放宽对方 iOS 的 health 检查，接我们的测试中转，只用基础功能 | 可以不做 | 不做：「是的，先不做」 |
 
 ## 一、分叉概况（看代码确认）
 
@@ -130,7 +130,7 @@
 
 | 主题 | 对方怎么做的 | amo-base 现在 | 建议 | 理由 |
 |---|---|---|---|---|
-| 对端版本不齐时降级 | 每种能力一个「从哪版起」常量（`REMOTE_*_SINCE`），快照里带能力位（如 `fork?: true`），语音协议单独带 `voice: 1`；旧电脑不认就不显示入口 | `packages/client/src/protocol.ts` 有 `CoreInfo.protocol` 版本号；设计稿写了「只加不改」，没写对端是旧版时怎么降级 | **借** | 手机、几台电脑版本不齐是常态，远程协议定型前就该有 |
+| 对端版本不齐时降级 | 每种能力一个「从哪版起」常量（`REMOTE_*_SINCE`），快照里带能力位（如 `fork?: true`）。**这套是我们 master 11-12 起就有的**（`926949df`，我们的 `protocol/src/remote.ts:524-536`），他沿用了，只新加了 `REMOTE_VIDEO_SINCE` 和语音的 `voice: 1` | `packages/client/src/protocol.ts` 有 `CoreInfo.protocol` 版本号；设计稿写了「只加不改」，没写对端是旧版时怎么降级 | **借** | 手机、几台电脑版本不齐是常态，远程协议定型前就该有 |
 | 防止按过期画面操作 | `rt.send` 带 `expectedProfile/expectedModel/expectedHandoff`，和电脑上现在的不一样就拒 | 只有 `opId` 防重发（`protocol.ts:421`），没有「期望状态」 | **借** | 手机画面常常落后几秒，换了模型、交接以后照旧发会发错地方 |
 | 会话事件订阅 | `features/sessions/hooks.ts`：只在状态跳变时出事件；可按 session/task/workspace/squad 限范围，带 batch/ttl/once；只能订自己派出去的会话，每个接收者最多 32 个，24 小时到期；通话期间每 12 秒续约，45 秒没续就回收（对方 `plans/done/session-hooks.md`） | 核心有「回报给上级」开关和可续读的事件流，没有通用订阅 | **借，做成模块** | 模块按 seq 续读核心事件，重启不漏；上限和续约回收正好适合手机和多端 |
 | 跨模型交接 | `SessionBinding`（bindingId、generation、namespaceFingerprint）、`SessionHandoff`（full/delta、包含和省略的条目、payloadHash），`WriteGuard` 丢掉旧绑定迟到的写入 | 设计稿：会话固定一个适配器，带着历史换过去由模块做 | **借思路，不进核心** | 等做交接模块时，记录字段和「旧代次的回调一律丢弃」可以直接照用 |
@@ -164,7 +164,125 @@
 - **直连**：让手机直接说 amo-base 协议，连几台核心，在手机上合并列表，符合设计稿「手机走同一个入口」。代价是 iOS / Android 的连接层和数据层要重写，界面可以留。
 - **建议**：将来走直连。现在只做一件事：设计 amo-base 远程那一段时，参考它的 `AMOLink` / `AMOStore` 和上面两条协议做法，并且从协议类型直接生成 Swift / Kotlin 类型（对方现在是手抄一份 `RemoteShape.swift`）。
 
-## 五、风险
+## 五、Pi 是什么，他的技术选型是怎么定的（12-16 用户问的）
+
+### Pi 是什么（看代码确认）
+
+- **一个开源的编程 agent 命令行**，npm 包 `@earendil-works/pi-coding-agent`，版本写死 0.74.2，MIT 许可（`studio/packages/host/package.json:25`）。它下面是同一组的 `pi-agent-core`、`pi-ai`、`pi-tui`，都是 0.74.2。锁文件里还带着 `@mariozechner/clipboard`，所以它多半出自 Mario Zechner 的 pi-mono 项目（推测，没联网核对）。
+- **是的，他在 Claude、Codex、DSH、Antigravity 之外加了第五种运行程序 `pi`**：代码在 `packages/host/src/runtime/pi/`（`pi-runtime.ts`、`rpc.ts`、`launch.ts`、`transcript.ts`、`amo-extension.ts`），第一个提交是 `1c98f13d`（12-10「语音主控第 1 段：Pi 运行程序……」）。
+  - **进程**：每个会话起一个 `pi --mode rpc` 进程，从标准输入收一行一条的 JSON 命令，从标准输出发事件。用 Host 自带的 Electron Node 跑（`ELECTRON_RUN_AS_NODE`）。
+  - **数据**：Pi 的配置和会话放在 Studio 数据目录的 `pi/agent`、`pi/sessions`，和用户自己的 `~/.pi` 分开（`launch.ts` 开头的注释）。
+  - **打包**：Pi 跟着 AMO 一起打包。提交信息写的是「Pi 依赖约 147 MB」。
+- **Pi 渠道**：新加一种渠道「Pi」，填地址、接口格式（`openai-completions` / `openai-responses` / `anthropic-messages` 三选一）、模型名和 Key。
+  - Host 把渠道写成 Pi 的 `models.json`。Key 只放进那个会话的进程环境（`launch.ts` 的 `PiProviderDef`）。
+  - 这种渠道「不出现在模型选择里」（`1c98f13d`），只给语音主控用；`1a0361fd` 加了推理强度、上下文窗口、最大输出。
+- **Pi 自己没有 MCP、子代理和审批弹窗**（对方 `plans/voice-dispatcher.md` 第 4 节 P9）。
+  - AMO 的工具靠 `amo-extension.ts` 在 Pi 扩展里逐个登记。
+  - Pi 会话只有一个权限档「只用 AMO 的工具」（`--no-builtin-tools`：没有命令行，不能读写文件）。
+- **和我们 DSH 里的 pi-ai 是一家，但不是一回事**：
+  - DSH 的模型提供方 `@deepseek-ai/dsh-llm-pi-ai` 包的是 `@earendil-works/pi-ai`（`G:\PROJECT\deepseek-harness` 的 `packages/llm/llm-pi-ai/package.json:46`）。pi-ai 是这一组里「接各家模型」的库，Pi 这个 agent 建在它上面。
+  - DSH 只把 pi-ai 当模型层用，agent 还是 DSH 自己的；他用的是整个 Pi agent，单独起一个进程。
+  - 两边版本号对不上：DSH 克隆（10-17）声明 `^1.1.0`，他锁的是 0.74.2。原因没查。
+  - 他的方案里也记了：用户 DSH 里的快速模型 `deepseek-flash` 就是用 `llm-pi-ai` 配的，和 Pi `models.json` 的写法「是同一套」（`voice-dispatcher.md` 第 4 节 P8）。
+
+### 为什么语音主控用 Pi（有原话）
+
+- **先定的是 DSH，同一天改成了 Pi**：`plans/voice-dispatcher.md` 第 1 节「用户定的」12-10 一行写着「主控改用 Pi。（『帮我修改计划文档，总控改用 Pi Agent』）12-10 早些时候定的是固定用 DSH；查到 AMO 接 DSH 用的接口不逐字输出之后改的」。
+- **第 5 节「为什么是 Pi 不是 DSH」**，列了 DSH 经 ACP 接进来的四个问题：
+
+| # | DSH 经 ACP 的问题 | Pi 怎么样 |
+|---|---|---|
+| D1 | 不逐字输出：一段回复整段生成完才给 AMO，TTS 没法边出字边念 | 逐字（`message_update` 带 `text_delta`） |
+| D2 | 一轮没结束时新消息进不去，要马上说只能先取消这一轮 | `steer`（当前工具做完、下次调模型前送进去）、`follow_up`、`abort` |
+| D3 | DSH 的语音 preset 在 ACP 下不能原样用 | 人设、工具直接用启动参数定（`--system-prompt`、`--tools`） |
+| D4 | 版本不受 AMO 控制（用本机桌面版，会自己更新）；AMO 的 DSH 渠道只支持 Anthropic 格式 | 版本由 AMO 锁定；三种接口格式都支持 |
+
+- **前提**是同一节「用户定的」里的两条（12-10）：「接电话的主控固定用一个程序跑，模型可以换，程序不换来换去」；用户手里有「语音模式专用的快速 LLM」的 API。
+- **代价他也写了**：「Pi 的代价：没有 MCP，AMO 里没有现成的接入」。审批的问题他的处理是主控不给命令行，所以没有要审批的调用。
+
+### 他其他技术选型的依据
+
+| 选型 | 找到的依据 | 有没有写理由 |
+|---|---|---|
+| 只留 Studio，删平台、便签、中转客户端、独立 Reviewer | 对方 `plans/studio-redesign.md`「用户定的（都是 2026-12-10）」第 1 条「只留 Studio 的功能。便签、中转客户端、独立 Reviewer、平台不再交付。」第 4 条「登录、更新、数据位置、后台启停、开机启动都在 Studio 的设置里；不留 AMO 平台。」`e76aefe9` 的「为什么」也只引这一条 | **只记了是用户定的，为什么只留 Studio 没写** |
+| 一步到位、不兼容旧版 | 同上第 5 条「一步到位：不考虑过渡期和还在用旧版的人，不做新旧并存的开关。」；对方 AGENTS.md「不做跨产品登录、数据迁移或兼容」 | 没写理由 |
+| 新界面照 macOS 27 | 同上第 2、3 条：「界面、美术、交互不参考原版，照 macOS 27 的设计指南」「做法是换壳，不重做」 | 没写理由 |
+| Studio 自己登录 | `69cc4493`「这个分支不再有 AMO 平台（用户 2026-12-10 定），登录……都要在 Studio 的 设置 → 远程 里做」；`plans/redesign/account.md`「用户定的」：凭据不进环境变量、密码不存 | 是删平台的连带结果；凭据为什么留在 `account.json` + DPAPI、不挪进凭据管理器，提交里写了理由 |
+| Studio 自己更新 | `79b1a7ee`；`plans/redesign/self-update.md`「为什么选 1」：正在跑的程序文件一个不动（新版装进自己的文件夹，`current` 指过去）、只下变了的、回到上一版不用再下载；还和 Squirrel、electron-updater 比过 | **自更新本身是删平台的连带结果；用哪种更新方式，理由写得很清楚** |
+| 原生 iOS | 对方 `plans/ios-native.md`「用户定的」12-10「照设计稿和计划开发全新的原生 iOS App，和语音主控一起做；设计稿第 09 节『要你定的五件事』……都『按推荐』」；设计稿 `design/ios-native/src/body.html` 技术选型表「最新的原生写法；状态变化自动驱动界面」，开头说「全部用 iOS 的系统控件，没有参考现有的安卓版和 KMP 版」 | **没留下和 KMP 比较的理由**，只说了原生的好处 |
+| 最低 iOS 26 | 设计稿 `body.html:264`「iOS 26 起系统控件自带玻璃材质；团队内部用，不用照顾旧系统」；「要你定的五件事」里「iOS 26（我的建议），还是直接 iOS 27」 | 有，一句 |
+| Android 也改原生、不用 KMP | 对方 `plans/android-native.md` §1.1：旧 KMP 是 11 月的架构，「80% 以上的代码都需重写」；12-15「弃用旧 KMP 安卓工程，按当前原生 iOS App 1:1 复刻」 | 有 |
+| 语音主控用 Pi | 见上 | 有，最完整 |
+| 会话事件订阅 | 对方 `plans/done/session-hooks.md`「2026-12-15 用户要求通话期间自动关注所有有权访问的会话，挂断即取消。监听和唤醒由 Host 管理，空闲时不需要模型反复查询。」 | 有 |
+| 同账号自动双向授权、删掉整机开关 | `eaa89fe4` 的提交信息只写了做了什么。`voice-dispatcher.md` 12-10「用户定的」反而是「整机开关默认关，每台电脑由人在那台电脑上手动开一次」 | **没留下依据**，和他自己 12-10 定的相反 |
+| 手机协议照哪边 | `ios-native.md` 12-10「协议以当前分支（master 系）为准」。设计稿的风险表写了「QC_master 比 origin 落后三百多个提交」，还有「origin 的整机远程方案里写的是『手机改用同一套网页界面』，和原生 App 是两条路，要有人拍板」 | 有。他读过我们的 `plans/later/remote-machine.md`，知道方向不一样 |
+
+### 他怎么做决策（归纳，依据同上）
+
+- **和我们是同一套习惯**：方案开头一张「用户定的」表，带日期和原话；AI 读代码写「为什么是 X 不是 Y」的对比（Pi 对 DSH、三种更新方式），人回「按推荐」。这里的「用户」是那个仓库的使用者（推测是 PCX 本人），不是你。
+- **12-11 下午起，待定的事整体交给他的主会话定**：`studio-redesign.md` 记着原话「所有需要决定的事情你来决定，功能方面参考原项目逻辑，如果还是无法定夺 就选择你认为正确 你推荐的方式」。同一节还有：12-11 起「剩下的开发任务都交给 DeepSeek 的模型」，最多 3 个并发，「先全部开发完，最后集中校验一次」。12-11 一天 303 个提交就是这么来的。之后的取舍多数是 AI 定的，写在「12-11 主会话定的」里。
+- **12-14 以后提交信息变短**，只写做了什么、不写为什么（`340c0d31`、`eaa89fe4`）。所以越往后，越找不到选型的依据。
+
+## 六、他的网络怎么连（12-16 用户问的）
+
+用户的问题：「他那边的网络连接是如何实现的？我们早期为了保证环境稳定安全用的是局域网，即使有需求，也是用 tailscale 打的。他是直接部署服务器加了新的（入口）吗？」
+
+**一句话**：他设计的是「一台独立的公网服务器，绑一个 HTTPS 域名，Caddy 反向代理在前面，中转只听本机回环」，手机和电脑都填这个域名。**代码和文档都写明还没部署**，没有真实的域名和主机。他不用我们的 Mac mini，也没有 Tailscale 或内网穿透。局域网直连 http 的用法还留着。
+
+### 连的是哪个服务器（看代码确认）
+
+- **没有写死的地址**：电脑和手机都由人在登录页填服务器地址。
+  - 电脑：设置 → 远程，规则在 `packages/account/src/account.ts:57-74` 的 `normalizeServer`。
+  - iOS：`ios/AMOKit/Sources/AMOStore/AppStore.swift:333-352`；Android：`AppStore.kt` 里的同名函数。
+  - 代码和文档里出现的 `amo.example.org` 只是示例，测试里的 IP 都是假地址。
+- **不用团队那台 Mac mini**：
+  - 除了从我们这里继承的历史文档，代码里没有 `172.16.8.85`，也没有 `mac` 这个 SSH 别名。
+  - 他的 App 登录前要求 `/api/health` 返回 `app == "amo-studio-next-relay"`（`RTLink.swift:191`），我们的中转返回 `amo-relay`，所以他的 App 连不上我们的团队服务器。
+  - 他的 `plans/release.md` 写着「当前仓库中已有的发布脚本默认值、SSH 别名、定时值守和自动打包任务均不适用于本产品。不能用这些脚本探测线上状态」。
+- **现在的部署状态**：
+  - 他的 HANDOFF 写「独立中转：尚未分配正式域名和部署主机。测试使用本地夹具」。
+  - `plans/release.md` 写「状态：待配置……尚无指定的生产服务器、网站、下载页或发布通道」。
+  - `deploy/independent/README.md` 写「当前尚未部署，`amo.example.org` 仅为示例」。
+  - 他实际连过哪台服务器联调，代码里看不出。
+- **没有 Tailscale，也没有内网穿透**：他新写的代码（`ios/`、`android/`、`packages/relay`、`deploy/`）里搜不到 Tailscale、frp、ngrok、cloudflared、ZeroTier。仓库里出现的 Tailscale 都在我们原来的 KMP 版（`mobile/README.md`、`mobile/iosApp/Info.plist`）和继承下来的方案里。
+
+### 他设计的公网入口（看代码和文档确认）
+
+| 层 | 做法 | 出处 |
+|---|---|---|
+| 入口 | 独立主机，A / AAAA 记录指向它，防火墙只对外开 80 / 443。Caddy 自动申请 HTTPS 证书，反向代理（含 WebSocket）到本机 `127.0.0.1:47121` | `deploy/independent/Caddyfile`、`README.md`「域名和加密入口」 |
+| 中转 | 绑了域名（`--site https://…`）就强制只听回环，而且必须配注册邀请口令，否则拒绝启动 | `packages/relay/src/server.ts:196`、`:1513` |
+| 站点绑定 | `publicSite()` 只收 HTTPS 域名（不收 IP、不带路径）。第一次启动把域名写进数据库，以后换了域名、换了数据库都拒绝启动 | `packages/relay/src/public-site.ts:8-31` |
+| 只信代理 | `acceptsSite()`：只认 Caddy 写的 `X-Forwarded-Proto: https`，Host 和 Origin 要和站点一致；URL 里带登录密钥的请求一律拒绝 | `public-site.ts:34-42` |
+| 管理页 | 公网一律 403（Caddy 和中转各拦一道），只能在本机访问；异地管理用 `ssh -L` 转发 | `Caddyfile`；`README.md` 第 4 步 |
+| 认证 | 账号密码登录换 key，之后带 `Authorization: Bearer`。每次登录是一个能单独注销的会话（`GET /api/sessions`、`POST /api/sessions/revoke`），注销会同时断开 WebSocket。设备之间要配对，电脑端按任务授权；同账号设备自动全权（见第二节） | 对方 `plans/done/account-internet.md` 第二阶段；`server.ts:748-749` |
+| 加密 | 只有 TLS，到 Caddy 为止。文档自己写了「代理和中转进程能够看到解密后的」内容，没有端到端加密 | `README.md`「域名和加密入口」 |
+| 备份 | 每天 SQLite 快照，用 scrypt + AES-256-GCM 加密，异地保存，每月做一次恢复演练 | `README.md`「备份、校验和恢复演练」、`snapshot.sh` |
+| 客户端规则 | 公网地址必须 `https://`。10.x、172.16–31.x、192.168.x、127.x、`.local`、不带点的主机名算局域网，可以用 http | 电脑 `account.ts:68-72`；iOS `AppStore.swift:343-347` |
+| 局域网 | 不带 `--site` 时，中转照旧监听 `0.0.0.0` 走 http，和我们现在一样（「保留本机测试和局域网能力」） | `server.ts:1513`；`account-internet.md:14` |
+
+- **为什么做成公网**：他的方案只写了要做什么（「新域名和新数据根目录独立配置……公网统一 HTTPS / WSS，保留本机测试和局域网能力」，`account-internet.md` 第三阶段），没写为什么不用 Tailscale 或局域网：**没留下依据**。12-14 他把 AMO Studio 定成「按全新应用开发」，公网站点是同一天（`ea3522dc`、`340c0d31`）一起做的。
+- **Tailscale 在他的 App 里的情况**：100.64/10 的 Tailscale 地址和 `*.ts.net` 的 MagicDNS 名字都不算局域网，用 `http://` 会被拒（iOS `AppStore.swift:343-347`，电脑 `account.ts:68-72`）。所以照我们现在 szk 那条 http 端口转发是连不上的；要用 Tailscale，得给服务器配上 HTTPS（例如 Tailscale 自带的证书）。这是代码里的规则，没实测。
+
+### 和我们的做法差在哪
+
+| | 我们 | 他 |
+|---|---|---|
+| 服务器 | 团队 Mac mini（`172.16.8.85:47120`），只在局域网 | 一台独立的公网主机加域名，还没部署 |
+| 外网 | 走 Tailscale（这台电脑做端口转发给 szk、al20） | 直接从公网进，靠 HTTPS 加账号；没有 Tailscale |
+| 传输 | 局域网和 Tailscale 上用 http（Tailscale 那段由它的 WireGuard 加密） | 公网强制 https；局域网仍可 http |
+| 远程默认 | 关，按账号开（10-30） | 设备配对后按任务授权；同账号设备 12-16 起自动全权，没有开关 |
+| 管理页 | `http://…:47120/admin`，局域网里能打开 | 公网 403，只能本机或 `ssh -L` |
+| 备份 | （这次没查我们的） | 每天加密快照加恢复演练 |
+
+### 安全风险（推测，按代码和文档推断）
+
+1. **暴露面变了**：中转从「局域网里的人才碰得到」变成「全网都能连上来试」。挡在前面的只有账号密码、注册邀请口令和 TLS。在他的 relay 包里搜「rate / attempt / too many / 429」，搜不到登录失败限速或锁号的代码（看代码确认，只搜了关键词）。我们的中转也没有，但我们的只在局域网里。我们的 Tailscale 先要进 tailnet，才谈得上碰到 AMO 的登录。
+2. **能远程操作电脑**：手机可以让电脑上的 agent 干活、批命令（第二节）。再加上同账号设备自动全权、没有开关，账号密码一旦泄露，攻击者登录后配对一台设备，就能指挥这个账号所有电脑上的 agent。我们这边远程默认关，而且要先进局域网或 tailnet。
+3. **中转能看到明文**：TLS 到 Caddy 为止，中转进程和服务器管理员能看到所有对话、命令和文件。这点和我们一样，但服务器放在公网云主机上，看到的人可能更多。
+4. **他做对了的几处**：管理页不对公网开、只信同机代理的头、URL 不收登录密钥、登录会话能注销、域名绑数据库、备份加密。将来我们要开公网入口，这几条可以照着做。
+
+## 七、风险
 
 ### 许可证和归属
 - 仓库的 `LICENSE` 还是我们的 MIT（Copyright (c) 2026 kadhygh，`d6e10dcc`），对方没改。他新加的第三方组件都写进了 `THIRD_PARTY_NOTICES.md`：Orca MIT、Lobe Icons MIT、Geist OFL 1.1。
@@ -192,7 +310,7 @@
 
 这些冲突只影响「把它的电脑端搬过来」。借手机端代码和协议做法不受影响。
 
-## 六、没查清的
+## 八、没查清的
 
 - 12-14 那几个大合包（`8d17ee12`、`5f8729a3`）里具体混了哪些改动，没逐个文件拆。
 - iOS 审批实际发的是哪种 `decision`；我们的 Host 收到 `{optionId}` 会怎样。
