@@ -1,0 +1,1 @@
+- Studio 不再占着 DeepSeek Harness 桌面版的文件：以前 Studio 开着时，DeepSeek Harness 的自动更新会一直失败。更新 Studio 并重启后生效。

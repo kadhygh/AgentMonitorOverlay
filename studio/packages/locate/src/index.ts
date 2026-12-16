@@ -149,8 +149,26 @@ export function locateDshDesktop(env: Env = process.env, chosen?: string | null,
  */
 export function dshDesktopIn(dir: string): { exe: string; cli: string } | null {
   const exe = join(dir, DSH_DESKTOP_EXE);
-  if (!existsSync(exe) || !existsSync(join(dir, "resources", "app.asar"))) return null;
+  if (!existsSync(exe) || !archiveExists(join(dir, "resources", "app.asar"))) return null;
   return { exe, cli: join(dir, ...DSH_DESKTOP_CLI) };
+}
+
+/**
+ * Whether an .asar is there, asked as about any file (R6-27, 2026-12-16). Studio's Host and AMO 平台 run on Electron, whose
+ * fs opens an archive it is asked about and keeps it open until the process ends: looking for the DSH app held its
+ * app.asar, and its updater, which renames the folder, was refused for weeks. noAsar turns that off for this one
+ * synchronous call, so nothing else runs meanwhile; on plain Node it is a property nobody reads. Never pass a path inside
+ * the archive (`cli`) to fs here — that opens it the same way; as an argument to the app's own exe it is fine.
+ */
+function archiveExists(path: string): boolean {
+  const proc = process as { noAsar?: boolean };
+  const before = proc.noAsar;
+  proc.noAsar = true;
+  try {
+    return existsSync(path);
+  } finally {
+    proc.noAsar = before;
+  }
 }
 
 // ---- Codex, git -------------------------------------------------------------------------------------------------
