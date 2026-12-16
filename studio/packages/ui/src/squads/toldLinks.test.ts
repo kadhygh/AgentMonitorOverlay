@@ -21,4 +21,10 @@ describe("领队告诉你 links (R5-20)", () => {
     const same = ["R5-17 · 方案", "deadbeef 和 20261209", "12/9 做完，1/2.5 倍", "`702671eb` 已经是代码", "**看 a/b.ts**", "[提交](https://x.y/702671eb)", "见 https://example.com/a/b.ts", "```\nstudio/a.ts 702671eb\n```", "R5-abc1234 不是", "e2e/x 不是文件"];
     for (const t of same) expect(linkTold(t)).toBe(t);
   });
+
+  it("a fence of four backticks or of tildes is code to its own end (R6-26)", () => {
+    for (const t of ["````text\n```\nstudio/a.ts 702671eb\n```\nstudio/b.ts\n````", "~~~\nstudio/a.ts 702671eb\n~~~", "````\n```\nstudio/a.ts"]) expect(linkTold(t)).toBe(t);
+    expect(linkTold("````\n```\nx\n````\n在 702671eb")).toBe("````\n```\nx\n````\n在 `702671eb`");
+    expect(linkTold("好~~~ 合了 702671eb")).toBe("好~~~ 合了 `702671eb`");
+  });
 });

@@ -23,17 +23,19 @@ const cells = (line: string) =>
     .split("|")
     .map((c) => c.trim());
 
-function parse(src: string): Block[] {
+export function parse(src: string): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const out: Block[] = [];
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
-    const fence = /^\s*(```|~~~)\s*([\w+-]*)/.exec(line);
+    // Closed by at least as many of the same character, as CommonMark has it (R6-26): shorter fences inside are code.
+    const fence = /^\s*(`{3,}|~{3,})\s*([\w+-]*)/.exec(line);
     if (fence) {
+      const closes = new RegExp(`^\\s*${fence[1]![0]}{${fence[1]!.length},}\\s*$`);
       const body: string[] = [];
       i++;
-      while (i < lines.length && !lines[i]!.trim().startsWith(fence[1]!)) body.push(lines[i++]!);
+      while (i < lines.length && !closes.test(lines[i]!)) body.push(lines[i++]!);
       i++;
       out.push({ kind: "code", lang: fence[2] ?? "", text: body.join("\n") });
       continue;

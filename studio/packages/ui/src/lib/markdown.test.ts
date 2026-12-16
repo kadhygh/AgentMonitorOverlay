@@ -60,6 +60,29 @@ describe("parseBlocks", () => {
     expect(parseBlocks("```\npartial")).toMatchObject([{ kind: "code", lang: "", text: "partial" }]);
   });
 
+  it("a fence of four backticks holds three-backtick fences, headings and lists (R6-26: they came out as the reply's own)", () => {
+    const inner = ["# 派活", "## 范围", "- 一", "```ts", "const x = 1;", "```", "1. 收尾"].join("\n");
+    const src = `前面\n\n\`\`\`\`text\n${inner}\n\`\`\`\`\n后面`;
+    const blocks = parseBlocks(src);
+    expect(kinds(blocks)).toEqual(["paragraph", "code", "paragraph"]);
+    expect(blocks[1]).toMatchObject({ lang: "text", text: inner });
+    expect(slice(src, blocks[1]!)).toBe(`\`\`\`\`text\n${inner}\n\`\`\`\``);
+  });
+
+  it("a ~~~ fence, closed only by tildes; a backtick fence only by backticks", () => {
+    expect(parseBlocks("~~~ts\n```\n# a\n```\n~~~\n尾")).toMatchObject([{ kind: "code", lang: "ts", text: "```\n# a\n```" }, { kind: "paragraph", text: "尾" }]);
+    expect(parseBlocks("```\n~~~\n- a\n```")).toMatchObject([{ kind: "code", text: "~~~\n- a" }]);
+    expect(kinds(parseBlocks("- a\n\n  ~~~\n  x\n  ~~~"))).toEqual(["list", "code"]);
+  });
+
+  it("a closing line shorter than the opening is code; a longer one closes", () => {
+    expect(parseBlocks("`````\n````\n# a\n`````\n尾")).toMatchObject([{ kind: "code", text: "````\n# a" }, { kind: "paragraph", text: "尾" }]);
+    expect(parseBlocks("~~~~\n~~~\n~~~~")).toMatchObject([{ kind: "code", text: "~~~" }]);
+    expect(parseBlocks("```\na\n`````\n尾")).toMatchObject([{ kind: "code", text: "a" }, { kind: "paragraph", text: "尾" }]);
+    // Not closed yet (a reply still streaming): code to the end, the shorter fence with it.
+    expect(parseBlocks("````text\n# a\n```")).toMatchObject([{ kind: "code", lang: "text", text: "# a\n```" }]);
+  });
+
   it("treats html as plain text", () => {
     expect(parseBlocks("<script>alert(1)</script>")).toMatchObject([{ kind: "paragraph", text: "<script>alert(1)</script>" }]);
   });

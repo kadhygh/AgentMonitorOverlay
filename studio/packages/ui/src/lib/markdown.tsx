@@ -34,6 +34,10 @@ export type Block = { start: number; end: number } & (
 );
 
 const LIST_ITEM = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+// A code fence as CommonMark has it (R6-26, 2026-12-16: a reply's ````text … ```` came out as headings and lists): three
+// or more backticks or tildes, closed by at least as many of the same — shorter ones inside are the code's own.
+const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/;
+const closesFence = (line: string, open: string) => new RegExp(`^\\s*${open[0]}{${open.length},}\\s*$`).test(line);
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 function splitRow(line: string): string[] {
@@ -95,15 +99,15 @@ export function parseBlocks(source: string): Block[] {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const fence = /^\s*```\s*([\w+#.-]*)\s*$/.exec(line);
+    const fence = FENCE.exec(line);
     if (fence) {
       flush();
       const first = i;
       const body: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i]!)) body.push(lines[i++]!);
+      while (i < lines.length && !closesFence(lines[i]!, fence[1]!)) body.push(lines[i++]!);
       const last = Math.min(i, lines.length - 1);
-      blocks.push({ kind: "code", lang: fence[1] ?? "", text: body.join("\n"), start: offsets[first]!, end: lineEnd(last) });
+      blocks.push({ kind: "code", lang: fence[2] ?? "", text: body.join("\n"), start: offsets[first]!, end: lineEnd(last) });
       continue;
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -144,7 +148,7 @@ export function parseBlocks(source: string): Block[] {
           while (j < lines.length && !lines[j]!.trim()) j++;
           const next = j < lines.length ? lines[j]! : "";
           const n = LIST_ITEM.exec(next);
-          if (n ? n[1]!.length > items[0]!.indent || !!n[3] === items[0]!.ordered : /^\s{2,}\S/.test(next) && !/^\s*```/.test(next)) {
+          if (n ? n[1]!.length > items[0]!.indent || !!n[3] === items[0]!.ordered : /^\s{2,}\S/.test(next) && !/^\s*(?:```|~~~)/.test(next)) {
             i = j;
             if (!n) items.push({ indent: /^\s*/.exec(next)![0].length, ordered: false, num: 0, text: lines[i++]!.trim(), para: true });
           } else break;

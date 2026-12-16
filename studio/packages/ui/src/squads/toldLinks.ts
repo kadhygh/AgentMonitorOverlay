@@ -7,7 +7,8 @@ export const isCommitId = (s: string): boolean => /^[0-9a-f]{7,40}$/.test(s) && 
 
 // Left as written: code (fenced or not), bold and italics (the Markdown draws their text plain, a backtick in it would
 // show), pictures, links and web addresses.
-const KEEP = /```[\s\S]*?(?:```|$)|`[^`\n]*`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s<>()]+/g;
+// A fence ends at as many backticks or tildes as it began with (R6-26); tildes only from a line's start, 「好~~~」 is prose.
+const KEEP = /(?<ticks>`{3,})[\s\S]*?(?:\k<ticks>|$)|(?<=^|\n)[ \t]*(?<tildes>~{3,})[\s\S]*?(?:\n[ \t]*\k<tildes>|$)|`[^`\n]*`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|!?\[[^\]]*\]\([^)]*\)|https?:\/\/[^\s<>()]+/g;
 
 // A path from a drive (up to a space, a quote or Chinese text), one from the project's root with a file's ending (and
 // maybe :line or :line-line), or a commit id; none inside a longer word or path.

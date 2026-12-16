@@ -47,6 +47,28 @@ test("renders tables, nested lists, code with copy, and opens links outside the 
   await screenshot(app, "stage-2", "S2-01-markdown", page);
 });
 
+test("a code block of four backticks keeps its own fences, headings and lists (R6-26)", async () => {
+  studio = await launchStudio();
+  const { page, app } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const inner = ["# 派活", "## 范围", "- 只改列表页", "- 不动导出", "", "跑完这两条再交接：", "```bash", "npm run typecheck", "npm run e2e:related -- --run", "```", "1. 回报提交号"].join("\n");
+  // The mock model says the message back.
+  await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", {
+    title: "四个反引号",
+    workspaceId: ws.id,
+    firstSession: { profileId: "codex-mock", text: `可以这样派给队员：\n\n\`\`\`\`text\n${inner}\n\`\`\`\`\n\n块外面的字还是正文。` },
+  });
+  await page.getByTestId("task-card").first().click();
+
+  const reply = page.getByTestId("msg-agent").last();
+  await expect(reply.locator(".md-pre")).toHaveText(inner, { timeout: 30_000, useInnerText: true });
+  await expect(reply.locator(".md-codeblock")).toHaveCount(1);
+  await expect(reply.locator(".md-code-head")).toContainText("text");
+  await expect(reply.locator(".md-h, .md-list")).toHaveCount(0);
+  await expect(reply.locator("p.md-p").last()).toContainText("块外面的字还是正文。");
+  await screenshot(app, "studio", "markdown-four-backticks", page);
+});
+
 test("Ctrl+F finds text in the conversation", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
