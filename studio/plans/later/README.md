@@ -26,6 +26,7 @@
 | [codex-account-switch.md](codex-account-switch.md) | 换了 GPT 账号后看不到额度（R5-24）：换号后自动换掉空闲的 Codex 进程，GPT 那一行写「邮箱 · 套餐」 | 12-12 原因查清（Codex 后台进程只在启动时读一次登录，重启 Studio 就好）；12-13 用户定先不做，回头在新版里处理 |
 | [pcx-amo-review.md](pcx-amo-review.md) | 调查同事改过的 AMO（panchangxin/amo，R6-19）：它的 iOS / Android 能不能接我们的 master，amo-base 能借鉴什么 | 12-16 调查做完，用户看过：手机端先不换（继续 KMP，先让 iOS 跑起来，借他的思路），不试接；多端等新 amo 做完后再和他谈 |
 | [pcx-amo-for-amo-base.md](pcx-amo-for-amo-base.md) | 从 panchangxin/amo 能借进 amo-base 的做法，一条一节（R6-19） | 12-16 整理完；用户定先不转给「AMO 基础」小队，以后和 amo-base 那边逐条细聊 |
+| [dsh-computer-use.md](dsh-computer-use.md) | DSH 的电脑操作（Computer Use）接进 AMO（R6-28）：把 DSH 0.3.0 的 `cua-mcp` 当 MCP 服务器给 Codex、Claude 会话用 | 12-16 调查做完，用户定放进以后推进；没写代码。前提是先装上 DSH 0.3.0（R6-27 修了占着 app.asar 的问题） |
 | [tracks.md](tracks.md) | 脉络：会话里同时推进几件事时记台账、楼、事项清单、会话弹窗 | 11-20 冻结，12-10 归档（R5-23）：代码从主线拿掉，留在标签 `archive/panorama-tracks`，说明在 `docs/archive/panorama-tracks.md` |
 | [userlayer/](userlayer/README.md) | 三层架构和 9 种表达（`README.md`）、全景（`panorama.md`）、全景的框架（`framework.md`），连同原型和预览脚本 | 11-20 从 `plans/userlayer/` 挪来：11-19 用户定中间层先只试白板。全景停在 P1，测试功能开关留着，会话抽屉在分支 `studio/panorama` 没合 |
 
