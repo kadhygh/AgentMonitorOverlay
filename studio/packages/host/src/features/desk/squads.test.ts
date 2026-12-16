@@ -1062,6 +1062,30 @@ describe("小队 第二批", () => {
     await idle(lead.id);
   }, 30_000);
 
+  it("人定的 (R6-21): every line is kept; the 领队's card carries the newest 30 and says how many there are and where the rest is", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    // As stored before R6-21: 30 lines, the next one used to push the first out.
+    const before = Array.from({ length: 30 }, (_, i) => ({ at: "2026-12-13T00:00:00.000Z", text: `第 ${i + 1} 条` }));
+    writeSquads(store, readSquads(store).map((s) => ({ ...s, decided: before })));
+    expect(roleCard(service, lead.id)).toContain("人定的（人的原话）：\n- 12-13 第 1 条");
+    const res = await tool(lead.id, "desk_squad_update", { squadId: squad.id, decided: "第 31 条" });
+    expect(res.error).toBe(false);
+    const kept = () => readSquads(store).find((q) => q.id === squad.id)!.decided!.map((d) => d.text);
+    const all = Array.from({ length: 31 }, (_, i) => `第 ${i + 1} 条`);
+    expect(kept()).toEqual(all);
+    const card = roleCard(service, lead.id);
+    expect(card).toContain(`人定的（人的原话，共 31 条，这里是最近 30 条；前面的在 ${join(folder, "_amo", "squads.json")} 里这个小队（${squad.id}）的 decided）：\n- 12-13 第 2 条`);
+    expect(card).toContain("第 31 条");
+    expect(card).not.toContain("第 1 条\n");
+    service.desk.writeSnapshot();
+    expect(JSON.parse(readFileSync(join(folder, "_amo", "squads.json"), "utf8")).squads[0].decided.map((d: { text: string }) => d.text)).toEqual(all);
+    // The person saving the whole list from the 小队's page keeps them too.
+    await service.desk.updateSquad(null, squad.id, { decided: [...all, "第 32 条"] });
+    expect(kept()).toEqual([...all, "第 32 条"]);
+  }, 30_000);
+
   it("the person starts a 小队 with its background (R5-27)", async () => {
     await ready();
     const { squad, session } = await service.desk.startSquadByPerson({ template: "通用小队", workspaceId: alpha.id, background: "  做导表工具  ", session: { profileId: "p-ds", text: "开工" } });

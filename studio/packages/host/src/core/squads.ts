@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode, type Topic, type SquadDecided, type MemberRole, MEMBER_ROLE_LABEL } from "@amo-studio/protocol";
+import { join } from "node:path";
+import { whoSaid, DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DISPATCH_SQUAD, SQUAD_MODE_LABEL, type DecisionSquad, type DeskCapability, type Id, splitRoleUpdate, type SessionItem, type SquadItem, type SquadMode, type Topic, type SquadDecided, type MemberRole, MEMBER_ROLE_LABEL, SQUAD_DECIDED_IN_CARD } from "@amo-studio/protocol";
 import type { Store } from "../store/store.js";
 import { EXPERIMENTAL_FEATURES_KEY } from "./shared.js";
 
@@ -46,7 +47,8 @@ export interface SquadRecord {
   topicId?: Id | null;
   /**
    * 小队背景 and 人定的 (R5-27, 2026-12-13, plans/squad-plan.md; the user: 只放进领队的角色卡): absent, none written. 人定的
-   * is added to by the 领队 (desk_squad_update decided) and rewritten whole by the person or the 调度.
+   * is added to by the 领队 (desk_squad_update decided) and rewritten whole by the person or the 调度; every line is kept
+   * (R6-21), the card carries the newest.
    */
   background?: string;
   decided?: SquadDecided[];
@@ -254,14 +256,17 @@ export const MEMBER_ROLE_CARD: Record<MemberRole, string> = {
 };
 
 /** 小队背景 and 人定的 in the 领队's card (R5-27); null: neither written. */
-function backgroundPart(s: Pick<SquadRecord, "background" | "decided">): string | null {
+function backgroundPart(s: Pick<SquadRecord, "id" | "reports" | "background" | "decided">): string | null {
   const text = s.background?.trim();
   const decided = s.decided ?? [];
   if (!text && !decided.length) return null;
+  const shown = decided.slice(-SQUAD_DECIDED_IN_CARD);
+  // reports is <工作台>/_amo/reports/<id>: squads.json is beside reports/, at its right place after the folder moved too.
+  const head = decided.length > shown.length ? `人定的（人的原话，共 ${decided.length} 条，这里是最近 ${shown.length} 条；前面的在 ${join(s.reports, "..", "..", "squads.json")} 里这个小队（${s.id}）的 decided）：` : "人定的（人的原话）：";
   return [
     "小队背景：",
     text || "（还没写）",
-    ...(decided.length ? ["人定的（人的原话）：", ...decided.map((d) => `- ${d.at.slice(5, 10)} ${d.text}`)] : []),
+    ...(shown.length ? [head, ...shown.map((d) => `- ${d.at.slice(5, 10)} ${d.text}`)] : []),
   ].join("\n");
 }
 

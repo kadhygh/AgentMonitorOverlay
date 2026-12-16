@@ -194,8 +194,11 @@ export interface SquadStartInput {
  */
 export const SQUAD_BACKGROUND_MAX = 2000;
 export const SQUAD_DECIDED_MAX = 300;
-/** How many 人定的 lines a 小队 keeps, the newest. */
-export const SQUAD_DECIDED_KEPT = 30;
+/**
+ * How many 人定的 lines the 领队's card carries, the newest. All of them are kept (R6-21, 2026-12-16: when only the newest
+ * 30 were stored, what the person had decided rolled away); the card says how many there are and where the rest is.
+ */
+export const SQUAD_DECIDED_IN_CARD = 30;
 export interface SquadDecided {
   at: Timestamp;
   text: string;

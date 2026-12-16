@@ -33,7 +33,7 @@
 
 ### 小队背景（「用户定的」1）
 
-- 记在小队记录里（KV `desk:squads` 的 `background`、`decided`，只加字段）：`background` 是一段文字（最多 2000 字，超了拒绝，不截）；`decided` 是「人定的」，一行一条 `{ at, text }`（一行最多 300 字，留最新的 30 条）。分开存是因为写的人不同：背景由人和调度写，「人定的」主要由领队一条条加（沟通规矩第 7 条），人可以整份改、删。
+- 记在小队记录里（KV `desk:squads` 的 `background`、`decided`，只加字段）：`background` 是一段文字（最多 2000 字，超了拒绝，不截）；`decided` 是「人定的」，一行一条 `{ at, text }`（一行最多 300 字；全部保留，领队的角色卡只放最新的 30 条，多出来时写明共几条、全文在 `_amo/squads.json`——12-16 R6-21，之前只存最新 30 条，人定的会滚掉）。分开存是因为写的人不同：背景由人和调度写，「人定的」主要由领队一条条加（沟通规矩第 7 条），人可以整份改、删。
 - 只进领队的角色卡（`core/squads.ts` 的 `leadCard`，在「你是领队」下面第一段：「小队背景：…」「人定的（人的原话）：- 12-13 …」）。队员的卡不带，派活时由领队在第一段话里交代（领队卡里写了这句）。背景变了，领队下一条消息带上新的小队那一节（照旧的 `squadStamp`）；领队自己记的「人定的」不再把整节发回给它（`core/role.ts` 的 `noteOwnSquadPart`）。
 - 能写的地方：人在起小队的三处（设为领队、起小队、新建任务页的「小队」一行）都有「背景」框；小队页头的「背景 / 写背景…」按钮打开对话框，两栏：背景、人定的（一行一条）。调度用 `desk_squad_start` 的 `background`、`desk_squad_update` 的 `background`（"" 删掉）和 `decided`（加一行）。领队也列着 `desk_squad_update`，但只能带 `decided`、只能记自己的小队（`service.ts` 的 `leadDecided`），别的参数会被拒。
 - 每次变化写一行回报（`squad` 行，`event: "background"`），`_amo/squads.json` 带 `background`、`decided`（`plans/desk-squads.md`「对外接口」）。

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { SQUAD_DECIDED_KEPT, SQUAD_DECIDED_MAX, type DeskSquads, type SquadDecided } from "@amo-studio/protocol";
+import { SQUAD_DECIDED_IN_CARD, SQUAD_DECIDED_MAX, type DeskSquads, type SquadDecided } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { Modal } from "../lib/Modal.js";
 import { showToast } from "../lib/toast.js";
@@ -61,7 +61,7 @@ export function SquadBackgroundButton({ link, squadId, name, background, decided
               data-testid="squad-background-decided"
             />
             <span className="settings-hint">
-              一行最多 {SQUAD_DECIDED_MAX} 字，留最新的 {SQUAD_DECIDED_KEPT} 条。
+              一行最多 {SQUAD_DECIDED_MAX} 字。全部保留，领队的角色卡里放最新的 {SQUAD_DECIDED_IN_CARD} 条。
             </span>
           </label>
           <div className="squad-topic-actions">

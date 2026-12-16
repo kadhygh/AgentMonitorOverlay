@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isHeld, renamePatiently } from "@amo-studio/account";
-import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadRecap, type SquadView, type Task, type Workspace, MEMBER_ROLES, MEMBER_ROLE_LABEL, SQUAD_BACKGROUND_MAX, SQUAD_DECIDED_KEPT, SQUAD_DECIDED_MAX, type MemberRole, type SquadDecided, type SquadDigest } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, DESK_CAPABILITY_LABEL, DESK_CAPABILITY_TOOL, DESK_FILE_MAX, DESK_PAGE, DESK_SNAPSHOT_DIR, DISPATCH_SQUAD, experimentalEnabled, inTurn, messageOrigin, splitRoleUpdate, SQUAD_MODE_LABEL, titleFromText, type DeskCapability, type DeskData, type DeskEntry, type DeskFile, type DeskInfo, type DeskMove, type DeskSquads, type HostEvent, type Id, type NewSessionInput, type Session, type SessionItem, type SquadGiven, type SquadMode, type SquadRecap, type SquadView, type Task, type Workspace, MEMBER_ROLES, MEMBER_ROLE_LABEL, SQUAD_BACKGROUND_MAX, SQUAD_DECIDED_MAX, type MemberRole, type SquadDecided, type SquadDigest } from "@amo-studio/protocol";
 import { HostError, isRemoteCopy } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
@@ -1238,7 +1238,7 @@ function backgroundOf(v: unknown): string {
 
 /**
  * 人定的 after a change (R5-27): a line (string) added — the 领队's and the 调度's way — or the whole as lines (the person's
- * edit in the 小队页), those unchanged keeping when they were said. The newest SQUAD_DECIDED_KEPT stay.
+ * edit in the 小队页), those unchanged keeping when they were said. However many there are, all stay (R6-21).
  */
 function decidedOf(before: readonly SquadDecided[], v: unknown): SquadDecided[] {
   const now = new Date().toISOString();
@@ -1251,7 +1251,7 @@ function decidedOf(before: readonly SquadDecided[], v: unknown): SquadDecided[] 
   if (typeof v === "string") {
     const text = line(v);
     if (!text) throw new HostError("bad_request", "decided 是空的：写人的原话");
-    return [...before, { at: now, text }].slice(-SQUAD_DECIDED_KEPT);
+    return [...before, { at: now, text }];
   }
   if (!Array.isArray(v)) throw new HostError("bad_request", "decided 写人的原话（一行），或者整份的行数组");
   const pool = [...before];
@@ -1261,8 +1261,7 @@ function decidedOf(before: readonly SquadDecided[], v: unknown): SquadDecided[] 
     .map((text) => {
       const at = pool.findIndex((d) => d.text === text);
       return at >= 0 ? pool.splice(at, 1)[0]! : { at: now, text };
-    })
-    .slice(-SQUAD_DECIDED_KEPT);
+    });
 }
 
 /** 队员角色预设 from desk_*'s role (R5-27): an id or its label; null when none was given. */

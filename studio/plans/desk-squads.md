@@ -126,7 +126,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
     "sessions": [Person]               // 12-07：没归档的会话排成树，每个后面跟着它开的；队员开的子会话也在
     "topic": { "id": "t-…", "title": "…", "archived": false }   // 12-09（R5-10）：加到的专题，没有就不写这个字段；归档的小队也带
     "background": "…",                 // 12-13（R5-27）：小队背景，没写就不带这个字段
-    "decided": [{ "at": "…", "text": "…" }]   // 12-13（R5-27）：小队背景下的「人定的」，人的原话，最多 30 条；没有就不带
+    "decided": [{ "at": "…", "text": "…" }]   // 12-13（R5-27）：小队背景下的「人定的」，人的原话，全部都在（12-16 R6-21 起，领队的角色卡里只有最新 30 条）；没有就不带
   }],
   "archived": [{ "id": "sq-…", "name": "…", "archivedAt": "…", "sessions": 3 /* 恢复时一起回来几个 */ }],   // 12-07
   "dispatch": { "id": "desk", "reports": "_amo/reports/desk", "members": [Member] },   // 调度直接派的队员

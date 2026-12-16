@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DESK_CAPABILITIES, MEMBER_ROLES, REPORT_WHEN } from "@amo-studio/protocol";
+import { DESK_CAPABILITIES, MEMBER_ROLES, REPORT_WHEN, SQUAD_DECIDED_IN_CARD } from "@amo-studio/protocol";
 import { startingLead } from "../../core/squads.js";
 import { leadTools } from "./squads.js";
 import { write, writeAsync, type AmoTool, type ToolContext } from "../../mcp/tool-kit.js";
@@ -130,7 +130,7 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
       name: "desk_squad_update",
       title: "工作台：改小队",
       description:
-        "调度: change a 小队 (squadId from _amo/squads.json; its name does when only one has it): grant / revoke capabilities of its 领队 (or grants: the whole set), name (what it is called, nothing else changes), mode (its 队员's default 档), lead (another session as its 领队), background (小队背景, \"\" clears it), decided (a line added to 人定的), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message. A 领队: only decided, on its own 小队 — the person's words of a preference or position, as they said it.",
+        "调度: change a 小队 (squadId from _amo/squads.json; its name does when only one has it): grant / revoke capabilities of its 领队 (or grants: the whole set), name (what it is called, nothing else changes), mode (its 队员's default 档), lead (another session as its 领队), background (小队背景, \"\" clears it), decided (a line added to 人定的: the person's decisions, kept for good; the 领队's card shows the newest, _amo/squads.json has all), end: true (归档: the sessions it owns are archived with it and its 领队's capabilities go; refused while one of its sessions runs), end: false (恢复: they come back). Each change is written to its reports and shown in the 小队 panel; the 领队 is told with its next message. A 领队: only decided, on its own 小队 — the person's words of a preference or position, as they said it.",
       inputSchema: {
         squadId: z.string(),
         grant: z.array(capability).optional(),
@@ -148,7 +148,7 @@ export function deskTools({ service, caller, starting }: ToolContext): AmoTool[]
       run: (args) =>
         writeAsync(caller, async (c) => {
           const s = await service.desk.updateSquad(c.sessionId, args.squadId, args);
-          return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt, ...(s.background ? { background: s.background } : {}), ...(s.decided?.length ? { decided: s.decided } : {}) };
+          return { id: s.id, name: s.name, grants: s.grants, mode: s.mode, lead: s.leadSessionId, ended: !!s.endedAt, ...(s.background ? { background: s.background } : {}), ...(s.decided?.length ? { decided: s.decided.slice(-SQUAD_DECIDED_IN_CARD), ...(s.decided.length > SQUAD_DECIDED_IN_CARD ? { decidedTotal: s.decided.length } : {}) } : {}) };
         }),
     },
   ];
