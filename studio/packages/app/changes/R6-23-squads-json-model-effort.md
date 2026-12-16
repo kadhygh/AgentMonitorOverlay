@@ -1,1 +1,0 @@
-- 工作台的 `_amo/squads.json` 里，领队和每个队员都写上了用的模型和思考强度（`model`、`effort`）。
