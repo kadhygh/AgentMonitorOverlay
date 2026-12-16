@@ -24,3 +24,25 @@ export function onHostReconnect(listener: () => void): () => void {
 export function emitHostReconnect(): void {
   for (const l of reconnectListeners) l();
 }
+
+/**
+ * The event socket's first open in this window (2026-12-16, 车道 4186a6b3, remote-requests.spec:101). A window is
+ * "ready" (its views load) before the socket is open, and events not kept in the Host's event log (remote.updated…)
+ * that happen in between are never sent to it: the socket's backlog only replays logged ones. Views that loaded
+ * before then read again once it is open (host/live.ts); after that, a reconnect does it (onHostReconnect).
+ */
+let openedOnce = false;
+const firstOpenListeners = new Set<() => void>();
+export const hostOpenedOnce = (): boolean => openedOnce;
+export function onHostFirstOpen(listener: () => void): () => void {
+  if (openedOnce) return () => undefined;
+  firstOpenListeners.add(listener);
+  return () => firstOpenListeners.delete(listener);
+}
+export function emitHostFirstOpen(): void {
+  if (openedOnce) return;
+  openedOnce = true;
+  const ls = [...firstOpenListeners];
+  firstOpenListeners.clear();
+  for (const l of ls) l();
+}

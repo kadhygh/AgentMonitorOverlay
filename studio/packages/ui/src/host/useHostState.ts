@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { experimentalEnabled, type HostEvent, type StateSnapshot } from "@amo-studio/protocol";
 import { call, discoverHost, loadState, type HostLink } from "./client.js";
-import { emitHostEvent, emitHostReconnect } from "./events.js";
+import { emitHostEvent, emitHostFirstOpen, emitHostReconnect } from "./events.js";
 import { noteRestored } from "../lib/sessionSeen.js";
 
 // Board-level state: the snapshot plus live workspace/task/session updates from the Host event stream.
@@ -69,6 +69,7 @@ export function useHostState() {
       ws.onopen = () => {
         setHost((h) => (h.kind === "ready" ? { ...h, live: true } : h));
         if (connectedOnce.current) emitHostReconnect();
+        else emitHostFirstOpen(); // what loaded before the socket was open reads again (events.ts)
         connectedOnce.current = true;
       };
       ws.onmessage = (msg) => {

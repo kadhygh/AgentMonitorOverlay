@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type DependencyList, type Dispatch, type SetStateAction } from "react";
 import type { HostEvent } from "@amo-studio/protocol";
-import { onHostEvent, onHostReconnect } from "./events.js";
+import { hostOpenedOnce, onHostEvent, onHostFirstOpen, onHostReconnect } from "./events.js";
 
 // 「订阅事件 → GET → 合并 → 断线后重读」 in one place (2026-11-04, plans/done/cleanup-2026-11.md 第 7 步): it was written out
 // in some 23 hooks and panels, each a little differently, a few of them never reading again after a reconnect.
@@ -24,8 +24,8 @@ export interface LiveOptions<T> {
 export type LiveResource<T> = [value: T, set: Dispatch<SetStateAction<T>>, reload: () => void];
 
 /**
- * The loop behind useLiveResource, without React (unit-tested on its own): loads now and again on every reconnect and
- * `reloadOn` event, applies events through `update`. An answer can arrive after events for changes it did not see yet
+ * The loop behind useLiveResource, without React (unit-tested on its own): loads now, again when the window's event
+ * socket first opens (if it was not open yet), on every reconnect and `reloadOn` event, applies events through `update`. An answer can arrive after events for changes it did not see yet
  * (seen with a slow first load: an item added right away vanished), so the events received while a load was out are
  * applied again on top of its answer — `onEvent` must not mind seeing an event twice (an upsert by id, a removal).
  * Only the latest load's answer counts. `options` is read anew each time, so the caller can hand the latest closures.
@@ -68,6 +68,9 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
     }
   });
   const offReconnect = onHostReconnect(load);
+  // Loaded before the window's event socket was first open: once more when it is, for the events in between that the
+  // socket's backlog does not replay (2026-12-16, events.ts onHostFirstOpen).
+  const offFirstOpen = hostOpenedOnce() ? () => undefined : onHostFirstOpen(load);
   load();
   return {
     reload: load,
@@ -76,6 +79,7 @@ export function watchLive<T>(options: () => LiveOptions<T>, update: (next: (cur:
       if (timer) clearTimeout(timer);
       off();
       offReconnect();
+      offFirstOpen();
     },
   };
 }

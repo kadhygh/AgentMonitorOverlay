@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostEvent } from "@amo-studio/protocol";
-import { emitHostEvent, emitHostReconnect } from "./events.js";
+import { emitHostEvent, emitHostFirstOpen, emitHostReconnect } from "./events.js";
 import { keepWhere, removeById, upsertById, watchLive, type LiveOptions } from "./live.js";
 import { sharedLive } from "./shared.js";
 
@@ -64,6 +64,29 @@ describe("watchLive", () => {
     f.pending[1]!.resolve([{ id: "b", v: 2 }]); // "a" went while the socket was down
     await tick();
     expect(get()).toEqual([{ id: "b", v: 2 }]);
+  });
+
+  // 车道 4186a6b3 (2026-12-16), remote-requests.spec:101: a request came to A between Focus reading 远程 and its event
+  // socket opening; remote.updated is not in the event log, the socket's backlog did not bring it, Focus never showed it.
+  it("reads again when the window's event socket first opens, not on later ones", async () => {
+    const f = answers<Item[]>();
+    const { w, get } = watch({ load: f.load, onEvent });
+    stops.push(w.stop);
+    f.pending[0]!.resolve([]);
+    await tick();
+    // What changed meanwhile came as an event nobody heard (the socket was not open yet).
+    emitHostFirstOpen();
+    expect(f.pending).toHaveLength(2);
+    f.pending[1]!.resolve([{ id: "asked", v: 1 }]);
+    await tick();
+    expect(get()).toEqual([{ id: "asked", v: 1 }]);
+    // Once only, and a view that comes later (socket already open) loads once.
+    emitHostFirstOpen();
+    expect(f.pending).toHaveLength(2);
+    const g = answers<Item[]>();
+    stops.push(watch({ load: g.load, onEvent }).w.stop);
+    emitHostFirstOpen();
+    expect(g.pending).toHaveLength(1);
   });
 
   it("only the latest load's answer counts", async () => {
