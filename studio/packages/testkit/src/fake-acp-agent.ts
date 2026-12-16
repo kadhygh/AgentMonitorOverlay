@@ -30,7 +30,7 @@
 // Sessions are kept in $DSH_HOME/fake-sessions.json, so another process can resume them.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 interface McpServer {
@@ -342,6 +342,13 @@ async function goalRounds(a: Active, n: number, slow: boolean): Promise<void> {
   }
 }
 
+/** As DSH does (acp/src/mcp.ts): a name it does not take is rewritten, and that is the name it says (2026-12-16, R6-31). */
+function dshName(name: string): string {
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(name)) return name;
+  const slug = name.normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 20) || "server";
+  return `${slug}_${createHash("sha256").update(name).digest("hex").slice(0, 8)}`.slice(0, 32);
+}
+
 /** As DSH does (2026-11): a server in a transport it did not offer (mcpCapabilities: http only) refuses the whole request. */
 function checkMcp(params: Record<string, unknown>): void {
   const list = (params.mcpServers as McpServer[] | undefined) ?? [];
@@ -355,7 +362,7 @@ function checkMcp(params: Record<string, unknown>): void {
   // A server DSH cannot connect to fails the whole session/new (DSH 0.2.1-rc.5 with Figma's MCP, which wants OAuth;
   // 2026-11-09): a url with "unreachable" in it stands for one.
   const bad = list.find((s) => s.url?.includes("unreachable"));
-  if (bad) throw new RpcError(-32603, "Internal error", { details: `mcp-client(${bad.name}): initial connection or tool synchronization failed` });
+  if (bad) throw new RpcError(-32603, "Internal error", { details: `mcp-client(${dshName(bad.name)}): initial connection or tool synchronization failed` });
 }
 
 async function handle(method: string, params: Record<string, unknown>): Promise<unknown> {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { ApprovalRules } from "../../core/approval-rules.js";
 import { join } from "node:path";
@@ -1506,6 +1507,19 @@ export function refusedMcpOf(err: unknown): { index: number; why: string } | nul
   return { index: Number(hit[1]), why: hit[2]!.trim().slice(0, 200) };
 }
 
+/**
+ * The name an MCP server goes to DSH under (2026-12-16, R6-31). DSH takes `[A-Za-z0-9_-]{1,32}` as it is and rewrites
+ * anything else (「我的工具」, `my.tool`, a long name), then names the rewritten one when it cannot connect, which matched
+ * none of the session's servers: the whole session failed. So Studio rewrites first — what it sends is what DSH says
+ * back, whatever DSH's rewriting becomes later. The rule is DSH's own (deepseek-harness 0.2.1-rc.2,
+ * packages/acp/acp/src/mcp.ts `normalizeServerName`), so the tools keep the `mcp__<name>__…` names they already had.
+ */
+export function dshServerName(name: string): string {
+  if (/^[A-Za-z0-9_-]{1,32}$/.test(name)) return name;
+  const slug = name.normalize("NFKD").replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 20) || "server";
+  return `${slug}_${createHash("sha256").update(name).digest("hex").slice(0, 8)}`.slice(0, 32);
+}
+
 /** `data.details` of a DSH error, the part that says what failed ("" when there is none). */
 function acpDetails(err: AcpError): string {
   const data = err.data as { details?: unknown } | undefined;
@@ -1516,17 +1530,19 @@ function acpDetails(err: AcpError): string {
  * Opens a DSH session with the servers that fit, leaving out each one DSH says it could not connect to or would not take
  * (`before`: how many servers `open` puts ahead of the list, which DSH's indexes count) and trying again
  * (2026-11-09, the user: 不应当要人去关掉 project 里指定的 MCP，应该在会话里处理 — one server it cannot reach is no
- * reason to have no session). What was left out goes into `skipped`, for the session to say.
+ * reason to have no session). The servers go under the names DSH takes (dshServerName); what was left out goes into
+ * `skipped` under the person's own name for it, for the session to say.
  */
 export async function withoutFailingMcp<T>(fit: { list: ReadonlyArray<Record<string, unknown>> }, skipped: McpSkipped[], open: (list: ReadonlyArray<Record<string, unknown>>) => Promise<T>, before = 0): Promise<T> {
   let list = [...fit.list];
   for (;;) {
     try {
-      return await open(list);
+      return await open(list.map((s) => ({ ...s, name: dshServerName(String(s.name)) })));
     } catch (err) {
-      const bad = failingMcpOf(err, list.map((s) => String(s.name)));
+      const names = list.map((s) => dshServerName(String(s.name)));
+      const bad = failingMcpOf(err, names);
       const refused = bad ? null : refusedMcpOf(err);
-      const server = bad ? list.find((s) => s.name === bad.name) : refused ? list[refused.index - before] : undefined;
+      const server = bad ? list[names.indexOf(bad.name)] : refused ? list[refused.index - before] : undefined;
       if (!server) throw err;
       list = list.filter((s) => s !== server);
       skipped.push({ name: String(server.name), type: typeof server.type === "string" ? server.type : "stdio", ...(bad ? { failed: bad.why } : { refused: refused!.why }) });

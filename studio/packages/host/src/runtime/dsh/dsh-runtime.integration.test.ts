@@ -9,7 +9,7 @@ import { FakeServers } from "../codex/fake-servers.test-support.js";
 import { StaticCredentialReader } from "../credentials.js";
 import type { FolderAccess } from "./folder-access.js";
 import { AcpError } from "../acp.js";
-import { failingMcpOf, refusedMcpOf, withoutFailingMcp } from "./dsh-runtime.js";
+import { dshServerName, failingMcpOf, refusedMcpOf, withoutFailingMcp } from "./dsh-runtime.js";
 import type { McpSkipped } from "../mcp-launch.js";
 import { noteLoaded } from "../../mcp/groups.js";
 import { writeCoworkCards } from "../../core/cowork.js";
@@ -439,6 +439,29 @@ describe("DSH runtime", () => {
     // amo itself, or a place the list does not have: nothing to take out, the error stands.
     await expect(withoutFailingMcp({ list }, [], open(1, [0]).run, 1)).rejects.toThrow(/mcpServers\[0\]/);
     await expect(withoutFailingMcp({ list }, [], open(1, [4]).run, 1)).rejects.toThrow(/mcpServers\[4\]/);
+  });
+
+  it("leaves out a server DSH cannot connect to whose name DSH would rewrite, and says it by the person's name for it (2026-12-16, R6-31)", async () => {
+    // Studio's own form takes only names DSH takes; these come from the person's Claude Code config.
+    const claudeDir = join(root, "claude-local");
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, ".claude.json"), JSON.stringify({ mcpServers: { "我的工具": { type: "http", url: "https://unreachable.example/mcp" }, "my.tool": { command: process.execPath, args: ["ok.mjs"] } } }));
+    const host = await boot({ localClaudeHome: claudeDir });
+    const s = await start(host, "[[mcp-list]]");
+    await idle(host, s.id);
+    expect(replies(await items(host, s.id))[0]).toBe("MCP-LIST amo:http,my_tool_bca2c361:stdio");
+    const told = (await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"));
+    expect(told.map((i) => (i.type === "notice" ? i.message : ""))).toEqual([expect.stringContaining("我的工具（initial connection or tool synchronization failed）。DeepSeek 连不上它")]);
+    // session/resume goes the same way.
+    await call(host, "PUT", `/api/sessions/${s.id}/mcp`, { choices: { "my.tool": false } });
+    await call(host, "POST", `/api/sessions/${s.id}/messages`, { text: "[[mcp-list]]" });
+    await until(() => items(host, s.id), (l) => replies(l).length === 2);
+    expect(replies(await items(host, s.id))[1]).toBe("MCP-LIST amo:http");
+    expect((await items(host, s.id)).filter((i) => i.type === "notice" && i.message.includes("没带上 MCP"))).toHaveLength(1);
+  });
+
+  it("names a server for DSH as DSH itself would (the right-hand names are what desktop DSH 0.2.1-rc.3 answered)", () => {
+    expect(["plainname", "我的工具", "my.tool", "with space", "a-very-long-mcp-name-over-thirty-two-characters"].map(dshServerName)).toEqual(["plainname", "server_19ccc677", "my_tool_bca2c361", "with_space_b8b8f25a", "a-very-long-mcp-name_5186cff9"]);
   });
 
   it("says what DSH said failed, not only「Internal error」", () => {
