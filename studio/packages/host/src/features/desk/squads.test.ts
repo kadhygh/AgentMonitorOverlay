@@ -435,7 +435,7 @@ describe("小队", () => {
     expect(squadCard(store, s.id)).toContain("你是调度派出去的队员（档位：自动）");
     await idle(s.id);
     await until(() => reportLines(folder, "desk").some((l) => l.type === "turn"));
-    expect(reportLines(folder, "desk")[0]).toMatchObject({ squad: "desk", woke: false });
+    expect(reportLines(folder, "desk").find((l) => l.type === "turn")).toMatchObject({ squad: "desk", woke: false });
   }, 30_000);
 
   it("does nothing while 测试功能 「工作台」 is off", async () => {
@@ -1085,6 +1085,46 @@ describe("小队 第二批", () => {
     await service.desk.updateSquad(null, squad.id, { decided: [...all, "第 32 条"] });
     expect(kept()).toEqual([...all, "第 32 条"]);
   }, 30_000);
+
+  it("回报 keeps the message that gave a 队员 its work, as it was written (R6-22): sent off and given its next 事项, by each tool", async () => {
+    const { dispatch, folder } = await ready();
+    const { squad, session: lead } = await service.desk.startSquad(dispatch.id, { template: "AMO 维护", project: "alpha", text: "开工", model: "DS" });
+    await idle(lead.id);
+    const assigns = (id: string) => reportLines(folder, squad.id).filter((l) => l.type === "assign" && l.session.id === id);
+    const brief = "修列表的筛选\n\n改完跑 typecheck，别碰导出";
+    const a = await service.desk.startSession(lead.id, { text: brief, mode: "semi", item: "R1 · 列表" });
+    // Its own words: not the 角色卡 and Studio's lines its first message has around them.
+    expect(userTexts(a.id)[0]).toContain("你是队员");
+    expect(assigns(a.id)).toEqual([{ type: "assign", at: expect.any(String), squad: squad.id, session: { id: a.id, title: a.title, role: "队员", mode: "semi", item: "R1 · 列表" }, task: null, project: "alpha", by: lead.id, via: "desk_session_start", text: brief }]);
+    await idle(a.id);
+    // The next piece of work; a message without an item gives none.
+    expect((await tool(lead.id, "desk_message", { sessionId: a.id, text: "顺手问一句：好了吗" })).error).toBe(false);
+    await idle(a.id);
+    expect(assigns(a.id)).toHaveLength(1);
+    expect((await tool(lead.id, "desk_message", { sessionId: a.id, text: "接着做导出按钮", item: "R2 · 导出" })).error).toBe(false);
+    expect(assigns(a.id)[1]).toMatchObject({ session: { item: "R2 · 导出" }, by: lead.id, via: "desk_message", text: "接着做导出按钮" });
+    await idle(a.id);
+    expect((await tool(lead.id, "session_send", { sessionId: a.id, text: "再做空状态", item: "R3 · 空状态" })).error).toBe(false);
+    expect(assigns(a.id)[2]).toMatchObject({ session: { item: "R3 · 空状态" }, via: "session_send", text: "再做空状态" });
+    await idle(a.id);
+    // Longer than a line carries: cut, and how long it was.
+    expect((await tool(lead.id, "desk_message", { sessionId: a.id, text: "长".repeat(20_010), item: "R4 · 长的" })).error).toBe(false);
+    const long = assigns(a.id)[3]!;
+    expect([long.text.length, long.truncated]).toEqual([20_000, 20_010]);
+    await idle(a.id);
+
+    // Sent off with session_start, and with desk_task_create.
+    expect((await tool(lead.id, "session_start", { text: "查一下发布脚本", item: "R5 · 发布", report: false })).error).toBe(false);
+    const b = store.listSessions({ squadId: squad.id }).find((s) => s.startedBy === lead.id && s.id !== a.id)!;
+    expect(assigns(b.id)).toMatchObject([{ session: { item: "R5 · 发布" }, by: lead.id, via: "session_start", text: "查一下发布脚本" }]);
+    service.desk.updateSquad(null, squad.id, { grant: ["task_create"] });
+    const { session: c } = await service.desk.createTask(lead.id, { project: "alpha", title: "整理文档", text: "把 README 里过时的删掉" });
+    expect(assigns(c!.id)).toMatchObject([{ by: lead.id, via: "desk_task_create", text: "把 README 里过时的删掉" }]);
+    // A message to a session that is not its 队员 writes none.
+    service.desk.assigned(lead.id, dispatch.id, { via: "session_send", at: new Date().toISOString(), text: "x" });
+    expect(assigns(dispatch.id)).toEqual([]);
+    await Promise.all([idle(b.id), idle(c!.id), idle(lead.id)]);
+  }, 60_000);
 
   it("the person starts a 小队 with its background (R5-27)", async () => {
     await ready();

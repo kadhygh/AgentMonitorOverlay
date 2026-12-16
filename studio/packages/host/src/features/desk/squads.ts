@@ -20,6 +20,22 @@ const REPLY_MAX = 4000;
 /** The most of what the person said, or asked and answered, a line carries. */
 const PERSON_MAX = 2000;
 const cut = (t: string, max: number) => (t.length > max ? `${t.slice(0, max)}…` : t);
+/**
+ * The most of a 派活's message its line carries (R6-22, 2026-12-16). It is read to look back at how work was given, so it
+ * is whole in practice: session_start and session_send take 20 000 characters themselves. Only desk_message has no limit
+ * of its own; one cut says how long it was (`truncated`).
+ */
+export const ASSIGN_MAX = 20_000;
+
+/** A message that gave a 队员 work (R6-22): who wrote it, with which tool, when, and its words. */
+export interface Assignment {
+  by: Id;
+  via: "desk_session_start" | "desk_task_create" | "session_start" | "desk_message" | "session_send";
+  at: string;
+  text: string;
+  /** The 事项 it gives, when that is not (yet) the one it is on: a message that waits for the turn it is in. */
+  item?: string;
+}
 /** `git commit`'s first line: `[branch abc1234] …`, `[master (root-commit) abc1234] …`, `[detached HEAD abc1234] …`. */
 const COMMIT_LINE = /^\[[^\]\n]*? ([0-9a-f]{7,40})\] /gm;
 
@@ -231,16 +247,30 @@ export class SquadKeeper {
   /**
    * A 队员 joins (its 领队, or the 调度, started it); a turn it already ended is written now. `since`: from before its first
    * message was written — 小队动态 puts what the 领队 said under the 事项 it was on at that time (R4-33, 2026-12-09: taken
-   * after, the message was some ms too early in 5 of 40 and not shown).
+   * after, the message was some ms too early in 5 of 40 and not shown). `assigned`: its first message, written before
+   * that turn's line.
    */
-  join(sessionId: Id, member: Omit<SquadMemberRecord, "since">, since = new Date().toISOString()): void {
+  join(sessionId: Id, member: Omit<SquadMemberRecord, "since">, since = new Date().toISOString(), assigned?: Assignment): void {
     const map = readMembers(this.store);
     map[sessionId] = { ...member, since, items: member.item ? [{ item: member.item, since }] : [] };
     writeMembers(this.store, map);
     this.personFromNow(sessionId);
     this.ctx.changed();
+    if (assigned) this.assigned(sessionId, assigned);
     const s = this.store.getSession(sessionId);
     if (s) this.turnEnded(s);
+  }
+
+  /**
+   * The message that gave a 队员 its work, as its 领队 (or the 调度) wrote it (R6-22; the 「AMO 开发」 小队 looks back at its
+   * prompts): a line of the reports — without the card and Studio's own lines that go into the session with it.
+   */
+  assigned(sessionId: Id, a: Assignment): void {
+    const place = this.placeOf(sessionId);
+    const s = this.store.getSession(sessionId);
+    const text = a.text.trim();
+    if (place?.role !== "队员" || !s || !text) return;
+    this.write(place.squad, { type: "assign", at: a.at, ...this.who(s, { ...place, item: a.item ?? place.item }), by: a.by, via: a.via, text: text.slice(0, ASSIGN_MAX), ...(text.length > ASSIGN_MAX ? { truncated: text.length } : {}) });
   }
 
   private editMember(sessionId: Id, change: (m: SquadMemberRecord) => SquadMemberRecord): void {

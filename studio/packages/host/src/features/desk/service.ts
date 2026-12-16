@@ -9,7 +9,7 @@ import { Feature } from "../../core/feature.js";
 import { agentsMd, CLAUDE_MD, GITIGNORE, PAGE_HTML, README_MD } from "./seed.js";
 import { deskSnapshot } from "./snapshot.js";
 import { isDesk, moveFolder, realFs, targetProblem, within, type MoveFs } from "./move.js";
-import { leadTools, SquadKeeper } from "./squads.js";
+import { leadTools, SquadKeeper, type Assignment } from "./squads.js";
 import { digestLine, digestOf, digestSince, digestTold } from "./digest.js";
 import { ServiceKeeper } from "./services.js";
 import { modeOf, SEED_TEMPLATES, type SquadTemplate } from "./templates.js";
@@ -517,7 +517,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     const card = memberCard(this.store, squad, { mode, item, ...(preset ? { preset } : {}) });
     const since = new Date().toISOString();
     const session = await this.squads.starting(from.id, () => this.f.sessions.startPeer(from.id, { ...rest, text: text ? `${card}\n\n---\n\n${text}` : text, ...(report !== undefined ? { report } : {}), ...(mode === "manual" ? { forPerson: true } : {}) }, task ? task.id : { squadId: squad!.id }, squad ? `小队「${squad.name}」的领队` : "调度"));
-    this.squads.join(session.id, { squad: squad?.id ?? DISPATCH_SQUAD, mode, item, ...(preset ? { preset } : {}) }, since);
+    this.squads.join(session.id, { squad: squad?.id ?? DISPATCH_SQUAD, mode, item, ...(preset ? { preset } : {}) }, since, { by: from.id, via: as === "task_create" ? "desk_task_create" : "desk_session_start", at: since, text });
     recordRole(this.host, session.id);
     return session;
   }
@@ -533,6 +533,14 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     const place = squadPlace(this.store, sessionId);
     if (place?.role !== "member" || (place.squad ? place.squad.leadSessionId !== fromId : !this.isDispatch(fromId))) return null;
     return { item: text, note: (waits) => this.squads.give(sessionId, text, waits && inTurn(this.store.getSession(sessionId)?.status ?? "idle"), since) };
+  }
+
+  /**
+   * A message of `fromId` gave `sessionId` work outside desk_* — session_start, session_send with item (R6-22): kept in
+   * the reports when that is its 队员.
+   */
+  assigned(fromId: Id, sessionId: Id, a: Omit<Assignment, "by">): void {
+    if (this.enabled() && this.mine(fromId, sessionId)) this.squads.assigned(sessionId, { ...a, by: fromId });
   }
 
   /** Whether `sessionId` is `fromId`'s 队员: its 领队's, or the 调度's own. */
@@ -560,8 +568,10 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
       // Before the message: it carries the card that changed (R5-27).
       this.squads.setPreset(target.id, preset);
     }
+    const since = new Date().toISOString();
     const { mode } = await this.f.sessions.sendMessage(target.id, `【${squad ? `小队「${squad.name}」的领队` : "工作台主控"}「${from.title || "工作台"}」传话：要回复它，用 mailbox_send 给会话 ${from.id}】\n${next ? `这件事：${next.item}\n` : ""}${text}`, [], [], { by: { kind: "session", sessionId: from.id } });
     next?.note(mode === "queue");
+    if (next) this.squads.assigned(target.id, { by: from.id, via: "desk_message", at: since, text, item: next.item });
     return { sessionId: target.id, mode };
   }
 

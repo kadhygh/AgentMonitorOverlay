@@ -152,6 +152,7 @@ type DeskCapability = "task_create" | "session_start" | "message" | "session_arc
 | `squad` | 起了、换领队、改名改档 | `event`（`started` / `lead` / `changed` / `ended` 归档 / `restored` 恢复 / `topic` 加到专题、换专题或移出专题，R5-10：`before`、`topic` 是专题 id 或 null；`background` 小队背景或「人定的」变了，R5-27：带 `background`（新的全文，"" 是删了）和 / 或 `decided`（新的整份））、`by`（调度的会话 id，或 `"person"`：人在面板上；`background` 也可能是领队的会话 id：它记「人定的」）、其他看 `event` |
 | `grant` | 能力变了 | `by`、`before`、`after` |
 
+| `assign` | 队员被派活（12-16，R6-22）：开出来的第一条消息（`desk_session_start`、`desk_task_create` 带 `text`、领队的 `session_start`），和带 `item` 派下一件活的 `desk_message`、`session_send` | `squad`、`session`（`item` 是派的这件）、`task`、`project`、`by`（写这条的领队或调度的会话 id）、`via`（用的工具名）、`text`（写的原文，不含角色卡和 Studio 加的那几行；最多 20000 字）、`truncated?`（截了才有：原来多少字）。排着队时又改写、撤回的不回写 |
 | `person` | 人直接对**队员**说的话（12-04，第二批 a）：写在它这一轮的 `turn` 行前面，一条消息一行 | `squad`、`session`、`task`、`project`、`text`（原文，最多 2000 字）。不算的：别的会话发来的、回报和留言（有 `origin` 的）、调度和领队的「传话」（`【…传话：…】` 开头）、「设为领队」时那句（`【调度把你设为…】`）、Studio 附在消息后面的角色卡变化；它的第一句话（开它的人写的）也不算 |
 | `asked` | 小队里的会话用 `decision_request` 问人（A4，12-04） | `squad`、`session`、`task`、`project`、`decision`（提问的 id）、`question`、`options` |
 | `told` | 领队用 `desk_tell` 告诉人一件事（R4-14） | `squad`、`session`（`item` 是哪件事）、`task`、`project`、`text` |

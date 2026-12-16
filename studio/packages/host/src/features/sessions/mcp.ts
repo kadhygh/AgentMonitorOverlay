@@ -47,6 +47,7 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
               ? "这个项目还没为 DSH 的「工作区可写」沙箱设置过权限：它的命令可能一条条要人批准，项目里的 exe 也会降级运行。要跑很多命令就用 permission: full 重开；要沙箱就请人在 设置 → 项目与目录 → DSH 沙箱权限 里设置。"
               : null;
           service.desk.itemFor(c.sessionId, s.id, args.item, since)?.note(false);
+          service.desk.assigned(c.sessionId, s.id, { via: "session_start", at: since, text: String(args.text) });
           const delegated = service.collab.matters.delegateOf(s.id, c.sessionId);
           return { sessionId: s.id, title: s.title, ...(delegated ? { matter: `事项 ${delegated.no}「${delegated.title}」`, matterId: delegated.id } : {}), model: s.options.model ? `${service.requireProfile(s.profileId).label}/${s.options.model}` : service.requireProfile(s.profileId).label, project: service.store.getWorkspace(s.workspaceId)?.name, permission: s.options.permission ?? "default", effort: s.options.effort ?? "default", ...(s.options.fast !== undefined ? { fast: s.options.fast } : {}), ...(typeof args.setup === "string" && args.setup ? { setup: args.setup } : {}), ...(args.mcp && Object.keys(args.mcp).length ? { mcp: s.options.mcp ?? {} } : {}), report: args.forPerson !== true && args.report !== false, ...(plan ? { coworkMatter: `事项 ${plan.matter.no}「${plan.matter.title}」`, cowork: joined ? `没能加进协作：${joined}` : "已作为这件事项的执行会话加进协作" } : {}), note: args.forPerson === true ? "已开会话，给人自己推进：它和你平级列在任务的会话列表里，结果不回到你这里；要补充背景，用 session_send（随人的下一条消息带进去）。" : args.report !== false ? "已开会话；它每一轮做完后，回复会作为这件事项的消息回到你这里（被人停下或出错也会告诉你）。" : "已开会话；它在任务的会话列表里。", ...(sandbox ? { sandbox } : {}) };
         }),
@@ -64,8 +65,12 @@ export function sessionsTools({ service, caller, model }: ToolContext): AmoTool[
         writeAsync(caller, async (c) => {
           // The 事项 it gives a 队员 (R3-25): here, not in sendPeer — the 工作台 uses sessions, not the other way round.
           const next = typeof args.sessionId === "string" && typeof args.text === "string" && args.text.trim() ? service.desk.itemFor(c.sessionId, args.sessionId, args.item) : null;
+          const since = new Date().toISOString();
           const r = await service.sessions.sendPeer(c.sessionId, next ? { ...args, text: `这件事：${next.item}\n${args.text}` } : args);
-          if (!r.withdrawn && !r.edited) next?.note(!r.delivered && !r.background);
+          if (next && !r.withdrawn && !r.edited) {
+            next.note(!r.delivered && !r.background);
+            service.desk.assigned(c.sessionId, r.session.id, { via: "session_send", at: since, text: String(args.text), item: next.item });
+          }
           const note = r.withdrawn
             ? `#${r.seq} 已撤回，没有送进去。`
             : r.edited
