@@ -5,7 +5,7 @@ import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 let studio: Studio | undefined;
 test.afterEach(async () => { await studio?.close(); studio = undefined; });
 
-test("sidebar projects, topics and sections reorder by dragging and retain their order after reopening", async () => {
+test("sidebar projects and topics reorder by dragging and retain their order after reopening; the sections do not move", async () => {
   studio = await launchStudio();
   const { page, app } = studio;
   const projects: Workspace[] = [];
@@ -44,15 +44,13 @@ test("sidebar projects, topics and sections reorder by dragging and retain their
   await expect(projectNames).toHaveText(expectedProjects);
   await expect(topicNames).toHaveText(expectedTopics);
 
-  await projectsSection.locator(".nav-head").dragTo(topicsSection.locator(".nav-head"));
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
+  // The sections themselves stay put (R6-32, the user 12-18: 最近 → 小队 → 项目 → 专题): a head dragged does nothing.
+  const sections = () => nav.locator(".nav-scroll > .nav-section-box").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
   await topicsSection.locator(".nav-head").dragTo(projectsSection.locator(".nav-head"));
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "专题");
-  await projectsSection.locator(".nav-head").dragTo(topicsSection.locator(".nav-head"));
+  expect(await sections()).toEqual(["最近", "项目", "专题"]);
   await page.reload();
   await expect(projectNames).toHaveText(expectedProjects);
   await expect(topicNames).toHaveText(expectedTopics);
-  await expect(nav.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
 
   // Saved order names ids, so renaming an entry leaves its place intact; new entries are appended.
   const renamed = projects.find((w) => w.name === expectedProjects[0])!;
@@ -70,7 +68,6 @@ test("sidebar projects, topics and sections reorder by dragging and retain their
   studio = undefined;
   studio = await launchStudio({ root, env: { AMO_STUDIO_PORT: port } });
   const reopened = studio.page.getByRole("navigation", { name: "范围", exact: true });
-  await expect(reopened.locator(".nav-section-box").first()).toHaveAttribute("aria-label", "项目");
   await expect(reopened.locator('[data-testid^="scope-ws-"] .name')).toHaveText(expectedProjects);
   await expect(reopened.locator('[data-testid^="scope-topic-"] .name')).toHaveText([...expectedTopics, "new topic"]);
 });

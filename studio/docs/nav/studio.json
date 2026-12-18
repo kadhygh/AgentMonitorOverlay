@@ -137,7 +137,7 @@
     {
       "id": "studio.tasks",
       "label": "任务和看板",
-      "aliases": ["task", "TasksFeature", "看板", "board", "任务页", "说明", "交接", "handoff", "worktree", "项目", "工程", "project_add", "project_remove", "项目分组", "project_group_save", "左栏顺序", "navSections"],
+      "aliases": ["task", "TasksFeature", "看板", "board", "任务页", "说明", "交接", "handoff", "worktree", "项目", "工程", "project_add", "project_remove", "项目分组", "project_group_save"],
       "category": "host",
       "purpose": "任务（一个项目里的一件事，有自己的会话、看板列、说明、进度、交接）和项目、看板。Studio 从不替人建分支或合并（用户 10 月定）。项目：左栏右键「归档项目」= 任务和会话一起归档、文件夹不动；agent 用 project_add / project_remove / project_group_save / project_group_delete 加、移除项目和整理项目分组（每次人批准，2026-11-18），remove 就是归档项目，有会话在跑时拒绝。",
       "anchors": [
@@ -146,8 +146,6 @@
         { "label": "agent 移除项目的规则", "path": "studio/packages/host/src/features/projects/service.ts", "anchor": "async archiveForAgent" },
         { "label": "项目的 MCP 工具", "path": "studio/packages/host/src/features/projects/mcp.ts", "anchor": "export function projectsTools" },
         { "label": "项目分组（存在 Host 设置里）", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "saveProjectGroup" },
-        { "label": "左栏专题、小队、项目三块的顺序（R5-10，Host 设置 navSections；左栏 board/ScopeNav.tsx 的 sectionRows）", "path": "studio/packages/protocol/src/api.ts", "anchor": "export const NAV_SECTIONS" },
-        { "label": "设置 → 任务 里拖左栏的顺序", "path": "studio/packages/ui/src/settings/NavSectionsSetting.tsx", "anchor": "export function NavSectionsSetting" },
         { "label": "看板", "path": "studio/packages/ui/src/board/Board.tsx", "anchor": "export function Board" },
         { "label": "任务页", "path": "studio/packages/ui/src/task/TaskPage.tsx", "anchor": "export function TaskPage" },
         { "label": "实体类型", "path": "studio/packages/protocol/src/entities.ts" }
@@ -171,6 +169,30 @@
       ],
       "next": ["studio/plans/done/archive-subsessions.md"],
       "related": ["studio.sessions", "studio.taskList", "studio.desk"]
+    },
+    {
+      "id": "studio.sidebar",
+      "label": "左栏：快速找、最近（等你 / 在动）、小队、项目、专题",
+      "aliases": ["左栏", "sidebar", "ScopeNav", "最近", "等你", "在动", "快速找", "Ctrl K", "状态位", "转圈", "NavRecent", "NavSquads", "NavProject", "左栏顺序", "navSections", "R6-32"],
+      "category": "ui",
+      "purpose": "左栏（R6-32，2026-12-18 用户定，plans/sidebar.md）：顺序固定为 快速找 → 最近（等你按 审批 → 决策和提问 → 卡住、出错 → 交接、做完待看，同档等得久的在前；在动 = 钉住的任务、在跑的、2 小时内做完的）→ 小队 → 项目 → 专题（没有就不显示）。每行前面一个状态位（转圈、◆、!、✓、◐、○），点一行直接打开那个会话；小队和项目有在跑、等你、卡住的自动展开，人开合过的记在本机。口径全在 sidebar/model.ts（纯函数），复用会话状态、squads/model.ts 的 squadNow 和 quietOf、Focus 的 unseenSessions / leadsTalking、决策卡，不要另造一套。左栏开着时 Ctrl K 归它的快速找、顶栏不放搜索框；收起时顶栏的 SearchBox 照旧。R5-10 的三块顺序设置去掉了（Host 设置的 navSections 还在存，界面不读）。",
+      "steps": [
+        "改等你、在动、行的状态、项目和小队下列谁：sidebar/model.ts（recentOf、markOf、personMark、projectNow、squadRow、findIn），model.test.ts 写上。界面的块：sidebar/NavRecent.tsx（最近）、sidebar/NavProject.tsx（项目下的行）、squads/NavSquads.tsx（小队）、sidebar/NavFind.tsx（快速找），共用的状态位、汇总、▸ 和开合在 sidebar/parts.tsx，样式 sidebar/sidebar.css（类名 sb-）。",
+        "左栏的骨架、项目和专题的拖动、置顶、分组、右键菜单还在 board/ScopeNav.tsx；点一行怎么打开在 App.tsx（openSession、openFound、小队成员走 openInSquad）。",
+        "端到端 e2e/studio/nav-sidebar.spec.ts（等你排序、转圈、点一行打开、快速找、窄宽度和深色截图在 screenshots/studio/sidebar-*）。"
+      ],
+      "anchors": [
+        { "label": "等你和在动的口径", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function recentOf" },
+        { "label": "一行的状态位", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function markOf" },
+        { "label": "项目下的行", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function projectNow" },
+        { "label": "快速找", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function findIn" },
+        { "label": "最近那一块", "path": "studio/packages/ui/src/sidebar/NavRecent.tsx", "anchor": "export function NavRecent" },
+        { "label": "小队那一块", "path": "studio/packages/ui/src/squads/NavSquads.tsx", "anchor": "export function NavSquads" },
+        { "label": "开合（自动展开、人开合过的记住）", "path": "studio/packages/ui/src/sidebar/parts.tsx", "anchor": "export function useNavFolds" },
+        { "label": "左栏骨架", "path": "studio/packages/ui/src/board/ScopeNav.tsx", "anchor": "export function ScopeNav" }
+      ],
+      "related": ["studio.taskList", "studio.desk", "studio.tasks"],
+      "next": ["studio/plans/sidebar.md"]
     },
     {
       "id": "studio.taskList",

@@ -734,7 +734,7 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   await row(lead.id).click();
   await track.click();
   await expect(tracked(lead.id)).toContainText("领队 · ");
-  await page.getByRole("button", { name: "列表" }).first().click();
+  await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
   await expect(squadPage).toHaveCount(0);
   await tool(lead.id, "desk_tell", { item: "R1 · 列表的筛选", text: "筛选能用了" });
   await expect(tracked(lead.id).getByTestId("focus-told")).toContainText("筛选能用了", { timeout: 30_000 });

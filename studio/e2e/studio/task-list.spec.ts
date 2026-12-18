@@ -35,11 +35,10 @@ test("the task list: tiers, marks, the filter box, quick tags, pins, archiving w
   const tabs = page.locator(".view-tabs").getByRole("button");
   await expect(tabs).toHaveText(["列表", "看板", "画布"]);
   await expect(tabs.first()).toHaveAttribute("aria-current", "page");
-  // On the list, the jump search is a hint; Ctrl K still opens it.
-  await expect(page.getByTestId("search-hint")).toBeVisible();
+  // The jump search is the left column's 快速找 now (R6-32): Ctrl K goes there, none in the title bar.
+  await expect(page.getByTestId("search-hint")).toHaveCount(0);
   await page.keyboard.press("Control+K");
-  await expect(page.getByTestId("search-input")).toBeFocused();
-  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("nav-find")).toBeFocused();
   await page.keyboard.press("Escape");
 
   const list = page.getByTestId("task-list");

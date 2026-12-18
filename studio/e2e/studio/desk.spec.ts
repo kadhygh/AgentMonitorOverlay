@@ -45,7 +45,8 @@ test("工作台: off by default; its 主控 made in the new-task tab; the page's
 
   await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
   const entry = page.getByTestId("nav-desk");
-  await expect(entry).toHaveText("工作台");
+  // R6-32: an icon in the left column's bottom row.
+  await expect(entry).toHaveAttribute("aria-label", "工作台");
   await entry.click();
   await expect(page.getByTestId("desk-empty")).toContainText(folder);
   await page.getByTestId("desk-new").click();

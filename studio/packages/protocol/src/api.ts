@@ -463,7 +463,8 @@ export interface StudioSettings {
 
 /**
  * The left column's three blocks (R5-10, 2026-12-09; the user: 专题在最上，然后是小队，再后面才是项目，设置里可以加一个手动拖顺序),
- * in their default order. 小队 shows only while 测试功能「工作台」 is on.
+ * in their default order. 小队 shows only while 测试功能「工作台」 is on. Not read by the left column since R6-32 (2026-12-18, the
+ * user: 最近 → 小队 → 项目 → 专题, fixed; ui/src/sidebar, plans/sidebar.md); still kept with the settings.
  */
 export const NAV_SECTIONS = ["topic", "squad", "project"] as const;
 export type NavSection = (typeof NAV_SECTIONS)[number];

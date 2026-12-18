@@ -32,6 +32,8 @@ test("search: Ctrl K, every word, archived last; it opens a task or a session an
   const { page } = studio;
   await seed(studio);
 
+  // The title bar's 搜索 is there while the left column is folded (R6-32: open, its 快速找 takes Ctrl K; sidebar.spec.ts).
+  await page.getByTestId("nav-collapse").click();
   await page.keyboard.press("Control+K");
   const input = page.getByTestId("search-input");
   await expect(input).toBeFocused();
@@ -117,8 +119,8 @@ test("归档任务: a box says what was archived and returns to the canvas or bo
 
   // Found again (archived): the page says so, and 恢复任务 brings it back.
   await page.keyboard.press("Control+K");
-  await page.getByTestId("search-input").fill("掉落表调整");
-  await page.getByTestId("search-row").first().click();
+  await page.getByTestId("nav-find").fill("掉落表调整");
+  await page.getByTestId("nav-find-row").first().click();
   const banner = page.getByTestId("task-archived-banner");
   await expect(banner).toContainText("已归档 · 只读");
   await expect(page.getByTestId("task-archive")).toHaveCount(0);

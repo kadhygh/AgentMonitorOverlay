@@ -55,8 +55,8 @@ test("a session without a task: the upgrade backs up first; 需要你, Focus and
   // 搜索 finds it by its name and opens its window (the 工作台 is off: the window is AMO's own).
   let opening = app.waitForEvent("window", { predicate: (w) => w.url().includes("#desk-win?id=_session-") });
   await page.keyboard.press("Control+k");
-  await page.getByTestId("search-input").fill("改任务列表");
-  await page.getByTestId("search-row").first().click();
+  await page.getByTestId("nav-find").fill("改任务列表");
+  await page.getByTestId("nav-find-row").first().click();
   let win = await opening;
   await expect(win.getByTestId("desk-win-title")).toHaveText("改任务列表");
   await expect(win.getByTestId("desk-win-task")).toHaveCount(0);

@@ -54,6 +54,8 @@ import { isStuck, squadOfSession, squadsNow } from "./squads/model.js";
 import { NavSquads } from "./squads/NavSquads.js";
 import { renameSquad } from "./squads/parts.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
+import { useNavCollapsed } from "./sidebar/navFold.js";
+import type { FindHit } from "./sidebar/model.js";
 import { RemoteDialog } from "./remote/RemoteDialog.js";
 
 // The shell: the Host connection, the scope and the view in front, the top bar and the left column. Pages come from
@@ -129,6 +131,8 @@ export function App() {
     setScope((cur) => (cur.kind === next.kind && (cur.kind === "all" || (next.kind !== "all" && cur.id === next.id)) ? cur : next));
   }, [listFilter]);
   const focus = useFocusToggle();
+  // R6-32: while the left column is open its 快速找 is the search (Ctrl K); folded, the title bar's is back.
+  const [navCollapsed] = useNavCollapsed();
   const stuckAcks = useStuckAcks();
   const unreadMail = useUnreadMail(host.kind === "ready" ? host.link : NO_LINK);
   const openDecisions = useOpenDecisions(host.kind === "ready" ? host.link : NO_LINK);
@@ -286,6 +290,18 @@ export function App() {
     [],
   );
   // A session named in a conversation (R5-8: a 队员's message, a card's work): its 小队's page, its task, or its window.
+  // The left column's rows open their conversation the same way (R6-32).
+  const openSession = (sessionId: string) => {
+    if (openInSquad.current(sessionId)) return;
+    const s = sessionsNow.current.find((x) => x.id === sessionId);
+    if (s?.taskId) setView({ kind: "task", taskId: s.taskId, sessionId: s.id, nav: Date.now() });
+    else if (s?.topicId) {
+      setScope({ kind: "topic", id: s.topicId });
+      setView({ kind: "canvas" });
+    } else if (s) openSessionWindow(s.id);
+  };
+  const openSessionRef = useRef(openSession);
+  openSessionRef.current = openSession;
   useEffect(
     () =>
       onGoSession((sessionId) => {
@@ -390,6 +406,21 @@ export function App() {
     } else openSessionWindow(hit.id);
   };
 
+  // 左栏: the conversation in front, lit there.
+  const currentSession = shown.kind === "task" || shown.kind === "squad" ? (shown.sessionId ?? null) : null;
+  const pickScope = (s: typeof scope) => {
+    setScope(s);
+    // 任务列表 (2026-12-01): the filter becomes that one chip (全部任务 clears it); the board keeps the scope too.
+    setListFilter(s.kind === "all" ? { chips: [], text: "" } : { chips: [{ kind: s.kind, value: s.id }], text: "" });
+    setView(lastHome.current === "board" && views.some((d) => d.kind === "board") ? { kind: "board" } : HOME);
+  };
+  // 快速找 (R6-32): a task or session as 搜索 opens it, a 小队 its page, a project the list down to it.
+  const openFound = (hit: FindHit) => {
+    if (hit.kind === "squad") setView({ kind: "squad", squadId: hit.squadId, nav: Date.now() });
+    else if (hit.kind === "project") pickScope({ kind: "workspace", id: hit.workspaceId });
+    else openHit(hit);
+  };
+
   return (
     <FeaturesProvider disabled={disabled}>
     <div className="app">
@@ -413,14 +444,17 @@ export function App() {
           topics={state.topics}
           tasks={state.tasks}
           sessions={state.sessions}
+          squadViews={views.some((d) => d.kind === "squad") ? state.squads : undefined}
+          decisions={openDecisions}
+          seen={seen}
+          currentSession={currentSession}
+          onOpenSession={(id) => openSessionRef.current(id)}
+          onOpenTask={(taskId) => setView({ kind: "task", taskId, nav: Date.now() })}
+          onOpenHit={openFound}
+          onNewTask={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
           scope={scope}
           live={live}
-          onScope={(s) => {
-            setScope(s);
-            // 任务列表 (2026-12-01): the filter becomes that one chip (全部任务 clears it); the board keeps the scope too.
-            setListFilter(s.kind === "all" ? { chips: [], text: "" } : { chips: [{ kind: s.kind, value: s.id }], text: "" });
-            setView(lastHome.current === "board" && views.some((d) => d.kind === "board") ? { kind: "board" } : HOME);
-          }}
+          onScope={pickScope}
           onSettings={() => setSettingsOpen({ at: Date.now() })}
           // 工作台 (2026-12-02): from the left column, not a tab; a task opened from it counts as in it.
           desk={views.some((d) => d.kind === "desk") ? { current: shown.kind === "desk" || ("back" in shown && shown.back?.kind === "desk"), open: () => setView({ kind: "desk" }) } : undefined}
@@ -428,7 +462,20 @@ export function App() {
             state.squads && views.some((d) => d.kind === "squad")
               ? {
                   current: squadInFront !== null,
-                  section: (drag) => <NavSquads squads={state.squads ?? []} sessions={state.sessions} current={squadInFront} onOpen={(squadId) => setView({ kind: "squad", squadId })} onNew={() => setView({ kind: "new", squad: true })} onRename={(id, name) => renameSquad(link, id, name)} drag={drag} />,
+                  section: (folds) => (
+                    <NavSquads
+                      squads={state.squads ?? []}
+                      sessions={state.sessions}
+                      current={squadInFront}
+                      currentSession={currentSession}
+                      isOpen={folds.isOpen}
+                      toggle={folds.toggle}
+                      onOpen={(squadId) => setView({ kind: "squad", squadId })}
+                      onOpenSession={(squadId, sessionId) => setView({ kind: "squad", squadId, sessionId, nav: Date.now() })}
+                      onNew={() => setView({ kind: "new", squad: true })}
+                      onRename={(id, name) => renameSquad(link, id, name)}
+                    />
+                  ),
                 }
               : undefined
           }
@@ -441,7 +488,7 @@ export function App() {
             onView={setView}
             onNew={() => setView(canvasTopic ? { kind: "new", topicId: canvasTopic.id, back: { kind: "canvas" } } : { kind: "new" })}
             // On the list its own box filters; the jump search folds to 「Ctrl K 跳转」 (2026-12-01).
-            search={<SearchBox state={state} onOpen={openHit} compact={shown.kind === "list"} />}
+            search={navCollapsed ? <SearchBox state={state} onOpen={openHit} compact={shown.kind === "list"} /> : null}
             lead={deskLead.button}
             data={ctx.data}
           />
