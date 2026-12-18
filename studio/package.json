@@ -20,6 +20,7 @@
     "packages/ui"
   ],
   "scripts": {
+    "postinstall": "node scripts/electron-ready.mjs",
     "dev": "npm run dev -w @amo-studio/ui",
     "typecheck": "tsc -b && tsc -p packages/ui --noEmit && tsc -p tsconfig.tests.json",
     "test": "vitest run",
