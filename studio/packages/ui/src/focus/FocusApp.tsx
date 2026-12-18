@@ -27,7 +27,7 @@ import { FocusNotice } from "./FocusNotice.js";
 import { FocusFew, FocusLeadWords, FocusSquad, type FocusSquadBlock } from "./FocusSquad.js";
 import { useStuckAcks } from "../squads/ack.js";
 import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
-import { isStuck, isWorking, personName, squadOfSession, squadsNow } from "../squads/model.js";
+import { isStuck, isWorking, personName, quietOf, recapForPerson, squadOfSession, squadsNow } from "../squads/model.js";
 import { TrackedEntry } from "./FocusTracked.js";
 import { ALSO_MINE_KEY, pinnedSession, SUBS_OPEN_KEY, TRACKED_FOLDED_KEY, useTracked } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
@@ -213,7 +213,10 @@ export function FocusApp() {
   }, [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const waiting = live ? needsMe(live).filter(mine) : [];
-  const finished = live ? leadsTalking(unseenSessions(live.sessions, seenData), live.squads, seenData).filter((s) => !waiting.includes(s) && mine(s)) : [];
+  // 自动档的队员 (R6-33, 2026-12-18, the user: auto 的队员完成不需要提示): what it hands over, or stops on, is for its 领队, who is
+  // woken for it. No 完成待审核 and no 出错 here; what it needs the person for (an approval) is still listed.
+  const quiet = quietOf(live?.squads, live?.sessions ?? []);
+  const finished = live ? leadsTalking(unseenSessions(live.sessions, seenData), live.squads, seenData).filter((s) => !waiting.includes(s) && mine(s) && !quiet(s.id)) : [];
   // Seen means reviewed (我知道了, 在工作台打开, or looked at in the workbench) and it leaves at once, open or not
   // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
   // title folded it). Opening it here no longer counts as seeing it.
@@ -229,6 +232,8 @@ export function FocusApp() {
   const leadHere = useLeadHere();
   const told = (live?.squads ?? []).flatMap((q) => (q.lead.told ?? []).filter((t) => t.at > (leadHere[q.lead.sessionId]?.at ?? "")).map((t) => ({ ...t, squadId: q.id, id: `told:${q.id}:${t.key}:${t.at}` })));
   const recaps = useRecaps(host.kind === "ready" ? host.link : null, live?.squads ?? []);
+  /** 小结 without what 自动档's did (R6-33): none left, no 「你不在的时候」 row. */
+  const recapOf = (squadId: string) => recapForPerson(recaps.get(squadId)?.recap, quiet);
   const keys = attentionKeys([...waiting, ...finished], asks.map((d) => d.id), [...told.map((t) => t.id), ...proposals.map((p) => p.id), ...plans.map((p) => p.id), ...relays.map((r) => r.id), ...teamSends.map((s) => s.id), ...canvasAsks.map((q) => q.first.id), ...pairAsks.map((r) => r.id), ...taskAsks.map((r) => r.id), ...mails.map((m) => `mail:${m.id}`)]);
   const keysId = keys.join("|");
   // Forget what was handled, so it alerts again if it comes back.
@@ -261,7 +266,9 @@ export function FocusApp() {
   const squadsOpen = useStoredIds(SQUADS_OPEN_KEY);
   const squads = live ? squadsNow(live, acked) : [];
   const squadOf = (sessionId: string) => squadOfSession(live?.squads, sessionId, live?.sessions);
-  const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => isStuck(x) && x.s && squadOf(x.s.id) === id && mine(x.s) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
+  const stuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => isStuck(x) && x.s && squadOf(x.s.id) === id && mine(x.s) && !quiet(x.s.id) && !list.includes(x.s) && !asks.some((d) => d.sessionId === x.s!.id));
+  /** 自动档's 卡住: not counted, not an entry; the 小队's head says how many. */
+  const quietStuckOf = (id: string) => squads.find((q) => q.squad.id === id)!.needs.filter((x) => isStuck(x) && x.s && squadOf(x.s.id) === id && mine(x.s) && quiet(x.s.id));
   const stuck = squads.reduce((n, q) => n + stuckOf(q.squad.id).length, 0);
   const alerting = shouldAlert(keys, seen);
   const toReview = [...waiting, ...finished].filter((s) => isToReview(s, waiting));
@@ -398,9 +405,9 @@ export function FocusApp() {
   const shown = list.filter((s) => !isPinned(s));
   // A block for each 小队 with something going on: what is its is there and nowhere else (a pinned task's session is on top).
   const blocks: FocusSquadBlock[] = squads
-    .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id).filter((x) => !isTracked(x.p.sessionId)) }))
+    .map((now) => ({ now, working: now.people.filter((x) => isWorking(x) && x.s && squadOf(x.s.id) === now.squad.id && mine(x.s) && !isPinned(x.s)), stuck: stuckOf(now.squad.id).filter((x) => !isTracked(x.p.sessionId)), quiet: quietStuckOf(now.squad.id) }))
     // (With only tracked ones at work its head still counts them.)
-    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id) || (!isTracked(b.now.squad.lead.sessionId) && (recaps.has(b.now.squad.id) || told.some((t) => t.squadId === b.now.squad.id))) || tracked.some((t) => t.now === b.now && (isWorking(t.x) || t.x.needs)));
+    .filter((b) => b.working.length || b.stuck.length || shown.some((s) => squadOf(s.id) === b.now.squad.id) || asks.some((d) => squadOf(d.sessionId) === b.now.squad.id) || (!isTracked(b.now.squad.lead.sessionId) && (!!recapOf(b.now.squad.id) || told.some((t) => t.squadId === b.now.squad.id))) || tracked.some((t) => t.now === b.now && (isWorking(t.x) || t.x.needs)));
   const openId = open && shown.some((s) => s.id === open) ? open : shown[0] && shown[0].id !== folded ? shown[0].id : null;
   const pinOf = (s: Session) => (s.taskId || squadOf(s.id) ? () => tracking.toggle(s) : undefined);
   const toggleSubs = (s: Session) => () => subsOpen.toggle(s.id);
@@ -449,7 +456,7 @@ export function FocusApp() {
     );
   };
   const leadWords = (now: (typeof squads)[number]) => (
-    <FocusLeadWords squad={now.squad} told={told.filter((t) => t.squadId === now.squad.id)} recap={recaps.get(now.squad.id)?.recap} onOpen={() => goTo(now.squad.lead.sessionId, null)} onAck={() => readRecap(now.squad.lead.sessionId)} />
+    <FocusLeadWords squad={now.squad} told={told.filter((t) => t.squadId === now.squad.id)} recap={recapOf(now.squad.id)} onOpen={() => goTo(now.squad.lead.sessionId, null)} onAck={() => readRecap(now.squad.lead.sessionId)} />
   );
   /** A 领队's last words in the chat, not its reply to a 队员. */
   const chatWords = (s: Session) => (s.status === "idle" || s.status === "completed" ? state.squads?.find((q) => q.lead.sessionId === s.id)?.lead.chat?.text : undefined);

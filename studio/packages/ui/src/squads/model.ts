@@ -1,4 +1,4 @@
-import { compareSessions, nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadSession, type SquadState, type SquadView, type SquadWait, type StateSnapshot } from "@amo-studio/protocol";
+import { compareSessions, nameLine, SQUAD_STATE_LABEL, type DecisionRequest, type Session, type SquadRecap, type SquadRecapLine, type SquadSession, type SquadState, type SquadView, type SquadWait, type StateSnapshot } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
 import { needsPerson } from "../lib/status.js";
 
@@ -222,6 +222,48 @@ export function squadOfSession(squads: readonly SquadView[] | undefined, session
 export function personName(p: Pick<SquadSession, "item" | "title">): { main: string; small: string } {
   const title = nameLine(p.title, "新会话");
   return p.item ? { main: nameLine(p.item), small: title === nameLine(p.item) ? "" : title } : { main: title, small: "" };
+}
+
+/**
+ * Whether a session is one of an 自动档 队员 or something that hangs under one (R6-33, 2026-12-18, the user: auto 的队员完成
+ * 不需要提示). Such a 队员 asks its 领队, not the person, and what it hands over or gets stuck on wakes the 领队: Focus does
+ * not ring for it, though the 小队页 and its counts still show it. What it opens (sessions of the 小队 under it, forks,
+ * subagents) goes the same way. A 队员 of another 档, the 领队 and sessions of no 小队 are not it.
+ */
+export function quietOf(squads: readonly SquadView[] | undefined, sessions: readonly Pick<Session, "id" | "parentId">[]): (sessionId: string) => boolean {
+  const quiet = new Set<string>();
+  for (const q of squads ?? []) {
+    const byId = new Map(q.sessions.map((p) => [p.sessionId, p]));
+    const autoMember = (id: string, seen: Set<string> = new Set()): boolean => {
+      const p = byId.get(id);
+      if (!p || seen.has(id)) return false;
+      seen.add(id);
+      return p.role === "member" ? p.mode === "auto" : p.role === "sub" && !!p.parentId && autoMember(p.parentId, seen);
+    };
+    for (const p of q.sessions) if (autoMember(p.sessionId)) quiet.add(p.sessionId);
+  }
+  if (!quiet.size) return () => false;
+  const parent = new Map(sessions.map((s) => [s.id, s.parentId ?? null]));
+  return (sessionId) => {
+    const seen = new Set<string>();
+    for (let id: string | null | undefined = sessionId; id && !seen.has(id); id = parent.get(id)) {
+      if (quiet.has(id)) return true;
+      seen.add(id);
+    }
+    return false;
+  };
+}
+
+/**
+ * 小结 (SquadRecap) for the person: without the lines of 自动档 队员 (`quiet`, quietOf) — what they handed over or brought
+ * to the 领队 is the 领队's. Undefined when nothing is left, so there is no 「你不在的时候」 row for it.
+ */
+export function recapForPerson(recap: SquadRecap | undefined, quiet: (sessionId: string) => boolean): SquadRecap | undefined {
+  if (!recap) return undefined;
+  const keep = (l: SquadRecapLine) => !quiet(l.sessionId);
+  const done = recap.done.filter(keep);
+  const asked = recap.asked.filter(keep);
+  return done.length || asked.length ? { ...recap, done, asked, ...(recap.stuck ? { stuck: recap.stuck.filter(keep) } : {}) } : undefined;
 }
 
 /** One thing the 小队 asks the person, over its 领队's composer (LeadDock.tsx). */

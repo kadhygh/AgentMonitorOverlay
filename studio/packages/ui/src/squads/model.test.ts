@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView } from "@amo-studio/protocol";
 import type { FilterWorld } from "../shell/filter.js";
 import { filterSquads } from "./ListSquads.js";
-import { extraPerson, foldedUnder, isStuck, lasted, leadAsks, lookOf, nodesUnder, noticeAbout, noticesFor, pathTo, personName, RESTING_MS, splitPeople, squadNow, squadOfSession, squadTree, squadWords, standOf, stuckKey, treeOpen, type SquadNode } from "./model.js";
+import { extraPerson, foldedUnder, isStuck, lasted, leadAsks, lookOf, nodesUnder, noticeAbout, noticesFor, pathTo, personName, quietOf, recapForPerson, RESTING_MS, splitPeople, squadNow, squadOfSession, squadTree, squadWords, standOf, stuckKey, treeOpen, type SquadNode } from "./model.js";
 
 // 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批): what every place that draws a 小队 goes by.
 
@@ -226,5 +226,52 @@ describe("filterSquads", () => {
     expect(found([{ kind: "workspace", value: "w1" }, { kind: "status", value: "running" }])).toEqual(["b"]);
     expect(found([{ kind: "topic", value: "t1" }])).toEqual([]);
     expect(found([], "没有这个")).toEqual([]);
+  });
+});
+
+describe("quietOf (R6-33): what Focus does not ring for", () => {
+  const q = squad([
+    lead,
+    p("auto", "handed", { mode: "auto" }),
+    p("autoKid", "idle", { role: "sub", parentId: "auto", mode: null }),
+    p("semi", "handed", { mode: "semi" }),
+    p("semiKid", "idle", { role: "sub", parentId: "semi", mode: null }),
+    p("manual", "idle", { mode: "manual" }),
+    p("leadKid", "idle", { role: "sub", parentId: "lead", mode: null }),
+    p("noMode", "idle", { mode: null }),
+  ]);
+  const sessions = [s("auto"), s("autoKid", "idle", { parentId: "auto" }), s("autoFork", "idle", { parentId: "autoKid" }), s("autoSub", "completed", { kind: "sub", parentId: "auto" }), s("semi"), s("outside")];
+  it("is an 自动档 队员, what it opened, and the forks and subagents under them", () => {
+    const quiet = quietOf([q], sessions);
+    expect(["auto", "autoKid", "autoFork", "autoSub"].map(quiet)).toEqual([true, true, true, true]);
+  });
+  it("is not the 领队, a 队员 of another 档 (or of none), what they opened, or a session of no 小队", () => {
+    const quiet = quietOf([q], sessions);
+    expect(["lead", "leadKid", "semi", "semiKid", "manual", "noMode", "outside", "nobody"].map(quiet)).toEqual([false, false, false, false, false, false, false, false]);
+  });
+  it("is nothing without 小队 (工作台 off), and a loop in the parents ends", () => {
+    expect(quietOf(undefined, sessions)("auto")).toBe(false);
+    expect(quietOf([], sessions)("auto")).toBe(false);
+    const loop = quietOf([q], [s("a", "idle", { parentId: "b" }), s("b", "idle", { parentId: "a" })]);
+    expect(loop("a")).toBe(false);
+    const cyc = squad([p("x", "idle", { role: "sub", parentId: "y", mode: null }), p("y", "idle", { role: "sub", parentId: "x", mode: null })]);
+    expect(quietOf([cyc], [])("x")).toBe(false);
+  });
+});
+
+describe("recapForPerson (R6-33): 小结 without what 自动档 did", () => {
+  const line = (sessionId: string) => ({ sessionId, name: sessionId, at: ago(1), text: "写完了" });
+  const recap = { done: [line("auto"), line("semi")], asked: [line("auto"), line("semi")], stuck: [line("auto")] };
+  const quiet = (id: string) => id === "auto";
+  it("keeps the lines of the others only", () => {
+    expect(recapForPerson(recap, quiet)).toEqual({ done: [line("semi")], asked: [line("semi")], stuck: [] });
+  });
+  it("is nothing when nothing of the others is left, or when there was nothing", () => {
+    expect(recapForPerson({ done: [line("auto")], asked: [line("auto")] }, quiet)).toBeUndefined();
+    expect(recapForPerson({ done: [], asked: [] }, quiet)).toBeUndefined();
+    expect(recapForPerson(undefined, quiet)).toBeUndefined();
+  });
+  it("is as it was when no one is quiet", () => {
+    expect(recapForPerson(recap, () => false)).toEqual(recap);
   });
 });

@@ -13,6 +13,8 @@ export interface FocusSquadBlock {
   working: Person[];
   /** 卡住 without an entry of its own in Focus (handed over stuck, or reporting to its 领队). */
   stuck: Person[];
+  /** 自动档's that are 卡住 (R6-33): its 领队 deals with it; only a quiet word in the head, no entry and no count. */
+  quiet: Person[];
 }
 
 /**
@@ -33,11 +35,16 @@ export function FocusSquad({ block, open, onToggle, onOpen, goTo, goToSession, o
           </span>
           <span className="focus-squad-name">{now.squad.name}</span>
           <span className="focus-squad-words">
-            {squadWords(now, true).map((w) => (
+            {squadWords({ people: now.people, needs: now.needs.filter((x) => !block.quiet.includes(x)) }, true).map((w) => (
               <span key={w.text} className={`focus-st ${w.tone}`}>
                 {w.text}
               </span>
             ))}
+            {block.quiet.length > 0 && (
+              <span className="focus-st rest" title="自动档的队员卡住了，已经叫了领队，不用你管；要看点「小队页」" data-testid="focus-squad-quiet">
+                {block.quiet.length} 卡住
+              </span>
+            )}
           </span>
         </button>
         <button type="button" className="focus-btn focus-squad-open" onClick={onOpen} title="在工作台打开小队页" data-testid="focus-squad-page">
