@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ModelProfile, Session, SessionOptions, SessionPreset } from "@amo-studio/protocol";
+import type { ModelProfile, Session, SessionOptions, SessionPreset, SessionRuntime } from "@amo-studio/protocol";
 import { capabilitiesOf } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { activeModel, optionsSummary, sameOptions, useProfileChoices } from "../lib/choices.js";
@@ -30,9 +30,11 @@ export function SessionOptionsBar({
   disabled: boolean;
   /**
    * 远程选 MCP (2026-11-17): a remote task's copy — the computer it runs on, whether it lists its MCP (an older Studio
-   * does not: the button is greyed, saying so) and whether it can be changed now (granted, not archived).
+   * does not: the button is greyed, saying so) and whether it can be changed now (granted, not archived). 远程选型号
+   * (R6-35, 2026-12-19): `runtime`, which CLI runs it there (Fast is Codex's); its model, effort and Fast are picked
+   * from that computer's list (the choices say `locked` when they cannot be), its permissions stay that computer's.
    */
-  remote?: { name: string; mcp: boolean; writable: boolean };
+  remote?: { name: string; mcp: boolean; writable: boolean; runtime?: Exclude<SessionRuntime, "remote"> };
 }) {
   const { choices } = useProfileChoices(link, session.profileId);
   const [tray, setTray] = useState<Tray>(null);
@@ -43,7 +45,13 @@ export function SessionOptionsBar({
   const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
   const mine = presets.filter((p) => p.profileId === session.profileId);
   const model = choices ? activeModel(choices, session.options) : undefined;
-  const when = session.runtime === "claude" ? "立即生效" : "下一轮生效";
+  const runtime = remote?.runtime ?? session.runtime;
+  const when = runtime === "claude" ? "立即生效" : "下一轮生效";
+  // What can be changed here: a copy's model, effort and Fast when its computer lets this one pick (R6-35); never its
+  // permissions or presets (those are this computer's).
+  const locked = remote ? (choices?.locked ?? null) : null;
+  const pickOff = remote ? !remote.writable || !choices || !!locked || !choices.models.length : disabled;
+  const localOff = disabled || !!remote;
 
   useEffect(() => {
     if (!tray) return;
@@ -73,7 +81,7 @@ export function SessionOptionsBar({
         link,
         "PATCH /api/sessions/:id/options",
         { id: session.id },
-        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null, permission: next.permission ?? null } : { fast },
+        fast === undefined ? { model: next.model ?? null, effort: next.effort ?? null, ...(remote ? {} : { permission: next.permission ?? null }) } : { fast },
       );
       setNote({ text: `${what}，${when}` });
     } catch (err) {
@@ -97,10 +105,11 @@ export function SessionOptionsBar({
 
   // Alt M: models, Alt P: permissions, Alt E: one effort up.
   useEffect(() => {
-    if (disabled) return;
+    if (pickOff) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey) return;
       const k = e.key.toLowerCase();
+      if (k === "p" && remote) return;
       if (k === "m" || k === "p") {
         e.preventDefault();
         const want: Tray = k === "m" ? "model" : "permission";
@@ -130,19 +139,24 @@ export function SessionOptionsBar({
         <div className="tray" role="dialog" aria-label={tray === "model" ? "换型号" : "权限"} data-testid="options-tray">
           <div className="tray-h">
             {tray === "model" ? "换型号" : "权限"}
-            <span className="tray-note">{tray === "model" ? `只在 ${profile?.label ?? "同一家"} 里换，上下文不变，${when}` : when}</span>
+            <span className="tray-note">{tray === "model" ? `只在 ${profile?.label ?? "同一家"} 里换，上下文不变，${when}${remote ? `；在 ${remote.name} 上换，用那边的额度` : ""}` : when}</span>
             <kbd>{tray === "model" ? "Alt M" : "Alt P"}</kbd>
           </div>
           {tray === "model" ? (
             <>
               <div className="tray-row" role="group" aria-label="型号">
                 {choices.models.map((m) => (
-                  <button key={m.id} type="button" className="mtile" aria-pressed={model?.id === m.id} disabled={busy} title={m.description} onClick={() => setModel(m.id, m.label)}>
+                  <button key={m.id} type="button" className="mtile" aria-pressed={model?.id === m.id} disabled={busy || pickOff} title={m.description} onClick={() => setModel(m.id, m.label)}>
                     <Mark profile={profile} small />
                     <span className="mtile-main">{m.label}</span>
                   </button>
                 ))}
               </div>
+              {locked && (
+                <span className="settings-hint" role="note" data-testid="remote-pick-locked">
+                  {locked}
+                </span>
+              )}
               <span className="tray-note">要换到别家的模型，新开一个会话。</span>
             </>
           ) : (
@@ -163,7 +177,8 @@ export function SessionOptionsBar({
           type="button"
           className="seg-btn"
           aria-expanded={tray === "model"}
-          disabled={disabled || !choices}
+          disabled={(remote ? !remote.writable : disabled) || !choices || (!!remote && !locked && !choices.models.length)}
+          title={locked ?? undefined}
           onClick={() => setTray((t) => (t === "model" ? null : "model"))}
           onContextMenu={(e) => {
             // Right click: the same models, as on the tiles elsewhere.
@@ -176,14 +191,15 @@ export function SessionOptionsBar({
           <span>{label.main}</span>
         </button>
         {model && model.efforts.length > 0 && (
-          <EffortBars efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort} onChange={setEffort} disabled={disabled || busy} small />
+          <EffortBars efforts={model.efforts} value={session.options.effort ?? null} fallback={model.defaultEffort} onChange={setEffort} disabled={pickOff || busy} small />
         )}
-        {capabilitiesOf(session.runtime).fast && <FastToggle fast={model?.fast} value={session.options.fast} onChange={setFast} disabled={disabled || busy} small when={when} />}
+        {capabilitiesOf(runtime).fast && <FastToggle fast={model?.fast} value={session.options.fast} onChange={setFast} disabled={pickOff || busy} small when={when} />}
         <button
           type="button"
           className="seg-btn"
           aria-expanded={tray === "permission"}
-          disabled={disabled || !choices}
+          disabled={localOff || !choices}
+          title={remote ? `权限按 ${remote.name} 的远程设置，不能在这台电脑上改` : undefined}
           onClick={() => setTray((t) => (t === "permission" ? null : "permission"))}
           data-testid="switch-permission"
         >
@@ -213,7 +229,7 @@ export function SessionOptionsBar({
           type="button"
           className={`preset-chip${sameOptions(p.options, session.options) ? " active" : ""}`}
           aria-pressed={sameOptions(p.options, session.options)}
-          disabled={disabled || busy}
+          disabled={localOff || busy}
           title={optionsSummary(choices, p.options)}
           onClick={() => void apply(p.options, `已换成预设「${p.name}」`)}
           data-testid="preset-chip"

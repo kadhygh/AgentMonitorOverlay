@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { REMOTE_SESSION_TITLE_SINCE, type ModelProfile, type NewSessionInput, type SessionOptions } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
-import { activeModel, useProfileChoices } from "../lib/choices.js";
+import { activeModel, modelName, useProfileChoices } from "../lib/choices.js";
 import { defaultProfile, rememberProfile, repick } from "../lib/profiles.js";
 import { rememberPick, type ModelPick } from "../lib/recents.js";
 import { EffortBars, FastToggle, PermissionSegments } from "../chat/pickers.js";
@@ -15,8 +15,8 @@ import { ASK_FIRST_HINT, ASK_FIRST_LABEL } from "../collab/release.js";
 // message, model (tiles and the drawer), effort, Fast, permissions, 预设, MCP, 先问 — taken out of the 新会话 dialog
 // (2026-11-17) so every place that starts a session (the dialog, 转到我的会话, 开这一方的主控, next 从对话里拉起协作) has the
 // same one. `useSessionSetup` keeps the choices; `SessionSetupFields` shows them; the caller puts them into its dialog and
-// sends `setup.input()`. A remote task's copy: the models and MCP its computer offers, its effort and permissions that
-// computer's (as before).
+// sends `setup.input()`. A remote task's copy: the models and MCP its computer offers, its permissions that computer's
+// 远程设置's; since R6-35 (2026-12-19) also the model type, effort and Fast from that computer's list, when it allows it.
 
 export interface NewSessionRemote {
   /** The computer the task runs on. */
@@ -68,8 +68,9 @@ function useSetupState({ link, profiles, remote, scope, init }: { link: HostLink
     const next = repick(profiles, pick.profileId);
     if (next !== null) choose({ profileId: next, model: null });
   }, [profiles, pick.profileId, remote?.allowed.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const { choices } = useProfileChoices(link, remote ? "" : pick.profileId);
-  const model = !remote && choices ? activeModel(choices, pick.model ? { model: pick.model } : {}) : undefined;
+  // A copy's channel: its computer's list (远程选型号, R6-35), `locked` when it cannot be picked from here.
+  const { choices } = useProfileChoices(link, pick.profileId);
+  const model = choices && choices.models.length && !(remote && choices.locked) ? activeModel(choices, pick.model ? { model: pick.model } : {}) : undefined;
   // The MCP a session of this model would have there (a copy's: read on its computer, through the same route).
   const mcpOk = !remote || remote.mcp;
   const where: Record<string, string> = "task" in scope ? { task: scope.task } : scope.workspace ? { workspace: scope.workspace } : {};
@@ -95,7 +96,7 @@ export function useSessionSetup(opts: { link: HostLink; profiles: readonly Model
   const input = (): NewSessionInput => {
     const send = mcpToSend(mcp, mcpWant);
     const opts: SessionOptions = remote
-      ? { ...(send ? { mcp: send } : {}) }
+      ? { ...(model && pick.model ? { model: pick.model } : {}), ...(model && options.effort ? { effort: options.effort } : {}), ...(options.fast !== undefined && model?.fast ? { fast: options.fast } : {}), ...(send ? { mcp: send } : {}) }
       : { ...(pick.model ? { model: pick.model } : {}), ...(options.effort ? { effort: options.effort } : {}), ...(options.fast !== undefined && model?.fast ? { fast: options.fast } : {}), ...(options.permission ? { permission: options.permission } : {}), ...(send ? { mcp: send } : {}) };
     if (!remote) {
       rememberProfile(pick.profileId);
@@ -104,6 +105,39 @@ export function useSessionSetup(opts: { link: HostLink; profiles: readonly Model
     return { profileId: pick.profileId, ...(st.title.trim() && !titleOff ? { title: st.title.trim() } : {}), ...(st.text.trim() ? { text: st.text.trim() } : {}), ...(Object.keys(opts).length ? { options: opts } : {}), ...(st.askFirst && !remote ? { askFirst: true } : {}) };
   };
   return { title: st.title, setTitle: st.setTitle, text: st.text, setText: st.setText, pick, ready, input, state: st };
+}
+
+/**
+ * 远程选型号 (R6-35, 2026-12-19, the user: 在新开 session 里面选择模型，也要能支持选择具体的渠道、模型类型，还有思考强度):
+ * a copy's new session's model type, effort and Fast from its computer's list for the channel picked above — or why
+ * they cannot be picked (an older Studio there, or its 远程设置 turned it off: the session runs that computer's default).
+ */
+function RemoteModelPick({ setup, busy }: { setup: SessionSetup; busy: boolean }) {
+  const st = setup.state;
+  const { choices, model, options, pick, remote } = st;
+  if (!remote || !choices) return null;
+  if (choices.locked)
+    return (
+      <span className="settings-hint" role="note" data-testid="remote-pick-locked">
+        {choices.locked}
+      </span>
+    );
+  if (!choices.models.length) return null;
+  return (
+    <>
+      <div className="tray-row" role="group" aria-label="型号" data-testid="new-session-remote-types">
+        {choices.models.map((m) => (
+          <button key={m.id} type="button" className="chip" aria-pressed={model?.id === m.id} disabled={busy || !!remote.blocked} title={m.description} onClick={() => st.choose({ profileId: pick.profileId, model: m.id })} data-testid="new-session-remote-type">
+            {modelName(m)}
+          </button>
+        ))}
+      </div>
+      <div className="cbar">
+        {model && model.efforts.length > 0 && <EffortBars efforts={model.efforts} value={options.effort ?? null} fallback={model.defaultEffort} onChange={(effort) => st.setOptions((o) => ({ ...o, effort }))} small />}
+        <FastToggle fast={model?.fast} value={options.fast} onChange={(fast) => st.setOptions((o) => ({ ...o, fast }))} small />
+      </div>
+    </>
+  );
 }
 
 /**
@@ -191,12 +225,13 @@ export function SessionSetupFields({
               <>
                 <div className="tray-row" role="group" aria-label="模型">
                   {remote.allowed.map((id) => (
-                    <button key={id} type="button" className="chip" aria-pressed={pick.profileId === id} disabled={busy || !!remote.blocked} onClick={() => st.setPick({ profileId: id, model: null })} data-testid="new-session-remote-model">
+                    <button key={id} type="button" className="chip" aria-pressed={pick.profileId === id} disabled={busy || !!remote.blocked} onClick={() => st.choose({ profileId: id, model: null })} data-testid="new-session-remote-model">
                       {label(id)}
                     </button>
                   ))}
                 </div>
-                <span className="settings-hint">只列 {remote.name} 允许的模型；思考强度和审批按那台电脑的设置（它的远程设置里定的权限）。</span>
+                <RemoteModelPick setup={setup} busy={busy} />
+                <span className="settings-hint">只列 {remote.name} 允许的模型，在那台电脑上跑、用那边的额度；审批按它的远程设置里定的权限。</span>
               </>
             )
           ) : (

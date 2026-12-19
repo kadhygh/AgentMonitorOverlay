@@ -62,6 +62,9 @@ export function remoteRoutes(service: HostService): Route[] {
     route("GET /api/remote/catalog/mcp", ({ query }) =>
       service.remote.catalogMcp({ account: str(query.get("account"), "account"), device: str(query.get("device"), "device") }, query.get("workspace") || null, str(query.get("profile"), "profile")),
     ),
+    route("GET /api/remote/catalog/choices", ({ query }) =>
+      service.remote.catalogChoices({ account: str(query.get("account"), "account"), device: str(query.get("device"), "device") }, str(query.get("profile"), "profile")),
+    ),
     route("GET /api/remote/catalog", ({ query }) => service.remote.catalog({ account: str(query.get("account"), "account"), device: str(query.get("device"), "device") })),
     route("GET /api/remote/catalog/prompt-templates", ({ query }) =>
       service.remote.catalogTemplates({ account: str(query.get("account"), "account"), device: str(query.get("device"), "device") }, query.get("workspace") || null),

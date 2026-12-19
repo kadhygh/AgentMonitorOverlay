@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type SetStateAction } from "react";
 import { ApprovalRulesContext, useApprovalRulesApi } from "../chat/ApprovalRules.js";
 import { readSessionDraft, SESSION_DRAFTS_KEY, writeSessionDraft } from "./sessionDraft.js";
-import type { Annotation, ApprovalDecision, DecisionRequest, ModelProfile, Session, SessionItem, SessionPreset, SlashCommand, SubsessionNote, SubsessionSetup, Task, Workspace } from "@amo-studio/protocol";
+import type { Annotation, ApprovalDecision, DecisionRequest, ModelProfile, Session, SessionItem, SessionPreset, SlashCommand, SubsessionNote, SubsessionSetup, Task, TaskRemote, Workspace } from "@amo-studio/protocol";
 import { call, copyText, HostApiError, type HostLink } from "../host/client.js";
 import { SessionOptionsBar } from "../chat/SessionOptionsBar.js";
 import { readSelection, type SelectionAnchor } from "../lib/selection.js";
@@ -154,6 +154,12 @@ interface ThreadProps {
 const NO_DECISIONS: readonly DecisionRequest[] = [];
 
 /** Conversation of one session plus its composer. */
+/** A copy's session head (R6-35): its computer, its MCP, whether it can be changed now, and which CLI runs it there. */
+function remoteOptions(r: TaskRemote, profileId: string, writable: boolean): { name: string; mcp: boolean; writable: boolean; runtime?: Exclude<Session["runtime"], "remote"> } {
+  const runtime = r.profiles.find((p) => p.id === profileId)?.runtime;
+  return { name: r.name, mcp: !!r.mcp, writable, ...(runtime ? { runtime } : {}) };
+}
+
 export function Thread({ link, orStartOver, presets, session, firstMessage, profile, profiles = [], subsessionNotes = [], tasks = [], sessions = [], projects, items, annotations, annotationRefs, model, busy, onApprove, onJump, onSend, onInterrupt, onDelivery, canWithdraw = false, withdrawOff, onFork, forkRuntime, forkOff, sendNowOff, typingHold = false, reviewProgress = false, cover, shortView = false, onSaveAnnotation, onEditAnnotation, onDeleteAnnotation, onBookmark, initialScroll, atPassage = false, onError, decisions: asksHere = [], askDock, notices, leadTalk = null, onSquadJump, afterChat, squadRole = null, remote }: ThreadProps) {
   const decisions = askDock ? NO_DECISIONS : asksHere;
   const split = leadTalk && !leadTalk.all ? leadTalk.talk : null;
@@ -963,7 +969,7 @@ ${d}` : back));
                   e.currentTarget.value = "";
                 }}
               />
-              <SessionOptionsBar link={link} session={session} profile={profile} presets={presets} disabled={readOnly || isRemote} {...(isRemote && copyRemote ? { remote: { name: copyRemote.name, mcp: !!copyRemote.mcp, writable: !readOnly && !blocked && copyRemote.state === "active" } } : {})} />
+              <SessionOptionsBar link={link} session={session} profile={profile} presets={presets} disabled={readOnly || isRemote} {...(isRemote && copyRemote ? { remote: remoteOptions(copyRemote, session.profileId, !readOnly && !blocked && copyRemote.state === "active") } : {})} />
               <span
                 className="composer-hint"
                 {...(blocked ? { "data-testid": "remote-blocked" } : {})}

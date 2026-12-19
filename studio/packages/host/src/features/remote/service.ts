@@ -1,5 +1,5 @@
 import { extname, isAbsolute } from "node:path";
-import { PREVIEW_IMAGE_TYPES, REMOTE_KINDS, REMOTE_TASK_FOLDER, type ForkRequest, type ForkTurn, type HostEvent, type Id, type ModelProfile, type NewSessionInput, type PromptTemplate, type RemoteConnection, type RemoteIncomingRequest, type RemoteOutgoingRequest, type RemotePeer, type RemoteAcceptInput, type RemoteCatalog, type RemoteCreateAnswer, type RemoteCreateResult, type RemoteFetchedFile, type RemoteListAnswer, type RemoteMcpList, type RemoteOnlineDevices, type RemotePingResult, type RemotePush, type RemoteState, type Session, type Task, type MessageSender } from "@amo-studio/protocol";
+import { PREVIEW_IMAGE_TYPES, REMOTE_KINDS, REMOTE_PICK_MODEL_SINCE, REMOTE_TASK_FOLDER, type ForkRequest, type ForkTurn, type HostEvent, type Id, type ModelProfile, type NewSessionInput, type PromptTemplate, type RemoteConnection, type RemoteIncomingRequest, type RemoteOutgoingRequest, type RemotePeer, type RemoteAcceptInput, type RemoteCatalog, type RemoteChoices, type RemoteCreateAnswer, type RemoteCreateResult, type RemoteFetchedFile, type RemoteListAnswer, type RemoteMcpList, type RemoteOnlineDevices, type RemotePingResult, type RemotePush, type RemoteState, type Session, type Task, type MessageSender } from "@amo-studio/protocol";
 import { serverLabel, type Account, type Device } from "@amo-studio/account";
 import type { DeviceEvent, DeviceRef, OnlineDevice, PairRequest, PeerView } from "@amo-studio/relay";
 import { HostError } from "../../core/shared.js";
@@ -9,7 +9,7 @@ import { underTaskFolder } from "./files.js";
 import { Feature, type FeatureHost } from "../../core/feature.js";
 import { Backoff, CommandError, CommandLog, DeviceLink, type RelayFrameIn } from "./link.js";
 import { RemoteGrants, type Answer, type RemoteContext, type SessionKind } from "./grants.js";
-import { mcpChoices, RemoteCopies } from "./copies.js";
+import { mcpChoices, pickOf, RemoteCopies } from "./copies.js";
 import { TaskAsks, TaskRequests } from "./requests.js";
 import { RemoteCreates } from "./create.js";
 import { sendAlong, UploadInbox } from "./uploads.js";
@@ -61,7 +61,7 @@ export interface RemoteOptions extends TeamLinkOptions {
  * The features remote and its parts (the context's host: grants, copies, views, uploads…) use: what A answers about a
  * granted task reads the Review, packs, files and templates there, and starts or sends into its sessions.
  */
-export type RemoteUses = "attachments" | "channels" | "chatFiles" | "gitReview" | "mcp" | "openIn" | "promptTemplates" | "sessions" | "tasks" | "viewPacks";
+export type RemoteUses = "attachments" | "channels" | "chatFiles" | "config" | "gitReview" | "mcp" | "openIn" | "promptTemplates" | "sessions" | "tasks" | "viewPacks";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const same = (a: DeviceRef, b: DeviceRef) => a.account === b.account && a.device === b.device;
@@ -308,7 +308,10 @@ export class RemoteFeature extends Feature<RemoteUses> {
       const push = f.body as RemotePush | null;
       if (push && push.type === "request") this.asks.apply(f.from, push.request);
       // 2026-10-30: the new-task page showing that device takes it as it is (ui/src/newtask/RemoteDraft.tsx).
-      else if (push && push.type === "catalog") this.host.emit("event", { type: "remote.catalog", account: f.from.account, device: f.from.device, catalog: push.catalog, seq: this.store.lastEventSeq() });
+      else if (push && push.type === "catalog") {
+        this.catalogPick.set(`${f.from.account}\n${f.from.device}`, push.catalog.pickModel);
+        this.host.emit("event", { type: "remote.catalog", account: f.from.account, device: f.from.device, catalog: push.catalog, seq: this.store.lastEventSeq() });
+      }
       // 远程额度 (2026-11-06): what that device has read of its quota.
       else if (push && push.type === "usage") this.usage.receive(f.from, push);
       else this.copies.apply(f.from, f.body);
@@ -360,6 +363,8 @@ export class RemoteFeature extends Feature<RemoteUses> {
     if (f.kind === REMOTE_KINDS.catalog) return said(() => this.creates.serveCatalog(f.from));
     if (f.kind === REMOTE_KINDS.createTemplates) return said(() => ({ templates: this.creates.templates(f.from, body.workspaceId) }));
     if (f.kind === REMOTE_KINDS.createMcp) return said(() => this.creates.mcp(f.from, body));
+    // 远程选型号 (R6-35): without a task, the models for a task created here; with one, the grant's (grants.ts).
+    if (f.kind === REMOTE_KINDS.choices && body.taskId === undefined) return this.creates.choices(f.from, body).then((c): Answer => ({ kind: REMOTE_KINDS.ok, body: c }), failed);
     if (f.kind === REMOTE_KINDS.upload) return said(() => this.inbox.receive(f.from, body));
     if (f.kind === REMOTE_KINDS.create) return this.creates.create(f.from, body).then((made): Answer => ({ kind: REMOTE_KINDS.ok, body: made }), failed);
     // Step 4: a request for a task, or taking one back.
@@ -784,7 +789,18 @@ export class RemoteFeature extends Feature<RemoteUses> {
   /** What the device lets this computer pick (its topics, allowed projects and models). */
   async catalog(peer: DeviceRef): Promise<RemoteCatalog> {
     const p = this.creatable(peer);
-    return this.copies.ask<RemoteCatalog>(peer, REMOTE_KINDS.catalog, {}, 30_000, `${p.name} 不在线`);
+    const c = await this.copies.ask<RemoteCatalog>(peer, REMOTE_KINDS.catalog, {}, 30_000, `${p.name} 不在线`);
+    this.catalogPick.set(`${peer.account}\n${peer.device}`, c.pickModel);
+    return c;
+  }
+
+  /** 远程选型号 (R6-35): whether each device's last catalog took a model picked here (an older one says nothing). */
+  private readonly catalogPick = new Map<string, RemoteCatalog["pickModel"]>();
+
+  /** 远程选型号 (R6-35): the models of one of the device's channels (A's id) for a task created there. */
+  async catalogChoices(peer: DeviceRef, profileId: Id): Promise<RemoteChoices> {
+    const p = this.creatable(peer);
+    return this.copies.ask<RemoteChoices>(peer, REMOTE_KINDS.choices, { profileId }, 30_000, `${p.name} 不在线`);
   }
 
   /** The device's templates for a task created there in that project (null: the common folder); 问题 #1. */
@@ -809,7 +825,15 @@ export class RemoteFeature extends Feature<RemoteUses> {
     // Pictures and files go first (2026-10-29 evening); A writes the 引用文件 block again with its own paths.
     const images = Array.isArray(body.attachments) && body.attachments.length ? this.host.sessions.images(body.attachments as Id[]) : [];
     const along = await sendAlong((pr, kind, b, ms, off) => this.copies.ask(pr, kind, b, ms, off), peer, p.name, typeof body.text === "string" ? body.text : "", images);
-    const ask = { title: typeof body.title === "string" ? body.title : "", text: along.text, topicId: body.topicId ?? null, workspaceId: body.workspaceId ?? null, profileId: body.profileId, ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(mcpChoices(body.mcp) ? { mcp: mcpChoices(body.mcp) } : {}) };
+    // 远程选型号 (R6-35): never quietly left out — an older device would start on its default while this one said otherwise.
+    const pick = pickOf(body.pick && typeof body.pick === "object" ? (body.pick as NewSessionInput["options"]) : undefined);
+    if (pick) {
+      const key = `${peer.account}\n${peer.device}`;
+      if (!this.catalogPick.has(key)) await this.catalog(peer);
+      const on = this.catalogPick.get(key);
+      if (on !== "on") throw new HostError("bad_request", on === "off" ? `${p.name} 的远程设置没有允许这台电脑选型号和思考强度` : `${p.name} 上的 Studio 版本旧，不能从这台电脑选型号和思考强度：要更新到 ${REMOTE_PICK_MODEL_SINCE} 或更新的版本`);
+    }
+    const ask = { title: typeof body.title === "string" ? body.title : "", text: along.text, topicId: body.topicId ?? null, workspaceId: body.workspaceId ?? null, profileId: body.profileId, ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(mcpChoices(body.mcp) ? { mcp: mcpChoices(body.mcp) } : {}), ...(pick ? { pick } : {}) };
     // Starting the session takes longest (as rt.start).
     const made = await this.copies.ask<RemoteCreateAnswer>(peer, REMOTE_KINDS.create, ask, 90_000, `${p.name} 不在线，任务没建`);
     // 安全 (2026-10-29): it waits for a yes there — kept with this computer's requests (撤回 there too).

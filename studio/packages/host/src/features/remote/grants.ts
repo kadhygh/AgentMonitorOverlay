@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { whoSaid, NO_REMOTE_ALLOWED, REMOTE_KINDS, isCommon, REMOTE_PERMISSIONS, RUNTIME_LABELS, type HostEvent, type Id, type McpEntry, type ModelProfile, type RemoteAllowed, type RemoteGrant, type RemoteItemsAnswer, type RemoteFileAsk, type RemoteMcpEntry, type RemoteMcpList, type RemotePermission, type RemoteProfileView, type RemotePush, type RemoteTaskSnapshot, type RemoteTaskView, type RemoteViewAsk, type ReviewOpenTarget, type Session, type SessionItem, type SessionOptions, type Task, type MessageSender } from "@amo-studio/protocol";
+import { whoSaid, NO_REMOTE_ALLOWED, REMOTE_KINDS, isCommon, REMOTE_PERMISSIONS, RUNTIME_LABELS, type HostEvent, type Id, type McpEntry, type ModelProfile, type RemoteAllowed, type RemoteGrant, type RemoteItemsAnswer, type RemoteFileAsk, type RemoteMcpEntry, type RemoteMcpList, type RemoteChoices, type RemoteModelPick, type RemotePickModel, type RemotePermission, type RemoteProfileView, type RemotePush, type RemoteTaskSnapshot, type RemoteTaskView, type RemoteViewAsk, type ReviewOpenTarget, type Session, type SessionItem, type SessionOptions, type Task, type MessageSender } from "@amo-studio/protocol";
 import type { DeviceRef } from "@amo-studio/relay";
 import type { FeatureHost } from "../../core/feature.js";
 import type { RemoteUses } from "./service.js";
@@ -146,7 +146,7 @@ export class RemoteGrants {
     try {
       const v = JSON.parse(this.store.getKv(ALLOWED_KEY)?.value ?? "null") as RemoteAllowed | null;
       if (!v || typeof v !== "object" || !Array.isArray(v.profiles)) return NO_REMOTE_ALLOWED;
-      return { profiles: v.profiles.filter((x) => typeof x === "string"), defaultProfile: typeof v.defaultProfile === "string" ? v.defaultProfile : null, permission: REMOTE_PERMISSIONS.includes(v.permission as RemotePermission) ? v.permission : null, ...(v.mcp === false ? { mcp: false } : {}) };
+      return { profiles: v.profiles.filter((x) => typeof x === "string"), defaultProfile: typeof v.defaultProfile === "string" ? v.defaultProfile : null, permission: REMOTE_PERMISSIONS.includes(v.permission as RemotePermission) ? v.permission : null, ...(v.mcp === false ? { mcp: false } : {}), ...(v.pickModel === false ? { pickModel: false } : {}) };
     } catch {
       return NO_REMOTE_ALLOWED;
     }
@@ -162,7 +162,8 @@ export class RemoteGrants {
     const permission = b.permission === null || b.permission === undefined || b.permission === "" ? null : (b.permission as RemotePermission);
     if (permission !== null && !REMOTE_PERMISSIONS.includes(permission)) throw new HostError("bad_request", `permission 只能是 ${REMOTE_PERMISSIONS.join(" / ")}`);
     if (b.mcp !== undefined && typeof b.mcp !== "boolean") throw new HostError("bad_request", "mcp 只能是 true 或 false");
-    const next: RemoteAllowed = { profiles, defaultProfile, permission, ...(b.mcp === false ? { mcp: false } : {}) };
+    if (b.pickModel !== undefined && typeof b.pickModel !== "boolean") throw new HostError("bad_request", "pickModel 只能是 true 或 false");
+    const next: RemoteAllowed = { profiles, defaultProfile, permission, ...(b.mcp === false ? { mcp: false } : {}), ...(b.pickModel === false ? { pickModel: false } : {}) };
     this.store.setKv(ALLOWED_KEY, JSON.stringify(next));
     // What granted tasks may start on changed: the devices hear it.
     this.pushTasks();
@@ -201,6 +202,98 @@ export class RemoteGrants {
     const locked = this.mcpLocked();
     if (locked && v && typeof v === "object" && Object.keys(v).length) throw new HostError("bad_request", locked);
     return v;
+  }
+
+  /** 远程选型号 (R6-35): whether paired devices may pick a session's model, effort and Fast here (RemoteAllowed.pickModel). */
+  pickModel(): RemotePickModel {
+    return this.allowed().pickModel === false ? "off" : "on";
+  }
+
+  private pickLocked(): string | undefined {
+    return this.pickModel() === "off" ? `${this.ctx.deviceName()} 的远程设置没有允许控制端选型号和思考强度：会话按那台电脑的默认型号和强度跑` : undefined;
+  }
+
+  /**
+   * 远程选型号 (R6-35): one of this computer's channels' models as a device picks from them — this computer's own list
+   * (设置 → 模型's order and defaults), without the permissions (those stay 远程设置's). The caller checked the channel.
+   */
+  async choicesOf(profileId: Id): Promise<RemoteChoices> {
+    const c = await this.ctx.host.config.choices(profileId);
+    const locked = this.pickLocked();
+    return { models: c.models, source: c.source, ...(locked ? { locked } : {}) };
+  }
+
+  /**
+   * The model, effort and Fast a device picked for a new session on a channel (rt.start, rt.create): each checked
+   * against this computer's list for it — a model it has, an effort that model takes, Fast only where it has a fast
+   * tier — and refused when 远程设置 does not allow picking. Nothing picked: {} (the channel's defaults, as before).
+   */
+  async pickFor(profileId: Id, raw: unknown): Promise<RemoteModelPick> {
+    if (raw === undefined || raw === null) return {};
+    if (typeof raw !== "object" || Array.isArray(raw)) throw new HostError("bad_request", "pick 要写成 {model, effort, fast}");
+    const r = raw as Record<string, unknown>;
+    const pick: RemoteModelPick = {};
+    if (r.model !== undefined && r.model !== null) pick.model = id(r.model, "model");
+    if (r.effort !== undefined && r.effort !== null) pick.effort = id(r.effort, "effort");
+    if (r.fast !== undefined && r.fast !== null) {
+      if (typeof r.fast !== "boolean") throw new HostError("bad_request", "fast 只能是 true 或 false");
+      pick.fast = r.fast;
+    }
+    if (!Object.keys(pick).length) return {};
+    await this.checkPick(profileId, pick);
+    return pick;
+  }
+
+  /** What a session would run with checked against the channel's list (see pickFor); `model` absent: the channel's default. */
+  private async checkPick(profileId: Id, pick: RemoteModelPick): Promise<void> {
+    const locked = this.pickLocked();
+    if (locked) throw new HostError("bad_request", locked);
+    const { models } = await this.choicesOf(profileId);
+    const model = pick.model ? models.find((m) => m.id === pick.model) : (models.find((m) => m.isDefault) ?? models[0]);
+    if (pick.model && !model) throw new HostError("bad_request", `${this.labelOf(profileId)} 在 ${this.ctx.deviceName()} 上没有型号「${pick.model}」`);
+    const name = model?.label ?? "默认型号";
+    if (pick.effort && !(model?.efforts ?? []).includes(pick.effort)) throw new HostError("bad_request", `${name} 没有思考强度「${pick.effort}」`);
+    if (pick.fast === true && !model?.fast) throw new HostError("bad_request", `${name} 没有 Fast 档`);
+  }
+
+  /**
+   * rt.options (R6-35): a granted session's model, effort or Fast, changed as this computer's session head changes them
+   * — on its own channel only (another channel is a new session, as here) and never its permissions. An effort the new
+   * model does not take goes back to its default, as the session head does.
+   */
+  private async setSessionPick(s: Session, b: Record<string, unknown>): Promise<Session> {
+    const keys = (["model", "effort", "fast"] as const).filter((k) => k in b);
+    if (!keys.length) throw new HostError("bad_request", "要改的是 model、effort 或 fast");
+    if ("permission" in b) throw new HostError("bad_request", `权限按 ${this.ctx.deviceName()} 的远程设置，不能从远程改`);
+    const value = (k: "model" | "effort") => {
+      const v = b[k];
+      return v === null || v === "" ? undefined : id(v, k);
+    };
+    const next: RemoteModelPick = { ...(s.options.model ? { model: s.options.model } : {}), ...(s.options.effort ? { effort: s.options.effort } : {}), ...(s.options.fast !== undefined ? { fast: s.options.fast } : {}) };
+    if ("model" in b) {
+      const m = value("model");
+      if (m) next.model = m;
+      else delete next.model;
+    }
+    if ("effort" in b) {
+      const e = value("effort");
+      if (e) next.effort = e;
+      else delete next.effort;
+    }
+    if ("fast" in b) {
+      if (b.fast === null) delete next.fast;
+      else if (typeof b.fast === "boolean") next.fast = b.fast;
+      else throw new HostError("bad_request", "fast 只能是 true、false 或 null");
+    }
+    if ("model" in b && !("effort" in b) && next.effort) {
+      const { models } = await this.choicesOf(s.profileId);
+      const m = next.model ? models.find((x) => x.id === next.model) : (models.find((x) => x.isDefault) ?? models[0]);
+      if (m && !m.efforts.includes(next.effort)) delete next.effort;
+    }
+    // Fast off is always fine (standard speed); only on needs a model with a fast tier (checkPick).
+    await this.checkPick(s.profileId, next);
+    const patch = { model: next.model ?? null, effort: next.effort ?? null, ...("fast" in b ? { fast: next.fast ?? null } : {}) };
+    return this.ctx.host.sessions.updateSessionOptions(s.id, patch);
   }
 
   allowedFor(taskId: Id): Id[] {
@@ -259,7 +352,7 @@ export class RemoteGrants {
 
   private taskPush(task: Task): RemotePush {
     const allowed = this.allowedFor(task.id);
-    return { type: "task", task: this.view(task), profiles: this.profilesOf(task.id, allowed), allowed, fork: true, sendNow: true, attachedFiles: true, mcp: true, sessionTitle: true, order: true };
+    return { type: "task", task: this.view(task), profiles: this.profilesOf(task.id, allowed), allowed, fork: true, sendNow: true, attachedFiles: true, mcp: true, sessionTitle: true, order: true, pickModel: this.pickModel() };
   }
 
   // ---- granting (the remote page, the task page)
@@ -368,7 +461,7 @@ export class RemoteGrants {
     const allowed = this.allowedFor(taskId);
     const sessions = this.store.listSessions({ taskId });
     const sessionProjects = Object.fromEntries(sessions.map((s) => [s.id, this.projectName(s.workspaceId)]));
-    return { task: this.view(task), sessions, sessionProjects, profiles: this.profilesOf(taskId, allowed), allowed, grantedAt: g.grantedAt, fork: true, sendNow: true, kinds: [...this.ctx.sessionKinds.keys()], attachedFiles: true, mcp: true, sessionTitle: true, order: true };
+    return { task: this.view(task), sessions, sessionProjects, profiles: this.profilesOf(taskId, allowed), allowed, grantedAt: g.grantedAt, fork: true, sendNow: true, kinds: [...this.ctx.sessionKinds.keys()], attachedFiles: true, mcp: true, sessionTitle: true, order: true, pickModel: this.pickModel() };
   }
 
   /** The task's folder on this computer (its project's, or the common folder), as the device's paths are named from it. */
@@ -528,7 +621,9 @@ export class RemoteGrants {
           const mcp = this.ctx.host.mcp.chooseFor(task.workspaceId, taskId, this.runtimeOf(profileId), this.mcpAsked(b.mcp), {});
           // Its name, as picked there (新会话 dialog, 2026-11-17).
           const title = typeof b.title === "string" && b.title.trim() ? boundedText(b.title, "title", 100).trim() : "";
-          const options: SessionOptions | undefined = permission || mcp ? { ...(permission ? { permission } : {}), ...(mcp ? { mcp } : {}) } : undefined;
+          // 远程选型号 (R6-35): the model, effort and Fast picked there, checked against this computer's list.
+          const pick = await this.pickFor(profileId, b.pick);
+          const options: SessionOptions | undefined = permission || mcp || Object.keys(pick).length ? { ...pick, ...(permission ? { permission } : {}), ...(mcp ? { mcp } : {}) } : undefined;
           const claimed = this.ctx.inbox().claim(from, b.uploads, { noImages: this.ctx.host.profiles.find((p) => p.id === profileId)?.runtime === "dsh" });
           const text = claimedText(plain, claimed);
           try {
@@ -540,6 +635,21 @@ export class RemoteGrants {
             this.ctx.inbox().drop(claimed);
             throw err;
           }
+        }
+        case REMOTE_KINDS.choices: {
+          // 远程选型号 (R6-35): a channel of the task's sessions or one it may start on (rt.choices without a task: create.ts).
+          const taskId = id(b.taskId, "taskId");
+          this.grantFor(from, taskId);
+          const profileId = id(b.profileId, "profileId");
+          const known = new Set([...this.store.listSessions({ taskId }).filter((s) => s.runtime !== "remote").map((s) => s.profileId), ...this.allowedFor(taskId)]);
+          if (!known.has(profileId) || !this.ctx.host.profiles.some((p) => p.id === profileId)) throw new HostError("bad_request", `${this.labelOf(profileId)} 不是这个任务的会话用的模型，也不在 ${this.ctx.deviceName()} 允许远程使用的模型里`);
+          return ok(await this.choicesOf(profileId));
+        }
+        case REMOTE_KINDS.options: {
+          const s = this.sessionFor(from, id(b.sessionId, "sessionId"), true);
+          if (!this.allowedFor(s.taskId!).includes(s.profileId)) throw new HostError("bad_request", `${this.labelOf(s.profileId)} 不在 ${this.ctx.deviceName()} 允许远程使用的模型里，不能从远程改它的型号`);
+          const session = await this.setSessionPick(s, b);
+          return ok({ session: this.store.getSession(session.id) ?? session });
         }
         case REMOTE_KINDS.forkTurns: {
           const s = this.sessionFor(from, id(b.sessionId, "sessionId"), false);

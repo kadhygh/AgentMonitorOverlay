@@ -10,7 +10,8 @@ const startsOver = (body: unknown) => ({ startOver: (body as { startOver?: unkno
 /** The HTTP routes of this feature (see protocol/src/api.ts for each route's request and response). */
 export function sessionsRoutes(service: HostService): Route[] {
   return [
-    route("PATCH /api/sessions/:id/options", ({ params, body }) => service.sessions.updateSessionOptions(params.id!, body)),
+    // 远程副本 (R6-35): a copy's model, effort and Fast are changed on its computer (never its permissions there).
+    route("PATCH /api/sessions/:id/options", ({ params, body }) => (service.store.getSession(params.id!)?.runtime === "remote" ? service.remote.copies.setOptions(params.id!, body) : service.sessions.updateSessionOptions(params.id!, body)), { remoteCopy: "forward" }),
     // 远程副本 (remoteCopy, http/route.ts): renamed on A (RemoteCopies.renameSession, 2026-10-30); its options are A's.
     // 先问 (2026-11-25, Session.askFirst): with the name or on its own.
     route("PATCH /api/sessions/:id", async ({ params, body }) => {

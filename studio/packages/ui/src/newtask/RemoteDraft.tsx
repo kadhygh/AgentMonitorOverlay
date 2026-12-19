@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { RemoteCatalog, RemoteState, Task } from "@amo-studio/protocol";
+import { REMOTE_PICK_MODEL_SINCE, type ProfileChoices, type RemoteCatalog, type RemoteChoices, type RemoteModelPick, type RemoteState, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { StartingCover } from "../lib/StartingCover.js";
@@ -15,6 +15,8 @@ import type { TaskDraft } from "./draft.js";
 import { catalogProblem, catalogProjectChoices, catalogTopicChoices, defaultProject, keptPicks, PRESENCE_TAG, remoteTargets, targetKey } from "./remoteTargets.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { McpPick, mcpToSend, useMcpOffer } from "../mcp/McpPick.js";
+import { activeModel, modelName } from "../lib/choices.js";
+import { EffortBars, FastToggle } from "../chat/pickers.js";
 
 // 新任务页的「在别的设备上」 (plans/done/remote-page-and-new-task.md 4.1, 2026-10-29): 设备 first (paired devices that allowed
 // this computer; offline ones greyed), then 专题 / 项目 / 第一句话 / 模型 as on this computer, but from what that device
@@ -77,6 +79,9 @@ export function RemoteDraft({
   const [projectId, setProjectId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const pickedByHand = useRef(false);
+  // 远程选型号 (R6-35, 2026-12-19): the model type, effort and Fast of the task's session, from that computer's list.
+  const [types, setTypes] = useState<{ key: string; list: RemoteChoices | null; error: string | null } | null>(null);
+  const [pick, setPick] = useState<RemoteModelPick>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -128,6 +133,24 @@ export function RemoteDraft({
   );
 
   useEffect(() => input.current?.focus(), []);
+
+  // The picked channel's models there, when that computer takes a model picked here (an older one: none, saying so).
+  const typesKey = `${deviceKey} ${profileId ?? ""}`;
+  useEffect(() => {
+    setPick({});
+    if (!target || !profileId || loaded?.catalog?.pickModel !== "on") return setTypes(null);
+    let cancelled = false;
+    setTypes(null);
+    call(link, "GET /api/remote/catalog/choices", {}, undefined, { account: target.account, device: target.device, profile: profileId })
+      .then((list) => !cancelled && setTypes({ key: typesKey, list, error: null }))
+      .catch((err: unknown) => !cancelled && setTypes({ key: typesKey, list: null, error: message(err) }));
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typesKey, loaded?.catalog?.pickModel, link.url]);
+  const typeList = types?.key === typesKey && types.list && !types.list.locked ? types.list : null;
+  const typeModel = typeList?.models.length ? activeModel({ models: typeList.models } as ProfileChoices, pick.model ? { model: pick.model } : {}) : undefined;
 
   // The copy is here: open it. Not after a while: say so (it still comes with the next sync).
   const open = useRef(onOpenTask);
@@ -205,7 +228,9 @@ export function RemoteDraft({
     try {
       const images = attach.images.flatMap((i) => (i.id ? [i.id] : []));
       const text = withFileRefs(draft.text.trim(), attach.files.map(attach.refOf));
-      const made = await call(link, "POST /api/remote/create", {}, { account: target.account, device: target.device, title: draft.title.trim(), text, topicId, workspaceId: projectId, profileId, ...(images.length ? { attachments: images } : {}), ...(catalog.mcp && mcpToSend(mcp, mcpWant) ? { mcp: mcpToSend(mcp, mcpWant)! } : {}) });
+      // What was picked of the model (R6-35): only to a computer that takes it, and Fast only for a model with it.
+      const picked: RemoteModelPick = typeModel ? { ...(pick.model ? { model: pick.model } : {}), ...(pick.effort ? { effort: pick.effort } : {}), ...(pick.fast !== undefined && typeModel.fast ? { fast: pick.fast } : {}) } : {};
+      const made = await call(link, "POST /api/remote/create", {}, { account: target.account, device: target.device, title: draft.title.trim(), text, topicId, workspaceId: projectId, profileId, ...(images.length ? { attachments: images } : {}), ...(catalog.mcp && mcpToSend(mcp, mcpWant) ? { mcp: mcpToSend(mcp, mcpWant)! } : {}), ...(Object.keys(picked).length ? { pick: picked } : {}) });
       rememberDevice(target.key);
       attach.reset();
       onDone();
@@ -363,6 +388,33 @@ export function RemoteDraft({
             ))}
             {catalog && !problem && <span className="drawer-note">只列 {catalog.name} 远端允许的模型</span>}
           </div>
+          {catalog && !problem && profileId && (
+            <div className="model-row" role="group" aria-label="型号" data-testid="remote-draft-types">
+              {catalog.pickModel !== "on" ? (
+                <span className="drawer-note" role="note" data-testid="remote-pick-locked">
+                  {catalog.pickModel === "off" ? `${catalog.name} 的远程设置没有允许这台电脑选型号和思考强度（按那台电脑的默认型号跑）` : `${catalog.name} 上的 Studio 版本旧，不能从这台电脑选型号和思考强度：要更新到 ${REMOTE_PICK_MODEL_SINCE} 或更新的版本（按那台电脑的默认型号跑）`}
+                </span>
+              ) : types?.key === typesKey && types.error ? (
+                <span className="drawer-note">{types.error}</span>
+              ) : types?.key === typesKey && types.list?.locked ? (
+                <span className="drawer-note" role="note" data-testid="remote-pick-locked">
+                  {types.list.locked}
+                </span>
+              ) : typeList ? (
+                <>
+                  {typeList.models.map((m) => (
+                    <button key={m.id} type="button" className="chip" aria-pressed={typeModel?.id === m.id} title={m.description} onClick={() => setPick({ model: m.id })} data-testid="remote-draft-type">
+                      {modelName(m)}
+                    </button>
+                  ))}
+                  {typeModel && typeModel.efforts.length > 0 && <EffortBars efforts={typeModel.efforts} value={pick.effort ?? null} fallback={typeModel.defaultEffort} onChange={(effort) => setPick((p) => ({ ...p, effort }))} small />}
+                  <FastToggle fast={typeModel?.fast} value={pick.fast} onChange={(fast) => setPick((p) => ({ ...p, fast }))} small />
+                </>
+              ) : (
+                <span className="drawer-note">正在读取 {catalog.name} 上的型号…</span>
+              )}
+            </div>
+          )}
           {catalog && !problem && profileId && (
             <div className="model-row remote-draft-mcp" data-testid="remote-draft-mcp">
               <span className="drawer-note">MCP</span>

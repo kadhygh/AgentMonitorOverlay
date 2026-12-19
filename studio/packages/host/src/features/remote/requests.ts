@@ -154,13 +154,16 @@ export class TaskRequests {
     // 远程设置 turned picking off since it was asked (2026-11-17): the session gets this computer's defaults.
     const known = profile.runtime === "codex" || this.grants.mcpLocked() ? [] : host.mcp.names(input.workspaceId);
     const mcp = Object.fromEntries(Object.entries(r.preset?.mcp ?? {}).filter(([n, v]) => typeof v === "boolean" && known.includes(n)));
+    // 远程选型号 (R6-35): the model, effort and Fast picked there, when the session still goes on that channel and they
+    // still fit this computer's list (远程设置 may have turned picking off since): otherwise the channel's defaults.
+    const pick = r.preset?.pick && r.preset.profileId === input.profileId ? await this.grants.pickFor(input.profileId, r.preset.pick).catch(() => ({})) : {};
     // The same path as 远程创建 (create.ts): made, granted, answered, its session started.
     let answered: RemoteTaskRequest | null = null;
     const made = await startGrantedTask(
       this.ctx,
       this.grants,
       { account: r.account, device: r.device },
-      { title: r.title, ...(r.preset ? {} : { description: r.text.length > TASK_DESCRIPTION_MAX ? `${r.text.slice(0, TASK_DESCRIPTION_MAX - 1)}…` : r.text }), text: claimedText(r.text, along), workspaceId: input.workspaceId, topicId, profileId: input.profileId, ...(along.images.length ? { attachments: along.images.map((a) => a.id) } : {}), ...(Object.keys(mcp).length ? { mcp } : {}) },
+      { title: r.title, ...(r.preset ? {} : { description: r.text.length > TASK_DESCRIPTION_MAX ? `${r.text.slice(0, TASK_DESCRIPTION_MAX - 1)}…` : r.text }), text: claimedText(r.text, along), workspaceId: input.workspaceId, topicId, profileId: input.profileId, ...(along.images.length ? { attachments: along.images.map((a) => a.id) } : {}), ...(Object.keys(mcp).length ? { mcp } : {}), ...(Object.keys(pick).length ? { pick } : {}) },
       (task) => (answered = this.answer(r, { state: "accepted", taskId: task.id })),
     );
     // The task and the grant stay: its session can be started on the task page (here or from the device).

@@ -1,4 +1,4 @@
-import { REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_MCP_SINCE, REMOTE_ORDER_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_SEND_NOW_SINCE, parseRemoteProfileId, remoteProfileId, type ApprovalDecision, type Attachment, type ForkRequest, type ForkTurn, type Id, type McpApply, type McpChoices, type McpSessionState, type ModelProfile, type NewSessionInput, type PromptTemplate, type QuestionReply, type RemoteItemsAnswer, type RemoteForkAsk, type RemoteListAnswer, type RemoteMcpList, type RemoteProfileView, type RemotePush, type RemoteSyncing, type RemoteTaskSnapshot, type Session, type SessionItem, type Task, type TaskRemote, type MessageSender } from "@amo-studio/protocol";
+import { REMOTE_FORK_SINCE, REMOTE_KINDS, REMOTE_MCP_SINCE, REMOTE_ORDER_SINCE, REMOTE_PICK_MODEL_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_SEND_NOW_SINCE, parseRemoteProfileId, remoteProfileId, type ApprovalDecision, type Attachment, type ForkRequest, type ForkTurn, type Id, type McpApply, type McpChoices, type McpSessionState, type ModelProfile, type NewSessionInput, type ProfileChoices, type RemoteChoices, type RemoteModelPick, type PromptTemplate, type QuestionReply, type RemoteItemsAnswer, type RemoteForkAsk, type RemoteListAnswer, type RemoteMcpList, type RemoteProfileView, type RemotePush, type RemoteSyncing, type RemoteTaskSnapshot, type Session, type SessionItem, type Task, type TaskRemote, type MessageSender } from "@amo-studio/protocol";
 import type { DeviceRef } from "@amo-studio/relay";
 import type { SendMode, SendOptions } from "../../runtime/runtime.js";
 import { HostError } from "../../core/shared.js";
@@ -61,6 +61,8 @@ export class RemoteCopies {
   /** The catch-up progress (syncState()) changed: the remote state is told again. */
   onProgress: (() => void) | null = null;
   private readonly progress = new Map<string, Progress>();
+  /** 远程选型号 (R6-35): A's model lists by this computer's id of the channel, kept a few minutes (every picker asks). */
+  private readonly modelLists = new Map<Id, { at: number; list: RemoteChoices }>();
 
   constructor(private readonly ctx: RemoteContext) {
     this.files = new RemoteFiles(ctx, (peer, kind, body, timeoutMs, offline) => this.ask(peer, kind, body, timeoutMs, offline));
@@ -90,10 +92,13 @@ export class RemoteCopies {
   }
 
   private profilesChanged(before: string): void {
-    const after = JSON.stringify(this.profiles().map((p) => [p.id, p.label]));
-    if (after !== before) this.publish({ type: "profiles.updated", profiles: this.ctx.host.allProfiles() });
+    if (this.profilesStamp() === before) return;
+    // What A lets this computer pick may have changed with them (R6-35): its lists are asked again.
+    this.modelLists.clear();
+    this.publish({ type: "profiles.updated", profiles: this.ctx.host.allProfiles() });
   }
-  private profilesStamp = () => JSON.stringify(this.profiles().map((p) => [p.id, p.label]));
+  /** The models' names, and whether each device takes a model picked here (R6-35: the pickers ask again when it changes). */
+  private profilesStamp = () => JSON.stringify([this.profiles().map((p) => [p.id, p.label]), this.copies().map((t) => [t.id, t.remote!.pickModel ?? ""])]);
 
   // ---- asking A
 
@@ -232,6 +237,8 @@ export class RemoteCopies {
       ...(snap.mcp ? { mcp: true } : {}),
       // 拖拽排序 (2026-11-17): an older A neither reorders nor sends ranks; the list says to update it.
       ...(snap.order ? { order: true } : {}),
+      // 远程选型号 (R6-35): an older A says nothing and would ignore a model picked here.
+      ...(snap.pickModel === "on" || snap.pickModel === "off" ? { pickModel: snap.pickModel } : {}),
       // What A's other features answer about a session (2026-11-15; since R5-23 only rt.withdraw-waiting); an older A says nothing.
       ...(Array.isArray(snap.kinds) && snap.kinds.length ? { kinds: snap.kinds.filter((k) => typeof k === "string") } : {}),
       // Where A names its projects (2026-11-09; an older A does not: what was heard before stays).
@@ -350,8 +357,8 @@ export class RemoteCopies {
         if (!t?.remote || !same(t.remote, peer)) return void later(() => this.syncTask(peer, p.task.id));
         if (t.remote.state !== "active" || t.archivedAt) return;
         const before = this.profilesStamp();
-        const { fork: _fork, sendNow: _sendNow, attachedFiles: _files, mcp: _mcp, sessionTitle: _title, order: _order, ...kept } = t.remote;
-        const remote: TaskRemote = { ...kept, profiles: p.profiles.map((x) => copyProfile(peer, x)), allowed: p.allowed.map((x) => remoteProfileId(peer.device, x)), ...(p.task.project !== undefined ? { project: p.task.project } : {}), ...(p.fork ? { fork: true } : {}), ...(p.sendNow ? { sendNow: true } : {}), ...(p.attachedFiles ? { attachedFiles: true } : {}), ...(p.mcp ? { mcp: true } : {}), ...(p.sessionTitle ? { sessionTitle: true } : {}), ...(p.order ? { order: true } : {}) };
+        const { fork: _fork, sendNow: _sendNow, attachedFiles: _files, mcp: _mcp, sessionTitle: _title, order: _order, pickModel: _pick, ...kept } = t.remote;
+        const remote: TaskRemote = { ...kept, profiles: p.profiles.map((x) => copyProfile(peer, x)), allowed: p.allowed.map((x) => remoteProfileId(peer.device, x)), ...(p.task.project !== undefined ? { project: p.task.project } : {}), ...(p.fork ? { fork: true } : {}), ...(p.sendNow ? { sendNow: true } : {}), ...(p.attachedFiles ? { attachedFiles: true } : {}), ...(p.mcp ? { mcp: true } : {}), ...(p.sessionTitle ? { sessionTitle: true } : {}), ...(p.order ? { order: true } : {}), ...(p.pickModel === "on" || p.pickModel === "off" ? { pickModel: p.pickModel } : {}) };
         this.publish({ type: "task.upserted", task: this.store.updateTask(t.id, { title: p.task.title, column: p.task.column, description: p.task.description ?? "", remote }) });
         this.profilesChanged(before);
         return;
@@ -653,13 +660,84 @@ export class RemoteCopies {
     // Its name (新会话 dialog, 2026-11-17): an older A would name it itself, so it is not sent there.
     const title = typeof input.title === "string" ? input.title.trim() : "";
     if (title && !r.sessionTitle) throw new HostError("bad_request", `${r.name} 上的 Studio 要更新到 ${REMOTE_SESSION_TITLE_SINCE} 或更新的版本，才能从这台电脑给新会话起名`);
+    // 远程选型号 (R6-35): the model, effort and Fast picked here — never quietly left out for an older A, which would
+    // start the session on its default while this computer says otherwise.
+    const pick = pickOf(input.options);
+    if (pick) this.canPick(task);
     const images = input.attachments?.length ? this.ctx.host.sessions.images(input.attachments) : [];
     const along = await sendAlong((p, k, b, ms, off) => this.ask(p, k, b, ms, off), peer, r.name, input.text ?? "", images);
-    const { session } = await this.ask<{ session: Session }>(peer, REMOTE_KINDS.start, { taskId: task.id, profileId: ref.profileId, ...(along.text.trim() ? { text: along.text } : {}), ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(mcp ? { mcp } : {}), ...(title ? { title } : {}), ...notPerson(by) }, START_MS);
+    const { session } = await this.ask<{ session: Session }>(peer, REMOTE_KINDS.start, { taskId: task.id, profileId: ref.profileId, ...(along.text.trim() ? { text: along.text } : {}), ...(along.uploads.length ? { uploads: along.uploads } : {}), ...(mcp ? { mcp } : {}), ...(title ? { title } : {}), ...(pick ? { pick } : {}), ...notPerson(by) }, START_MS);
     const copy = this.store.getSession(session.id) ?? this.putSession(peer, session);
     void this.catchUp(peer, session.id).catch(() => undefined);
     return copy;
   }
+
+  // ---- 远程选型号 (R6-35, 2026-12-19, the user: 那边能直接拿到具体的细节，比如说选 Haiku 还是 Sonnet)
+
+  /** Why the model, effort and Fast cannot be picked here for the copy's sessions; undefined: they can. */
+  pickLocked(task: Task): string | undefined {
+    const r = task.remote;
+    if (!r) return "这不是远程任务";
+    if (!r.pickModel) return `${r.name} 上的 Studio 版本旧，不能从这台电脑选型号和思考强度：要更新到 ${REMOTE_PICK_MODEL_SINCE} 或更新的版本（会话按那台电脑的默认型号跑）`;
+    if (r.pickModel === "off") return `${r.name} 的远程设置没有允许这台电脑选型号和思考强度（会话按那台电脑的默认型号跑）`;
+    return undefined;
+  }
+
+  private canPick(task: Task): void {
+    const locked = this.pickLocked(task);
+    if (locked) throw new HostError("bad_request", locked);
+  }
+
+  /**
+   * A's models of one of its channels (this computer's id of it), as GET /api/profiles/:id/choices answers for a copy:
+   * asked of A for a copy that names the channel (its sessions run on it, or A allows it), kept a few minutes. An older
+   * A has no list: none, with why (`locked`). No permissions: those are A's 远程设置's.
+   */
+  async choices(profileId: Id): Promise<ProfileChoices> {
+    const ref = parseRemoteProfileId(profileId);
+    const none = (locked?: string): ProfileChoices => ({ profileId, models: [], permissions: [], defaultPermission: "", source: "builtin", ...(locked ? { locked } : {}) });
+    if (!ref) return none();
+    const tasks = this.copies().filter((t) => t.remote!.device === ref.device && !t.archivedAt && (t.remote!.profiles.some((p) => p.id === profileId) || t.remote!.allowed.includes(profileId)));
+    const task = tasks.find((t) => t.remote!.state === "active" && t.remote!.pickModel) ?? tasks.find((t) => t.remote!.state === "active");
+    if (!task) return none();
+    const old = !task.remote!.pickModel ? this.pickLocked(task) : undefined;
+    if (old) return none(old);
+    const kept = this.modelLists.get(profileId);
+    let list = kept && Date.now() - kept.at < MODEL_LIST_MS ? kept.list : null;
+    if (!list) {
+      list = await this.ask<RemoteChoices>(peerOf(task), REMOTE_KINDS.choices, { taskId: task.id, profileId: ref.profileId }, COMMAND_MS, `${task.remote!.name} 不在线，读不到它的型号`);
+      this.modelLists.set(profileId, { at: Date.now(), list });
+    }
+    const locked = this.pickLocked(task) ?? (typeof list.locked === "string" ? list.locked : undefined);
+    return { profileId, models: Array.isArray(list.models) ? list.models : [], permissions: [], defaultPermission: "", source: list.source === "cli" ? "cli" : "builtin", ...(locked ? { locked } : {}) };
+  }
+
+  /**
+   * A copy's session's model, effort or Fast changed here (its session head): changed on A, as A's head would — never
+   * the channel, never the permissions (A's 远程设置's; one the head sends unchanged is left out).
+   */
+  async setOptions(sessionId: Id, body: unknown): Promise<Session> {
+    const { task, peer } = this.target(sessionId);
+    this.canPick(task);
+    const b = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+    const s = this.store.getSession(sessionId)!;
+    if ("permission" in b && (b.permission ?? undefined) !== s.options.permission) throw new HostError("bad_request", `权限按 ${task.remote!.name} 的远程设置，不能从这台电脑改`);
+    const ask: Record<string, unknown> = { sessionId };
+    for (const k of ["model", "effort", "fast"] as const) if (k in b) ask[k] = b[k] ?? null;
+    if (Object.keys(ask).length === 1) throw new HostError("bad_request", "要改的是型号、思考强度或 Fast");
+    const { session } = await this.ask<{ session: Session }>(peer, REMOTE_KINDS.options, ask);
+    return this.putSession(peer, session);
+  }
+}
+
+/** How long A's model list of a channel is kept here before it is asked again. */
+const MODEL_LIST_MS = 5 * 60_000;
+
+/** The model, effort and Fast of a new session's options (R6-35); undefined when none is picked. */
+export function pickOf(options: NewSessionInput["options"] | undefined): RemoteModelPick | undefined {
+  if (!options) return undefined;
+  const pick: RemoteModelPick = { ...(typeof options.model === "string" && options.model ? { model: options.model } : {}), ...(typeof options.effort === "string" && options.effort ? { effort: options.effort } : {}), ...(typeof options.fast === "boolean" ? { fast: options.fast } : {}) };
+  return Object.keys(pick).length ? pick : undefined;
 }
 
 /** `by` for A (R4-27): only when it is not the person's word, which A takes a message without it for. */

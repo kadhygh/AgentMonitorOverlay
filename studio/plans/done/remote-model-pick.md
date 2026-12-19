@@ -1,6 +1,6 @@
 # 远程选渠道、型号、思考强度，远程额度加 Fable（R6-35）
 
-> 状态：进行中（2026-12-19 用户定「按建议全做」；第 1 步 Fable 额度已合进 master，第 2、3 步和 3b 在分支 `studio/r6-35-remote-models` 上做，做完一起合）。
+> 状态：做完（2026-12-19 用户定「按建议全做」；第 1 步 Fable 额度先合进 master，第 2、3 步和 3b 一起合）。手机先不跟（字段都是可选的，手机照旧能用）。下面「做法」「分几步」是动手前写的，落地时的差别：版本标记叫 `pickModel`（`REMOTE_PICK_MODEL_SINCE`），不叫 `models`；A 的开关存在 `RemoteAllowed.pickModel`。
 >
 > **一句话**：B（控制端）上远程任务的会话现在拿不到 A（被控端）的型号目录，只能选「渠道」，型号和强度都用 A 的默认；方案是加两条小命令（`rt.choices` 取型号目录、`rt.options` 改已有会话），`rt.start` 带上型号、强度、Fast，A 照本机会话的规则校验；Fable 每周额度 A 早就推给 B 了，是 B 的远程横条自己滤掉的，只改 B 的界面。
 
@@ -130,6 +130,5 @@
 
 ## 没查清的
 
-- 没跑任何东西，上面全是读代码：第 3 件「A 推给 B 的额度里带着 Fable、`model` 字段到 B 还在」是按 `usage.ts` 的 `collect` / `receive` 读出来的，e2e 只断言了 A 自己读到 Fable、B 折叠行 2 格，没断言 B 收到的原始数据里有 Fable。
-- Claude 的型号目录 A 上有缓存（`claude-runtime.ts:778` 的 `modelCache`，旧于 10 分钟先答旧的、后台再问）[码]；但 A 从没问过这个渠道时第一次要起一次 Claude Code，多慢没量过。Codex 渠道的没细查，第 2 步动手前先量。
-- 工作量是估的。
+- Fable 额度已由 `remote-usage.spec.ts` 断言 B 的折叠行和展开行都有「Fable 每周」。
+- Claude 的型号目录 A 上有缓存（`claude-runtime.ts:778` 的 `modelCache`，旧于 10 分钟先答旧的、后台再问）[码]；但 A 从没问过这个渠道时第一次要起一次 Claude Code，多慢没量过（测试只用了假的 Claude、Codex，没对真的渠道跑过）。B 这边把 A 答的列表缓存 5 分钟（`copies.ts` 的 `MODEL_LIST_MS`）。

@@ -179,6 +179,11 @@ test("A ticks a project and a model; B creates a task on A from its new-task pag
   await templates.getByTestId("prompt-ok").click();
   await expect(text).toHaveValue("在 A 上看一遍");
   await text.fill("在台式机上整理掉落表");
+  // R6-35 (2026-12-19): A takes a model pick (on by default), so the draft lists A's types for the picked channel, its default picked.
+  await expect(b.page.getByTestId("remote-draft-types")).toBeVisible();
+  await expect(b.page.getByTestId("remote-draft-type").first()).toBeVisible();
+  await expect(b.page.getByTestId("remote-draft-type").and(b.page.locator("[aria-pressed=true]"))).toHaveCount(1);
+  await expect(b.page.getByTestId("remote-draft-types").getByTestId("remote-pick-locked")).toHaveCount(0);
   await screenshot(b.app, "studio", "remote-create-page", b.page);
   await text.press("Enter");
 

@@ -97,7 +97,7 @@
 | 做法 | 现在的授权 + 副本，保留 | 新增「整机远程」 |
 | B 看到什么 | 被授权的任务 | A 上的全部：任务、小队、工作台、画布 |
 | 数据在哪 | B 的 Host 存副本 | 只在 A；B 只有看过的缓存 |
-| 以后 | 不再给 `rt.*` 加新能力（例外：2026-12-19 用户让 R6-35 加了 `rt.choices`、`rt.options`，见 `plans/remote-model-pick.md`） | A 上新做的功能自动就有 |
+| 以后 | 不再给 `rt.*` 加新能力（例外：2026-12-19 用户让 R6-35 加了 `rt.choices`、`rt.options`，见 `plans/done/remote-model-pick.md`） | A 上新做的功能自动就有 |
 
 只做同账号，正好贴合「个人订阅只给自己的设备用」（`plans/done/remote-session.md`「B 是谁」）。远程照旧默认关，开了才有。
 

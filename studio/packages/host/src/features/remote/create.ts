@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { DEFAULT_REMOTE_SECURITY, isCommon, titleFromText, NO_REMOTE_PROJECTS, REMOTE_KINDS, remoteCreateOpen, remoteStartFor, topicWorkspaceIds, type HostEvent, type Id, type PromptTemplate, type RemoteAllowedProjects, type RemoteCatalog, type RemoteCreateAnswer, type RemoteMcpList, type RemotePush, type RemoteSecurity, type RemoteStart, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
+import { DEFAULT_REMOTE_SECURITY, isCommon, titleFromText, NO_REMOTE_PROJECTS, REMOTE_KINDS, remoteCreateOpen, remoteStartFor, topicWorkspaceIds, type HostEvent, type Id, type PromptTemplate, type RemoteAllowedProjects, type RemoteCatalog, type RemoteChoices, type RemoteCreateAnswer, type RemoteMcpList, type RemoteModelPick, type RemotePush, type RemoteSecurity, type RemoteStart, type Session, type SessionOptions, type Task } from "@amo-studio/protocol";
 import type { DeviceRef } from "@amo-studio/relay";
 import { HostError } from "../../core/shared.js";
 import { mcpForPeer, type RemoteContext, type RemoteGrants } from "./grants.js";
@@ -44,6 +44,8 @@ export interface GrantedTaskInput {
   attachments?: Id[];
   /** The session's MCP choices the device picked (2026-11-17), checked against this computer's list already. */
   mcp?: Record<string, boolean>;
+  /** The model, effort and Fast the device picked (R6-35), checked against this computer's list already. */
+  pick?: RemoteModelPick;
 }
 
 /**
@@ -59,7 +61,8 @@ export async function startGrantedTask(ctx: RemoteContext, grants: RemoteGrants,
   grants.grant(task.id, to);
   granted?.(task);
   const permission = grants.permissionFor(input.profileId);
-  const options: SessionOptions | undefined = permission || input.mcp ? { ...(permission ? { permission } : {}), ...(input.mcp ? { mcp: input.mcp } : {}) } : undefined;
+  const pick = input.pick ?? {};
+  const options: SessionOptions | undefined = permission || input.mcp || Object.keys(pick).length ? { ...pick, ...(permission ? { permission } : {}), ...(input.mcp ? { mcp: input.mcp } : {}) } : undefined;
   try {
     // 远程 Reviewer (2026-11-02): its first turn is the device's — what the agent opens for the person shows there.
     grants.expectFirst(task.id, to);
@@ -260,7 +263,7 @@ export class RemoteCreates {
         .filter((t) => !t.archivedAt)
         .map((t) => ({ id: t.id, title: t.title, workspaceIds: topicWorkspaceIds(t, tasks, workspaces).filter((id) => allowed.has(id)), lastUsed: last.get(t.id) ?? null })),
     );
-    return { name: this.ctx.deviceName(), topics, projects, allowCommon: this.allowedProjects().common, models: this.models().map((id) => ({ id, label: this.grants.labelOf(id) })), confirm: this.confirms(from), mcp: true };
+    return { name: this.ctx.deviceName(), topics, projects, allowCommon: this.allowedProjects().common, models: this.models().map((id) => ({ id, label: this.grants.labelOf(id) })), confirm: this.confirms(from), mcp: true, pickModel: this.grants.pickModel() };
   }
 
   /**
@@ -304,6 +307,14 @@ export class RemoteCreates {
     return { entries: mcpForPeer(list.entries), perSession: list.perSession, ...this.grants.lockedNote() };
   }
 
+  /** rt.choices without a task (远程选型号, R6-35): the models of one of 远端允许的模型, for a task created here. */
+  async choices(from: DeviceRef, body: Record<string, unknown>): Promise<RemoteChoices> {
+    this.requireOwner(from);
+    const profileId = typeof body.profileId === "string" ? body.profileId : "";
+    if (!this.models().includes(profileId)) throw new HostError("bad_request", `这个模型不在 ${this.ctx.deviceName()} 远端允许的模型里（或现在用不了）`);
+    return this.grants.choicesOf(profileId);
+  }
+
   /** rt.create: checked against 远端允许的项目 and 远端允许的模型, then made, granted and started. */
   async create(from: DeviceRef, body: Record<string, unknown>): Promise<RemoteCreateAnswer> {
     this.requireOwner(from);
@@ -329,17 +340,20 @@ export class RemoteCreates {
     if (!this.models().includes(profileId)) throw new HostError("bad_request", `这个模型不在 ${name} 远端允许的模型里（或现在用不了）`);
     // 远程选 MCP (2026-11-17): only names this computer offers there (before the files are taken: a refusal leaves none).
     const mcp = this.ctx.host.mcp.chooseFor(workspaceId ?? this.ctx.host.commonWorkspace().id, null, this.grants.runtimeOf(profileId), this.grants.mcpAsked(body.mcp), {});
+    // 远程选型号 (R6-35): the model, effort and Fast picked there (checked before the files are taken, as the MCP).
+    const pick = await this.grants.pickFor(profileId, body.pick);
+    const picked = Object.keys(pick).length ? { pick } : {};
     // Pictures and files B sent first (rt.upload) become this computer's attachments (a DSH session takes no pictures).
     const inbox = this.ctx.inbox();
     const claimed: Claimed = inbox.claim(from, body.uploads, { noImages: this.ctx.host.profiles.find((p) => p.id === profileId)?.runtime === "dsh" });
     // 安全: waits for a yes here (Focus, 远程) with what was picked and sent; nothing is made until then.
     if (this.confirms(from)) {
       const attached = claimed.images.length || claimed.files.length ? { attached: heldOf(claimed) } : {};
-      return { taskId: null, sessionId: null, waiting: this.requests.hold(from, { title, text, preset: { workspaceId, topicId, profileId, ...(mcp ? { mcp } : {}) }, ...attached }) };
+      return { taskId: null, sessionId: null, waiting: this.requests.hold(from, { title, text, preset: { workspaceId, topicId, profileId, ...(mcp ? { mcp } : {}), ...picked }, ...attached }) };
     }
     let made;
     try {
-      made = await startGrantedTask(this.ctx, this.grants, from, { title, text: claimedText(text, claimed), workspaceId, topicId, profileId, ...(claimed.images.length ? { attachments: claimed.images.map((a) => a.id) } : {}), ...(mcp ? { mcp } : {}) });
+      made = await startGrantedTask(this.ctx, this.grants, from, { title, text: claimedText(text, claimed), workspaceId, topicId, profileId, ...(claimed.images.length ? { attachments: claimed.images.map((a) => a.id) } : {}), ...(mcp ? { mcp } : {}), ...picked });
     } catch (err) {
       inbox.drop(claimed);
       throw err;

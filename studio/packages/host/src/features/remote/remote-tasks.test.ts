@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
-import { REMOTE_FILE_CHUNK, REMOTE_FILES_SINCE, REMOTE_FORK_SINCE, REMOTE_MCP_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_ORDER_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, REMOTE_LOST_MS, remoteHeldTasks, remoteInUse, remoteProfileId, remoteQuitNote, remoteStartFor, splitFileRefItems, withFileRefs, type HostEvent, type ModelProfile, type RemoteCatalog, type RemoteState, type SessionItem } from "@amo-studio/protocol";
+import { REMOTE_FILE_CHUNK, REMOTE_FILES_SINCE, REMOTE_FORK_SINCE, REMOTE_MCP_SINCE, REMOTE_SESSION_TITLE_SINCE, REMOTE_ORDER_SINCE, REMOTE_PICK_MODEL_SINCE, REMOTE_KINDS, REMOTE_SEND_NOW_SINCE, REMOTE_WITHDRAW_SINCE, REMOTE_LOST_MS, remoteHeldTasks, remoteInUse, remoteProfileId, remoteQuitNote, remoteStartFor, splitFileRefItems, withFileRefs, type HostEvent, type ModelProfile, type RemoteCatalog, type RemoteState, type SessionItem } from "@amo-studio/protocol";
 import { saveAccount, type Protector } from "@amo-studio/account";
 import { RelayStore, startRelayServer, type DeviceEvent, type RelayServer } from "@amo-studio/relay";
 import { removeTempDir } from "@amo-studio/testkit";
@@ -1213,6 +1213,8 @@ describe("what a remote copy takes of this computer's API (remoteCopy, 2026-11-0
         "forward PUT /api/tasks/:id/session-order",
         "forward PATCH /api/tasks/:id",
         "forward PATCH /api/sessions/:id",
+        // 远程选型号 (R6-35): a copy's model, effort and Fast, changed on A.
+        "forward PATCH /api/sessions/:id/options",
         "forward POST /api/sessions/:id/archive",
         "forward POST /api/sessions/:id/unarchive",
         "forward POST /api/sessions/:id/fork",
@@ -1492,4 +1494,149 @@ describe("远程选 MCP between two Hosts (2026-11-17)", () => {
     const plain = await b.service.tasks.addSession(task.id, { profileId: remoteProfileId(aDevice, "c"), text: "不选 MCP" });
     expect(a.store.getSession(plain.id)!.options.mcp).toBeUndefined();
   }, 60_000);
+});
+
+describe("远程选型号 between two Hosts (R6-35, 2026-12-19)", () => {
+  // The user: 那边能直接拿到具体的细节，比如说选 Haiku 还是 Sonnet…在新开 session 里面选择模型，也要能支持选择具体的渠道、模型类型，还有思考强度.
+  it("B reads A's models of a channel, starts sessions on a picked model and effort, changes an existing one's; A refuses what is not on its list, not granted, on a channel not allowed, and the permissions", async () => {
+    const { a, b, toB, aDevice } = await paired();
+    const { task, session } = await taskOnA(a);
+    const other = await taskOnA(a, "没授权的任务");
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active" && t.remote.pickModel === "on", "B's copy says A takes a model");
+    const p = remoteProfileId(aDevice, "p");
+
+    // A's list, as its own pickers have it — no permissions (those stay A's 远程设置's).
+    const list = await b.remote.copies.choices(p);
+    // (The test channel pins model "m", listed first as its default, as Codex channels do.)
+    expect(list.models.map((m) => m.id)).toEqual(["m", "fake-model", "fake-slow"]);
+    expect(list.models[1]).toMatchObject({ label: "Fake Model", efforts: ["low", "high"] });
+    expect(list.permissions).toEqual([]);
+    expect(list.locked).toBeUndefined();
+    // Through the route as B's windows ask.
+    const route = FEATURES.flatMap((f) => f.routes(b.service)).find((r) => r.method === "GET" && r.path === "/api/profiles/:id/choices")!;
+    expect(await route.handle({ params: { id: p }, query: new URLSearchParams(), body: undefined } as never)).toMatchObject({ profileId: p, models: [{ id: "m" }, { id: "fake-model" }, { id: "fake-slow" }] });
+
+    // A new session on a picked model, another on a picked model and effort.
+    const slow = await b.service.tasks.addSession(task.id, { profileId: p, text: "慢的", options: { model: "fake-slow" } });
+    expect(a.store.getSession(slow.id)!.options).toMatchObject({ model: "fake-slow" });
+    const low = await b.service.tasks.addSession(task.id, { profileId: p, text: "低强度", options: { model: "fake-model", effort: "low" } });
+    expect(a.store.getSession(low.id)!.options).toMatchObject({ model: "fake-model", effort: "low" });
+    // Not on A's list: refused there, saying what.
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { model: "nope" } })).rejects.toThrow("Codex · P 在 A-PC 上没有型号「nope」");
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { model: "fake-model", effort: "max" } })).rejects.toThrow("Fake Model 没有思考强度「max」");
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { effort: "low" } })).rejects.toThrow("m 没有思考强度「low」");
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { model: "fake-slow", effort: "low" } })).rejects.toThrow("Fake Slow 没有思考强度「low」");
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { model: "fake-model", fast: true } })).rejects.toThrow("Fake Model 没有 Fast 档");
+
+    // An existing session (started on A): its model and effort changed on A, the copy follows at once.
+    guard(b, "PATCH", "/api/sessions/:id/options", { id: session.id });
+    const changed = await b.remote.copies.setOptions(session.id, { model: "fake-slow" });
+    expect(a.store.getSession(session.id)!.options.model).toBe("fake-slow");
+    expect(changed.options.model).toBe("fake-slow");
+    expect(b.store.getSession(session.id)!.options.model).toBe("fake-slow");
+    await b.remote.copies.setOptions(session.id, { model: "fake-model", effort: "low" });
+    expect(a.store.getSession(session.id)!.options).toMatchObject({ model: "fake-model", effort: "low" });
+    // Another model drops an effort it does not take, as A's session head does.
+    await b.remote.copies.setOptions(session.id, { model: "fake-slow" });
+    expect(a.store.getSession(session.id)!.options.effort).toBeUndefined();
+    await expect(b.remote.copies.setOptions(session.id, { effort: "high" })).rejects.toThrow("Fake Slow 没有思考强度「high」");
+    // Never the permissions; the session head's unchanged one is left out.
+    await expect(b.remote.copies.setOptions(session.id, { permission: "full-auto" })).rejects.toThrow("权限按 A-PC 的远程设置");
+    await b.remote.copies.setOptions(session.id, { model: null, permission: null });
+    expect(a.store.getSession(session.id)!.options.model).toBeUndefined();
+
+    // Not granted (asked straight at A): refused there.
+    await expect(b.remote.copies.ask(toA(a), REMOTE_KINDS.choices, { taskId: other.task.id, profileId: "p" })).rejects.toThrow("这个任务没有授权给你");
+    await expect(b.remote.copies.ask(toA(a), REMOTE_KINDS.options, { sessionId: other.session.id, model: "fake-slow" })).rejects.toThrow("这个任务没有授权给你");
+    expect(a.store.getSession(other.session.id)!.options.model).toBeUndefined();
+    // A channel the task neither runs on nor may start on.
+    await expect(b.remote.copies.ask(toA(a), REMOTE_KINDS.choices, { taskId: task.id, profileId: "q" })).rejects.toThrow("Codex · Q 不是这个任务的会话用的模型");
+    // 远程设置 allows another channel only: the session's model cannot be changed from B any more.
+    a.remote.setAllowed({ profiles: ["q"], defaultProfile: "q", permission: null });
+    await until(() => b.store.getTask(task.id)!.remote!.allowed, (l) => l.includes(remoteProfileId(aDevice, "q")) && !l.includes(p), "B hears the allowed channel");
+    await expect(b.remote.copies.setOptions(session.id, { model: "fake-slow" })).rejects.toThrow("Codex · P 不在 A-PC 允许远程使用的模型里，不能从远程改它的型号");
+    // A revoked grant: refused on B before anything goes.
+    a.remote.revoke(task.id, toB);
+    await until(() => b.store.getTask(task.id)!.remote!.state, (s) => s === "revoked", "B's copy revoked");
+    await expect(b.remote.copies.setOptions(session.id, { model: "fake-slow" })).rejects.toThrow("授权已收回");
+  }, 90_000);
+
+  it("A's 远程设置 turns picking off: B's lists say why, every pick is refused on both sides, sessions still start on A's default", async () => {
+    const { a, b, toB, aDevice } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.setAllowed({ profiles: [], defaultProfile: null, permission: null, pickModel: false });
+    expect(a.remote.state().allowed.pickModel).toBe(false);
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active" && t.remote.pickModel === "off", "B's copy says off");
+    const p = remoteProfileId(aDevice, "p");
+    const off = "A-PC 的远程设置没有允许这台电脑选型号和思考强度";
+    const list = await b.remote.copies.choices(p);
+    expect(list.locked).toContain(off);
+    // The list still names the session's model (its head shows it).
+    expect(list.models.map((m) => m.id)).toEqual(["m", "fake-model", "fake-slow"]);
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, options: { model: "fake-slow" } })).rejects.toThrow(off);
+    await expect(b.remote.copies.setOptions(session.id, { effort: "low" })).rejects.toThrow(off);
+    // Asked straight at A: refused there too.
+    await expect(b.remote.copies.ask(toA(a), REMOTE_KINDS.options, { sessionId: session.id, effort: "low" })).rejects.toThrow("A-PC 的远程设置没有允许控制端选型号和思考强度");
+    await expect(b.remote.copies.ask(toA(a), REMOTE_KINDS.start, { taskId: task.id, profileId: "p", pick: { model: "fake-slow" } })).rejects.toThrow("A-PC 的远程设置没有允许控制端选型号和思考强度");
+    const plain = await b.service.tasks.addSession(task.id, { profileId: p, text: "默认型号" });
+    expect(a.store.getSession(plain.id)!.options.model).toBeUndefined();
+    // Turned on again: B hears it and picks.
+    a.remote.setAllowed({ profiles: [], defaultProfile: null, permission: null });
+    await until(() => b.store.getTask(task.id)!.remote!.pickModel, (v) => v === "on", "B hears on");
+    expect((await b.remote.copies.choices(p)).locked).toBeUndefined();
+    await b.remote.copies.setOptions(session.id, { model: "fake-model", effort: "low" });
+    expect(a.store.getSession(session.id)!.options.effort).toBe("low");
+  }, 60_000);
+
+  it("an older A (no pickModel in its snapshot): B says so for the list and refuses a picked model before anything goes, never leaving it out; a session without one still starts", async () => {
+    const { a, b, toB, aDevice } = await paired();
+    const { task, session } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active" && !!t.remote.pickModel, "B's copy");
+    const { pickModel: _pick, ...older } = b.store.getTask(task.id)!.remote!;
+    b.store.updateTask(task.id, { remote: older });
+    const p = remoteProfileId(aDevice, "p");
+    const old = `A-PC 上的 Studio 版本旧，不能从这台电脑选型号和思考强度：要更新到 ${REMOTE_PICK_MODEL_SINCE}`;
+    const list = await b.remote.copies.choices(p);
+    expect(list).toMatchObject({ models: [], locked: expect.stringContaining(old) });
+    const before = a.store.listSessions({ taskId: task.id }).length;
+    await expect(b.service.tasks.addSession(task.id, { profileId: p, text: "选了型号", options: { model: "fake-slow" } })).rejects.toThrow(old);
+    expect(a.store.listSessions({ taskId: task.id })).toHaveLength(before);
+    await expect(b.remote.copies.setOptions(session.id, { model: "fake-slow" })).rejects.toThrow(old);
+    const plain = await b.service.tasks.addSession(task.id, { profileId: p, text: "不选型号" });
+    expect(a.store.getSession(plain.id)!.options.model).toBeUndefined();
+  }, 60_000);
+
+  it("a task B creates on A (3b) starts on the picked model and effort; one waiting for a yes keeps them until then; an older A's catalog is refused on B", async () => {
+    const { a, b } = await paired();
+    const A = toA(a);
+    const yes = a.service.projects.addWorkspace({ path: tempDir("pick-proj") });
+    a.remote.setAllowedProjects({ workspaceIds: [yes.id], common: false });
+    a.remote.setAllowed({ profiles: ["p"], defaultProfile: "p", permission: null });
+    a.remote.setSecurity({ sameAccount: "run", otherAccount: "run" });
+    const catalog = await b.remote.catalog(A);
+    expect(catalog.pickModel).toBe("on");
+    expect((await b.remote.catalogChoices(A, "p")).models.map((m) => m.id)).toEqual(["m", "fake-model", "fake-slow"]);
+    await expect(b.remote.catalogChoices(A, "q")).rejects.toThrow("这个模型不在 A-PC 远端允许的模型里");
+    await expect(b.remote.create(A, { text: "x", topicId: null, workspaceId: yes.id, profileId: "p", pick: { model: "fake-model", effort: "max" } })).rejects.toThrow("Fake Model 没有思考强度「max」");
+    const made = await b.remote.create(A, { text: "低强度跑", topicId: null, workspaceId: yes.id, profileId: "p", pick: { model: "fake-model", effort: "low" } });
+    expect(a.store.getSession(made.sessionId!)!.options).toMatchObject({ model: "fake-model", effort: "low" });
+
+    // 安全: it waits on A with the pick; allowed on that channel, the session starts on it.
+    a.remote.setSecurity({ sameAccount: "confirm", otherAccount: "confirm" });
+    const waiting = await b.remote.create(A, { text: "等同意", topicId: null, workspaceId: yes.id, profileId: "p", pick: { model: "fake-slow" } });
+    expect(waiting.waiting?.preset).toMatchObject({ profileId: "p", pick: { model: "fake-slow" } });
+    const held = (await until(a.state, (st) => st.taskRequests.some((r) => r.state === "pending"), "A holds it")).taskRequests.find((r) => r.state === "pending")!;
+    expect(held.preset).toMatchObject({ pick: { model: "fake-slow" } });
+    await a.remote.acceptRequest(held.id, { workspaceId: yes.id, profileId: "p" });
+    const task = a.store.listTasks().find((t) => t.title === "等同意")!;
+    expect(a.store.listSessions({ taskId: task.id })[0]!.options.model).toBe("fake-slow");
+
+    // An older A: its catalog says nothing; B refuses the pick instead of dropping it.
+    a.remote.setSecurity({ sameAccount: "run", otherAccount: "run" });
+    (b.remote as unknown as { catalogPick: Map<string, unknown> }).catalogPick.set(`${A.account}\n${A.device}`, undefined);
+    await expect(b.remote.create(A, { text: "旧的", topicId: null, workspaceId: yes.id, profileId: "p", pick: { model: "fake-slow" } })).rejects.toThrow(`A-PC 上的 Studio 版本旧，不能从这台电脑选型号和思考强度：要更新到 ${REMOTE_PICK_MODEL_SINCE}`);
+  }, 90_000);
 });

@@ -673,8 +673,10 @@ function AllowedModels({ allowed, profiles, busy, onSave }: { allowed: RemoteAll
   const [permission, setPermission] = useState<RemotePermission | "">(allowed.permission ?? "");
   // 允许控制端选 MCP (2026-11-17): on unless turned off.
   const [mcp, setMcp] = useState(allowed.mcp !== false);
+  // 允许控制端选型号和思考强度 (R6-35, 2026-12-19): on unless turned off, no cap on the effort (the user: 按建议全做).
+  const [pickModel, setPickModel] = useState(allowed.pickModel !== false);
   const own = profiles.filter((p) => p.runtime !== "remote" && (!p.hidden || allowed.profiles.includes(p.id)) && (!p.unavailable || allowed.profiles.includes(p.id)));
-  const changed = JSON.stringify([picked, first, permission, mcp]) !== JSON.stringify([allowed.profiles, allowed.defaultProfile ?? "", allowed.permission ?? "", allowed.mcp !== false]);
+  const changed = JSON.stringify([picked, first, permission, mcp, pickModel]) !== JSON.stringify([allowed.profiles, allowed.defaultProfile ?? "", allowed.permission ?? "", allowed.mcp !== false, allowed.pickModel !== false]);
   const firstOk = !first || !picked.length || picked.includes(first);
   return (
     <div className="remote-subsection" aria-label="远端允许的模型" data-testid="remote-allowed">
@@ -692,6 +694,11 @@ function AllowedModels({ allowed, profiles, busy, onSave }: { allowed: RemoteAll
         <input type="checkbox" checked={mcp} onChange={(e) => setMcp(e.target.checked)} />
         允许控制端选 MCP
         <span className="settings-hint">{mcp ? "控制端开会话时能开关这台电脑上的 MCP（只看得到名字，看不到命令和密钥）。" : "控制端看得到这台电脑上有哪些 MCP，但不能改：会话按这台电脑默认的 MCP 开。"}</span>
+      </label>
+      <label className="remote-allowed-item" data-testid="remote-allowed-pick-model">
+        <input type="checkbox" checked={pickModel} onChange={(e) => setPickModel(e.target.checked)} />
+        允许控制端选型号和思考强度
+        <span className="settings-hint">{pickModel ? "控制端开会话、在会话头上能选上面允许的模型里的具体型号（如 Haiku、Sonnet、Opus）、思考强度和 Fast，不限强度；用的是这台电脑的额度。权限仍按下面选的。" : "控制端看得到会话用的型号，但不能改：新会话按这台电脑「设置 → 模型」里的默认型号和强度开。"}</span>
       </label>
       <div className="settings-row">
         <span className="settings-label">默认</span>
@@ -715,7 +722,7 @@ function AllowedModels({ allowed, profiles, busy, onSave }: { allowed: RemoteAll
           ))}
         </select>
         <span className="spacer" />
-        <button type="button" className="btn-primary small" disabled={busy || !changed || !firstOk} onClick={() => onSave({ profiles: picked, defaultProfile: first || null, permission: permission || null, ...(mcp ? {} : { mcp: false }) })} data-testid="remote-allowed-save">
+        <button type="button" className="btn-primary small" disabled={busy || !changed || !firstOk} onClick={() => onSave({ profiles: picked, defaultProfile: first || null, permission: permission || null, ...(mcp ? {} : { mcp: false }), ...(pickModel ? {} : { pickModel: false }) })} data-testid="remote-allowed-save">
           保存
         </button>
       </div>

@@ -212,6 +212,11 @@ export interface ProfileChoices {
   defaultPermission: string;
   /** Where the model list came from ("cli", or "builtin" when the CLI could not be asked). */
   source: "cli" | "builtin";
+  /**
+   * A remote task's channel (远程选型号, R6-35, 2026-12-19): why its model, effort and Fast cannot be picked from this
+   * computer (its computer's Studio is older, or its 远程设置 does not allow it). Absent: they can (or not remote).
+   */
+  locked?: string;
 }
 
 /**
