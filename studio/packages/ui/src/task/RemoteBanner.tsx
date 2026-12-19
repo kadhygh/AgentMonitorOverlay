@@ -32,9 +32,9 @@ export function remoteWatch(sessions: readonly Session[], profiles: readonly Mod
  * quota (pushed by A, never asked for here). Nothing when A has no numbers for it — no 「未知」.
  */
 export function remoteQuota(usage: RemotePeerUsage | undefined, profileId: Id): { usage?: AccountUsage; balance?: ChannelBalance } | null {
-  const found = usage?.usage.find((x) => x.profileId === profileId);
-  // A model's own weekly limit (Fable 每周…) stays out of this line (2026-11-13: shown only where 设置 → 额度 turns it on).
-  const u = found ? { ...found, windows: found.windows.filter((w) => !w.model) } : undefined;
+  // A model's own weekly limit (Fable 每周…) shows too, folded and open (R6-35, the user 2026-12-19: 其他电脑上的额度显示，
+  // Claude 里面 fable 的额度也加上) — on this computer it waits for 设置 → 额度's switch (2026-11-13), here it does not.
+  const u = usage?.usage.find((x) => x.profileId === profileId);
   const b = usage?.balances.find((x) => x.profileId === profileId);
   return u || b ? { ...(u ? { usage: u } : {}), ...(b ? { balance: b } : {}) } : null;
 }

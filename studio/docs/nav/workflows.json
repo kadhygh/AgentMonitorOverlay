@@ -58,7 +58,7 @@
       "steps": [
         "A：RemoteUsageSender 定时（POLL_MS）tick，按 sharesUsage 决定哪些设备能看（别的账号要在远程对话框勾选，kv remote.usageShare），读 runtime.cachedUsage / channels.cachedBalance，变了才经 DeviceLink 发一条 push（type usage）。",
         "B 要列表或任务时 RemoteFeature 调 again()，SOON_MS 后补发一次。",
-        "B：RemoteFeature 把 push 交给 RemoteUsageCopies.receive（存在内存），远程状态的 usage 带给界面，任务页的 RemoteBanner 显示。",
+        "B：RemoteFeature 把 push 交给 RemoteUsageCopies.receive（存在内存），远程状态的 usage 带给界面，任务页的 RemoteBanner 显示；型号自己的每周额度（Fable 每周）也显示，不看 B 的「设置 → 额度」开关（R6-35，2026-12-19）。",
         "改推送频率：usage.ts 的 POLL_MS（RemoteFeature 的 usagePollMs 选项可覆盖）和 SOON_MS。额度本身多久刷新看 studio.channels，不在这里。"
       ],
       "anchors": [

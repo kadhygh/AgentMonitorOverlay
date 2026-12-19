@@ -92,9 +92,11 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   if ((await banner.getByTestId("remote-banner-toggle").getAttribute("aria-expanded")) === "true") await banner.getByTestId("remote-banner-toggle").click();
   // Folded (the user, 2026-11-06: 5 小时和周限额都要显示，用进度条): every window, a small bar and the share used.
   const wins = banner.getByTestId("remote-banner-quota").getByTestId("remote-banner-win");
-  await expect(wins).toHaveCount(2);
+  // Fable 每周 too (R6-35, the user 2026-12-19: 其他电脑上的额度显示，Claude 里面 fable 的额度也加上).
+  await expect(wins).toHaveCount(3);
   await expect(wins.nth(0)).toHaveText(/^5 小时\s*37%$/);
   await expect(wins.nth(1)).toHaveText(/^每周\s*12%$/);
+  await expect(wins.nth(2)).toHaveText(/^Fable 每周\s*48%$/);
   await expect(wins.nth(0).locator(".usage-bar")).toBeVisible();
   await expect(wins.nth(0).locator(".usage-bar > span")).toHaveAttribute("style", /width: 37%/);
   await expect(wins.nth(0)).toHaveAttribute("title", /A 台式机 上的数据：5 小时已用 37%，剩 63%，1h 3\dm 后重置/);
@@ -102,6 +104,7 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await expect(banner.getByTestId("remote-banner-usage")).toHaveCount(0);
   await screenshot(b.app, "studio", "remote-usage-folded", b.page);
   await theme(b.page, "dark");
+  await b.page.waitForTimeout(200);
   await screenshot(b.app, "studio", "remote-usage-folded-dark", b.page);
   await theme(b.page, "light");
 
@@ -109,13 +112,16 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await banner.getByTestId("remote-banner-toggle").click();
   const open = banner.getByTestId("remote-banner-usage");
   const windows = open.getByTestId("usage-window");
-  await expect(windows).toHaveCount(2);
+  await expect(windows).toHaveCount(3);
   await expect(windows.nth(0)).toContainText("5 小时");
   await expect(windows.nth(0)).toContainText("剩 63%");
   await expect(windows.nth(1)).toContainText("剩 88%");
+  await expect(windows.nth(2)).toContainText("Fable 每周");
+  await expect(windows.nth(2)).toContainText("剩 52%");
   await expect(open).toContainText(/A 台式机 上的数据 · (刚刚|\d+ 分钟前)更新/);
   await screenshot(b.app, "studio", "remote-usage-open", b.page);
   await theme(b.page, "dark");
+  await b.page.waitForTimeout(200);
   await screenshot(b.app, "studio", "remote-usage-open-dark", b.page);
   await theme(b.page, "light");
   // Folded again for the next copy (remembered).
@@ -160,7 +166,9 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await expect(decisions).toHaveAccessibleName(/查看小队、回答所有决策卡/);
   await expect(cardC.getByTestId("remote-decision-share")).toHaveCount(0);
   await expect(decisions).not.toBeChecked();
-  await decisions.check();
+  // A click and then the wait: the box follows A's answer (controlled), and check() / uncheck() look right after the
+  // click — they failed when the answer took a moment (R6-35, 2026-12-19, twice in a row on a busy machine).
+  await decisions.click();
   await expect(decisions).toBeChecked();
   await expect.poll(async () => (await a.api<RemoteState>("GET", "/api/remote")).peers.find((p) => p.account === "我" && p.role === "owner")?.decisionShare).toBe(true);
   await cardC.scrollIntoViewIfNeeded();
@@ -169,7 +177,7 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await a.page.waitForTimeout(200);
   await screenshot(a.app, "studio", "remote-usage-share-dark", a.page);
   await theme(a.page, "light");
-  await decisions.uncheck();
+  await decisions.click();
   await expect(decisions).not.toBeChecked();
   await new Promise((r) => setTimeout(r, 500));
   expect((await c.api<RemoteState>("GET", "/api/remote")).usage ?? []).toEqual([]);
@@ -180,7 +188,7 @@ test("B's task page shows the quota A has read for the task's model, folded and 
   await expect(dialog.getByTestId("remote-message")).toContainText("C 同事的电脑 的远程任务页上会显示这台电脑的额度");
   await until(() => c.api<RemoteState>("GET", "/api/remote"), (s) => (s.usage?.[0]?.usage.length ?? 0) > 0, "C has A's quota");
   await c.page.getByTestId("task-card").filter({ hasText: "远程看额度" }).click();
-  await expect(c.page.getByTestId("remote-banner").getByTestId("remote-banner-win")).toHaveCount(2);
+  await expect(c.page.getByTestId("remote-banner").getByTestId("remote-banner-win")).toHaveCount(3);
 
   // Unticked: gone on C at once.
   await cardC.getByTestId("remote-usage-share-box").click();
