@@ -50,8 +50,7 @@ import { MarkTag } from "../lib/MarkTag.js";
 import { TaskMarks } from "../lib/taskMarks.js";
 import { GrantDialog } from "./GrantDialog.js";
 import { RemoteBanner } from "./RemoteBanner.js";
-import { useStoredIds } from "../lib/storedIds.js";
-import { ALSO_MINE_KEY, PINNED_KEY } from "../focus/pins.js";
+import { controlOf, useAttention } from "../lib/attention.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { writeSessionDraft } from "./sessionDraft.js";
 import { copyTaskRef } from "../lib/copyRef.js";
@@ -128,11 +127,13 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
   const copy = copyStatus(task, remote);
   const granted = grantsOf(remote, task.id);
   const remoteHeld = remoteHeldTasks(remote).has(task.id);
-  // 「我也关心」 (2026-11-02, 问题 #8): this computer's Focus keeps listing the granted task as usual (focus/pins.ts), and
-  // what agents open in the device's turns (查看包, Review) pops up here too (远程 Reviewer, the user 2026-11-02).
-  const alsoMine = useStoredIds(ALSO_MINE_KEY);
-  // 追踪 on the session bar (2026-11-03, 问题 #15): Focus's own 置顶 list, followed across windows.
-  const focusPins = useStoredIds(PINNED_KEY);
+  // 关注 (R6-37, lib/attention.ts) on the session bar: 追踪 (Focus's own 置顶, 2026-11-03, 问题 #15) / 正常 / 不打扰. And
+  // 「我也关心」 (2026-11-02, 问题 #8) on a granted task: this computer's Focus keeps listing it as usual, and what agents open
+  // in the device's turns (查看包, Review) pops up here too (远程 Reviewer, the user 2026-11-02); 追踪 does the same.
+  const attention = useAttention(link);
+  const taskTarget = { id: task.id, taskId: task.id };
+  const level = attention.level(taskTarget);
+  const alsoMine = level === "also" || level === "track";
   const [granting, setGranting] = useState(false);
   // Git Review: only for a project under git; the branch shows in the line under the title.
   const gitRepo = useIsGitRepo(link, task.workspaceId) && !copy;
@@ -480,11 +481,11 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
           <MarkTag id="remote" label="已授权" testId="mark-granted" />
           <span className="remote-banner-text">
             <span>
-              {granted.map((g) => g.name).join("、")} 可以远程使用这个任务（会话还在这台电脑上跑）。{remoteHeld ? (alsoMine.has(task.id) ? "它在线，这台电脑的 Focus 也照常显示这个任务。" : "它在线，这个任务的提醒和进行中只在它那边的 Focus 出现。") : ""}
+              {granted.map((g) => g.name).join("、")} 可以远程使用这个任务（会话还在这台电脑上跑）。{remoteHeld ? (level === "quiet" ? "它在线；这个任务设了不打扰，这台电脑不提醒。" : alsoMine ? "它在线，这台电脑的 Focus 也照常显示这个任务。" : "它在线，这个任务的提醒和进行中只在它那边的 Focus 出现。") : ""}
             </span>
           </span>
           <label className="granted-also-mine" title="勾上后，对方在线时这台电脑的 Focus 也照常显示这个任务的提醒、完成待审核和进行中；对方发消息引出的那一轮里，agent 打开的查看包和 Review 也在这台电脑上弹（只记在这台电脑上）" data-testid="granted-also-mine">
-            <input type="checkbox" checked={alsoMine.has(task.id)} onChange={() => alsoMine.toggle(task.id)} />
+            <input type="checkbox" checked={alsoMine} disabled={level === "track" || level === "quiet"} onChange={() => attention.set(taskTarget, level === "also" ? null : "also")} />
             我也关心
           </label>
           {granted.map((g) => (
@@ -605,7 +606,7 @@ export function TaskPage({ link, task, sessions, tasks = [task], workspaces, top
               busy={busy}
               run={run}
               onError={showError}
-              {...(!task.archivedAt ? { tracked: focusPins.has(task.id), onTrack: () => focusPins.toggle(task.id) } : {})}
+              {...(!task.archivedAt ? { attention: controlOf(attention, taskTarget, granted) } : {})}
               onFork={() => setForking({ sessionId: head.id })}
               onArchive={() => void archive(head.id)}
               {...(deskEnabled && !copy && !task.archivedAt && head.kind === "main" && !head.archivedAt ? { squad: { lead: () => setSquading({ lead: head.id }), start: () => setSquading("new") } } : {})}

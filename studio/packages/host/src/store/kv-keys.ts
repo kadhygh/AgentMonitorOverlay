@@ -34,6 +34,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:nav-sections", scope: "global", owner: "core/shared.ts", what: "左栏专题、小队、项目三块的顺序（R5-10，JSON 列表；设置 → 任务 → 左栏）" },
   { key: "settings:quick-filters", scope: "global", owner: "core/shared.ts", what: "任务列表的快捷标签" },
   { key: "settings:pinned-tasks", scope: "global", owner: "core/shared.ts", what: "任务列表里钉住的任务" },
+  { key: "settings:attention", scope: "global", owner: "core/shared.ts", what: "关注（R6-37）：任务或小队会话的追踪 / 我也关心 / 不打扰" },
   { key: "settings:auto-title", scope: "global", owner: "core/shared.ts", what: "设置 → 任务 → 自动命名" },
   { key: "settings:common-workspace", scope: "global", owner: "core/shared.ts", what: "结构 v2 以前的公共空间（只在迁移时读）" },
   { key: "settings:model-prefs", scope: "global", owner: "core/model-prefs.ts", what: "各模型上次选的选项" },

@@ -258,4 +258,18 @@ describe("任务列表的设置", () => {
     store.updateTask(a.id, { archivedAt: new Date().toISOString() });
     expect(service.config.settings().pinnedTasks).toEqual([b.id]);
   });
+
+  it("关注 (R6-37): absent until written, a patch per task, archived and gone ones dropped", () => {
+    expect(service.config.settings()).not.toHaveProperty("attention");
+    const a = store.createTask({ title: "a", workspaceId: alpha.id });
+    const b = store.createTask({ title: "b", workspaceId: alpha.id });
+    expect(service.config.updateSettings({ attention: {} }).attention).toEqual({});
+    expect(service.config.updateSettings({ attention: { [a.id]: "track", [b.id]: "quiet", "task-gone": "also" } }).attention).toEqual({ [a.id]: "track", [b.id]: "quiet" });
+    // Another window's patch leaves the rest; null is 正常 again.
+    expect(service.config.updateSettings({ attention: { [a.id]: null, [b.id]: "also" } }).attention).toEqual({ [b.id]: "also" });
+    expect(() => service.config.updateSettings({ attention: { [a.id]: "loud" } })).toThrow(/track \| also \| quiet/);
+    expect(() => service.config.updateSettings({ attention: [a.id] })).toThrow(/attention must map/);
+    store.updateTask(b.id, { archivedAt: new Date().toISOString() });
+    expect(service.config.settings().attention).toEqual({});
+  });
 });

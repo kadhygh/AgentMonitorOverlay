@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Session, SquadView } from "@amo-studio/protocol";
+import type { HostLink } from "../host/client.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { useStuckAcks } from "./ack.js";
@@ -18,7 +19,8 @@ const FOLD_KEY = "amo.navSquadsFolded";
  * folded into 「空闲 N · 交接了 M」. Open by itself while something in it runs, waits or is stuck, else as the person left
  * it (`isOpen`). The name still opens the 小队's page. The section folded keeps the 小队 that want the person.
  */
-export function NavSquads({ squads, sessions, current, currentSession, isOpen, toggle, onOpen, onOpenSession, onNew, onRename }: {
+export function NavSquads({ link, squads, sessions, current, currentSession, isOpen, toggle, onOpen, onOpenSession, onNew, onRename }: {
+  link: HostLink;
   squads: readonly SquadView[];
   sessions: readonly Session[];
   /** The 小队 in front. */
@@ -33,7 +35,7 @@ export function NavSquads({ squads, sessions, current, currentSession, isOpen, t
   onRename(squadId: string, name: string): void;
 }) {
   const acked = useStuckAcks();
-  const tracking = useTracked();
+  const tracking = useTracked(link);
   const [folded, setFolded] = useState(() => readStored(FOLD_KEY) === "1");
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);

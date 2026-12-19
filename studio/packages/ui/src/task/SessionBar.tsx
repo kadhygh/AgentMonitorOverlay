@@ -17,7 +17,7 @@ import { canBindTodo, loadTodoForBind, TodoBindDialog, type TodoBindTarget } fro
 type HeadProps = ComponentProps<typeof SessionHead>;
 
 /** What differs per page: 追踪, 归档, 起小队, and what the 小队页 puts on the bar. */
-export type SessionBarPage = Pick<HeadProps, "tracked" | "onTrack" | "trackWhat" | "onArchive" | "archiveOff" | "squad" | "compact" | "before" | "after" | "actions" | "menu">;
+export type SessionBarPage = Pick<HeadProps, "attention" | "trackWhat" | "onArchive" | "archiveOff" | "squad" | "compact" | "before" | "after" | "actions" | "menu">;
 
 /**
  * SessionHead with what its buttons do, the banners and the 协作 under it, and the dialogs it opens: one wiring for the

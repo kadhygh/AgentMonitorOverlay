@@ -1,6 +1,7 @@
 // Host API: REST requests/responses and the WS event stream. Host listens on 127.0.0.1 only.
 import type { AccountUsage, Annotation, FolderAccessStatus, CanvasDoc, ChecklistItem, ScheduleProposal, DecisionRequest, Id, MailMessage, MailRecipient, ModelProfile, TaskNote, TodoItem, Session, SessionItem, SessionOptions, Task, TaskColumn, TaskPlan, PlannedTask, Relay, Timestamp, Topic, TurnState, TopicDoc, Workspace } from "./entities.js";
 import type { SessionLatest } from "./latest.js";
+import type { AttentionLevel, AttentionMap } from "./attention.js";
 import type { CanvasRoutes } from "./canvas.js";
 import type { ChannelRoutes } from "./channels.js";
 import type { ChatFileRoutes } from "./chatfiles.js";
@@ -460,6 +461,11 @@ export interface StudioSettings {
   quickFilters: QuickFilter[];
   /** 钉住的任务, in the order they were pinned (kept here, not on the task: pinning is no activity). */
   pinnedTasks: Id[];
+  /**
+   * 关注 (R6-37, attention.ts): 追踪 / 我也关心 / 不打扰 by task (or 小队 session), live and not archived ones, in the order
+   * they were set. Absent until first written: the workbench then moves this computer's older 追踪 and 我也关心 over.
+   */
+  attention?: AttentionMap;
   /** 自动命名 (设置 → 任务). */
   autoTitle: AutoTitleSettings;
   /** 自动归档 (R4-19): what it took, for the task list's 撤销; null or absent: nothing to show. */
@@ -1065,7 +1071,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; /** R5-10: all three, in order. */ navSections?: NavSection[]; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
+  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; /** R5-10: all three, in order. */ navSections?: NavSection[]; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; /** R6-37: a patch, null takes one back to 正常. */ attention?: Record<Id, AttentionLevel | null>; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
   /** 自动命名 → 试一下 (2026-12-01): names a sample conversation with these settings (the saved ones for what is left out). */
   "POST /api/auto-title/try": { req: Partial<AutoTitleSettings>; res: { title: string; ms: number } };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */

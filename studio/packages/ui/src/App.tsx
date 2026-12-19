@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState, useRef } from "react";
 import { OPEN_SETTINGS_EVENT } from "./mcp/shared.js";
-import type { Session } from "@amo-studio/protocol";
+import { attentionKey, attentionView, remoteHeldTasks, type AttentionMap, type Session } from "@amo-studio/protocol";
 import type { Scope } from "./board/Board.js";
 import { ScopeNav } from "./board/ScopeNav.js";
 import { useHostState } from "./host/useHostState.js";
@@ -36,9 +36,8 @@ import type { MarksTarget } from "./marks/logic.js";
 import { openReview } from "./gitreview/open.js";
 import { openViewer } from "./viewer/open.js";
 import { mainSessionId } from "./viewer/owner.js";
-import { readIds } from "./lib/storedIds.js";
 import { remoteProjectPath } from "./remote/reviewer.js";
-import { ALSO_MINE_KEY } from "./focus/pins.js";
+import { useAttention } from "./lib/attention.js";
 import { onHostEvent } from "./host/events.js";
 import { setDutyOpener, useDuty, useDutyWatch } from "./duty/duty.js";
 import { DutyDialog } from "./duty/DutyDialog.js";
@@ -148,6 +147,11 @@ export function App() {
   const deskLead = useDeskLead(host.kind === "ready" ? { link: host.link, state: host.state } : null, deskTask, (next) => setView(next));
   // 远程 (2026-10-29): the top bar's button — 「远程 · N 在线」, a dot while something waits.
   const remoteState = useRemote(host.kind === "ready" ? host.link : null);
+  // 关注 (R6-37, lib/attention.ts): the top bar's 需要你 and what pops up here leave out 不打扰, and a task a device it is
+  // granted to holds unless 追踪 or 我也关心.
+  const attention = useAttention(host.kind === "ready" ? host.link : null);
+  const attentionNow = useRef<AttentionMap>(attention.map);
+  attentionNow.current = attention.map;
   // 值守 (2026-10-31): kept live for the top bar, its dialog and the marks on tasks and sessions.
   useDraftReport(host.kind === "ready" ? host.link : null);
   useDutyWatch(host.kind === "ready" ? host.link : null);
@@ -200,7 +204,7 @@ export function App() {
       onHostEvent((e) => {
         if (e.type !== "review.open" || Date.now() - Date.parse(e.at) > 60_000) return;
         // 远程 Reviewer (2026-11-02): a turn the device a task is granted to started shows here only with 「我也关心」 ticked.
-        if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
+        if (!popsHere(attentionNow.current, sessionsNow.current, e.onlyIfAlsoMine, e.target.sessionId)) return;
         const remote = e.target.remote;
         // A session's AI asked (R4-20): its own window, not brought to the front. Another program, or amo-review without
         // a session: as before, one per project, in front.
@@ -233,7 +237,7 @@ export function App() {
     () =>
       onHostEvent((e) => {
         if (e.type !== "viewpack.open" || Date.now() - Date.parse(e.at) > 60_000) return;
-        if (e.onlyIfAlsoMine && !readIds(ALSO_MINE_KEY).includes(e.onlyIfAlsoMine)) return;
+        if (!popsHere(attentionNow.current, sessionsNow.current, e.onlyIfAlsoMine, e.sessionId)) return;
         openViewer({ path: "", pack: e.packId, background: true, ...(e.sessionId ? { sessionId: mainSessionId(sessionsNow.current, e.sessionId) } : {}), ...(e.itemId ? { item: e.itemId } : {}), ...(e.remote ? { remote: e.remote } : {}) });
       }),
     [],
@@ -356,11 +360,13 @@ export function App() {
   // Pending scheduler proposals wait for the person too (one each: they are not tasks yet).
   // A session without a task (a 小队's, R3-25) is on no list: counted by itself.
   // With its 卡住 ones (R4-2) and those with a message to send or let in (R4-32), as its 小队 counts them.
-  const asksNow = withoutTaskWaiting(state.sessions, openDecisions);
-  const aloneNeeds = squadsNow(state, stuckAcks).flatMap((q) => q.needs.flatMap((x) => ((isStuck(x) || x.wait) && x.s && !x.s.taskId ? [x.s] : [])));
+  // 关注 (R6-37): not 不打扰, nor a task a device holds without 追踪 or 我也关心 (as Focus counts).
+  const att = attentionView(attention.map, remoteHeldTasks(remoteState), state.sessions);
+  const asksNow = withoutTaskWaiting(state.sessions, openDecisions).filter(att.here);
+  const aloneNeeds = squadsNow(state, stuckAcks).flatMap((q) => q.needs.flatMap((x) => ((isStuck(x) || x.wait) && x.s && !x.s.taskId && att.here(x.s) ? [x.s] : [])));
   const aloneWaiting = [...asksNow, ...aloneNeeds.filter((s) => !asksNow.includes(s))];
   const otherNeeds =
-    state.tasks.filter((t) => !t.archivedAt).filter((t) => needsPerson(taskStatus(taskSessions(t, state.sessions))) || decisionsByTask.has(t.id)).length +
+    state.tasks.filter((t) => !t.archivedAt && att.here({ id: t.id, taskId: t.id })).filter((t) => needsPerson(taskStatus(taskSessions(t, state.sessions))) || decisionsByTask.has(t.id)).length +
     (planning ? proposals.length : 0);
   const needs = aloneWaiting.length + otherNeeds;
   // The list shows what waits in the tasks and, with their 小队, in those (R4-2). Only 小队 wait: the first one's page. One
@@ -464,6 +470,7 @@ export function App() {
                   current: squadInFront !== null,
                   section: (folds) => (
                     <NavSquads
+                      link={link}
                       squads={state.squads ?? []}
                       sessions={state.sessions}
                       current={squadInFront}
@@ -590,4 +597,17 @@ export function App() {
     </div>
     </FeaturesProvider>
   );
+}
+
+/**
+ * 关注 (R6-37): whether a 查看包 or Review an agent opened pops up here — not for a 不打扰 task or session; a turn the device
+ * a task is granted to started (`onlyIfAlsoMine`, Host remote/grants.ts openRoute) only with 我也关心 or 追踪.
+ */
+function popsHere(map: AttentionMap, sessions: readonly Session[], onlyIfAlsoMine: string | undefined, sessionId: string | undefined): boolean {
+  const s = sessionId ? sessions.find((x) => x.id === sessionId) : undefined;
+  const key = s ? attentionKey(s, new Map(sessions.map((x) => [x.id, x]))) : onlyIfAlsoMine;
+  if (key && map[key] === "quiet") return false;
+  if (!onlyIfAlsoMine) return true;
+  const level = map[onlyIfAlsoMine];
+  return level === "also" || level === "track";
 }

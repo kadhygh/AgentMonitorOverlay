@@ -27,6 +27,8 @@ export const SHOW_BOARD_KEY = "settings:show-board";
 export const NAV_SECTIONS_KEY = "settings:nav-sections";
 export const QUICK_FILTERS_KEY = "settings:quick-filters";
 export const PINNED_TASKS_KEY = "settings:pinned-tasks";
+/** 关注 (R6-37): JSON map of task or session id → AttentionLevel. */
+export const ATTENTION_KEY = "settings:attention";
 export const AUTO_TITLE_KEY = "settings:auto-title";
 export const MAX_PRESETS = 30;
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { nameLine, remoteHeldTasks, type Session, type StateSnapshot } from "@amo-studio/protocol";
+import { attentionView, nameLine, remoteHeldTasks, type Session, type StateSnapshot } from "@amo-studio/protocol";
 import { useHostState } from "../host/useHostState.js";
 import { needsPerson } from "../lib/status.js";
 import { noteFocusJump } from "../lib/focusJump.js";
@@ -29,7 +29,7 @@ import { useStuckAcks } from "../squads/ack.js";
 import { readRecap, useLeadHere, useRecaps } from "../squads/leadHere.js";
 import { isStuck, isWorking, personName, quietOf, recapForPerson, squadOfSession, squadsNow } from "../squads/model.js";
 import { TrackedEntry } from "./FocusTracked.js";
-import { ALSO_MINE_KEY, pinnedSession, SUBS_OPEN_KEY, TRACKED_FOLDED_KEY, useTracked } from "./pins.js";
+import { pinnedSession, SUBS_OPEN_KEY, TRACKED_FOLDED_KEY, useTracked } from "./pins.js";
 import { useStoredIds } from "../lib/storedIds.js";
 import { historyRows, readHistory, updateHistory, writeHistory, type Attention, type FocusRecord } from "./history.js";
 import { relativeTime, SESSION_LOOK } from "../lib/status.js";
@@ -130,10 +130,6 @@ export function FocusApp() {
     return () => clearInterval(t);
   }, [remote?.grants.length]);
   const held = remoteHeldTasks(remote, clock);
-  // 2026-11-02 (问题 #8): 进行中 and the 运行中 count follow this too — the device that sent the work is the one watching
-  // it; 「我也关心」 on the task page (ALSO_MINE_KEY) keeps a task listed here as usual.
-  const alsoMine = useStoredIds(ALSO_MINE_KEY);
-  const mine = (s: Session) => !s.taskId || !held.has(s.taskId) || alsoMine.has(s.taskId);
   const canvasAsks = Object.entries(questionsByTopic)
     .filter(([topicId]) => host.kind !== "ready" || host.state.topics.some((t) => t.id === topicId && !t.archivedAt))
     .map(([topicId, w]) => ({ topicId, ...w }))
@@ -188,9 +184,18 @@ export function FocusApp() {
   const live = host.kind === "ready" ? host.state : null;
   // A granted task's sessions: what they had before the grant is not to review here (lib/sessionSeen.ts withGrants).
   const seenData = live ? withGrants(seenHere, live.tasks, live.sessions) : seenHere;
-  // 置顶 and which sessions show their subagents (2026-10-21); forgotten once their task or session is gone.
-  const tracking = useTracked();
-  const pins = tracking.tasks;
+  // 置顶 and which sessions show their subagents (2026-10-21); forgotten once their task or session is gone. 置顶 is 关注's
+  // 追踪 (R6-37): the Host drops what was archived.
+  const tracking = useTracked(host.kind === "ready" ? host.link : null);
+  // 2026-11-02 (问题 #8): 进行中 and the 运行中 count follow `held` too — the device that sent the work is the one watching
+  // it; 「我也关心」 (关注 `also`) or 追踪 keeps a task listed here as usual. 关注's 不打扰 (R6-37, the user 12-19: 不会再在等你
+  // 和 Focus 里看到): listed nowhere here, not counted, the robot does not call for it.
+  const att = attentionView(tracking.attention.map, held, live?.sessions ?? []);
+  const mine = (s: Session) => att.here(s);
+  const mineById = (id: string) => {
+    const s = live?.sessions.find((x) => x.id === id);
+    return !s || mine(s);
+  };
   const trackedFolded = useStoredIds(TRACKED_FOLDED_KEY);
   // A tracked session's field has the keyboard: Focus may activate and stays open meanwhile.
   const [typing, setTypingState] = useState(false);
@@ -199,17 +204,12 @@ export function FocusApp() {
     setTypingState(on);
   };
   const subsOpen = useStoredIds(SUBS_OPEN_KEY);
-  const liveTasksId = live ? live.tasks.filter((t) => !t.archivedAt).map((t) => t.id).join("|") : null;
   const liveSessionsId = live ? live.sessions.filter((s) => !s.archivedAt).map((s) => s.id).join("|") : null;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  useEffect(() => void (liveTasksId !== null && pins.keepOnly(new Set(liveTasksId.split("|")))), [liveTasksId]);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
-  useEffect(() => void (liveTasksId !== null && alsoMine.keepOnly(new Set(liveTasksId.split("|")))), [liveTasksId]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- follows the ids by content
   useEffect(() => {
     if (liveSessionsId === null) return;
     const there = new Set(liveSessionsId.split("|"));
-    for (const list of [subsOpen, tracking.own, trackedFolded]) list.keepOnly(there);
+    for (const list of [subsOpen, trackedFolded]) list.keepOnly(there);
   }, [liveSessionsId]);
   const subs = live ? subsByParent(live.sessions) : new Map<string, Session[]>();
   const waiting = live ? needsMe(live).filter(mine) : [];
@@ -221,16 +221,16 @@ export function FocusApp() {
   // (2026-10-26: an entry kept while open looked unreviewed for half an hour after 在工作台打开, then vanished when its
   // title folded it). Opening it here no longer counts as seeing it.
   const list = [...waiting, ...finished];
-  const asks = live ? liveDecisions(decisions, live.sessions) : [];
+  const asks = live ? liveDecisions(decisions, live.sessions).filter((d) => mineById(d.sessionId)) : [];
   // 知会 (R4-23): listed, not counted as 需要你, and the robot does not call for them; the folded tile has a dot.
-  const notices = live ? liveDecisions(openNotices, live.sessions) : [];
+  const notices = live ? liveDecisions(openNotices, live.sessions).filter((d) => mineById(d.sessionId)) : [];
   // A 传话 for a task since archived cannot go in: not counted, not listed (2026-11-25).
   const relays = live ? pendingRelays.filter((r) => live.tasks.some((t) => t.id === r.toTaskId && !t.archivedAt)) : [];
   // The waiting messages with an entry of their own here (a 传话's is its card).
   const mails = mailAsks.filter((m) => !m.relayId);
   // 领队告诉你 (R4-14) not seen yet: 知道了 here, or being at the 领队's conversation.
   const leadHere = useLeadHere();
-  const told = (live?.squads ?? []).flatMap((q) => (q.lead.told ?? []).filter((t) => t.at > (leadHere[q.lead.sessionId]?.at ?? "")).map((t) => ({ ...t, squadId: q.id, id: `told:${q.id}:${t.key}:${t.at}` })));
+  const told = (live?.squads ?? []).filter((q) => mineById(q.lead.sessionId)).flatMap((q) => (q.lead.told ?? []).filter((t) => t.at > (leadHere[q.lead.sessionId]?.at ?? "")).map((t) => ({ ...t, squadId: q.id, id: `told:${q.id}:${t.key}:${t.at}` })));
   const recaps = useRecaps(host.kind === "ready" ? host.link : null, live?.squads ?? []);
   /** 小结 without what 自动档's did (R6-33): none left, no 「你不在的时候」 row. */
   const recapOf = (squadId: string) => recapForPerson(recaps.get(squadId)?.recap, quiet);
@@ -382,13 +382,13 @@ export function FocusApp() {
   const running = state.sessions.filter((s) => !s.archivedAt && s.status === "running" && mine(s)).length;
   // 置顶 (2026-10-21): one session of each pinned task, on top; listed nowhere else. Its task's other sessions do not
   // show under 进行中 either (10-22).
-  const pinned = pins.ids.flatMap((id) => {
+  const pinned = tracking.ids.flatMap((id) => {
     const task = state.tasks.find((t) => t.id === id && !t.archivedAt);
     const session = task && pinnedSession(task, state.sessions);
     return session ? [session] : [];
   });
   // 追踪 of a 小队's session (R4-30): by itself, as it has no task. Its questions are with it, and a 领队's 告诉你 and 小结.
-  const tracked = tracking.own.ids.flatMap((id) => {
+  const tracked = tracking.ids.flatMap((id) => {
     const now = squads.find((q) => q.squad.id === squadOf(id));
     const x = now?.people.find((p) => p.p.sessionId === id);
     return now && x?.s && !x.s.taskId && mine(x.s) ? [{ x, s: x.s, now }] : [];
@@ -676,7 +676,7 @@ export function FocusApp() {
                       subs={running}
                       subsOpen={subsOpen.has(s.id)}
                       onToggleSubs={toggleSubs(s)}
-                      onUnpin={() => s.taskId && pins.toggle(s.taskId)}
+                      onUnpin={() => tracking.toggle(s)}
                       detail={waiting.includes(s)}
                       goTo={review || waiting.includes(s) ? goToDeal : goTo}
                     />

@@ -12,6 +12,7 @@ import { EditableName } from "./EditableName.js";
 import { menuCan } from "./sessionCan.js";
 import { PopMenu, below, folderIcon, type Anchor } from "./TaskHead.js";
 import { ASK_FIRST_HINT, ASK_FIRST_LABEL, ASK_FIRST_ON } from "../collab/release.js";
+import { AttentionButton, type AttentionControl } from "../lib/AttentionMenu.js";
 
 // The bar over a session's conversation and the banners under it (stage 16 split out of TaskPage.tsx).
 
@@ -22,30 +23,8 @@ const WRITER = {
   archived: { label: "已归档 · 只读", color: "var(--text-dim)" },
 } as const;
 
-/** 追踪: `what` is put on top in Focus (the 小队页 has it for a session without a task, R4-30). */
-export function TrackButton({ on, what, onToggle }: { on: boolean; what: string; onToggle(): void }) {
-  return (
-    <button
-      type="button"
-      className={on ? "bar-btn labeled track on" : "bar-btn labeled track"}
-      aria-pressed={on}
-      aria-label="在 Focus 里追踪"
-      title={on ? `追踪中：${what}置顶在 Focus 最上面。点一下取消` : `追踪：把${what}置顶在 Focus 最上面（和在 Focus 里点置顶一样）`}
-      onClick={onToggle}
-      data-testid="session-track"
-    >
-      <svg viewBox="0 0 16 16" aria-hidden="true">
-        <circle cx="8" cy="8" r="5.6" />
-        <circle cx="8" cy="8" r="2.1" className={on ? "dot on" : "dot"} />
-        <path d="M8 .9v2.2M8 12.9v2.2M.9 8h2.2M12.9 8h2.2" />
-      </svg>
-      <span className="bar-label">{on ? "追踪中" : "追踪"}</span>
-    </button>
-  );
-}
-
 /**
- * The session's name and model, who writes to it, and its actions: 追踪, 分支, 归档, and ⋯ (VS Code, 资源管理器, 在终端打开,
+ * The session's name and model, who writes to it, and its actions: 关注, 分支, 归档, and ⋯ (VS Code, 资源管理器, 在终端打开,
  * 书签, 绑定到待办).
  */
 export function SessionHead({
@@ -56,8 +35,7 @@ export function SessionHead({
   project,
   workdir,
   busy,
-  tracked,
-  onTrack,
+  attention,
   onRename,
   onTerminal,
   onFork,
@@ -95,10 +73,11 @@ export function SessionHead({
   /** The folder the session works in. */
   workdir: string | undefined;
   busy: boolean;
-  /** 追踪 (2026-11-03, 问题 #15): the task is pinned in Focus (focus/pins.ts), the same list Focus's own 置顶 keeps. */
-  tracked?: boolean;
-  /** Absent where Focus would not show the task (an archived one). */
-  onTrack?(): void;
+  /**
+   * 关注 (R6-37; 追踪 since 2026-11-03, 问题 #15): 追踪 / 正常 / 不打扰 of the task (a 小队's session: of itself), lib/attention.ts.
+   * Absent where Focus would not show it (an archived one).
+   */
+  attention?: AttentionControl;
   onRename(title: string): void;
   onTerminal(): void;
   onFork(): void;
@@ -125,7 +104,7 @@ export function SessionHead({
   onAskFirst?(on: boolean): void;
   /** Git Review of the session's own folder (the 小队页, R4-32). */
   onReview?(): void;
-  /** What 追踪 puts on top. */
+  /** What 关注's 追踪 puts on top. */
   trackWhat?: string;
   /** The 小队页 (R4-32, the user's 领队: 常用的露在外面：追踪、侧栏、详情、档位): no model, project and 编号 on the bar; 归档 and the 编号 in ⋯. */
   compact?: boolean;
@@ -197,9 +176,9 @@ ${dir}` : ""}` : `在公共目录里运行${dir ? `：${dir}` : ""}`} data-testi
         </span>
       )}
       <span className="spacer" />
-      {/* 追踪 (2026-11-03, 问题 #15): the same as 置顶 in Focus — the task stays on top there; the button shows whether it
-          is. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, same issue). */}
-      {onTrack && <TrackButton on={!!tracked} what={trackWhat} onToggle={onTrack} />}
+      {/* 关注 (R6-37, was 追踪 2026-11-03, 问题 #15): 追踪 is 置顶 in Focus — the task stays on top there; the button says the
+          level and opens 追踪 / 正常 / 不打扰. VS Code, 资源管理器 and 在终端打开 went into ⋯ to make room (the user's call, 问题 #15). */}
+      {attention && <AttentionButton control={attention} what={trackWhat} />}
       {onReview && (
         <button type="button" className="bar-btn labeled" aria-label="Git Review" title="Git Review：查看这个会话所在目录的改动并逐行批注，批注发回这个会话" onClick={onReview} data-testid="session-review">
           <svg viewBox="0 0 16 16" aria-hidden="true">

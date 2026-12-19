@@ -268,6 +268,8 @@
 .bar-btn.track .dot { fill: none; }
 .bar-btn.track.on { color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
 .bar-btn.track.on .dot { fill: currentColor; }
+/* 关注 不打扰 (R6-37): dimmed, the bell struck through. */
+.bar-btn.track.quiet { color: var(--text-dim); }
 .bar-btn.track.on:hover:not(:disabled) { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); background: color-mix(in srgb, var(--primary) 16%, transparent); }
 /* A narrow window keeps the icons and drops the words. */
 @media (max-width: 1000px) {

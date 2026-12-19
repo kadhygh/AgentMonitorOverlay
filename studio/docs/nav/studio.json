@@ -191,8 +191,29 @@
         { "label": "开合（自动展开、人开合过的记住）", "path": "studio/packages/ui/src/sidebar/parts.tsx", "anchor": "export function useNavFolds" },
         { "label": "左栏骨架", "path": "studio/packages/ui/src/board/ScopeNav.tsx", "anchor": "export function ScopeNav" }
       ],
-      "related": ["studio.taskList", "studio.desk", "studio.tasks"],
+      "related": ["studio.taskList", "studio.desk", "studio.tasks", "studio.attention"],
       "next": ["studio/plans/sidebar.md"]
+    },
+    {
+      "id": "studio.attention",
+      "label": "关注：追踪、正常、不打扰（含我也关心）",
+      "aliases": ["关注", "追踪", "不打扰", "我也关心", "置顶", "attention", "useTracked", "alsoMine", "R6-37"],
+      "category": "ui",
+      "purpose": "一件事（有任务的按任务，小队会话按会话、它开的子 agent 跟着它）有一个关注档位：追踪（Focus 置顶、左栏在动排最前）、正常（默认，不存）、不打扰（不进左栏「最近」、Focus、顶栏「需要你」，查看包和 Review 不弹窗；项目下那一行照常在、带划掉的铃，「最近」底下一行「不打扰 N 件」能点开）。授权给别的设备的任务，正常下面多一个「我也关心」的勾（also）：对方在线时这台也提醒。存在 Host 设置 attention（每台电脑一份，归档的写时丢掉），2026-12-19 前的 localStorage（amo.focusPinned / focusTracked / focusAlsoMine）第一次读到设置时搬过去一次。",
+      "steps": [
+        "改档位的意思（谁算在这台提醒）：protocol/src/attention.ts 的 attentionView（here / quiet / tracked / handedOff），attention.test.ts；Focus（FocusApp.tsx 的 mine）、左栏（sidebar/model.ts recentOf 的 attention、hidden）、顶栏计数和弹窗（App.tsx 的 att、popsHere）都只用它。",
+        "改存法：Host features/config/service.ts 的 attention / liveAttention / updateSettings 的 attention（一个 patch，null 回到正常），titles.test.ts「关注」；界面 lib/attention.ts 的 useAttention（本窗口先显示、Host 回来再对齐；旧 localStorage 的搬家）。",
+        "改菜单和标记：lib/AttentionMenu.tsx（会话头的 AttentionButton、左栏右键的 AttentionMenu、QuietMark），会话头接在 task/SessionHead.tsx 的 attention，任务页 TaskPage.tsx（横幅里的我也关心也读写同一份），小队页 SquadPage.tsx；左栏 NavRecent / NavProject 的 onMenu，ScopeNav.tsx 放菜单。",
+        "端到端 e2e/studio/attention.spec.ts（不打扰离开最近、Focus、需要你，项目下还在；右键改回；追踪；旧数据搬一次），截图 screenshots/studio/R6-37-*。"
+      ],
+      "anchors": [
+        { "label": "档位和判断", "path": "studio/packages/protocol/src/attention.ts", "anchor": "export function attentionView" },
+        { "label": "界面读写和旧数据搬家", "path": "studio/packages/ui/src/lib/attention.ts", "anchor": "export function useAttention" },
+        { "label": "关注菜单和按钮", "path": "studio/packages/ui/src/lib/AttentionMenu.tsx", "anchor": "export function AttentionButton" },
+        { "label": "Host 存的设置", "path": "studio/packages/host/src/features/config/service.ts", "anchor": "private liveAttention" }
+      ],
+      "related": ["ui.focus", "studio.sidebar", "studio.remote"],
+      "next": ["studio/plans/attention.md"]
     },
     {
       "id": "studio.taskList",

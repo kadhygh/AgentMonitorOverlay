@@ -95,3 +95,6 @@
 .sb-foot-btn svg { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
 .sb-foot-btn[aria-current="true"] { background: var(--selected); color: var(--text); }
 .sb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* 关注 (R6-37): what 不打扰 or another device keeps out of 最近, opened from one line under it — dimmed. */
+.nav-row.sb-hidden { opacity: 0.72; }
+.nav-row.sb-hidden:hover, .nav-row.sb-hidden[aria-current="true"] { opacity: 1; }

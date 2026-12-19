@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { projectWorkspaces, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { attentionView, projectWorkspaces, remoteHeldTasks, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
@@ -31,6 +31,9 @@ import "../sidebar/sidebar.css";
 import { showToast } from "../lib/toast.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
 import { pickFolder } from "../lib/profiles.js";
+import { controlOf, useAttention } from "../lib/attention.js";
+import { AttentionMenu } from "../lib/AttentionMenu.js";
+import { grantsOf, useRemote } from "../remote/remote.js";
 
 /** A project or topic about to be archived from its right-click menu. */
 type Archiving = { kind: "workspace" | "topic"; id: string; name: string };
@@ -146,7 +149,16 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   const seenData = useMemo(() => seen ?? { since: new Date().toISOString(), seen: {} }, [seen]);
   const world = useMemo(() => ({ tasks, sessions, workspaces, squads: squadViews, topics }), [tasks, sessions, workspaces, squadViews, topics]);
   const pinnedTasks = settings?.pinnedTasks;
-  const recent = useMemo(() => recentOf({ world, decisions, seen: seenData, acked, pinnedTasks: pinnedTasks ?? [] }), [world, decisions, seenData, acked, pinnedTasks]);
+  // 关注 (R6-37, plans/attention.md): 不打扰, and a task a device it is granted to holds now, leave 最近 (one folded line under
+  // it); 追踪 comes first in 在动. A right-click on a row of 最近 or of a project sets it.
+  const attention = useAttention(link);
+  const remote = useRemote(link);
+  const held = useMemo(() => remoteHeldTasks(remote), [remote]);
+  const att = useMemo(() => attentionView(attention.map, held, sessions), [attention.map, held, sessions]);
+  const trackedIds = useMemo(() => Object.keys(attention.map).filter((id) => attention.map[id] === "track"), [attention.map]);
+  const [attentionMenu, setAttentionMenu] = useState<{ target: Pick<Session, "id" | "taskId">; x: number; y: number } | null>(null);
+  const openAttention = (target: Pick<Session, "id" | "taskId">, e: MouseEvent) => setAttentionMenu({ target: { id: target.id, taskId: target.taskId }, x: e.clientX, y: e.clientY });
+  const recent = useMemo(() => recentOf({ world, decisions, seen: seenData, acked, pinnedTasks: pinnedTasks ?? [], attention: att, trackedIds }), [world, decisions, seenData, acked, pinnedTasks, att, trackedIds]);
   const listed = useMemo(() => new Map(recent.waiting.map((x) => [x.sessionId, x.mark] as const)), [recent]);
   const unseenIds = useMemo(() => new Set(leadsTalking(unseenSessions(sessions, seenData), squadViews, seenData).map((s) => s.id)), [sessions, seenData, squadViews]);
   const projectsNow = useMemo(() => new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.id, projectNow(w, world, { listed, unseen: unseenIds })] as const)), [workspaces, world, listed, unseenIds]);
@@ -346,7 +358,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
       {
         chevron: <Chevron open={open} label={`项目「${w.name}」`} onClick={() => folds.toggle(`p:${w.id}`, busy)} testId="nav-project-chev" />,
         tail: <TallyView tally={now.tally} quiet={<span className="count">{count}</span>} />,
-        under: open ? <NavProjectRows now={now} current={currentSession} isOpen={folds.isOpen} toggle={folds.toggle} onOpenSession={(id) => onOpenSession?.(id)} onOpenTask={(id) => onOpenTask?.(id)} /> : null,
+        under: open ? <NavProjectRows now={now} current={currentSession} isOpen={folds.isOpen} toggle={folds.toggle} onOpenSession={(id) => onOpenSession?.(id)} onOpenTask={(id) => onOpenTask?.(id)} levelOf={attention.level} onMenu={openAttention} /> : null,
       },
     );
   };
@@ -629,7 +641,15 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           <NavFindResults query={query} hits={hits} active={findKeys.active} onActive={findKeys.setActive} onOpen={openHit} />
         ) : (
           <>
-            <NavRecent recent={recent} current={currentSession} onOpen={(id) => onOpenSession?.(id)} />
+            <NavRecent
+              recent={recent}
+              current={currentSession}
+              onOpen={(id) => onOpenSession?.(id)}
+              onMenu={(id, e) => {
+                const s = sessions.find((x) => x.id === id);
+                if (s) openAttention(s, e);
+              }}
+            />
             {squads?.section(folds)}
             {projectSection}
             {topicSection}
@@ -698,6 +718,14 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         />
       )}
       {editingTopic && <EditTopicDialog link={link} topic={editingTopic} workspaces={workspaces} tasks={tasks} onClose={() => setEditingTopic(null)} />}
+      {attentionMenu && (
+        <AttentionMenu
+          at={attentionMenu}
+          control={controlOf(attention, attentionMenu.target, attentionMenu.target.taskId ? grantsOf(remote, attentionMenu.target.taskId) : [])}
+          what={attentionMenu.target.taskId ? "这个任务" : "这个会话"}
+          onClose={() => setAttentionMenu(null)}
+        />
+      )}
       {groupMenu && (
         <GroupMenu
           at={groupMenu}

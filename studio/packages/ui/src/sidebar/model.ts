@@ -1,4 +1,4 @@
-import { isCommon, nameLine, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isCommon, nameLine, type AttentionView, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
 import { leadsTalking, unseenSessions, type SeenData } from "../lib/sessionSeen.js";
 import { isStuck, isWorking, personName, quietOf, squadNow, type Person, type SquadNow } from "../squads/model.js";
@@ -40,11 +40,20 @@ export interface RecentItem {
   at: string;
   /** 钉住 (the task list's): first in 在动. */
   pinned?: boolean;
+  /** 关注's 追踪 (R6-37): first in 在动 too. */
+  tracked?: boolean;
+  /** Kept out of 等你 and 在动 (R6-37): 不打扰, or a device the task is granted to holds it. */
+  hidden?: "quiet" | "handed";
 }
 
 export interface Recent {
   waiting: RecentItem[];
   moving: RecentItem[];
+  /**
+   * What 等你 and 在动 would list but leave out (R6-37): 关注's 不打扰, and tasks a device they are granted to holds now
+   * (Focus does the same, 2026-11-02). Folded into one line under 最近 so nothing is lost: 等你's first.
+   */
+  hidden: RecentItem[];
 }
 
 export interface NavWorld {
@@ -109,6 +118,10 @@ export interface RecentInput {
   acked: ReadonlySet<string>;
   /** 钉住 tasks (settings.pinnedTasks), in their order. */
   pinnedTasks?: readonly string[];
+  /** 关注 (R6-37): who is brought before the person here; absent, everyone. */
+  attention?: AttentionView;
+  /** 追踪's tasks and 小队 sessions, in the order they were set (lib/attention.ts). */
+  trackedIds?: readonly string[];
   now?: number;
 }
 
@@ -118,7 +131,7 @@ export interface RecentInput {
  * (its most urgent). An 自动档 队员's 卡住, handing over and errors are its 领队's (R6-33) and left out. 在动: the 钉住 tasks,
  * then what runs, then what ended within JUST_DONE_MS — none of what waits — the newest first.
  */
-export function recentOf({ world, decisions, seen, acked, pinnedTasks = [], now = Date.now() }: RecentInput): Recent {
+export function recentOf({ world, decisions, seen, acked, pinnedTasks = [], attention, trackedIds = [], now = Date.now() }: RecentInput): Recent {
   const sessions = world.sessions;
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const squadOf = squadIndex(world.squads, sessions);
@@ -159,21 +172,40 @@ export function recentOf({ world, decisions, seen, acked, pinnedTasks = [], now 
     const tag: WaitTag = s.status === "error" || s.status === "interrupted" ? "出错" : s.wake?.limit ? "额度" : handed ? "交接" : "做完";
     put(s, tag, ended(s));
   }
-  const waiting = [...best.values()].sort((a, b) => tierOf(a.tag!) - tierOf(b.tag!) || a.at.localeCompare(b.at));
+  const hiddenAs = (s: Session): RecentItem["hidden"] => (!attention ? undefined : attention.quiet(s) ? "quiet" : attention.handedOff(s) ? "handed" : undefined);
+  const hidden: RecentItem[] = [];
+  const waiting = [...best.values()]
+    .sort((a, b) => tierOf(a.tag!) - tierOf(b.tag!) || a.at.localeCompare(b.at))
+    .filter((x) => {
+      const why = hiddenAs(byId.get(x.sessionId)!);
+      if (why) hidden.push({ ...x, hidden: why });
+      return !why;
+    })
+    .map((x) => (attention?.tracked(byId.get(x.sessionId)!) ? { ...x, tracked: true } : x));
 
   const waits = new Set(best.keys());
   const moving: RecentItem[] = [];
   const taken = new Set<string>();
-  const add = (s: Session, mark: Mark, at: string, pinned = false) => {
+  const add = (s: Session, mark: Mark, at: string, first?: "pinned" | "tracked") => {
     if (taken.has(s.id)) return;
     taken.add(s.id);
-    moving.push({ key: `m:${s.id}`, sessionId: s.id, ...describe(world, squadOf, s), mark, why: MARK_WORD[mark], at, ...(pinned ? { pinned } : {}) });
+    const item: RecentItem = { key: `m:${s.id}`, sessionId: s.id, ...describe(world, squadOf, s), mark, why: MARK_WORD[mark], at, ...(first ? { [first]: true } : {}) };
+    const why = hiddenAs(s);
+    if (why) {
+      if (!best.has(s.id)) hidden.push({ ...item, hidden: why });
+    } else moving.push(item);
   };
   const subsRun = new Set(sessions.filter((s) => s.kind === "sub" && s.status === "running" && !s.archivedAt && s.parentId).map((s) => s.parentId!));
   for (const id of pinnedTasks) {
     const task = world.tasks.find((t) => t.id === id && !t.archivedAt);
     const first = task ? listSessions(task, sessions)[0] : undefined;
-    if (first) add(first, markOf(first, { subsRun: subsRun.has(first.id), listed: best.get(first.id)?.mark }), replyAt(first), true);
+    if (first) add(first, markOf(first, { subsRun: subsRun.has(first.id), listed: best.get(first.id)?.mark }), replyAt(first), "pinned");
+  }
+  // 追踪 (R6-37): a task's first session, or a 小队's session itself.
+  for (const id of trackedIds) {
+    const task = world.tasks.find((t) => t.id === id && !t.archivedAt);
+    const s = task ? listSessions(task, sessions)[0] : byId.get(id);
+    if (s && !s.archivedAt) add(s, markOf(s, { subsRun: subsRun.has(s.id), listed: best.get(s.id)?.mark }), replyAt(s), "tracked");
   }
   const rest = sessions
     .filter((s) => own(s) && !waits.has(s.id) && !taken.has(s.id))
@@ -184,7 +216,7 @@ export function recentOf({ world, decisions, seen, acked, pinnedTasks = [], now 
     })
     .sort((a, b) => Number(b.mark !== "done") - Number(a.mark !== "done") || b.at.localeCompare(a.at));
   for (const r of rest) add(r.s, r.mark, r.at);
-  return { waiting, moving };
+  return { waiting, moving, hidden };
 }
 
 /**

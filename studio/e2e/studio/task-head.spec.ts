@@ -112,11 +112,11 @@ test("status, topic and project from the line under the title; the right column 
   await expect(page.getByTestId("note-count")).toBeVisible();
   await expect(page.getByLabel("输入消息")).toHaveValue("写到一半的话");
 
-  // The session bar: 追踪 (2026-11-03, 问题 #15), 归档 on a red-tinted face (2026-10-28), ⋯ (分支 since 2026-11-10, the
+  // The session bar: 关注 (追踪 2026-11-03, 问题 #15; R6-37), 归档 on a red-tinted face (2026-10-28), ⋯ (分支 since 2026-11-10, the
   // openers outside Studio since 11-03, 书签); no 仅工作台.
   await expect(page.getByTestId("writer")).toHaveCount(0);
   const bar = page.getByTestId("thread-head");
-  await expect(bar.getByTestId("session-track")).toHaveText("追踪");
+  await expect(bar.getByTestId("session-track")).toHaveText("关注");
   await expect(bar.getByRole("button", { name: "在终端打开" })).toHaveCount(0);
   await expect(bar.getByTestId("session-fork")).toHaveCount(0);
   await screenshot(app, "stage-14", "S14-I-session-bar", page);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DecisionRequest, Session, SessionStatus, SquadSession, SquadState, SquadView, Task, Workspace } from "@amo-studio/protocol";
+import { attentionView, type DecisionRequest, type Session, type SessionStatus, type SquadSession, type SquadState, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { squadNow } from "../squads/model.js";
 import { findIn, markOf, projectNow, recentOf, shortAgo, splitRows, squadRow, tally, type NavWorld } from "./model.js";
 
@@ -71,6 +71,32 @@ describe("recentOf · 在动", () => {
     const r = recentOf({ world: world({ sessions, tasks: ["tp", "t1", "t2", "t3", "t4", "t5", "t6"].map((id) => t(id)) }), decisions: [], seen: seen(sessions.map((x) => x.id)), acked: new Set(), pinnedTasks: ["tp"], now: NOW });
     expect(r.moving.map((x) => `${x.sessionId}:${x.mark}`)).toEqual(["pin:idle", "run-new:run", "bg:queued", "run-old:run", "just:done"]);
     expect(r.moving[0]!.pinned).toBe(true);
+  });
+});
+
+describe("recentOf · 关注 (R6-37)", () => {
+  const sessions = [
+    s("quiet-ask", "awaiting-approval", { taskId: "tq" }),
+    s("quiet-run", "running", { taskId: "tq2" }),
+    s("held-ask", "awaiting-answer", { taskId: "th" }),
+    s("also-ask", "awaiting-answer", { taskId: "ta" }),
+    s("mine-run", "running", { taskId: "t1", updatedAt: ago(1) }),
+    s("tracked", "idle", { taskId: "tt", endedAt: ago(900) }),
+    s("member", "idle", { endedAt: ago(900) }),
+  ];
+  const tasks = ["tq", "tq2", "th", "ta", "t1", "tt"].map((id) => t(id));
+  const run = (map: Record<string, "track" | "also" | "quiet">, held: string[] = []) =>
+    recentOf({ world: world({ sessions, tasks }), decisions: [], seen: seen(sessions.map((x) => x.id)), acked: new Set(), attention: attentionView(map, new Set(held), sessions), trackedIds: Object.keys(map).filter((id) => map[id] === "track"), now: NOW });
+  it("不打扰 leaves 等你 and 在动 for one folded list; a task another device holds too, unless 我也关心", () => {
+    const r = run({ tq: "quiet", tq2: "quiet", ta: "also" }, ["th", "ta"]);
+    expect(r.waiting.map((x) => x.sessionId)).toEqual(["also-ask"]);
+    expect(r.moving.map((x) => x.sessionId)).toEqual(["mine-run"]);
+    expect(r.hidden.map((x) => `${x.sessionId}:${x.hidden}`)).toEqual(["quiet-ask:quiet", "held-ask:handed", "quiet-run:quiet"]);
+  });
+  it("追踪 comes first in 在动, a task's session or a 小队's by itself", () => {
+    const r = run({ tt: "track", member: "track" });
+    expect(r.moving.map((x) => `${x.sessionId}:${x.tracked ?? false}`)).toEqual(["tracked:true", "member:true", "mine-run:false", "quiet-run:false"]);
+    expect(r.hidden).toEqual([]);
   });
 });
 

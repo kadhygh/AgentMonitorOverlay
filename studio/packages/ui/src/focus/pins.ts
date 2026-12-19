@@ -1,24 +1,18 @@
-import type { Session, Task } from "@amo-studio/protocol";
+import { attentionKey, type Session, type Task } from "@amo-studio/protocol";
+import type { HostLink } from "../host/client.js";
+import { useAttention } from "../lib/attention.js";
 import { needsPerson } from "../lib/status.js";
 import { hangsUnderOf } from "../lib/sessionSeen.js";
-import { useStoredIds } from "../lib/storedIds.js";
 
 // Focus 置顶 (2026-10-21): tasks the person keeps at the top of Focus, one line on what their session does; its detail
 // opens only while it waits for the person (10-22: always open said too much). And which sessions show their running
-// subagents (方案 D: folded to「▸ N」 until opened). Both per machine in localStorage (lib/storedIds.ts), like where
-// Focus sits.
+// subagents (方案 D: folded to「▸ N」 until opened). Which sessions show them, and which tracked ones are folded, per
+// machine in localStorage (lib/storedIds.ts), like where Focus sits; 置顶 itself is 关注's 追踪 since R6-37 (lib/attention.ts,
+// the Host's settings).
 
-export const PINNED_KEY = "amo.focusPinned";
-/** 追踪 of a 小队's sessions (R4-30, 2026-12-08), by session: they have no task. A list of its own, so an older Studio's 置顶 stays as it is. */
-export const TRACKED_KEY = "amo.focusTracked";
 /** Tracked ones folded to their line. */
 export const TRACKED_FOLDED_KEY = "amo.focusTrackedFolded";
 export const SUBS_OPEN_KEY = "amo.focusSubsOpen";
-/**
- * 「我也关心」 (2026-11-02, 问题 #8): tasks granted to a paired device that this computer's Focus still lists as usual
- * while that device holds them (protocol remoteHeldTasks). Off by default: the device that sent the work watches it.
- */
-export const ALSO_MINE_KEY = "amo.focusAlsoMine";
 
 /**
  * The session a pinned task shows, of its live ones that are not subagents: one waiting for the person (an approval, a
@@ -34,16 +28,15 @@ export function pinnedSession(task: Pick<Task, "id">, sessions: readonly Session
 
 type Trackable = Pick<Session, "id" | "taskId">;
 
-/** 追踪 as the person sees it: a session in a task goes by its task's 置顶 (one entry for both), another by itself. */
-export function useTracked() {
-  const tasks = useStoredIds(PINNED_KEY);
-  const own = useStoredIds(TRACKED_KEY);
-  return {
-    tasks,
-    own,
-    has: (s: Trackable) => (s.taskId ? tasks.has(s.taskId) : own.has(s.id)),
-    toggle: (s: Trackable) => (s.taskId ? tasks.toggle(s.taskId) : own.toggle(s.id)),
-  };
+/**
+ * 追踪 as the person sees it: a session in a task goes by its task's 置顶 (one entry for both), another by itself. 关注's
+ * 追踪 (R6-37): `ids` are tasks and 小队 sessions in the order they were set; toggling goes between 追踪 and 正常.
+ */
+export function useTracked(link: HostLink | null) {
+  const attention = useAttention(link);
+  const ids = Object.keys(attention.map).filter((id) => attention.map[id] === "track");
+  const has = (s: Trackable) => attention.map[attentionKey(s)] === "track";
+  return { ids, has, toggle: (s: Trackable) => attention.set(s, has(s) ? null : "track"), attention };
 }
 
 /** 「已跑 5 分钟」: how long a subagent has been running, from when it started. */

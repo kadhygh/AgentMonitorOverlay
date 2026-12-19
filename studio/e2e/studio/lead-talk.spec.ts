@@ -658,9 +658,11 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   const order = () => squadPage.getByTestId("squad-row").evaluateAll((l) => l.map((e) => e.getAttribute("data-session")));
   await expect.poll(order).toEqual([lead.id, r2, r1]);
   await row(r1).click();
+  // 关注 (R6-37): the bar's button opens 追踪 / 正常 / 不打扰.
   const track = squadPage.getByTestId("session-track");
   await track.click();
-  await expect(track).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("attention-track").click();
+  await expect(track).toHaveText("追踪中");
   await expect.poll(order).toEqual([lead.id, r1, r2]);
   await expect(row(r1).getByTestId("squad-tracked")).toBeVisible();
   await expect(page.getByTestId("nav-squads").getByTestId("squad-tracked")).toHaveCount(1);
@@ -733,6 +735,7 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   // The 领队: what it tells the person is with it, once.
   await row(lead.id).click();
   await track.click();
+  await page.getByTestId("attention-track").click();
   await expect(tracked(lead.id)).toContainText("领队 · ");
   await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
   await expect(squadPage).toHaveCount(0);
@@ -749,7 +752,8 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   await idle(r1);
   await s.api("POST", `/api/sessions/${r1}/archive`);
   await expect(tracked(r1)).toHaveCount(0, { timeout: 15_000 });
-  await expect.poll(() => focus.evaluate(() => localStorage.getItem("amo.focusTracked"))).toBe(JSON.stringify([r2]));
+  // Kept by the Host since R6-37 (关注), the archived one dropped.
+  await expect.poll(async () => (await s.api<{ attention?: Record<string, string> }>("GET", "/api/settings")).attention).toEqual({ [r2]: "track" });
 });
 
 test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终端, 先问 for a session without a task; 书签 goes to its text, 后退 to where it was read", async () => {

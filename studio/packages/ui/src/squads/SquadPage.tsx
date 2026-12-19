@@ -9,6 +9,7 @@ import { relativeTime } from "../lib/status.js";
 import { showToast } from "../lib/toast.js";
 import type { View, ViewContext } from "../shell/views.js";
 import { useTracked } from "../focus/pins.js";
+import { controlOf } from "../lib/attention.js";
 import { EditableName } from "../task/EditableName.js";
 import { PopThread } from "../task/PopThread.js";
 import { SideToggle, useSideShown } from "../task/SessionSide.js";
@@ -32,7 +33,7 @@ const fail = (err: unknown) => showToast({ text: errorText(err), error: true });
 export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }>; ctx: ViewContext }) {
   const { link, state, setView } = ctx;
   const acked = useStuckAcks();
-  const tracking = useTracked();
+  const tracking = useTracked(link);
   const [data, setData] = useSquads(link);
   const clock = useNow();
   const col = useDragWidth("amo.squadWidth", 350, 260, 600);
@@ -249,8 +250,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                 side={{ open: side, onCount: setUnsent }}
                 head={{
                   compact: true,
-                  tracked: tracking.has(picked.s),
-                  onTrack: () => tracking.toggle(picked.s!),
+                  attention: controlOf(tracking.attention, picked.s),
                   trackWhat: picked.s.taskId ? "它的任务" : "这个会话",
                   before: (
                     <>

@@ -62,8 +62,8 @@ test("Focus: waiting for its subagents is 进行中 with ▸ N, finished once th
   await expect(pinned).toContainText("等子 agent");
   await expect(focus.getByTestId("focus-working")).toHaveCount(0);
   await expect(pinned.getByTestId("focus-snippet")).toHaveCount(0);
-  // Kept per machine.
-  await expect.poll(() => focus.evaluate(() => JSON.parse(localStorage.getItem("amo.focusPinned") ?? "[]").length)).toBe(1);
+  // Kept per computer, by the Host (关注's 追踪 since R6-37).
+  await expect.poll(async () => Object.keys((await studio!.api<{ attention?: Record<string, string> }>("GET", "/api/settings")).attention ?? {}).length).toBe(1);
 
   // The subagent ends and the session reports: finished work, still one line (only an approval or a question opens it).
   await expect(pinned).toContainText("完成待审核", { timeout: 90_000 });
@@ -103,7 +103,7 @@ test("Focus: a pinned task opens its detail only while it waits for an approval 
   // Approved: back to one line.
   await expect(pinned.getByTestId("focus-snippet")).toHaveCount(0, { timeout: 30_000 });
   await expect(pinned).not.toContainText("待批准");
-  expect(await focus.evaluate(() => JSON.parse(localStorage.getItem("amo.focusPinned") ?? "[]"))).toEqual([task.id]);
+  expect((await studio.api<{ attention?: Record<string, string> }>("GET", "/api/settings")).attention).toEqual({ [task.id]: "track" });
 });
 
 /** A message the mock model echoes back, long enough that its reply starts far above the bottom. */
@@ -159,11 +159,11 @@ test("追踪 on the session bar pins the task in Focus and follows Focus's own �
   await page.getByTestId("task-card").filter({ hasText: "追踪的任务" }).click();
   await expect(page.getByTestId("msg-agent").last()).toContainText("MOCK: hello", { timeout: 60_000 });
 
+  // 关注 (R6-37): the button opens 追踪 / 正常 / 不打扰.
   const track = page.getByTestId("session-track");
-  await expect(track).toHaveAttribute("aria-pressed", "false");
-  await expect(track).toHaveText("追踪");
+  await expect(track).toHaveText("关注");
   await track.click();
-  await expect(track).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("attention-track").click();
   await expect(track).toHaveText("追踪中");
   const pinned = focus.getByTestId("focus-pinned");
   await expect(pinned).toContainText("追踪的任务");
@@ -173,6 +173,5 @@ test("追踪 on the session bar pins the task in Focus and follows Focus's own �
   // Unpinned in Focus: the button follows.
   await pinned.getByTestId("focus-pin").click();
   await expect(pinned).toHaveCount(0);
-  await expect(track).toHaveAttribute("aria-pressed", "false");
-  await expect(track).toHaveText("追踪");
+  await expect(track).toHaveText("关注");
 });
