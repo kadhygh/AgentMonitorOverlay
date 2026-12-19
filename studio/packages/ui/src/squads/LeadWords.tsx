@@ -1,11 +1,8 @@
-import { useMemo, type ReactNode } from "react";
 import { nameLine, type DecisionRequest, type Session, type SquadRecapLine, type SquadTold, type SquadView } from "@amo-studio/protocol";
 import { useOriginWho } from "../chat/originWho.js";
-import { FileLinks, MentionLink, useFileLinks } from "../files/FileLinks.js";
-import { openReview } from "../gitreview/open.js";
+import { FileLinks, useFileLinks } from "../files/FileLinks.js";
 import { goSession } from "../lib/goSession.js";
-import { Markdown, MarkdownFileLinks } from "../lib/markdown.js";
-import { isCommitId, linkTold } from "./toldLinks.js";
+import { Markdown } from "../lib/markdown.js";
 import { useStuckAcks } from "./ack.js";
 import { readRecap, type Recap } from "./leadHere.js";
 import { rowKey, toldRow } from "./leadTalk.js";
@@ -44,11 +41,8 @@ export function ToldCard({ told, leadId, sessions = [] }: { told: SquadTold; lea
   });
   // A live one where the 小队 shows it (as its page does); an archived one is on no page of its 小队: where the workbench puts it.
   const open = (p: (typeof people)[number]) => (p.archived || !who ? goSession(p.id) : who.open(p.id));
-  const text = <Markdown source={linkTold(told.text)} />;
-  const sessionId = files?.sessionId ?? null;
-  // The same one while they stay: a new one each time would draw its links anew.
-  const links = useMemo(() => (props: LinkProps) => <ToldLink {...props} workspaceId={workspaceId} sessionId={sessionId} />, [workspaceId, sessionId]);
-  const body = <MarkdownFileLinks.Provider value={links}>{text}</MarkdownFileLinks.Provider>;
+  // Its commits, files and folders are links as anywhere in the conversation (lib/mentions.ts, files/FileLinks.tsx).
+  const body = <Markdown source={told.text} />;
   return (
     <section className="lead-told" aria-label={`领队告诉你：${told.item}`} data-testid="lead-told" data-item={told.key}>
       <div className="lead-told-top">
@@ -78,39 +72,6 @@ export function ToldCard({ told, leadId, sessions = [] }: { told: SquadTold; lea
         body
       )}
     </section>
-  );
-}
-
-/** Code in a card: a commit id opens Reviewer on it (in the card's project); a file, the viewer, as in the conversation. */
-type LinkProps = { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode };
-
-function ToldLink({ kind, target, children, fallback, workspaceId, sessionId }: LinkProps & { workspaceId: string | null; sessionId: string | null }) {
-  const commit = target.trim();
-  if (kind === "code" && workspaceId && isCommitId(commit)) {
-    const go = () => openReview({ workspaceId, commit, ...(sessionId ? { sessionId } : {}) });
-    return (
-      <a
-        className="file-link file-link-code"
-        role="link"
-        tabIndex={0}
-        title={`${commit}\n点击在 Reviewer 里看这个提交`}
-        data-testid="lead-told-commit"
-        onClick={(e) => {
-          e.preventDefault();
-          go();
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") go();
-        }}
-      >
-        {children}
-      </a>
-    );
-  }
-  return (
-    <MentionLink kind={kind} target={target} fallback={fallback}>
-      {children}
-    </MentionLink>
   );
 }
 

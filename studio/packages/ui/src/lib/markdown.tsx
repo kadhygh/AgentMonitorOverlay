@@ -3,6 +3,7 @@ import { copyText } from "../host/client.js";
 import { languageForFence } from "./highlight.js";
 import { CodeTokens } from "./CodeTokens.js";
 import { useWorkerHighlight } from "./useWorkerHighlight.js";
+import { splitMentions } from "./mentions.js";
 
 // Safe markdown for agent replies: fenced code, headings, nested lists, tables, quotes, paragraphs, and inline
 // code / bold / italic / links. Everything is rendered as React text, never as HTML. Every block carries its
@@ -206,7 +207,7 @@ function InlineImage({ alt, src }: { alt: string; src: string }) {
  * Turns inline code and links to local paths into file links where the page provides one (the conversation, stage
  * 12): `target` is the code or the link's destination, `fallback` what shows when it names no file.
  */
-export const MarkdownFileLinks = createContext<ComponentType<{ kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }> | null>(null);
+export const MarkdownFileLinks = createContext<ComponentType<{ kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode; /** Plain text, not code or a link of the Markdown (R6-36). */ bare?: boolean }> | null>(null);
 
 function InlineCode({ text }: { text: string }) {
   const FileLink = useContext(MarkdownFileLinks);
@@ -218,6 +219,23 @@ function InlineCode({ text }: { text: string }) {
   ) : (
     code
   );
+}
+
+/** A path or commit id written as plain text (R6-36): a link where the page provides them and it names something there; else the text. */
+function Mention({ text }: { text: string }) {
+  const FileLink = useContext(MarkdownFileLinks);
+  return FileLink ? (
+    <FileLink kind="code" target={text} fallback={text} bare>
+      <code className="md-code">{text}</code>
+    </FileLink>
+  ) : (
+    <>{text}</>
+  );
+}
+
+/** Plain text with what may be a path or a commit in it handed to the page's file links (mentions.ts). */
+function plainText(text: string, key: () => number): ReactNode[] {
+  return splitMentions(text).map((part) => (typeof part === "string" ? part : <Mention key={key()} text={part.text} />));
 }
 
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
@@ -249,12 +267,13 @@ export function renderInline(text: string): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let key = 0;
+  const next = () => key++;
   for (const m of text.matchAll(INLINE)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m.index > last) out.push(...plainText(text.slice(last, m.index), next));
     const token = m[0];
     if (m[1]) out.push(<InlineCode key={key++} text={token.slice(1, -1)} />);
-    else if (m[2]) out.push(<strong key={key++}>{token.slice(2, -2)}</strong>);
-    else if (m[3]) out.push(<em key={key++}>{token.slice(1, -1)}</em>);
+    else if (m[2]) out.push(<strong key={key++}>{plainText(token.slice(2, -2), next)}</strong>);
+    else if (m[3]) out.push(<em key={key++}>{plainText(token.slice(1, -1), next)}</em>);
     else if (m[4]) {
       const image = /^!\[([^\]]*)\]\(([^)]+)\)$/.exec(token)!;
       out.push(<InlineImage key={key++} alt={image[1]!} src={image[2]!} />);
@@ -274,7 +293,7 @@ export function renderInline(text: string): ReactNode[] {
     }
     last = m.index + token.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(...plainText(text.slice(last), next));
   return out;
 }
 

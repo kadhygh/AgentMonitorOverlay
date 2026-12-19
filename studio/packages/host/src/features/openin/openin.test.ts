@@ -69,6 +69,19 @@ describe("open in", () => {
     expect(service.openIn.launches.at(-1)!.args).toEqual([`"${join(ws.path, "Assets")}"`]);
   });
 
+  it("does not run a program or a script by opening it (R6-36)", async () => {
+    const ws = (await api<Workspace>("POST", "/api/workspaces", { path: makeProject() })).data;
+    for (const name of ["tool.exe", "run.BAT", "x.cmd", "s.ps1", "a.lnk"]) writeFileSync(join(ws.path, name), "x");
+    for (const name of ["tool.exe", "run.BAT", "x.cmd", "s.ps1", "a.lnk"]) expect((await api("POST", "/api/open-in", { path: name, workspaceId: ws.id, app: "default" })).status, name).toBe(400);
+    expect(service.openIn.launches).toEqual([]);
+    // Shown in Explorer is no run.
+    expect((await api("POST", "/api/open-in", { path: "tool.exe", workspaceId: ws.id, app: "explorer" })).status).toBe(200);
+    expect(service.openIn.launches.at(-1)).toEqual({ command: "explorer.exe", args: [`/select,"${join(ws.path, "tool.exe")}"`] });
+    // A folder is opened, whatever its name.
+    mkdirSync(join(ws.path, "bin.exe"));
+    expect((await api("POST", "/api/open-in", { path: "bin.exe", workspaceId: ws.id, app: "default" })).status).toBe(200);
+  });
+
   it("refuses missing files, unknown apps and relative paths without a project", async () => {
     const ws = (await api<Workspace>("POST", "/api/workspaces", { path: makeProject() })).data;
     expect((await api("POST", "/api/open-in", { path: "nope.cs", workspaceId: ws.id, app: "explorer" })).status).toBe(404);

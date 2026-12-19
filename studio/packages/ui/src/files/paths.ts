@@ -73,14 +73,31 @@ export function looksLikeFilePath(path: string): boolean {
   return hasDir && /^[\w][\w.-]*$/.test(name) && /[\\/]/.test(path.replace(/^\.{1,2}[\\/]/, "")) && !/^\d+$/.test(name);
 }
 
-/** Inline code that names a file, or null when it does not look like a path. */
+/**
+ * Whether a path written with its closing slash could name a folder (R6-36): `src/`, `G:\\x\\shots\\`, `G:/My Game/out/`.
+ * Judged by its shape only; whether it is there the Host says. A folder written without the slash has no shape of its
+ * own: `looksLikeFilePath` takes it as an extensionless file, and a link to it opens the folder all the same.
+ */
+export function looksLikeFolderPath(path: string): boolean {
+  if (!path || path.length > MAX_PATH || /[\r\n\t]/.test(path) || !/[\\/]$/.test(path)) return false;
+  if (/^[a-z][a-z\d+.-]*:/i.test(path) && !DRIVE.test(path)) return false;
+  if (/^[\\/]{2}/.test(path) || path.startsWith("~") || path.startsWith("-")) return false;
+  if (/\s/.test(path) && !DRIVE.test(path)) return false;
+  if (NOT_IN_PATH.test(path)) return false;
+  const name = path.replace(/[\\/]+$/, "");
+  const last = name.slice(Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) + 1);
+  if (!last || last === "." || last === ".." || last.endsWith(":") || VERSION.test(last) || /^\d+$/.test(last)) return false;
+  return DRIVE.test(path) ? !/\s$/.test(last) : /^[\w][\w.-]*$/.test(last);
+}
+
+/** Inline code that names a file or a folder, or null when it does not look like a path. */
 export function parseInlinePath(code: string): FileMention | null {
   const text = code.trim();
   if (!text || text.length > MAX_PATH) return null;
   const url = fromFileUrl(text);
   if (url === null) return null;
   const mention = splitLine(dropDriveSlash(url));
-  return looksLikeFilePath(mention.path) ? mention : null;
+  return looksLikeFilePath(mention.path) || (mention.line === undefined && looksLikeFolderPath(mention.path)) ? mention : null;
 }
 
 /**

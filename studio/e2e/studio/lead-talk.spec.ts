@@ -858,9 +858,9 @@ test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终�
   await page.keyboard.press("Escape");
 });
 
-test("领队告诉你 opens what it names (R5-20): its 队员 by id under their name now, a commit in Reviewer, a file in the viewer", async () => {
+test("领队告诉你 opens what it names (R5-20): its 队员 by id under their name now, a commit in Reviewer, a file in the viewer; a folder in Explorer, in the conversation too (R6-36)", async () => {
   test.setTimeout(300_000);
-  const { s, squad, lead, alpha, idle, items, tool: call, member } = await withSquad();
+  const { s, squad, lead, alpha, idle, items, send, tool: call, member } = await withSquad();
   const tool = async (...args: Parameters<typeof call>) => {
     const replies = async () => (await items(args[0])).filter((i) => i.type === "agent").length;
     await idle(args[0]);
@@ -874,6 +874,8 @@ test("领队告诉你 opens what it names (R5-20): its 队员 by id under their 
   git("init", "-q");
   mkdirSync(join(alpha.path, "docs"), { recursive: true });
   writeFileSync(join(alpha.path, "docs", "note.md"), "# 筛选\n\n改好了。\n");
+  mkdirSync(join(alpha.path, "shots"), { recursive: true });
+  writeFileSync(join(alpha.path, "shots", "a.txt"), "截图\n");
   git("add", "-A");
   git("commit", "-q", "-m", "筛选");
   // Whole: a short one may be all digits now and then.
@@ -885,7 +887,9 @@ test("领队告诉你 opens what it names (R5-20): its 队员 by id under their 
   await idle(lead.id);
 
   // By the number: the words after it are another's.
-  await tool(lead.id, "desk_tell", { item: "R1 · 筛选做完了", text: `合进去了，提交 ${sha}，改了 docs/note.md。` });
+  // A folder in code and one written bare (from its drive), what is not there left as written (R6-36).
+  const shots = join(alpha.path, "shots");
+  await tool(lead.id, "desk_tell", { item: "R1 · 筛选做完了", text: `合进去了，提交 ${sha}，改了 docs/note.md。截图在 \`shots/\`，也在 ${shots.replaceAll("\\", "/")}/ 里；gone/nope.md 和 G:/nowhere/ghost/ 没有。` });
   const told = squadPage.getByTestId("thread").getByTestId("lead-told");
   const person = told.getByTestId("lead-told-who");
   await expect(person).toHaveText("R1 的会话", { timeout: 30_000 });
@@ -893,10 +897,16 @@ test("领队告诉你 opens what it names (R5-20): its 队员 by id under their 
   // Renamed: the card follows it.
   await s.api("PATCH", `/api/sessions/${r1}`, { title: "筛选框" });
   await expect(person).toHaveText("筛选框", { timeout: 15_000 });
-  const commit = told.getByTestId("lead-told-commit");
+  const commit = told.getByTestId("commit-link");
   await expect(commit).toHaveText(sha);
   const file = told.getByTestId("file-link").filter({ hasText: "docs/note.md" });
   await expect(file).toBeVisible({ timeout: 15_000 });
+  const folders = told.getByTestId("folder-link");
+  await expect(folders).toHaveCount(2);
+  await expect(folders.first()).toHaveAttribute("data-path", shots);
+  await expect(told).toContainText("gone/nope.md");
+  await expect(told).toContainText("G:/nowhere/ghost/");
+  await expect(told.locator("a", { hasText: /nope|ghost/ })).toHaveCount(0);
   await told.scrollIntoViewIfNeeded();
   await screenshot(app, "studio", "lead-told-links", page);
   await dark(page, () => screenshot(app, "studio", "lead-told-links-dark", page));
@@ -907,6 +917,24 @@ test("领队告诉你 opens what it names (R5-20): its 队员 by id under their 
   const viewing = app.waitForEvent("window", { predicate: (w) => w.url().includes("#viewer") });
   await file.click();
   await viewing;
+
+  // A folder opens in Explorer (recorded only in a test run).
+  const opened = page.waitForResponse((r) => r.url().endsWith("/api/open-in") && r.request().method() === "POST");
+  await folders.first().click();
+  const res = await opened;
+  expect(res.request().postDataJSON()).toMatchObject({ path: shots, app: "explorer" });
+  expect(await res.json()).toMatchObject({ app: "explorer", dryRun: true });
+
+  // The same in what the 领队 itself writes in the conversation: inline code, a bare file with its line, a bare commit.
+  await idle(lead.id);
+  await send(lead.id, `看 \`shots/\` 和 docs/note.md:3，提交 ${sha.slice(0, 8)}`);
+  const reply = squadPage.getByTestId("thread").getByTestId("msg-agent").last();
+  await expect(reply).toContainText("MOCK: 看", { timeout: 60_000 });
+  await expect(reply.getByTestId("folder-link")).toHaveAttribute("data-path", shots, { timeout: 15_000 });
+  await expect(reply.getByTestId("file-link")).toHaveAttribute("data-path", join(alpha.path, "docs", "note.md"));
+  await expect(reply.getByTestId("commit-link")).toHaveAttribute("data-commit", sha.slice(0, 8));
+  await reply.scrollIntoViewIfNeeded();
+  await screenshot(app, "studio", "reply-path-links", page);
 
   // The 队员 on its 小队's page.
   await person.click();

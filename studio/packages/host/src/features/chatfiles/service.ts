@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
+import { isCommitRef, MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath, type FsExistsRequest, type FsExistsResult } from "@amo-studio/protocol";
 import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 import { git } from "../gitreview/git.js";
@@ -37,6 +37,10 @@ export class ChatFilesFeature extends Feature {
   async exists(input: Partial<FsExistsRequest>): Promise<FsExistsResult> {
     if (!Array.isArray(input.paths) || !input.paths.every((p) => typeof p === "string")) throw new HostError("bad_request", "paths must be a list of strings");
     if (input.paths.length > MAX_EXISTS_PATHS) throw new HostError("bad_request", `at most ${MAX_EXISTS_PATHS} paths at once`);
+    if (input.commits !== undefined) {
+      if (!Array.isArray(input.commits) || !input.commits.every((c) => typeof c === "string")) throw new HostError("bad_request", "commits must be a list of strings");
+      if (input.commits.length > MAX_EXISTS_COMMITS) throw new HostError("bad_request", `at most ${MAX_EXISTS_COMMITS} commits at once`);
+    }
     let base: string | null = null;
     const project = typeof input.workspaceId === "string" && input.workspaceId ? this.requireWorkspace(input.workspaceId).path : null;
     if (typeof input.cwd === "string" && input.cwd.trim() && path.isAbsolute(input.cwd.trim())) base = input.cwd.trim();
@@ -46,7 +50,9 @@ export class ChatFilesFeature extends Feature {
       [...new Set(input.paths)].map(async (p) => {
         const abs = resolveMentioned(p, base);
         const info = abs ? await stat(abs).catch(() => null) : null;
-        found[p] = abs && info ? { path: abs, dir: info.isDirectory() } : null;
+        // A name written with its closing slash is a folder (R6-36): a file of that name is not it; a folder is given without it.
+        const slash = /[\\/]$/.test(p.trim());
+        found[p] = abs && info && !(slash && !info.isDirectory()) ? { path: slash ? abs.replace(/(?<=[^\\/:])[\\/]+$/, "") : abs, dir: info.isDirectory() } : null;
       }),
     );
     // S18: a relative path that is not there from the project's folder may be written from somewhere inside it
@@ -67,7 +73,19 @@ export class ChatFilesFeature extends Feature {
           }),
         );
     }
-    return { found };
+    return { found, ...(input.commits ? { commits: await this.commitsIn(project, input.commits) } : {}) };
+  }
+
+  /** Which of the commit ids the project's repository has (R6-36): `git cat-file -e`, a few at a time; none when it has no project or git. */
+  private async commitsIn(project: string | null, ids: string[]): Promise<Record<string, boolean>> {
+    const found: Record<string, boolean> = {};
+    const todo = [...new Set(ids)];
+    const has = async (id: string) => !!project && isCommitRef(id) && (await git(project, ["cat-file", "-e", `${id}^{commit}`]).then(() => true, () => false));
+    const worker = async () => {
+      for (let id = todo.pop(); id !== undefined; id = todo.pop()) found[id] = await has(id);
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return found;
   }
 
   /**

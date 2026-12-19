@@ -3,12 +3,13 @@ import { PREVIEW_IMAGE_TYPES, remoteFileKind, type FileDiff } from "@amo-studio/
 import { copyText, HostApiError, type HostLink } from "../host/client.js";
 import { ActionMenu } from "../lib/ActionMenu.js";
 import { MarkdownFileLinks } from "../lib/markdown.js";
+import { isCommitId } from "../lib/mentions.js";
 import { isWebPage, openInApps, openInDefault, openInEditor, rawFileUrl, revealInExplorer, type FileRef } from "../lib/openin.js";
 import { canCopyImages, copyImage, saveFileAs } from "../lib/saveFile.js";
 import { openReview } from "../gitreview/open.js";
 import { markOrShow } from "../marks/open.js";
 import { openViewer } from "../viewer/open.js";
-import { useExistingPath } from "./exists.js";
+import { useExistingCommit, useExistingPath } from "./exists.js";
 import { showToast } from "../lib/toast.js";
 import { fileName, parseInlinePath, parseLinkTarget } from "./paths.js";
 
@@ -42,6 +43,8 @@ interface FileLinksValue {
   preview(target: PreviewTarget): void;
   editor(target: PreviewTarget): void;
   menu(e: MouseEvent, target: PreviewTarget, image?: MenuImage): void;
+  /** A folder named in the conversation (R6-36): Explorer opens it, VS Code with `inEditor` (a click with Ctrl). Only opens. */
+  folder(path: string, inEditor?: boolean): void;
   /** 远程 (step 2): the conversation's files are on another computer. */
   remote?: boolean;
   /** …this remote task's (远程 Reviewer, 2026-11-02: its 查看包 and Review open from there too). */
@@ -177,7 +180,7 @@ export function FileLinks({
   const remote = useMemo<FileLinksValue | null>(() => {
     if (!remoteTask) return null;
     const open = (t: PreviewTarget) => viewRemoteFile(t, remoteTask, sessionId);
-    return { link, workspaceId, sessionId, vscode: false, remote: true, remoteTask, open, preview: open, editor: open, menu: (e, target, image) => setMenu({ x: e.clientX, y: e.clientY, target, ...(image ? { image } : {}) }) };
+    return { link, workspaceId, sessionId, vscode: false, remote: true, remoteTask, open, preview: open, editor: open, folder: () => undefined, menu: (e, target, image) => setMenu({ x: e.clientX, y: e.clientY, target, ...(image ? { image } : {}) }) };
   }, [remoteTask, link, workspaceId, sessionId]);
 
   // The page makes these anew as it draws; the links get the same ones, or each piece of a streaming reply would draw
@@ -200,11 +203,17 @@ export function FileLinks({
     },
     [link, workspaceId, fail],
   );
+  const folder = useCallback(
+    (path: string, inEditor?: boolean) => {
+      (inEditor && vscode ? openInEditor(link, { path }) : revealInExplorer(link, { path })).catch(fail);
+    },
+    [vscode, link, fail],
+  );
   // A web page too opens in the viewer (2026-10-28): rendered there, its passages take comments; the browser is on the menu.
   const open = useCallback((t: PreviewTarget) => (t.diff ? onPreview(t) : viewFile(t, workspaceId, sessionId)), [onPreview, workspaceId, sessionId]);
   const value = useMemo<FileLinksValue>(
-    () => ({ link, workspaceId, sessionId, vscode, open, preview: onPreview, editor, menu: (e, target, image) => setMenu({ x: e.clientX, y: e.clientY, target, ...(image ? { image } : {}) }) }),
-    [link, workspaceId, sessionId, vscode, open, onPreview, editor],
+    () => ({ link, workspaceId, sessionId, vscode, open, preview: onPreview, editor, folder, menu: (e, target, image) => setMenu({ x: e.clientX, y: e.clientY, target, ...(image ? { image } : {}) }) }),
+    [link, workspaceId, sessionId, vscode, open, onPreview, editor, folder],
   );
 
   const t = menu?.target;
@@ -291,6 +300,7 @@ export function FileLink({
   column,
   cwd,
   nested,
+  folders,
   className,
   fallback,
   testId = "file-link",
@@ -304,6 +314,8 @@ export function FileLink({
   /** Where a relative name starts, when not the project folder (a tool call's working directory). */
   cwd?: string | undefined;
   nested?: boolean;
+  /** A folder is a link too (R6-36: opens in Explorer); else it shows as it is. */
+  folders?: boolean;
   className?: string;
   fallback?: ReactNode;
   testId?: string;
@@ -313,7 +325,31 @@ export function FileLink({
   const checked = useExistingPath(ctx?.link ?? null, { workspaceId: ctx?.workspaceId ?? null, cwd }, ctx && !ctx.remote ? path : null);
   // A remote session's files are on its own computer: this one cannot tell whether they exist (a click fetches it).
   const found = ctx?.remote ? { path, dir: false } : checked;
-  if (!ctx || !found || found.dir) return <>{fallback ?? children}</>;
+  if (!ctx || !found) return <>{fallback ?? children}</>;
+  if (found.dir) {
+    if (!folders) return <>{fallback ?? children}</>;
+    const openFolder = (e: MouseEvent | KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      ctx.folder(found.path, e.ctrlKey || e.metaKey);
+    };
+    return (
+      <a
+        className={`file-link file-link-folder${className ? ` ${className}` : ""}`}
+        role="link"
+        tabIndex={0}
+        data-testid="folder-link"
+        data-path={found.path}
+        title={`${found.path}\n点击在资源管理器里打开${ctx.vscode ? " · Ctrl+点击用 VS Code 打开" : ""}`}
+        onClick={openFolder}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") openFolder(e);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
   const range = !!line && !!endLine && endLine > line;
   const target: PreviewTarget = { file: { path: found.path }, ...(line ? { line, ...(range ? { endLine } : {}) } : {}), ...(line && column ? { column } : {}), ...(ctx.remote && cwd ? { cwd } : {}) };
   const where = `${found.path}${line ? `:${line}${range ? `-${endLine}` : column ? `:${column}` : ""}` : ""}`;
@@ -352,13 +388,49 @@ export function FileLink({
   );
 }
 
-/** Inline code or a Markdown link in a reply: a file link when it names an existing file. */
-export function MentionLink({ kind, target, children, fallback }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode }) {
+/**
+ * Inline code, a Markdown link or a bare path in a reply (R6-36): a link when it names something there — a file (the
+ * viewer, at its line), a folder (Explorer), or a commit of the project (Reviewer). What is not there shows as written.
+ */
+export function MentionLink({ kind, target, children, fallback, bare }: { kind: "code" | "link"; target: string; children: ReactNode; fallback: ReactNode; bare?: boolean }) {
+  const ctx = useFileLinks();
+  // A remote task cannot tell whether a name in plain prose is there (its files are on the other computer): only what the model marked as code or a link.
+  if (bare && ctx?.remote) return <>{fallback}</>;
+  const commit = target.trim();
+  if (kind === "code" && ctx && !ctx.remote && ctx.workspaceId && isCommitId(commit)) return <CommitLink id={commit} ctx={ctx} fallback={fallback}>{children}</CommitLink>;
   const mention = kind === "code" ? parseInlinePath(target) : parseLinkTarget(target);
-  if (!mention) return <>{fallback}</>;
+  // A remote task's files are on the other computer: no Explorer there, and it cannot tell a folder from a file.
+  if (!mention || (ctx?.remote && /[\\/]$/.test(mention.path))) return <>{fallback}</>;
   return (
-    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
+    <FileLink path={mention.path} line={mention.line} endLine={mention.endLine} column={mention.column} folders fallback={fallback} className={kind === "code" ? "file-link-code" : "md-link"}>
       {children}
     </FileLink>
+  );
+}
+
+/** A commit id once the Host says the project's repository has it: Reviewer opens on that commit. */
+function CommitLink({ id, ctx, fallback, children }: { id: string; ctx: FileLinksValue; fallback: ReactNode; children: ReactNode }) {
+  const found = useExistingCommit(ctx.link, ctx.workspaceId, id);
+  if (!found) return <>{fallback}</>;
+  const go = () => openReview({ workspaceId: ctx.workspaceId!, commit: id, ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}) });
+  return (
+    <a
+      className="file-link file-link-code"
+      role="link"
+      tabIndex={0}
+      title={`${id}\n点击在 Reviewer 里看这个提交`}
+      data-testid="commit-link"
+      data-commit={id}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        go();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") go();
+      }}
+    >
+      {children}
+    </a>
   );
 }

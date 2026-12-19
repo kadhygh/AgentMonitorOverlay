@@ -79,6 +79,42 @@ describe("POST /api/fs/exists", () => {
   });
 });
 
+describe("a folder written with its closing slash, and commits (R6-36)", () => {
+  it("finds a folder by its slash, with a drive path as well", async () => {
+    const dir = join(root, "game");
+    mkdirSync(join(dir, "out", "shots"), { recursive: true });
+    writeFileSync(join(dir, "out", "a.ts"), "\n");
+    const ws = (await api<Workspace>("POST", "/api/workspaces", { path: dir })).data;
+    const abs = join(ws.path, "out", "shots");
+    const r = await api<FsExistsResult>("POST", "/api/fs/exists", { workspaceId: ws.id, paths: ["out/shots/", `${abs.replaceAll("\\", "/")}/`, `${abs}\\`, "out/a.ts/", "out/none/"] });
+    expect(r.data.found["out/shots/"]).toEqual({ path: abs, dir: true });
+    expect(r.data.found[`${abs.replaceAll("\\", "/")}/`]).toEqual({ path: abs, dir: true });
+    expect(r.data.found[`${abs}\\`]).toEqual({ path: abs, dir: true });
+    expect(r.data.found["out/none/"]).toBeNull();
+    // The names are not looked up as commits unless asked.
+    expect(r.data.commits).toBeUndefined();
+  });
+
+  it("tells which commit ids the project's repository has", async () => {
+    const dir = join(root, "game");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "a.ts"), "x\n");
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { cwd: dir, windowsHide: true }).toString().trim();
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-q", "-m", "first");
+    const full = git("rev-parse", "HEAD");
+    const ws = (await api<Workspace>("POST", "/api/workspaces", { path: dir })).data;
+    const r = await api<FsExistsResult>("POST", "/api/fs/exists", { workspaceId: ws.id, paths: [], commits: [full.slice(0, 8), full, "0123abc4", "nothex!", "a".repeat(7)] });
+    expect(r.status).toBe(200);
+    expect(r.data.commits).toEqual({ [full.slice(0, 8)]: true, [full]: true, "0123abc4": false, "nothex!": false, aaaaaaa: false });
+    // No project: nothing to look in.
+    expect((await api<FsExistsResult>("POST", "/api/fs/exists", { paths: [], commits: [full] })).data.commits).toEqual({ [full]: false });
+    expect((await api("POST", "/api/fs/exists", { paths: [], commits: "abc1234" })).status).toBe(400);
+    expect((await api("POST", "/api/fs/exists", { paths: [], commits: Array.from({ length: 21 }, (_, i) => `abc12${String(i).padStart(2, "0")}`) })).status).toBe(400);
+  });
+});
+
 describe("resolveMentioned", () => {
   const w = path.win32;
   it("resolves the ways a reply writes a path", () => {

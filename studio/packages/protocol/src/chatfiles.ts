@@ -5,6 +5,8 @@ import type { Id } from "./entities.js";
 
 /** Most paths one `POST /api/fs/exists` checks. */
 export const MAX_EXISTS_PATHS = 200;
+/** Most commit ids one `POST /api/fs/exists` checks (each is a git call, R6-36). */
+export const MAX_EXISTS_COMMITS = 20;
 
 export interface FsExistsRequest {
   /** As written: absolute, `file://…`, or relative to `cwd` (else to the project `workspaceId`). */
@@ -12,6 +14,8 @@ export interface FsExistsRequest {
   workspaceId?: Id;
   /** An absolute folder relative paths start from (a tool call's working directory); default the project folder. */
   cwd?: string;
+  /** Commit ids (7–64 hex) to look for in the project's repository `workspaceId` (R6-36); answered in `commits`. */
+  commits?: string[];
 }
 
 /** A path that exists: where it resolved to, and whether it is a folder. */
@@ -23,6 +27,8 @@ export interface ExistingPath {
 export interface FsExistsResult {
   /** Every asked path, as written: what it resolved to, or null when there is nothing there (or it cannot be told). */
   found: Record<string, ExistingPath | null>;
+  /** Every asked commit id: whether the project's repository has that commit. Only when `commits` was asked. */
+  commits?: Record<string, boolean>;
 }
 
 // ---- Host routes (declared here, part of api.ts's HostRoutes) --------------------------------------------------

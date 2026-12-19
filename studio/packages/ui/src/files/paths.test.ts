@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileName, folderOf, looksLikeFilePath, parseInlinePath, parseLinkTarget, shortFolder, splitLine } from "./paths.js";
+import { fileName, folderOf, looksLikeFilePath, looksLikeFolderPath, parseInlinePath, parseLinkTarget, shortFolder, splitLine } from "./paths.js";
 
 describe("parseInlinePath", () => {
   it("reads paths with lines and columns", () => {
@@ -29,7 +29,6 @@ describe("parseInlinePath", () => {
       "https://example.com/a.ts",
       "1.2.3",
       "v2.0",
-      "src/",
       "*.ts",
       "a = b.c",
       "~/notes.md",
@@ -41,6 +40,19 @@ describe("parseInlinePath", () => {
       "",
     ])
       expect(parseInlinePath(code), code).toBeNull();
+  });
+
+  it("reads folders written with their closing slash (R6-36)", () => {
+    expect(parseInlinePath("G:/PROJECT/amo-studio/out/n78-cmp-external/shots/")).toEqual({ path: "G:/PROJECT/amo-studio/out/n78-cmp-external/shots/" });
+    expect(parseInlinePath("G:\\PROJECT\\My Game\\out\\")).toEqual({ path: "G:\\PROJECT\\My Game\\out\\" });
+    expect(parseInlinePath("src/")).toEqual({ path: "src/" });
+    expect(parseInlinePath(".\\packages\\ui\\")).toEqual({ path: ".\\packages\\ui\\" });
+    expect(parseInlinePath("file:///G:/a%20b/c/")).toEqual({ path: "G:/a b/c/" });
+    // A folder written without the slash is taken as a name with a folder in front.
+    expect(parseInlinePath("G:/PROJECT/amo-studio/out")).toEqual({ path: "G:/PROJECT/amo-studio/out" });
+    for (const code of ["/", "G:/", "./", "../", "1/", "1.2.3/", "a b/", "~/x/", "//srv/share/", "https://x.y/z/", "-x/", "*/"]) expect(parseInlinePath(code), code).toBeNull();
+    expect(looksLikeFolderPath("src/")).toBe(true);
+    expect(looksLikeFolderPath("src")).toBe(false);
   });
 
   it("splits a trailing line only when something comes before it", () => {

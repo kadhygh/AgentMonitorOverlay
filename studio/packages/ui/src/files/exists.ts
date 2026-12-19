@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { MAX_EXISTS_PATHS, type ExistingPath } from "@amo-studio/protocol";
+import { MAX_EXISTS_COMMITS, MAX_EXISTS_PATHS, type ExistingPath } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
 
 // Whether the files a conversation names exist (stage 12, S12-C). Names are asked in batches (one request per
@@ -93,5 +93,65 @@ export function useExistingPath(link: HostLink | null, base: ExistsBase, path: s
     if (link?.url && path && !fresh(cache.get(keyOf(base, path)))) ask(link, base, path);
   });
   if (!key) return undefined;
+  return entry?.value;
+}
+
+// Commit ids written in a conversation (R6-36): the same way, a batch every few milliseconds per project; whether the
+// project's repository has the commit.
+
+const commits = new Map<string, { value: boolean; at: number }>();
+const askingCommits = new Set<string>();
+const commitQueue = new Map<string, { link: HostLink; workspaceId: string; ids: Set<string> }>();
+let commitTimer: ReturnType<typeof setTimeout> | null = null;
+
+const commitKey = (url: string, workspaceId: string, id: string) => `${url}\u0000${workspaceId}\u0000${id}`;
+const freshCommit = (e: { value: boolean; at: number } | undefined) => !!e && (e.value || Date.now() - e.at < MISSING_TTL_MS);
+
+function askCommit(link: HostLink, workspaceId: string, id: string) {
+  const key = commitKey(link.url, workspaceId, id);
+  if (askingCommits.has(key) || freshCommit(commits.get(key))) return;
+  askingCommits.add(key);
+  const qk = `${link.url}\u0000${workspaceId}`;
+  let q = commitQueue.get(qk);
+  if (!q) {
+    q = { link, workspaceId, ids: new Set() };
+    commitQueue.set(qk, q);
+  }
+  q.ids.add(id);
+  commitTimer ??= setTimeout(flushCommits, BATCH_DELAY_MS);
+}
+
+function flushCommits() {
+  commitTimer = null;
+  const batches = [...commitQueue.values()];
+  commitQueue.clear();
+  for (const { link, workspaceId, ids } of batches) {
+    const all = [...ids];
+    for (let i = 0; i < all.length; i += MAX_EXISTS_COMMITS) {
+      const chunk = all.slice(i, i + MAX_EXISTS_COMMITS);
+      void call(link, "POST /api/fs/exists", {}, { paths: [], commits: chunk, workspaceId })
+        .then((r) => {
+          const at = Date.now();
+          for (const id of chunk) commits.set(commitKey(link.url, workspaceId, id), { value: r.commits?.[id] === true, at });
+        })
+        .catch(() => {
+          const at = Date.now();
+          for (const id of chunk) commits.set(commitKey(link.url, workspaceId, id), { value: false, at });
+        })
+        .finally(() => {
+          for (const id of chunk) askingCommits.delete(commitKey(link.url, workspaceId, id));
+          changed();
+        });
+    }
+  }
+}
+
+/** Whether the project's repository has the commit: true once the Host found it, false when not, undefined while asking (or with no link / project). */
+export function useExistingCommit(link: HostLink | null, workspaceId: string | null, id: string | null): boolean | undefined {
+  const key = link?.url && workspaceId && id ? commitKey(link.url, workspaceId, id) : null;
+  const entry = useSyncExternalStore(subscribe, () => (key ? commits.get(key) : undefined));
+  useEffect(() => {
+    if (link?.url && workspaceId && id && !freshCommit(commits.get(commitKey(link.url, workspaceId, id)))) askCommit(link, workspaceId, id);
+  });
   return entry?.value;
 }

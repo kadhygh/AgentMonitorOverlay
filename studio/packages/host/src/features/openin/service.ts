@@ -8,6 +8,8 @@ import { HostError } from "../../core/shared.js";
 import { Feature } from "../../core/feature.js";
 
 const APPS: readonly OpenInApp[] = ["vscode", "explorer", "default"];
+/** Files that start a program when "opened" by their own program: never opened that way (R6-36: a link in a reply only opens, it does not run). */
+const RUNNABLE = new Set([".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".msi", ".msp", ".scr", ".vbs", ".vbe", ".wsf", ".wsh", ".js", ".jse", ".hta", ".lnk", ".cpl", ".reg", ".jar", ".pif", ".msc"]);
 /** Bytes looked at to tell a binary file (a NUL among them). */
 const SNIFF_BYTES = 8000;
 
@@ -62,6 +64,7 @@ export class OpenInFeature extends Feature {
       // Explorer reads `/select,"path"` itself; a Windows path cannot contain a quote, so the verbatim form is safe.
       launch = { command: "explorer.exe", args: isDir ? [`"${path}"`] : [`/select,"${path}"`] };
     } else {
+      if (!isDir && RUNNABLE.has(extname(path).toLowerCase())) throw new HostError("bad_request", `${extname(path)} 文件是程序或脚本，不直接运行：在资源管理器里显示它，或在查看器里看内容`);
       launch = { command: "explorer.exe", args: [`"${path}"`] };
     }
     this.launch(launch, app !== "vscode");
