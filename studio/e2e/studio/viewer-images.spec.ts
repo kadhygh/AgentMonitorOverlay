@@ -116,6 +116,32 @@ test("a picture of a rendered page shows enlarged over it, and ← brings the pa
   await viewer.close();
 });
 
+// 2026-12-21: the full e2e lane failed the test above on 2bc65f89 at 02:04, twice in a row, and it passed by itself
+// afterwards. The page lives in a sandboxed frame of its own process; with the window drawing nothing (minimized here,
+// likely the screen off at night there) that frame gets its size late, so when ← reloaded it and asked it to scroll back
+// at load, the page had no height yet and stayed at the top.
+test("← brings a page back where it was scrolled even when its window draws nothing (minimized)", async () => {
+  studio = await launchStudio();
+  const { app, page } = studio;
+  const dir = studio.workspace("design");
+  for (const d of ["plans", "out", "shots"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "out", "report.html"), HTML);
+  writeFileSync(join(dir, "plans", "report.md"), MD);
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: dir });
+  const viewer = await openViewer(app, page, { path: join(dir, "out", "report.html"), workspaceId: ws.id });
+  const inFrame = viewer.frameLocator('[data-testid="viewer-html"]');
+  await expect(inFrame.locator("#src")).toHaveCount(1);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.minimize()));
+  await inFrame.locator("#low").scrollIntoViewIfNeeded();
+  const left = await inFrame.locator("body").evaluate(() => scrollY);
+  expect(left).toBeGreaterThan(1500);
+  await inFrame.locator("#src").click();
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("report.md");
+  await viewer.getByTestId("viewer-back").click();
+  await expect(viewer.getByTestId("viewer-name")).toHaveText("report.html");
+  await expect.poll(() => inFrame.locator("body").evaluate(() => scrollY)).toBeGreaterThan(left - 50);
+});
+
 // 页面旁边的文件 (2026-11-06; the user: DSH's pages keep their CSS beside them): a page's stylesheet, script, pictures
 // (also from a folder up, in the project) load through the Host; a file outside the project does not.
 test("an HTML page's stylesheet, script and pictures beside it load in the viewer", async () => {

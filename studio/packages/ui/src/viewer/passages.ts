@@ -488,8 +488,18 @@ function frameMain(makeKit: typeof passageKit) {
     } else if (d.type === "clear") getSelection()?.removeAllRanges();
     // Ctrl+A pressed outside the page (2026-11-05): its text, not the viewer's buttons and comments.
     else if (d.type === "selectAll" && document.body) getSelection()?.selectAllChildren(document.body);
-    // 查看器的返回 (2026-11-06): back where the page was left.
-    else if (d.type === "scrollTo" && typeof d.y === "number") scrollTo(0, d.y);
+    // 查看器的返回 (2026-11-06): back where the page was left. The frame may have no size yet when it asks (2026-12-21,
+    // the e2e lane at night: in a window that draws nothing, a sandboxed frame of its own process gets its size late and
+    // its page has no height at load, so the scroll went nowhere): try again until the page is laid out, for 5 s at most.
+    else if (d.type === "scrollTo" && typeof d.y === "number") {
+      const y = d.y;
+      let tries = 0;
+      const go = () => {
+        if ((!innerHeight || !document.documentElement.scrollHeight) && tries++ < 50) return void setTimeout(go, 100);
+        scrollTo(0, y);
+      };
+      go();
+    }
     else if (d.type === "find") {
       const f = d as unknown as { query: string; caseSensitive: boolean; step: 0 | 1 | -1 };
       findText(String(f.query ?? ""), f.caseSensitive === true, f.step === 1 || f.step === -1 ? f.step : 0);
