@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { attentionView, projectWorkspaces, remoteHeldTasks, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { useEffect, useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
+import { attentionView, projectWorkspaces, type AttentionView, remoteHeldTasks, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
@@ -15,25 +15,22 @@ import { useDragWidth, useNavWidthVar } from "../lib/dragWidth.js";
 import { FoldIcon } from "../task/SessionTree.js";
 import { useSettings } from "../settings/useSettings.js";
 import { useStoredIds } from "../lib/storedIds.js";
-import { needsPerson } from "../lib/status.js";
+import { Modal } from "../lib/Modal.js";
 import { fromProjectGroups, fromTopicGroups, groupEntries, groupOwners, joinGroup, moveGroup, toProjectGroups, toTopicGroups, type NavGroup } from "./navGroups.js";
 import { EditGroupDialog } from "./EditGroupDialog.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
-import { leadsTalking, unseenSessions, type SeenData } from "../lib/sessionSeen.js";
-import { useStuckAcks } from "../squads/ack.js";
-import { busyTally, findIn, projectNow, recentOf, type FindHit } from "../sidebar/model.js";
+import type { SeenData } from "../lib/sessionSeen.js";
+import { projectNow, sessionMarks, waiting as isWaiting, type FindHit, type Marks, type ProjectRow } from "../sidebar/model.js";
 import { Chevron, TallyView, useNavFolds } from "../sidebar/parts.js";
-import { NavRecent } from "../sidebar/NavRecent.js";
 import { NavProjectRows } from "../sidebar/NavProject.js";
-import { NavFindBox, NavFindResults, useFindKeys } from "../sidebar/NavFind.js";
+import { NavFind } from "../sidebar/NavFind.js";
 import { useNavCollapsed } from "../sidebar/navFold.js";
 import "../sidebar/sidebar.css";
 import { showToast } from "../lib/toast.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
 import { pickFolder } from "../lib/profiles.js";
-import { controlOf, useAttention } from "../lib/attention.js";
-import { AttentionMenu } from "../lib/AttentionMenu.js";
-import { grantsOf, useRemote } from "../remote/remote.js";
+import { controlOf, useAttention, type Attention } from "../lib/attention.js";
+import { copyStatus, grantsOf, useRemote } from "../remote/remote.js";
 
 /** A project or topic about to be archived from its right-click menu. */
 type Archiving = { kind: "workspace" | "topic"; id: string; name: string };
@@ -56,16 +53,16 @@ interface ScopeNavProps {
   sessions?: readonly Session[];
   /** 小队 (with 工作台 on): their sessions are under them, not under their projects. */
   squadViews?: readonly SquadView[] | undefined;
-  /** Open decision cards, for 最近's 等你. */
+  /** Open decision cards. */
   decisions?: readonly DecisionRequest[];
   /** What the person looked at (Focus's 完成待审核). */
   seen?: SeenData;
-  /** The conversation in front, lit in the column. */
-  currentSession?: string | null;
-  /** A row opens its conversation (R6-32, the user 12-18: 点左栏一行直接打开那个会话). */
+  /** The task stays selected when the person changes conversations. */
+  currentTask: string | null;
+  /** A row opens the latest conversation, or the task itself if there is none. */
   onOpenSession?(sessionId: string): void;
   onOpenTask?(taskId: string): void;
-  /** 快速找's result: a task or session as 搜索 opens it (App's openHit), a 小队's page, a project's filter. */
+  /** Search result: a task or session as 搜索 opens it (App's openHit), a 小队's page, a project's filter. */
   onOpenHit?(hit: FindHit): void;
   onNewTask?(): void;
   scope: Scope;
@@ -75,11 +72,7 @@ interface ScopeNavProps {
   onScope(scope: Scope): void;
   /** 工作台 (测试功能, 2026-12-02): its own entry under 全部任务, left out while it is turned off. While it is in front no scope row is current. */
   desk?: { current: boolean; open(): void };
-  /**
-   * 小队 (R4-2, 2026-12-07, with 工作台 on): their section, under 最近 (R6-32: the order is fixed, 最近 → 小队 → 项目 → 专题,
-   * the user 12-18); `current`: one's page is in front. `section` draws it with the column's open / shut rows.
-   */
-  squads?: { current: boolean; section(folds: { isOpen(id: string, busy: boolean): boolean; toggle(id: string, busy: boolean): void }): ReactNode } | undefined;
+  squads?: { current: boolean; section(folds: ReturnType<typeof useNavFolds>, marks: Marks, view: AttentionView, attention: Attention): ReactNode } | undefined;
 }
 
 const isCurrent = (a: Scope, b: Scope) => a.kind === b.kind && (a.kind === "all" || (b.kind !== "all" && a.id === b.id));
@@ -90,12 +83,9 @@ function readFolded(): Record<PinKind, boolean> {
   return { topic: v?.topic === true, project: v?.project === true };
 }
 
-/**
- * Left column: all tasks, then topics and projects (the common space is not listed). Topics and projects can be
- * pinned (they come first, here and wherever they are picked) and each section folds down to its pinned entries. The
- * lists scroll between the fixed top and the Host / usage footer.
- */
-export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squadViews, decisions = [], seen, currentSession = null, onOpenSession, onOpenTask, onOpenHit, onNewTask, scope, live, onScope, onSettings, desk, squads }: ScopeNavProps) {
+/** R6-38: task rows stay in one place. Search and topic management open over the page. */
+export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squadViews, decisions = [], seen, currentTask, onOpenSession, onOpenTask, onOpenHit, onNewTask, scope, live, onScope, onSettings, desk, squads }: ScopeNavProps) {
+  const [dialog, setDialog] = useState<"find" | "topics" | null>(null);
   const [adding, setAdding] = useState(false);
   const [newTopic, setNewTopic] = useState<string | null>(null);
   const [path, setPath] = useState("");
@@ -111,7 +101,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   const [collapsed, setCollapsed] = useNavCollapsed();
   const settingsTitle = "设置：界面主题、公共目录、模型、便签、功能、数据管理";
   // The column's width, dragged at its right edge (2026-10-15); it also lines up the brand in the title bar.
-  const navW = useDragWidth("amo.navWidth", 224, 180, 420);
+  const navW = useDragWidth("amo.navWidth", 260, 180, 420);
   useNavWidthVar(navW.width, !collapsed);
   const editingWs = editing ? workspaces.find((w) => w.id === editing) : undefined;
   const editingTopic = editingTopicId ? topics.find((t) => t.id === editingTopicId) : undefined;
@@ -142,53 +132,43 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   // 画布审阅: questions waiting on each topic's canvas.
   const asking = useWaitingQuestions(link);
 
-  // 最近, each row's mark and the quick find (R6-32, plans/sidebar.md): sidebar/model.ts.
-  const acked = useStuckAcks();
   const folds = useNavFolds();
   // Before the person's looks are known nothing counts as unseen (a flood of 做完 otherwise).
   const seenData = useMemo(() => seen ?? { since: new Date().toISOString(), seen: {} }, [seen]);
   const world = useMemo(() => ({ tasks, sessions, workspaces, squads: squadViews, topics }), [tasks, sessions, workspaces, squadViews, topics]);
-  const pinnedTasks = settings?.pinnedTasks;
-  // 关注 (R6-37, plans/attention.md): 不打扰, and a task a device it is granted to holds now, leave 最近 (one folded line under
-  // it); 追踪 comes first in 在动. A right-click on a row of 最近 or of a project sets it.
   const attention = useAttention(link);
   const remote = useRemote(link);
   const held = useMemo(() => remoteHeldTasks(remote), [remote]);
   const att = useMemo(() => attentionView(attention.map, held, sessions), [attention.map, held, sessions]);
-  const trackedIds = useMemo(() => Object.keys(attention.map).filter((id) => attention.map[id] === "track"), [attention.map]);
-  const [attentionMenu, setAttentionMenu] = useState<{ target: Pick<Session, "id" | "taskId">; x: number; y: number } | null>(null);
-  const openAttention = (target: Pick<Session, "id" | "taskId">, e: MouseEvent) => setAttentionMenu({ target: { id: target.id, taskId: target.taskId }, x: e.clientX, y: e.clientY });
-  const recent = useMemo(() => recentOf({ world, decisions, seen: seenData, acked, pinnedTasks: pinnedTasks ?? [], attention: att, trackedIds }), [world, decisions, seenData, acked, pinnedTasks, att, trackedIds]);
-  const listed = useMemo(() => new Map(recent.waiting.map((x) => [x.sessionId, x.mark] as const)), [recent]);
-  const unseenIds = useMemo(() => new Set(leadsTalking(unseenSessions(sessions, seenData), squadViews, seenData).map((s) => s.id)), [sessions, seenData, squadViews]);
-  const projectsNow = useMemo(() => new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.id, projectNow(w, world, { listed, unseen: unseenIds })] as const)), [workspaces, world, listed, unseenIds]);
-  const [query, setQuery] = useState("");
-  const findInput = useRef<HTMLInputElement>(null);
-  const hits = useMemo(() => findIn(world, query, { listed, unseen: unseenIds }), [world, query, listed, unseenIds]);
-  const openHit = (hit: FindHit) => {
-    setQuery("");
-    findInput.current?.blur();
-    onOpenHit?.(hit);
-  };
-  const findKeys = useFindKeys(hits, openHit, () => {
-    if (query) setQuery("");
-    else findInput.current?.blur();
-  });
-  // Ctrl K from anywhere puts the cursor in 快速找 while the column is open (folded, the title bar's 搜索 takes it).
+  const marks = useMemo(() => sessionMarks(world, decisions, seenData, att), [world, decisions, seenData, att]);
+  const projectsNow = useMemo(() => projectNow(world, marks, att, settings?.pinnedTasks ?? []), [world, marks, att, settings?.pinnedTasks]);
+  const taskRows = (rows: ProjectRow[], section: "pinned" | "project" | "common") => (
+    <NavProjectRows
+      link={link}
+      section={section}
+      rows={rows}
+      current={currentTask}
+      pins={settings?.pinnedTasks ?? []}
+      attentionFor={(t) => controlOf(attention, { id: t.id, taskId: t.id }, grantsOf(remote, t.id))}
+      canRename={(t) => {
+        const copy = copyStatus(t, remote);
+        return !copy || (copy.state !== "revoked" && !copy.blocked);
+      }}
+      onOpen={(r) => r.session ? onOpenSession?.(r.session.id) : onOpenTask?.(r.task.id)}
+    />
+  );
+  // The title bar takes Ctrl K while the column is folded.
   useEffect(() => {
     if (collapsed) return;
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
       e.preventDefault();
-      findInput.current?.focus();
-      findInput.current?.select();
+      if (document.querySelector(".modal-backdrop")) return;
+      setDialog("find");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [collapsed]);
-  useEffect(() => {
-    document.querySelector<HTMLElement>(`.sb-results [data-index="${findKeys.active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [findKeys.active]);
   const groupFolded = useStoredIds(GROUP_FOLD_KEY);
   const [groupMenu, setGroupMenu] = useState<{ kind: PinKind; id: string; x: number; y: number } | null>(null);
   const [editingGroup, setEditingGroup] = useState<EditingGroup | null>(null);
@@ -198,7 +178,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   const changeGroups = (kind: PinKind, next: readonly NavGroup[]) => void saveGroups(kind, next).catch((err) => showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true }));
   // Projects and topics with a session waiting for the person (approval, answer, review); topics also with a question
   // on their canvas.
-  const waitingTasks = liveTasks.filter((t) => sessions.some((s) => s.taskId === t.id && !s.archivedAt && needsPerson(s.status)));
+  const waitingIds = new Set(sessions.flatMap((s) => s.taskId && isWaiting(marks.get(s.id) ?? "idle") ? [s.taskId] : []));
+  const waitingTasks = liveTasks.filter((t) => waitingIds.has(t.id));
   const waiting: Record<PinKind, Set<string>> = { project: new Set(waitingTasks.map((t) => t.workspaceId)), topic: new Set([...waitingTasks.flatMap((t) => (t.topicId ? [t.topicId] : [])), ...Object.keys(asking)]) };
   /** What the menus of a project or topic offer for its groups. */
   const menuGroups = (kind: PinKind, memberId: string): MenuGroups => ({
@@ -244,7 +225,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         }}
       >
         {tree?.chevron}
-        <button type="button" className={tree ? "nav-row sb-grp" : "nav-row"} aria-current={!desk?.current && !squads?.current && !currentSession && isCurrent(scope, target)} onClick={() => onScope(target)} onContextMenu={onMenu} data-testid={testId}
+        <button type="button" className={tree ? "nav-row sb-grp" : "nav-row"} aria-current={!desk?.current && !squads?.current && !currentTask && isCurrent(scope, target)} onClick={() => { setDialog(null); onScope(target); }} onContextMenu={onMenu} data-testid={testId}
           draggable={!!kind && !!id}
           title={kind ? [title, "拖动排序；Alt ↑ / ↓ 调整顺序（置顶项在前）"].filter(Boolean).join("\n") : title}
           onDragStart={(e) => { if (kind && id) startDrag(e, { type: "item", kind, id }); }}
@@ -336,18 +317,16 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         </span>
       ) : undefined,
     );
-  // A project opens to its tasks and sessions (R6-32): by itself while one runs, waits or is stuck, else as the person left it.
   const projectRow = (w: Workspace) => {
-    const now = projectsNow.get(w.id) ?? projectNow(w, world, { listed, unseen: unseenIds });
-    const busy = busyTally(now.tally);
-    const open = folds.isOpen(`p:${w.id}`, busy);
-    const count = liveTasks.filter((t) => t.workspaceId === w.id).length;
+    const rows = projectsNow.groups.get(w.id) ?? [];
+    const expanded = rows.length > 0;
+    const open = folds.isOpen(`p:${w.id}`, expanded);
     return row(
       "project",
       w.id,
       { kind: "workspace", id: w.id },
       w.name,
-      count,
+      rows.length,
       `scope-ws-${w.name}`,
       w.description ? `${w.path}\n${w.description}` : w.path,
       (e) => {
@@ -356,9 +335,9 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
       },
       undefined,
       {
-        chevron: <Chevron open={open} label={`项目「${w.name}」`} onClick={() => folds.toggle(`p:${w.id}`, busy)} testId="nav-project-chev" />,
-        tail: <TallyView tally={now.tally} quiet={<span className="count">{count}</span>} />,
-        under: open ? <NavProjectRows now={now} current={currentSession} isOpen={folds.isOpen} toggle={folds.toggle} onOpenSession={(id) => onOpenSession?.(id)} onOpenTask={(id) => onOpenTask?.(id)} levelOf={attention.level} onMenu={openAttention} /> : null,
+        chevron: <Chevron open={open} label={`项目「${w.name}」`} onClick={() => folds.toggle(`p:${w.id}`, expanded)} testId="nav-project-chev" />,
+        tail: !open && <TallyView rows={rows} />,
+        under: open && taskRows(rows, "project"),
       },
     );
   };
@@ -428,7 +407,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           </span>
         )}
         {label}
-        <span className="nav-total">{total}</span>
+        {kind === "topic" && <span className="nav-total">{total}</span>}
       </button>
       <span className="nav-rule" aria-hidden="true" />
       <button type="button" className="nav-add" onClick={add} aria-label={addLabel} title={addLabel}>
@@ -472,7 +451,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
     if (dir) await register(dir);
   }
 
-  // 专题 last, and only while there are some (R6-32, the user 12-18); 「+ 新专题」 stays as a quiet line.
+  // The topic picker keeps pinning, groups, canvas questions and drag ordering together.
   const topicSection = liveTopics.length || newTopic !== null ? (
         <section className="nav-section-box" aria-label="专题">
           {head("topic", "专题", liveTopics.length, () => setNewTopic(""), "新专题")}
@@ -514,6 +493,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
                 if (!title) return;
                 void call(link, "POST /api/topics", {}, { title }).then((topic) => {
                   setNewTopic(null);
+                  setDialog(null);
                   onScope({ kind: "topic", id: topic.id });
                 });
               }}
@@ -633,64 +613,63 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
     <>
     <nav className="scope-nav" aria-label="范围">
       <div className="nav-top">
-        <NavFindBox ref={findInput} query={query} onQuery={setQuery} onKey={findKeys.onKey} onNew={() => onNewTask?.()} />
-      </div>
-
-      <div className="nav-scroll">
-        {query.trim() ? (
-          <NavFindResults query={query} hits={hits} active={findKeys.active} onActive={findKeys.setActive} onOpen={openHit} />
-        ) : (
-          <>
-            <NavRecent
-              recent={recent}
-              current={currentSession}
-              onOpen={(id) => onOpenSession?.(id)}
-              onMenu={(id, e) => {
-                const s = sessions.find((x) => x.id === id);
-                if (s) openAttention(s, e);
-              }}
-            />
-            {squads?.section(folds)}
-            {projectSection}
-            {topicSection}
-          </>
-        )}
-      </div>
-
-      <UsageFooter link={link} live={live} />
-      {/* Settings and, at its right, folding the column (2026-10-15: beside 全部任务 it pushed that row short of the
-          lists' right edge); folded, the same corner unfolds it. */}
-      <div className="nav-bottom">
-      {onSettings && (
-        <button type="button" className="nav-settings" onClick={onSettings} aria-label="设置" title={settingsTitle}>
-          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M6.9 1.5h2.2l.4 1.8 1.2.5 1.6-1 1.5 1.5-1 1.6.5 1.2 1.8.4v2.2l-1.8.4-.5 1.2 1 1.6-1.5 1.5-1.6-1-1.2.5-.4 1.8H6.9l-.4-1.8-1.2-.5-1.6 1-1.5-1.5 1-1.6-.5-1.2-1.8-.4V6.9l1.8-.4.5-1.2-1-1.6 1.5-1.5 1.6 1 1.2-.5Z" />
-            <circle cx="8" cy="8" r="2.2" />
-          </svg>
-          设置
+        <button type="button" className="nav-row" onClick={onNewTask} title="新任务（Ctrl Shift N）" data-testid="nav-new-task">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13h2.6l7-7a1.5 1.5 0 0 0-2.1-2.1l-7 7V13zM9.6 4.9l2 2" /></svg>
+          新任务
         </button>
-      )}
-        {/* 全部任务 and 工作台 moved down here from the top (R6-32: the top is 快速找's). */}
-        <button type="button" className="fold-btn sb-foot-btn" aria-current={!desk?.current && !squads?.current && !currentSession && scope.kind === "all"} onClick={() => onScope({ kind: "all" })} aria-label={`全部任务 ${liveTasks.length}`} title={`全部任务（${liveTasks.length}）：清掉筛选，回到任务列表`} data-testid="scope-all">
-          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M5.5 4h8M5.5 8h8M5.5 12h8" />
-            <circle cx="2.6" cy="4" r=".6" />
-            <circle cx="2.6" cy="8" r=".6" />
-            <circle cx="2.6" cy="12" r=".6" />
-          </svg>
+        <button type="button" className="nav-row" onClick={() => setDialog("find")} aria-haspopup="dialog" data-testid="nav-search">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></svg>
+          搜索<kbd>Ctrl K</kbd>
+        </button>
+        <button type="button" className="nav-row" aria-current={!desk?.current && !squads?.current && !currentTask && scope.kind === "all"} onClick={() => onScope({ kind: "all" })} aria-label={`全部任务 ${liveTasks.length}`} title={`全部任务（${liveTasks.length}）`} data-testid="scope-all">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10" /></svg>
+          全部任务
         </button>
         {desk && (
-          <button type="button" className="fold-btn sb-foot-btn" aria-current={desk.current} onClick={desk.open} aria-label="工作台" data-testid="nav-desk" title="工作台：整个 AMO 的工作台，主控写的页面和它的对话（测试功能）">
-            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="2" y="4.5" width="12" height="8.5" rx="1.5" />
-              <path d="M6 4.5V3.4c0-.5.4-.9.9-.9h2.2c.5 0 .9.4.9.9v1.1M2 8.5h12" />
-            </svg>
+          <button type="button" className="nav-row" aria-current={desk.current} onClick={desk.open} aria-label="工作台" title="工作台和主控对话" data-testid="nav-desk">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M2 6.5h12M6 6.5V13" /></svg>
+            工作台
           </button>
         )}
-        <button type="button" className="fold-btn" aria-label="收起左栏" title="收起左栏" onClick={() => setCollapsed(true)} data-testid="nav-collapse">
-          <FoldIcon dir="left" />
+        <button type="button" className="nav-row" onClick={() => setDialog("topics")} aria-current={!desk?.current && !squads?.current && !currentTask && scope.kind === "topic"} aria-haspopup="dialog" data-testid="nav-topics">
+          <KindIcon kind="topic" className="nav-kind" />
+          专题
+          {Object.keys(asking).length > 0 && <span className="nav-group-alert" title="有画布问题待确认" />}
         </button>
       </div>
+      <div className="nav-scroll">
+        {projectsNow.pinned.length > 0 && <section className="nav-section-box" aria-label="置顶"><div className="sb-label">置顶</div>{taskRows(projectsNow.pinned, "pinned")}</section>}
+        {squads?.section(folds, marks, att, attention)}
+        {projectSection}
+        {projectsNow.common.length > 0 && <section className="nav-section-box" aria-label="对话"><div className="sb-label">对话</div>{taskRows(projectsNow.common, "common")}</section>}
+      </div>
+
+      {dialog === "find" && <NavFind world={world} marks={marks} onOpen={(hit) => onOpenHit?.(hit)} onClose={() => setDialog(null)} />}
+      {dialog === "topics" && (
+        <Modal label="专题" className="sb-dialog sb-topics" onClose={() => { setDialog(null); setNewTopic(null); }} testId="nav-topic-dialog">
+          <div className="sb-dialog-head"><strong>专题</strong><button type="button" className="btn-ghost" onClick={() => { setDialog(null); setNewTopic(null); }}>关闭</button></div>
+          <div className="sb-topic-list">{topicSection}</div>
+        </Modal>
+      )}
+
+      <UsageFooter
+        link={link}
+        live={live}
+        settingsButton={onSettings && (
+          <button type="button" className="nav-settings" onClick={onSettings} aria-label="设置" title={settingsTitle}>
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M6.9 1.5h2.2l.4 1.8 1.2.5 1.6-1 1.5 1.5-1 1.6.5 1.2 1.8.4v2.2l-1.8.4-.5 1.2 1 1.6-1.5 1.5-1.6-1-1.2.5-.4 1.8H6.9l-.4-1.8-1.2-.5-1.6 1-1.5-1.5 1-1.6-.5-1.2-1.8-.4V6.9l1.8-.4.5-1.2-1-1.6 1.5-1.5 1.6 1 1.2-.5Z" />
+              <circle cx="8" cy="8" r="2.2" />
+            </svg>
+            设置
+          </button>
+        )}
+        foldButton={
+          <button type="button" className="fold-btn" aria-label="收起左栏" title="收起左栏" onClick={() => setCollapsed(true)} data-testid="nav-collapse">
+            <FoldIcon dir="left" />
+          </button>
+        }
+      />
       {menu && (
         <ProjectReviewMenu
           link={link}
@@ -718,14 +697,6 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         />
       )}
       {editingTopic && <EditTopicDialog link={link} topic={editingTopic} workspaces={workspaces} tasks={tasks} onClose={() => setEditingTopic(null)} />}
-      {attentionMenu && (
-        <AttentionMenu
-          at={attentionMenu}
-          control={controlOf(attention, attentionMenu.target, attentionMenu.target.taskId ? grantsOf(remote, attentionMenu.target.taskId) : [])}
-          what={attentionMenu.target.taskId ? "这个任务" : "这个会话"}
-          onClose={() => setAttentionMenu(null)}
-        />
-      )}
       {groupMenu && (
         <GroupMenu
           at={groupMenu}

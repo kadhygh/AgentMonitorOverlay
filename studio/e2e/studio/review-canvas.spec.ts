@@ -50,8 +50,10 @@ test("an agent's review on the canvas: items, a question answered in its window,
   await expect.poll(async () => (await s.api<CanvasCallout[]>("GET", `/api/topics/${topic.id}/callouts`)).length, { timeout: 30_000 }).toBe(2);
 
   // The left column says the topic has a question waiting.
+  await page.getByTestId("nav-topics").click();
   await expect(page.getByTestId("scope-topic-relay 审阅").getByTestId("nav-asking")).toHaveText("? 1");
 
+  await page.keyboard.press("Escape");
   // The canvas: three item cards in their group, the question highlighted, the toolbar says one is waiting.
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByTestId("canvas-item")).toHaveCount(3);
@@ -80,7 +82,7 @@ test("an agent's review on the canvas: items, a question answered in its window,
   await expect(page.getByTestId("callout-question")).toHaveCount(0);
   await expect(page.getByTestId("callout-answered")).toBeVisible();
   await expect(page.getByTestId("canvas-asking")).toHaveCount(0);
-  await expect(page.getByTestId("nav-asking")).toHaveCount(0);
+  await expect(page.getByTestId("nav-topics").locator(".nav-group-alert")).toHaveCount(0);
   await expect(first).not.toHaveAttribute("data-callout", "question");
   // The answer reached the session that asked.
   await expect

@@ -1,4 +1,4 @@
-// AMO Studio — e2e of the left column (R6-32, 2026-12-18, plans/sidebar.md; the user: 列表太重……要能在左栏直接看到不同任务的状态).
+// AMO Studio — R6-38, plans/done/sidebar-codex.md.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,8 +6,6 @@ import { expect, test, type Page } from "@playwright/test";
 import type { DeskInfo, DeskSquads, Session, SquadSession, SquadView, StateSnapshot, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// Tasks in two projects and a 小队, in every state the mock makes: 最近 lists 等你 by priority (审批 → 卡住、出错 → 做完) and
-// 在动 by time, a running session spins wherever it is, a row opens its conversation, 快速找 finds by name or number.
 
 let studio: Studio | undefined;
 
@@ -24,12 +22,12 @@ const dark = async (page: Page, shoot: () => Promise<unknown>) => {
   await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
 };
 
-test("左栏: 最近 by priority and time, marks that spin, a row opens its conversation, 快速找", async () => {
+test("左栏 A 版: one task per row, one dot per member, lead and latest conversation, search dialog", async () => {
   test.setTimeout(300_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
   const { page, app } = studio;
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 860));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 940));
   const state = () => studio!.api<StateSnapshot>("GET", "/api/state");
   const statusOf = async (id: string) => (await state()).sessions.find((s) => s.id === id)?.status;
   const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("project_mining") });
@@ -40,13 +38,12 @@ test("左栏: 最近 by priority and time, marks that spin, a row opens its conv
   const task = (title: string, workspaceId: string, text: string) => studio!.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title, workspaceId, firstSession: { profileId: "codex-mock", text, ...(text === LONG ? { options: FULL } : {}) } });
   const nav = page.locator("nav.scope-nav");
 
-  // Nothing waits yet: 「没有等你确认的事」, the running one spins in 在动 and under its project.
   const { session: run } = await task("R1 · 界面运行时加载", alpha.id, LONG);
   await expect.poll(() => statusOf(run.id), { timeout: 30_000 }).toBe("running");
-  await expect(nav.getByTestId("nav-waiting-none")).toBeVisible({ timeout: 15_000 });
-  const moving = nav.locator(`[data-testid="nav-moving"][data-session-id="${run.id}"]`);
-  await expect(moving.locator(".sb-spin")).toHaveCount(1);
-  await expect(nav.locator(`[data-testid="nav-session"][data-session-id="${run.id}"] [data-mark="run"]`)).toHaveCount(1);
+  const row = (id: string) => nav.locator(`[data-testid="nav-task"][data-task-id="${id}"]`);
+  await expect(row(run.taskId!).locator(".sb-spin")).toHaveCount(1);
+  await expect(nav.getByTestId("nav-recent")).toHaveCount(0);
+  expect((await nav.boundingBox())!.width).toBe(260);
   // While the column is open 快速找 is the search: none in the title bar.
   await expect(page.getByTestId("search-input")).toHaveCount(0);
   await expect(page.getByTestId("search-hint")).toHaveCount(0);
@@ -80,6 +77,8 @@ test("左栏: 最近 by priority and time, marks that spin, a row opens its conv
   const i8 = (await who("I8 · 整套复验"))!.sessionId;
   const a2 = (await who("A2 · 自动卡住"))!.sessionId;
 
+  for (const title of ["资源命名规范", "地图编辑器整理", "批量改表"]) await studio.api("POST", "/api/tasks", { title, workspaceId: alpha.id });
+  const { task: muted } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "掉落表校验", workspaceId: alpha.id });
   // Tasks: one waits for an approval, one failed, one finished, one with two sessions (one running).
   const { session: ap } = await task("T20 · 私服转连风险评估", alpha.id, "[[shell: cmd /c echo hi]]");
   const { session: failed } = await task("人机协作对话标题", beta.id, "[[retry:30]]");
@@ -91,96 +90,143 @@ test("左栏: 最近 by priority and time, marks that spin, a row opens its conv
   await expect.poll(() => statusOf(done.id), { timeout: 30_000 }).toBe("idle");
   await expect.poll(() => statusOf(second.id), { timeout: 30_000 }).toBe("running");
 
-  // 等你 by priority: 审批 first, then 卡住 and 出错, then 做完; not the 自动档's 卡住.
-  const waiting = nav.getByTestId("nav-waiting");
-  await expect(waiting.first()).toHaveAttribute("data-session-id", ap.id, { timeout: 15_000 });
-  await expect(waiting.first()).toHaveAttribute("data-tag", "审批");
-  await expect(nav.getByTestId("nav-waiting-count")).toBeVisible();
-  await expect(nav.locator(`[data-testid="nav-waiting"][data-session-id="${a2}"]`)).toHaveCount(0);
-  const tags = async () => {
-    const more = nav.getByTestId("nav-waiting-more");
-    if ((await more.count()) && (await more.textContent())?.startsWith("还有")) await more.click();
-    return waiting.evaluateAll((rows) => rows.map((r) => `${r.getAttribute("data-session-id")}:${r.getAttribute("data-tag")}`));
-  };
-  const order = await tags();
-  const at = (id: string) => order.findIndex((x) => x.startsWith(`${id}:`));
-  expect(order[at(i8)]).toBe(`${i8}:卡住`);
-  expect(order[at(failed.id)]).toBe(`${failed.id}:出错`);
-  expect(order[at(done.id)]).toBe(`${done.id}:做完`);
-  expect(at(ap.id)).toBeLessThan(at(i8));
-  expect(Math.max(at(i8), at(failed.id))).toBeLessThan(at(done.id));
-  // The 小队 is open by itself (a 队员 runs, one is stuck): its people with their marks; its sessions not under the project.
+  const approval = row(ap.taskId!);
+  await expect(approval).toContainText("待批准");
+  await expect(row(failed.taskId!)).toContainText("出错");
+  await expect(row(done.taskId!).locator(".sb-unread")).toHaveCount(1);
+  await expect(row(two.id)).toHaveCount(1);
+  await expect(row(two.id)).toHaveAttribute("data-nav-session", second.id);
+  await expect(row(two.id)).toHaveAttribute("title", /2 段对话.*\n最后更新/);
+  await expect(row(two.id).locator(".sb-spin")).toHaveCount(1);
+
   const group = nav.locator(`[data-testid="nav-squad-group"][data-squad="${squad.id}"]`);
-  await expect(group.locator(`[data-testid="nav-squad-member"][data-session-id="${i8}"] [data-mark="bad"]`)).toHaveCount(1);
-  await expect(group.locator('[data-testid="nav-squad-member"] .sb-spin')).not.toHaveCount(0);
-  await expect(nav.locator(`[data-testid="nav-session"][data-session-id="${i8}"]`)).toHaveCount(0);
-  // The two-session task is a head with its sessions under it (open: one runs).
-  const head = nav.locator(`[data-testid="nav-task-group"][data-task-id="${two.id}"]`);
-  await expect(head.getByTestId("nav-session")).toHaveCount(2);
-  await expect(head.locator(`[data-testid="nav-session"][data-session-id="${second.id}"] .sb-spin`)).toHaveCount(1);
-  await nav.getByTestId("nav-waiting-more").click();
-  await screenshot(app, "studio", "sidebar-waiting", page);
-  await dark(page, () => screenshot(app, "studio", "sidebar-waiting-dark", page));
+  const dots = group.getByTestId("nav-squad-dots");
+  await expect(dots.locator("i")).toHaveCount(3);
+  await expect(dots.locator('[data-mark="run"]')).toHaveCount(1);
+  await expect(dots.locator('[data-mark="stuck"]')).toHaveCount(2);
+  await expect(dots).toHaveAttribute("title", /I8 · 整套复验.*e2e 端口被占/);
+  await expect(group.getByTestId("nav-squad-needs")).toHaveText("1 个会话要你处理");
+  await group.getByTestId("nav-squad").click();
+  const leadRow = group.getByTestId("nav-squad-lead");
+  await expect(leadRow).toHaveAttribute("data-session-id", lead);
+  await expect(group.locator(".sb-under .nav-row")).toHaveCount(1);
+  for (const id of [i8, a2]) await expect(nav.locator(`[data-nav-session="${id}"]`)).toHaveCount(0);
 
-  // A row opens its conversation: 等你's approval, a 队员 (on its 小队's page), a project's session.
-  await waiting.first().click();
+  await studio.api("PUT", "/api/settings", { pinnedTasks: [run.taskId], attention: { [run.taskId!]: "track", [muted.id]: "quiet" } });
+  await expect(nav.getByTestId("nav-pinned-rows")).toContainText("R1 · 界面运行时加载");
+  await expect(row(run.taskId!)).toHaveCount(1);
+  await expect(row(muted.id).getByTestId("quiet-mark")).toBeVisible();
+  await expect(nav.getByTestId("nav-project-more")).toHaveText("显示更多");
+  const { task: common } = await studio.api<{ task: Task }>("POST", "/api/tasks", { title: "你好" });
+  await expect(nav.getByTestId("nav-common-rows")).toContainText("你好");
+  await expect(nav.locator(".nav-top .nav-row")).toHaveText(["新任务", "搜索Ctrl K", "全部任务", "工作台", "专题"]);
+  await expect.poll(() => nav.locator(".nav-scroll > section").evaluateAll((sections) => sections.map((el) => el.getAttribute("aria-label")))).toEqual(["置顶", "小队", "项目", "对话"]);
+  await page.mouse.move(800, 400);
+  await screenshot(app, "studio", "sidebar-r638-light", page);
+  await dark(page, () => screenshot(app, "studio", "sidebar-r638-dark", page));
+
+  const project = nav.getByTestId("nav-project").filter({ has: page.getByTestId("scope-ws-project_mining") });
+  await project.getByTestId("nav-project-chev").click();
+  await expect(project.getByTestId("nav-tally")).toContainText("1 待批准");
+  await expect(project.getByTestId("nav-tally").locator(".sb-spin")).toHaveCount(1);
+  await project.getByTestId("nav-project-chev").click();
+  await approval.click();
   await expect(page.getByTestId("task-title")).toContainText("T20 · 私服转连风险评估");
-  await expect(waiting.first()).toHaveAttribute("aria-current", "true");
-  await group.locator(`[data-testid="nav-squad-member"][data-session-id="${i8}"]`).click();
-  await expect(page.getByTestId("squad-page").getByTestId("thread-head")).toContainText("I8 · 整套复验");
-  await nav.locator(`[data-testid="nav-session"][data-session-id="${second.id}"]`).click();
+  await expect(approval).toHaveAttribute("aria-current", "true");
+  await leadRow.click();
+  await expect(page.getByTestId("squad-page").getByTestId("thread-head")).toContainText("领队");
+  await row(two.id).click();
   await expect(page.getByTestId("task-title")).toContainText("新风格探索");
+  await expect(page.locator(`[data-testid="session-row"][data-session-id="${second.id}"]`)).toHaveAttribute("aria-current", "true");
+  await row(common.id).click();
+  await expect(page.getByTestId("task-title")).toHaveText("你好");
 
-  // Narrow, over the list (全部任务 is down in the bottom row now).
   await nav.getByTestId("scope-all").click();
   await expect(page.getByTestId("task-list")).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1000, 720));
-  await page.waitForTimeout(300);
-  await screenshot(app, "studio", "sidebar-narrow", page);
-  await dark(page, () => screenshot(app, "studio", "sidebar-narrow-dark", page));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 860));
+  const handle = page.getByRole("separator", { name: "调整左栏宽度" });
+  const b = (await handle.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(b.x - 100, b.y + 200, { steps: 5 });
+  await page.mouse.up();
+  await page.mouse.move(800, 400);
+  await expect.poll(async () => (await nav.boundingBox())!.width).toBe(180);
+  await nav.locator(".nav-scroll").evaluate((el) => el.scrollTo(0, 0));
+  expect(await nav.locator(".nav-scroll, .nav-bottom").evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth))).toBe(true);
+  expect(await nav.getByTestId("host-status").evaluate((el) => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1)).toBe(true);
+  // A status must not borrow the chat approval card's padding or cover the adjacent task.
+  expect(await nav.locator(".sb-one .sb-st").evaluateAll((marks) => marks.every((mark) => {
+    const box = mark.getBoundingClientRect();
+    const row = mark.parentElement!.getBoundingClientRect();
+    return box.top >= row.top && box.bottom <= row.bottom && box.right <= row.right;
+  }))).toBe(true);
+  await screenshot(app, "studio", "sidebar-r638-narrow", page);
+  await handle.dblclick();
 
-  // 快速找: Ctrl K, by number; each with where it comes from; Enter opens the first, Esc clears.
   await page.keyboard.press("Control+k");
-  const find = nav.getByTestId("nav-find");
+  const find = page.getByTestId("nav-find");
   await expect(find).toBeFocused();
   await find.fill("R1");
-  const hits = nav.getByTestId("nav-find-row");
+  const hits = page.getByTestId("nav-find-row");
   await expect(hits.first()).toContainText("R1 · 界面运行时加载");
   await expect(hits.first()).toContainText("project_mining");
-  await expect(nav.getByTestId("nav-recent")).toHaveCount(0);
-  await screenshot(app, "studio", "sidebar-find", page);
-  await dark(page, () => screenshot(app, "studio", "sidebar-find-dark", page));
+  await expect(nav.getByTestId("nav-pinned-rows")).toBeVisible();
+  await screenshot(app, "studio", "sidebar-r638-search", page);
   await find.press("Enter");
   await expect(page.getByTestId("task-title")).toContainText("R1 · 界面运行时加载");
-  await expect(find).toHaveValue("");
-  await expect(nav.getByTestId("nav-recent")).toBeVisible();
-  // A 队员 by its 事项; a 小队 by its name (its page).
-  await page.keyboard.press("Control+k");
+  await expect(find).toHaveCount(0);
+  await nav.getByTestId("nav-search").click();
   await find.fill("I8");
   await expect(hits.first()).toContainText("AMO 维护 · 第 6 轮");
   await find.fill("第 6 轮");
-  await nav.locator('[data-testid="nav-find-row"][data-kind="squad"]').click();
+  await page.locator('[data-testid="nav-find-row"][data-kind="squad"]').click();
   await expect(page.getByTestId("squad-page")).toBeVisible();
+  await page.keyboard.press("Control+k");
   await find.fill("xyz");
-  await expect(nav.getByTestId("nav-find-results")).toContainText("没有找到「xyz」");
+  await expect(page.getByTestId("nav-find-results")).toContainText("没有找到「xyz」");
   await find.press("Escape");
-  await expect(find).toHaveValue("");
-
-  // Folded, the column leaves Ctrl K to the title bar's 搜索.
+  await expect(find).toHaveCount(0);
   await nav.getByTestId("nav-collapse").click();
   await page.keyboard.press("Control+k");
   await expect(page.getByTestId("search-input")).toBeFocused();
   await page.keyboard.press("Escape");
   await page.getByTestId("nav-expand").click();
+});
 
-  // 没有等你: what waited is put away — the 小队 ended, the tasks archived; the running one is still in 在动.
-  const r621 = (await who("R6-21 · 小队数据三处小改"))!.sessionId;
-  for (const id of [r621, ap.id, second.id]) await studio.api("POST", `/api/sessions/${id}/interrupt`).catch(() => undefined);
-  await expect.poll(() => statusOf(ap.id), { timeout: 30_000 }).not.toBe("awaiting-approval");
-  await studio.api("PATCH", `/api/desk/squads/${squad.id}`, { end: true });
-  for (const id of [ap.taskId, failed.taskId, done.taskId, two.id]) await studio.api("POST", `/api/tasks/${id}/archive`);
-  await expect(nav.getByTestId("nav-waiting-none")).toBeVisible({ timeout: 15_000 });
-  await screenshot(app, "studio", "sidebar-quiet", page);
-  await dark(page, () => screenshot(app, "studio", "sidebar-quiet-dark", page));
+test("左栏 A 版: 显示更多, hover actions, pin, rename and archive", async () => {
+  studio = await launchStudio({ home: "list" });
+  const { page } = studio;
+  const ws = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  for (let i = 1; i <= 7; i++) await studio.api("POST", "/api/tasks", { title: `项目任务 ${i}`, workspaceId: ws.id });
+  const nav = page.locator("nav.scope-nav");
+  const rows = nav.getByTestId("nav-task");
+  const more = nav.getByTestId("nav-project-more");
+  await expect(more).toHaveText("显示更多");
+  await expect(rows).toHaveCount(5);
+  await more.click();
+  await expect(rows).toHaveCount(7);
+  const first = rows.filter({ hasText: "项目任务 1" });
+  await first.hover();
+  await first.locator("..").getByTestId("nav-more").click();
+  await expect(page.getByRole("menuitem", { name: "复制编号" })).toBeVisible();
+  await screenshot(studio.app, "studio", "sidebar-r638-menu", page);
+  await page.getByTestId("nav-task-pin").click();
+  await expect(nav.getByTestId("nav-pinned-rows")).toContainText("项目任务 1");
+  await expect(rows).toHaveCount(7);
+  await first.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "重命名" }).click();
+  const field = nav.getByRole("textbox", { name: "任务名" });
+  await field.fill("新名字");
+  await field.press("Enter");
+  const renamed = rows.filter({ hasText: "新名字" });
+  await renamed.click({ button: "right" });
+  await expect(page.getByTestId("nav-task-pin")).toHaveText("取消置顶");
+  await page.getByTestId("nav-task-pin").click();
+  await expect(nav.getByTestId("nav-pinned-rows")).toHaveCount(0);
+  await renamed.hover();
+  await renamed.locator("..").getByTestId("nav-archive").click();
+  await page.getByTestId("nav-archive-confirm").getByTestId("confirm-action").click();
+  await expect(renamed).toHaveCount(0);
+  await expect(rows).toHaveCount(6);
 });

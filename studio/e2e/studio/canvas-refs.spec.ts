@@ -96,6 +96,7 @@ test("canvas: tasks from the canvas are always on it, others only when asked; th
   const cards = page.getByTestId("canvas-card");
 
   // From the board, with the topic picked: "显示在画布上" is offered, off by default.
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-显示").click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await expect(page.getByTestId("draft-on-canvas")).not.toBeChecked();
@@ -156,6 +157,7 @@ test("canvas: reference cards point at other topics' tasks, show their live stat
   const canvas = () => studio!.api<CanvasDoc>("GET", `/api/topics/${here.id}/canvas`);
   const refs = page.getByTestId("canvas-ref");
 
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-甲专题").click();
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await page.getByRole("button", { name: "复位" }).click();
@@ -197,11 +199,16 @@ test("canvas: reference cards point at other topics' tasks, show their live stat
 
   // Dragged out of the group; the status follows the task live.
   const refNode = (await refs.filter({ hasText: "乙的任务" }).getAttribute("data-node-id"))!;
+  // The detail panel may cover the first card on a narrow canvas. Dismiss it and use the group's actual edge.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("canvas-detail")).toHaveCount(0);
+  const bounds = (await page.getByTestId("canvas-group").boundingBox())!;
   const box = (await refs.filter({ hasText: "乙的任务" }).boundingBox())!;
-  await page.mouse.move(box.x + 40, box.y + 20);
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(box.x + 40, box.y + 160, { steps: 4 });
-  await page.mouse.move(box.x + 40, box.y + 300, { steps: 4 });
+  await page.mouse.move(x, bounds.y - 24, { steps: 8 });
   await page.mouse.up();
   await expect.poll(async () => (await canvas()).nodes.find((n) => n.id === refNode)?.groupId).toBeNull();
   await expect(refs.filter({ hasText: "乙的任务" })).not.toContainText("运行中", { timeout: 60_000 });

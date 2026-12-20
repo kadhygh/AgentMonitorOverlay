@@ -1,4 +1,5 @@
 // AMO Studio — e2e of who a message in a 领队's conversation is from (R5-8, 2026-12-09).
+import { openSquad } from "../support/nav.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,7 +58,7 @@ test("领队的对话: whose a 队员's message is, and the card an answer was t
   const { s, squad, lead, idle, tool, member, texts } = await withSquad();
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const r1 = await member("R1 · 列表的筛选", "先看看");
   const r2 = await member("R2 · 旧数据迁移", "先看看");

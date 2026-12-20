@@ -34,11 +34,13 @@ test("projects and topics are archived from the left column; 数据管理 restor
   await expect(page.getByTestId("task-card").filter({ hasText: "掉落表" })).toHaveCount(0);
 
   // 归档专题 from the topic's.
+  await page.getByTestId("nav-topics").click();
   await nav.getByTestId("scope-topic-数值").click({ button: "right" });
   await page.getByTestId("archive-topic").click();
   await page.getByTestId("archive-scope-confirm").getByTestId("confirm-action").click();
   await expect(nav.getByTestId("scope-topic-数值")).toHaveCount(0);
 
+  await page.keyboard.press("Escape");
   // 设置 → 数据管理 lists both, newest first.
   await page.getByRole("button", { name: "设置" }).click();
   const dialog = page.getByRole("dialog", { name: "设置" });
@@ -53,7 +55,6 @@ test("projects and topics are archived from the left column; 数据管理 restor
   await rows.filter({ hasText: "数值" }).getByTestId("data-restore").click();
   await expect(dialog.getByTestId("data-message")).toContainText("已恢复专题「数值」");
   await expect(rows).toHaveCount(1);
-  await expect(nav.getByTestId("scope-topic-数值")).toBeVisible();
 
   // Delete the project for good: the confirmation says what goes with it.
   await rows.filter({ hasText: "alpha" }).getByTestId("data-delete").click();
@@ -66,6 +67,9 @@ test("projects and topics are archived from the left column; 数据管理 restor
   await expect(dialog.getByTestId("data-message")).toContainText("已彻底删除项目「alpha」");
   await expect(dialog.getByTestId("data-empty")).toBeVisible();
 
+  await page.keyboard.press("Escape");
+  await page.getByTestId("nav-topics").click();
+  await expect(nav.getByTestId("scope-topic-数值")).toBeVisible();
   const state = await studio.api<StateSnapshot>("GET", "/api/state");
   expect(state.workspaces.some((w) => w.id === alpha.id)).toBe(false);
   expect(state.tasks.map((t) => t.title)).toEqual(["专题里的任务"]);

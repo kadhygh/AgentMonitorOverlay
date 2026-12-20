@@ -4,9 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Session, StateSnapshot, StudioSettings, Task, Workspace } from "@amo-studio/protocol";
 import { launchStudio, screenshot, type Studio } from "../support/studio.js";
 
-// A task waiting for an approval: in 最近's 等你, in Focus and in the top bar's 需要你. 不打扰 from the session bar's 关注
-// takes it out of all three, folds it into one line under 最近 and marks its row under the project; a right-click there
-// brings it back.
+// The task keeps its place when muted. Its mark, Focus and 需要你 change together.
 
 let studio: Studio | undefined;
 
@@ -30,7 +28,7 @@ const dark = async (page: Page, shoot: () => Promise<unknown>) => {
   await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 };
 
-test("关注: 不打扰 leaves 最近, Focus and 需要你, stays under its project; 追踪 and the old localStorage move over", async () => {
+test("关注: 不打扰 leaves Focus and 需要你, stays under its project; 追踪 and the old localStorage move over", async () => {
   test.setTimeout(180_000);
   // An older Studio's 追踪 and 我也关心 in localStorage are moved to the Host once (the ids are made up: dropped, but written).
   studio = await launchStudio({ home: "list" });
@@ -43,8 +41,8 @@ test("关注: 不打扰 leaves 最近, Focus and 需要你, stays under its proj
 
   const { task, session } = await studio.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "掉落表校验", workspaceId: ws.id, firstSession: { profileId: "codex-mock", text: "[[shell: cmd /c echo quiet-approval]]" } });
   await expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === session.id)?.status, { timeout: 30_000 }).toBe("awaiting-approval");
-  const waitingRow = nav.locator(`[data-testid="nav-waiting"][data-session-id="${session.id}"]`);
-  await expect(waitingRow).toBeVisible({ timeout: 15_000 });
+  const waitingRow = nav.locator(`[data-testid="nav-task"][data-task-id="${task.id}"]`);
+  await expect(waitingRow).toContainText("待批准", { timeout: 15_000 });
   await expect(focus.getByTestId("focus-entry")).toContainText("待批准");
   await expect(page.getByTestId("needs-you")).toBeVisible();
 
@@ -60,35 +58,30 @@ test("关注: 不打扰 leaves 最近, Focus and 需要你, stays under its proj
   await expect(button).toHaveText("不打扰");
   await expect.poll(async () => (await settings()).attention).toEqual({ [task.id]: "quiet" });
 
-  // Gone from 等你, Focus and 需要你; one line under 最近 says so; its row under the project stays, marked.
-  await expect(waitingRow).toHaveCount(0);
-  await expect(nav.getByTestId("nav-waiting-none")).toBeVisible();
+  await expect(waitingRow).not.toContainText("待批准");
+  await expect(waitingRow.getByTestId("quiet-mark")).toBeVisible();
   await expect(focus.getByTestId("focus-entry")).toHaveCount(0);
   await expect(focus.getByTestId("focus-needs")).toHaveText("没有待处理");
   await expect(page.getByTestId("needs-you")).toHaveCount(0);
-  const line = nav.getByTestId("nav-hidden-more");
-  await expect(line).toHaveText("不打扰 1 件 · 1 件在等你 ▸");
-  await expect(nav.locator(`[data-testid="nav-session"][data-session-id="${session.id}"]`).getByTestId("quiet-mark")).toBeVisible();
-  await line.click();
-  const hidden = nav.locator(`[data-testid="nav-hidden"][data-session-id="${session.id}"]`);
-  await expect(hidden).toBeVisible();
+  await expect(nav.getByTestId("nav-hidden-more")).toHaveCount(0);
   await screenshot(app, "studio", "R6-37-quiet-sidebar", page);
   await dark(page, () => screenshot(app, "studio", "R6-37-quiet-sidebar-dark", page));
 
   // A right-click on a row: the same menu; 正常 brings it back everywhere.
-  await hidden.click({ button: "right" });
+  await waitingRow.click({ button: "right" });
   await expect(page.getByTestId("attention-quiet")).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("attention-normal").click();
-  await expect(waitingRow).toBeVisible();
+  await expect(waitingRow).toContainText("待批准");
   await expect(focus.getByTestId("focus-entry")).toContainText("待批准");
-  await expect(line).toHaveCount(0);
+  await expect(waitingRow.getByTestId("quiet-mark")).toHaveCount(0);
   await expect(button).toHaveText("关注");
 
-  // 追踪 from the left column: on top in Focus, ◎ on its row.
+  // 追踪 from the left column: on top in Focus and the left column.
   await waitingRow.click({ button: "right" });
   await page.getByTestId("attention-track").click();
   await expect(focus.getByTestId("focus-pinned")).toContainText("掉落表校验");
-  await expect(waitingRow.getByTestId("squad-tracked")).toBeVisible();
+  await expect(nav.getByTestId("nav-pinned-rows")).toContainText("掉落表校验");
+  await expect(waitingRow).toHaveCount(1);
   await expect(button).toHaveText("追踪中");
   await expect.poll(async () => (await settings()).attention).toEqual({ [task.id]: "track" });
 });
@@ -112,7 +105,7 @@ test("关注: an older Studio's 追踪 and 我也关心 (localStorage) move to t
   // Once: what localStorage says later is not read again.
   await page.evaluate((y) => localStorage.setItem("amo.focusPinned", JSON.stringify([y])), b.id);
   await page.reload();
-  await expect(page.getByTestId("nav-recent")).toBeVisible();
+  await expect(page.getByTestId("nav-pinned-rows")).toBeVisible();
   await page.waitForTimeout(1500);
   expect(await attention()).toEqual({ [a.id]: "track", [b.id]: "also" });
 });

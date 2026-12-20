@@ -17,10 +17,11 @@ test("pin, fold and scroll the left column; open the usage footer", async () => 
   const { page } = studio;
   for (const name of ["alpha", "beta"]) await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace(name) });
   for (let i = 1; i <= 24; i++) await studio.api<Topic>("POST", "/api/topics", { title: `专题 ${String(i).padStart(2, "0")}` });
+  await page.getByTestId("nav-topics").click();
   await expect(page.locator('[data-testid^="scope-topic-"]')).toHaveCount(24);
 
   // Long lists scroll inside the middle area; the footer stays put.
-  const scroller = page.locator(".nav-scroll");
+  const scroller = page.locator(".sb-topic-list");
   expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await expect(page.getByTestId("host-status")).toBeInViewport();
 
@@ -36,6 +37,7 @@ test("pin, fold and scroll the left column; open the usage footer", async () => 
   await expect(page.getByRole("button", { name: "还有 23 个专题" })).toBeVisible();
   await screenshot(studio.app, "stage-10", "S10-nav-pins", page);
 
+  await page.keyboard.press("Escape");
   // The pin carries over to the new-task page's topic row (2026-10-29: no more #): pinned first, the rest behind 更多…,
   // where it heads 置顶.
   await page.getByRole("button", { name: "+ 新任务" }).click();
@@ -108,10 +110,12 @@ test("a reload comes back where the workbench was left: the task and its session
   await expect(page.locator('[data-testid="session-row"][aria-current="true"]')).toContainText("第二个");
 
   // The topic's canvas, in that topic's scope.
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId(`scope-topic-${topic.title}`).click();
   await page.getByRole("button", { name: "画布", exact: true }).click();
   await expect(page.getByRole("button", { name: "画布", exact: true })).toHaveAttribute("aria-current", "page");
   await page.reload();
   await expect(page.getByRole("button", { name: "画布", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("nav-topics").click();
   await expect(page.getByTestId(`scope-topic-${topic.title}`)).toHaveAttribute("aria-current", "true");
 });

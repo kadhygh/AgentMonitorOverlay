@@ -1,4 +1,5 @@
 // AMO Studio — e2e of the 小队界面 (R4-2, 2026-12-07, plans/squad-view.md 第 3 批).
+import { openSquad } from "../support/nav.js";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -98,10 +99,12 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
 
   // The left column and the page: 3 want the person (批准, 提问, 卡住), over the tree.
   const navRow = page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`);
-  // R6-32: the row counts by mark — ◆ 2 (批准, 提问), ! 1 (卡住); the 3 wanting the person read out for screen readers.
+  // One dot for each member, excluding the fork and subagent.
   await expect(navRow.getByTestId("nav-squad-needs")).toHaveText("3 个会话要你处理", { timeout: 15_000 });
-  await expect(navRow.getByTestId("nav-tally")).toContainText("◆2");
-  await expect(navRow.getByTestId("nav-tally")).toContainText("!1");
+  const dots = navRow.getByTestId("nav-squad-dots").locator("i");
+  await expect(dots).toHaveCount(12);
+  await expect(dots.filter({ hasText: "◆" })).toHaveCount(2);
+  await expect(dots.filter({ hasText: "!" })).toHaveCount(1);
   await expect(page.getByTestId("needs-you")).toHaveText("需要你 3");
   const needs = squadPage.getByTestId("squad-need");
   await expect(needs).toHaveCount(3);
@@ -219,7 +222,7 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   await ask.getByRole("radio", { name: /列表/ }).first().click();
   await ask.getByRole("button", { name: "提交", exact: true }).click();
   await expect(needs).toHaveCount(0, { timeout: 15_000 });
-  // 搜索 is the left column's 快速找 while it is open (R6-32).
+  // Ctrl K also finds squad members by name in the search dialog.
   await page.keyboard.press("Control+k");
   await page.getByTestId("nav-find").fill("R7 的会话");
   await page.getByTestId("nav-find-row").first().click();
@@ -272,7 +275,7 @@ test("小队改名 (R4-6): in its page's head and from the left column's menu; e
   await expect(fb.getByTestId("focus-decision")).toContainText("小队「AMO 维护」的领队");
 
   // The head: Esc and an empty name change nothing, Enter saves.
-  await nav(squad.id).click();
+  await openSquad(page, squad.id);
   for (const [text, key] of [["不要这个", "Escape"], ["  ", "Enter"]] as const) {
     await title.getByRole("button").click();
     await field.fill(text);
@@ -348,7 +351,7 @@ test("小队加到专题 (R5-10): picked on its page, its card on the topic's ca
   const squadCards = async () => (await studio!.api<CanvasDoc>("GET", `/api/topics/${topic.id}/canvas`)).nodes.filter((n) => n.kind === "squad");
 
   // On its page: 加到专题… lists the live topics; picked, the head says where it is.
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  await openSquad(page, squad.id);
   const button = page.getByTestId("squad-topic");
   await expect(button).toHaveText("加到专题…");
   await button.click();
@@ -391,7 +394,7 @@ test("小队加到专题 (R5-10): picked on its page, its card on the topic's ca
   await expect(card).toHaveCount(0);
   await expect.poll(squadTopic).toBeUndefined();
   expect(await squadCards()).toEqual([]);
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click();
+  await openSquad(page, squad.id);
   await expect(button).toHaveText("加到专题…");
 });
 
@@ -407,7 +410,7 @@ test("小队背景 (R5-27): seen and changed on its page, 人定的 one a line; 
   expect(squad.background).toBe("日常的 AMO 维护，主要是 bug 修复和新功能开发");
   const view = async () => (await studio!.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!;
 
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  await openSquad(page, squad.id);
   const button = page.getByTestId("squad-background");
   await expect(button).toHaveText("背景");
   await expect(button).toHaveAttribute("title", /日常的 AMO 维护/);
@@ -453,7 +456,7 @@ test("小队里的 @ (R6-8): the 领队's composer sets up a 队员 (派队员�
   expect(lead.taskId).toBeNull();
   const items = async (id: string) => (await studio!.api<Array<{ type: string; text?: string }>>("GET", `/api/sessions/${id}/items`)).filter((i) => i.type === "user");
   const idle = (id: string) => expect.poll(async () => (await studio!.api<StateSnapshot>("GET", "/api/state")).sessions.find((s) => s.id === id)!.status, { timeout: 30_000 }).toBe("idle");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).click({ timeout: 30_000 });
+  await openSquad(page, squad.id);
   const squadPage = page.getByTestId("squad-page");
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   await idle(lead.id);
@@ -502,7 +505,7 @@ test("小队里的 @ (R6-8): the 领队's composer sets up a 队员 (派队员�
   await expect(suggest.getByRole("option", { name: /派队员…/ })).toHaveCount(0);
 });
 
-test("左栏的顺序 (R6-32): 最近、小队、项目、专题, not to be moved; 专题 only while there are some", async () => {
+test("左栏的顺序 (R6-38): 小队、项目 stay put, 专题 is always a shortcut", async () => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
@@ -510,15 +513,14 @@ test("左栏的顺序 (R6-32): 最近、小队、项目、专题, not to be move
   const alpha = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
   const sections = page.locator(".nav-scroll > .nav-section-box");
   const order = () => sections.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
-  // No topic: no 专题 block, only a quiet 「+ 新专题」; without 工作台 no 小队 block.
-  await expect.poll(order).toEqual(["最近", "项目"]);
-  await expect(page.getByTestId("new-topic")).toBeVisible();
+  await expect.poll(order).toEqual(["项目"]);
+  await expect(page.getByTestId("nav-topics")).toBeVisible();
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表" });
-  await expect.poll(order).toEqual(["最近", "项目", "专题"]);
+  await expect.poll(order).toEqual(["项目"]);
   await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
   await studio.api<DeskInfo>("POST", "/api/desk/setup");
   await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "你好" } });
-  await expect.poll(order, { timeout: 30_000 }).toEqual(["最近", "小队", "项目", "专题"]);
+  await expect.poll(order, { timeout: 30_000 }).toEqual(["小队", "项目"]);
   // Nothing to drag, and 设置 → 任务 has no order to set any more.
   await expect(page.locator('.nav-head[draggable="true"]')).toHaveCount(0);
   await page.getByRole("button", { name: "设置", exact: true }).click();
@@ -527,5 +529,5 @@ test("左栏的顺序 (R6-32): 最近、小队、项目、专题, not to be move
   await expect(page.getByTestId("nav-sections-settings")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await studio.api("POST", `/api/topics/${topic.id}/archive`);
-  await expect.poll(order).toEqual(["最近", "小队", "项目"]);
+  await expect.poll(order).toEqual(["小队", "项目"]);
 });

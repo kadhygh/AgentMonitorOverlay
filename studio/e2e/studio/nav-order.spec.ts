@@ -20,9 +20,11 @@ test("sidebar projects and topics reorder by dragging and retain their order aft
   const projectNames = projectsSection.locator(".nav-row .name");
   const topicNames = topicsSection.locator(".nav-row .name");
   await expect(projectNames).toHaveCount(3);
+  await page.getByTestId("nav-topics").click();
   await expect(topicNames).toHaveCount(3);
   const initialProjects = await projectNames.allTextContents();
   const initialTopics = await topicNames.allTextContents();
+  await page.keyboard.press("Escape");
   const projectRow = (name: string) => nav.getByTestId(`scope-ws-${name}`);
   const topicRow = (name: string) => nav.getByTestId(`scope-topic-${name}`);
 
@@ -33,22 +35,22 @@ test("sidebar projects and topics reorder by dragging and retain their order aft
   await expect(projectNames).toHaveText(initialProjects);
   await projectRow(initialProjects[1]!).dragTo(projectRow(initialProjects[0]!), { targetPosition: { x: 30, y: 4 } });
   const expectedProjects = [initialProjects[1]!, initialProjects[0]!, initialProjects[2]!];
+  await page.getByTestId("nav-topics").click();
   await topicRow(initialTopics[2]!).dragTo(topicRow(initialTopics[0]!), { targetPosition: { x: 30, y: 4 } });
   const expectedTopics = [initialTopics[2]!, initialTopics[0]!, initialTopics[1]!];
   await expect(projectNames).toHaveText(expectedProjects);
   await expect(topicNames).toHaveText(expectedTopics);
   await expect(nav.getByTestId("scope-all")).toHaveAttribute("aria-current", "true");
 
-  // A project dropped on a topic is not reassigned and does not alter either order.
-  await projectRow(expectedProjects[0]!).dragTo(topicRow(expectedTopics[0]!));
+  // Projects stay in the column and cannot be dragged into the topic picker.
+  await page.keyboard.press("Escape");
+  await expect(topicNames).toHaveCount(0);
   await expect(projectNames).toHaveText(expectedProjects);
-  await expect(topicNames).toHaveText(expectedTopics);
-
-  // The sections themselves stay put (R6-32, the user 12-18: 最近 → 小队 → 项目 → 专题): a head dragged does nothing.
-  const sections = () => nav.locator(".nav-scroll > .nav-section-box").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
-  await topicsSection.locator(".nav-head").dragTo(projectsSection.locator(".nav-head"));
-  expect(await sections()).toEqual(["最近", "项目", "专题"]);
+  const sections = nav.locator(".nav-scroll > .nav-section-box");
+  await expect(sections).toHaveCount(1);
+  await expect(sections).toHaveAttribute("aria-label", "项目");
   await page.reload();
+  await page.getByTestId("nav-topics").click();
   await expect(projectNames).toHaveText(expectedProjects);
   await expect(topicNames).toHaveText(expectedTopics);
 
@@ -69,6 +71,7 @@ test("sidebar projects and topics reorder by dragging and retain their order aft
   studio = await launchStudio({ root, env: { AMO_STUDIO_PORT: port } });
   const reopened = studio.page.getByRole("navigation", { name: "范围", exact: true });
   await expect(reopened.locator('[data-testid^="scope-ws-"] .name')).toHaveText(expectedProjects);
+  await reopened.getByTestId("nav-topics").click();
   await expect(reopened.locator('[data-testid^="scope-topic-"] .name')).toHaveText([...expectedTopics, "new topic"]);
 });
 

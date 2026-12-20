@@ -157,6 +157,7 @@ test("编辑专题 from the left column's right-click menu: name and a note agen
   studio = await launchStudio();
   const { page, app } = studio;
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "数值" });
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId(`scope-topic-数值`).click({ button: "right" });
   await page.getByTestId("edit-topic-item").click();
   const dialog = page.getByTestId("edit-topic");

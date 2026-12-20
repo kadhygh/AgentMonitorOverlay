@@ -1,4 +1,5 @@
 // AMO Studio — e2e of 领队对话分流 (R4-14, 2026-12-08, plans/done/lead-talk.md).
+import { openSquad } from "../support/nav.js";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -94,7 +95,7 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   const { s, squad, lead, idle, who, send, items, texts, tool, member } = await withSquad();
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   // Nothing asked: nothing there.
   const dock = squadPage.getByTestId("lead-dock");
@@ -182,7 +183,7 @@ test("领队输入框上面: its questions and its 队员's as cards answered in
   await dock.getByTestId("lead-asks-fold").click();
   await expect(asks).toHaveCount(0);
   await page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(dock.getByTestId("lead-asks-fold")).toContainText("R3 · 导入器重试");
   await expect(asks).toHaveCount(0);
   await dock.getByTestId("lead-asks-fold").click();
@@ -232,7 +233,7 @@ test("小队动态: what a 队员 sends and the 领队's reply to it leave the c
   const { s, squad, lead, idle, send, texts, tool, member } = await withSquad();
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const thread = squadPage.getByTestId("thread");
   const feed = squadPage.getByTestId("lead-feed");
@@ -339,7 +340,7 @@ test("领队告诉你 and 小结: a card per 事项 in the chat, what was done w
   };
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
-  const toSquad = () => page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  const toSquad = () => openSquad(page, squad.id);
   const toList = () => page.getByRole("navigation", { name: "视图" }).getByRole("button", { name: "列表" }).click();
   await toSquad();
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
@@ -434,7 +435,7 @@ test("知会 (R4-23): over the 队员's and the 领队's composer and in Focus, 
   const { s, squad, lead, idle, texts, items, tool, member } = await withSquad();
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const r1 = await member("R1 · 列表的筛选", "先看看");
   const notices = squadPage.getByTestId("notices");
@@ -513,7 +514,7 @@ test("侧栏 (R4-28): the 批注 of the session picked, sent ones too; one in a 
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
   const row = (id: string) => squadPage.locator(`[data-testid="squad-row"][data-session="${id}"]`);
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   const thread = squadPage.getByTestId("thread");
   await expect(thread.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const r1 = await member("R1 · 列表的筛选", "先看看列表的代码");
@@ -641,7 +642,7 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   const { page, app } = s;
   const squadPage = page.getByTestId("squad-page");
   const row = (id: string) => squadPage.locator(`[data-testid="squad-row"][data-session="${id}"]`);
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const r1 = await member("R1 · 列表的筛选", "先看看列表的代码");
   const r2 = await member("R2 · 旧数据迁移", "先看看");
@@ -665,7 +666,7 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   await expect(track).toHaveText("追踪中");
   await expect.poll(order).toEqual([lead.id, r1, r2]);
   await expect(row(r1).getByTestId("squad-tracked")).toBeVisible();
-  await expect(page.getByTestId("nav-squads").getByTestId("squad-tracked")).toHaveCount(1);
+  await expect(page.getByTestId("nav-squad-dots")).toHaveAttribute("title", /R1 · 列表的筛选.*追踪中/);
   await expect(tracked(r1)).toContainText("R1 · 列表的筛选", { timeout: 15_000 });
   await expect(tracked(r1)).toContainText("小队「AMO 维护」");
   await expect(tracked(r1).getByTestId("focus-snippet")).toContainText("MOCK");
@@ -765,7 +766,7 @@ test("the task page's bar on the 小队页 (R4-32): rename, Review, 书签, 终�
   const long = Array.from({ length: 120 }, (_, i) => `第${i}句话用来把对话撑长。`).join("");
   const r1 = await member("R1 · 列表的筛选", long, { model: "Mock Claude" });
   await idle(r1);
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   const bar = squadPage.getByTestId("thread-head");
   const menu = page.getByTestId("session-menu");
   const more = () => bar.getByTestId("session-more").click();
@@ -885,7 +886,7 @@ test("领队告诉你 opens what it names (R5-20): its 队员 by id under their 
   // Whole: a short one may be all digits now and then.
   const sha = git("rev-parse", "HEAD");
   const squadPage = page.getByTestId("squad-page");
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   await expect(squadPage.getByTestId("msg-agent").last()).toContainText("MOCK", { timeout: 60_000 });
   const r1 = await member("R1 · 列表的筛选", "先看看");
   await idle(lead.id);

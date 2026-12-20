@@ -73,6 +73,7 @@ test("files a task into 待办 in the topic in scope, without starting a session
   const { page } = studio;
   const [, beta] = await registerWorkspaces(studio, ["alpha", "beta"]);
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表重构" });
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-掉落表重构").click();
   await page.getByRole("button", { name: "+ 新任务" }).click();
   await expect(page.getByRole("group", { name: "专题" }).getByRole("button", { name: "掉落表重构" })).toHaveAttribute("aria-pressed", "true");
@@ -197,6 +198,7 @@ test("编辑专题 sets its 常用项目, which the new-task page then picks wit
   const { page } = studio;
   const [, beta] = await registerWorkspaces(studio, ["alpha", "beta"]);
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "数值" });
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-数值").click({ button: "right" });
   await page.getByTestId("edit-topic-item").click();
   const dialog = page.getByTestId("edit-topic");

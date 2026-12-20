@@ -1,6 +1,6 @@
 # 左栏改版：最近、小队、项目一眼看到在哪、什么状态（R6-32，2026-12-18）
 
-> 状态：进行中。第一版在分支 `studio/r6-32-sidebar`，截图给用户看过、点头后再合进 master。设计稿（只读，画的是新 AMO 的左栏，照「改后」那一栏映射到这个 Studio）：`G:/PROJECT/amo-studio/out/design/R6-32-sidebar/compare.html`。
+> 状态：被取代。2026-12-21 起左栏按 [R6-38 A 版](done/sidebar-codex.md) 实现。以下保留 R6-32 的原设计。
 
 ## 用户的问题（12-18 原话）
 

@@ -1,3 +1,4 @@
+import { openSquad } from "../support/nav.js";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -182,7 +183,7 @@ test("小队页 (R4-32): a 队员 asks someone through 中转 and is sent a 留�
   await say(r1, `[[mcp: amo_tools ${JSON.stringify({ call: "team_ask", args: ask })}]]`);
 
   // Over the 领队's composer: who waits and with what; among 「要你做的」, the left column's count and 「需要你」.
-  await page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`).getByText("AMO 维护").first().click();
+  await openSquad(page, squad.id);
   const squadPage = page.getByTestId("squad-page");
   const row = squadPage.getByTestId("lead-dock").locator('[data-wait="relay"]');
   await expect(row).toContainText("R1 · 背包扩容", { timeout: 60_000 });

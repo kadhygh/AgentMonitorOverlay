@@ -50,6 +50,7 @@ test("registers a sandbox workspace and shows tasks on the board", async () => {
 
   // Scope filter: a topic holds only its own tasks.
   const topic = await studio.api<Topic>("POST", "/api/topics", { title: "掉落表重构" });
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-掉落表重构").click();
   await expect(page.getByTestId("task-card")).toHaveCount(0);
   await studio.api("PATCH", `/api/tasks/${quiet.task.id}`, { topicId: topic.id });
@@ -71,6 +72,7 @@ test("registers a sandbox workspace and shows tasks on the board", async () => {
   await expect(page.getByTestId("column-doing").getByTestId("card-where")).toHaveText("未归专题›alpha");
   await screenshot(studio.app, "stage-18", "S18-board-where", page);
   // A topic's own board names neither its topic nor offers the toggle.
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("scope-topic-掉落表重构").click();
   await expect(page.getByTestId("board-group-topics")).toHaveCount(0);
   await expect(page.getByTestId("card-where")).toHaveText("alpha");

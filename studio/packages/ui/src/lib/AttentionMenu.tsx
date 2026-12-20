@@ -14,9 +14,9 @@ export interface AttentionControl {
 }
 
 const AT: Record<"track" | "normal" | "quiet", { label: string; hint(what: string): string }> = {
-  track: { label: "追踪", hint: (what) => `${what}放在 Focus 最上面，左栏「在动」排在最前` },
+  track: { label: "追踪", hint: (what) => `${what}放在 Focus 最上面${what === "这个任务" ? "，也放在左栏「置顶」" : ""}` },
   normal: { label: "正常", hint: () => "照常提醒" },
-  quiet: { label: "不打扰", hint: () => "不进左栏「最近」、Focus 和「需要你」，查看包和 Review 不弹窗；项目下那一行照常在" },
+  quiet: { label: "不打扰", hint: () => "左栏不提醒，不进 Focus 和「需要你」，查看包和 Review 不弹窗" },
 };
 
 /** The items, for a menu of their own or among others'. `onDone` closes what they are in. */
@@ -73,7 +73,7 @@ export function AttentionMenu({ at, control, what, onClose }: { at: { x: number;
 }
 
 /** 不打扰: a bell struck through. */
-export function QuietMark({ title = "不打扰：不进最近和 Focus" }: { title?: string }) {
+export function QuietMark({ title = "不打扰：左栏不提醒，不进 Focus" }: { title?: string }) {
   return (
     <svg className="quiet-mark" viewBox="0 0 16 16" width="12" height="12" role="img" aria-label="不打扰" data-testid="quiet-mark">
       <title>{title}</title>
@@ -92,7 +92,7 @@ export function AttentionButton({ control, what }: { control: AttentionControl; 
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const { level } = control;
   const label = level === "track" ? "追踪中" : level === "quiet" ? "不打扰" : "关注";
-  const title = level === "track" ? `追踪中：${what}置顶在 Focus 最上面。点开改关注` : level === "quiet" ? "不打扰：不进左栏「最近」、Focus 和「需要你」。点开改关注" : `关注：追踪（把${what}置顶在 Focus 最上面）、正常、不打扰`;
+  const title = level === "track" ? `追踪中：${what}置顶在 Focus 最上面。点开改关注` : level === "quiet" ? "不打扰：左栏不提醒，不进 Focus 和「需要你」。点开改关注" : `关注：追踪（把${what}置顶在 Focus 最上面）、正常、不打扰`;
   return (
     <>
       <button

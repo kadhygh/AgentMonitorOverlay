@@ -109,7 +109,7 @@ export function useNow(on: boolean): Date {
   return now;
 }
 
-export function UsageFooter({ link, live }: { link: HostLink; live: boolean }) {
+export function UsageFooter({ link, live, settingsButton, foldButton }: { link: HostLink; live: boolean; settingsButton: ReactNode; foldButton: ReactNode }) {
   const [open, setOpen] = useState(() => readStored(OPEN_KEY) === "1");
   const [unfolded, setUnfolded] = useState<string[]>(() => {
     const v = readStoredJson(ACCOUNTS_KEY);
@@ -239,25 +239,31 @@ export function UsageFooter({ link, live }: { link: HostLink; live: boolean }) {
           </div>
         </div>
       )}
-      <button type="button" className="usage-toggle" aria-expanded={open} onClick={toggle} title={open ? "收起额度" : "展开额度：订阅用量和渠道余额"}>
-        <span className={live ? "dot live" : "dot"} aria-hidden="true" />
-        <span data-testid="host-status">{live ? "Host 运行中" : "Host 重新连接中…"}</span>
-        <span className="usage-peaks">
-          {shown.filter((u) => !u.account || u.account.current).map((u) => {
-            // What is left of the tightest window (2026-11-13, the user: 折叠后显示当前账号余量); every window in the tip.
-            const p = peak(u, u.windows, now);
-            const tip = [u.account ? `${u.label} · ${u.account.label}` : u.label, ...u.windows.map((w) => windowText(w, now))].join("\n");
-            return (
-              <span key={keyOf(u)} className={p !== null && p >= 80 ? "hot" : undefined} title={tip} data-testid="usage-peak">
-                {u.label} {p === null ? "—" : `${p >= 80 ? "! " : ""}${leftText(p)}`}
-              </span>
-            );
-          })}
-          {balances.map((p) => (
-            <BalancePeak key={p.id} link={link} profile={p} />
-          ))}
-        </span>
-      </button>
+      <div className="nav-bottom">
+        {settingsButton}
+        <button type="button" className="usage-toggle" aria-expanded={open} onClick={toggle} title={open ? "收起额度" : "展开额度：订阅用量和渠道余额"}>
+          <span className="usage-host" data-testid="host-status">
+            <span className={live ? "dot live" : "dot"} aria-hidden="true" />
+            {live ? "Host 运行中" : "Host 重新连接中…"}
+          </span>
+          <span className="usage-peaks">
+            {shown.filter((u) => !u.account || u.account.current).map((u) => {
+              // What is left of the tightest window (2026-11-13, the user: 折叠后显示当前账号余量); every window in the tip.
+              const p = peak(u, u.windows, now);
+              const tip = [u.account ? `${u.label} · ${u.account.label}` : u.label, ...u.windows.map((w) => windowText(w, now))].join("\n");
+              return (
+                <span key={keyOf(u)} className={p !== null && p >= 80 ? "hot" : undefined} title={tip} data-testid="usage-peak">
+                  {u.label} {p === null ? "—" : `${p >= 80 ? "! " : ""}${leftText(p)}`}
+                </span>
+              );
+            })}
+            {balances.map((p) => (
+              <BalancePeak key={p.id} link={link} profile={p} />
+            ))}
+          </span>
+        </button>
+        {foldButton}
+      </div>
     </div>
   );
 }

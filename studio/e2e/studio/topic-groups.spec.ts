@@ -17,6 +17,7 @@ test("topics go into groups from their menu or by dragging; a folded group shows
   const made: Topic[] = [];
   for (const title of ["画布", "中转", "Focus"]) made.push(await studio.api<Topic>("POST", "/api/topics", { title }));
   const nav = page.getByRole("navigation", { name: "范围", exact: true });
+  await page.getByTestId("nav-topics").click();
   const topics = nav.getByRole("region", { name: "专题", exact: true });
   const row = (title: string) => nav.getByTestId(`scope-topic-${title}`);
   const group = (name: string) => topics.getByRole("group", { name, exact: true });
@@ -67,6 +68,7 @@ test("topics go into groups from their menu or by dragging; a folded group shows
 
   // Kept by the Host, as topic groups only.
   await page.reload();
+  await page.getByTestId("nav-topics").click();
   await expect(nav.getByTestId("topic-group-Studio")).toBeVisible();
   const settings = await studio.api<{ topicGroups: Array<{ name: string; topicIds: string[] }>; projectGroups: unknown[] }>("GET", "/api/settings");
   expect(settings.topicGroups).toEqual([expect.objectContaining({ name: "Studio", topicIds: [made[0]!.id, made[1]!.id] })]);

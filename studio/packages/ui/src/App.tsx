@@ -453,7 +453,7 @@ export function App() {
           squadViews={views.some((d) => d.kind === "squad") ? state.squads : undefined}
           decisions={openDecisions}
           seen={seen}
-          currentSession={currentSession}
+          currentTask={shown.kind === "task" ? shown.taskId : null}
           onOpenSession={(id) => openSessionRef.current(id)}
           onOpenTask={(taskId) => setView({ kind: "task", taskId, nav: Date.now() })}
           onOpenHit={openFound}
@@ -468,9 +468,11 @@ export function App() {
             state.squads && views.some((d) => d.kind === "squad")
               ? {
                   current: squadInFront !== null,
-                  section: (folds) => (
+                  section: (folds, marks, view, attention) => (
                     <NavSquads
-                      link={link}
+                      attention={attention}
+                      view={view}
+                      marks={marks}
                       squads={state.squads ?? []}
                       sessions={state.sessions}
                       current={squadInFront}

@@ -1,36 +1,24 @@
-import type { ReactNode } from "react";
 import { useStoredIds } from "../lib/storedIds.js";
-import { MARK_WORD, shortAgo, type Mark, type Source, type Tally } from "./model.js";
+import { MARK_WORD, failed, shortAgo, tally, type Mark, type ProjectRow, type Source } from "./model.js";
 
-// 左栏 (R6-32) pieces several of its blocks draw: a row's mark, the counts at the end of a 小队's or a project's row, where
-// a row comes from, and which of them are open.
-
-const GLYPH: Record<Exclude<Mark, "run">, string> = { wait: "◆", bad: "!", done: "✓", queued: "◐", idle: "○" };
-
-/** Before a row's name (the user 12-18: 在跑转圈，◆ 等你，! 卡住或出错，✓ 做完，◐ 排着，○ 空闲 — not by colour alone). */
-export function StateMark({ mark, small = false }: { mark: Mark; small?: boolean }) {
+export function StateMark({ mark }: { mark: Mark }) {
+  if (mark === "idle") return null;
   return (
-    <span className={`sb-st sb-st-${mark}${small ? " small" : ""}`} title={MARK_WORD[mark]} role="img" aria-label={MARK_WORD[mark]} data-mark={mark}>
-      {mark === "run" ? <i className="sb-spin" aria-hidden="true" /> : GLYPH[mark]}
+    <span className={failed(mark) ? "sb-st sb-error" : "sb-st"} role="img" aria-label={MARK_WORD[mark]} data-mark={mark}>
+      {mark === "run" ? <i className="sb-spin" /> : mark === "done" ? <i className="sb-unread" /> : MARK_WORD[mark]}
     </span>
   );
 }
 
-/** 「⟳3 ◆1 !1 ✓1」 at the end of a row; `quiet` when there is nothing to count. */
-export function TallyView({ tally, quiet }: { tally: Tally; quiet?: ReactNode }) {
-  const words = [tally.run ? `${tally.run} 在跑` : "", tally.wait ? `${tally.wait} 等你` : "", tally.bad ? `${tally.bad} 卡住或出错` : "", tally.done ? `${tally.done} 做完待看` : ""].filter(Boolean).join("，");
-  if (!words) return quiet ? <span className="sb-sum quiet">{quiet}</span> : null;
+export function TallyView({ rows }: { rows: readonly ProjectRow[] }) {
+  const counts = tally(rows);
+  if (!counts.length) return null;
+  const words = counts.map(({ mark, count }) => `${count} ${MARK_WORD[mark]}`).join("，");
+  const first = counts.find((x) => x.mark !== "run");
   return (
     <span className="sb-sum" title={words} aria-label={words} data-testid="nav-tally">
-      {tally.run > 0 && (
-        <span className="r">
-          <i className="sb-spin small" aria-hidden="true" />
-          {tally.run}
-        </span>
-      )}
-      {tally.wait > 0 && <span className="w">◆{tally.wait}</span>}
-      {tally.bad > 0 && <span className="b">!{tally.bad}</span>}
-      {tally.done > 0 && <span className="k">✓{tally.done}</span>}
+      {counts.some((x) => x.mark === "run") && <i className="sb-spin" />}
+      {first && <span className={failed(first.mark) ? "sb-error" : undefined}>{first.count} {MARK_WORD[first.mark]}</span>}
     </span>
   );
 }
@@ -86,17 +74,16 @@ export function Chevron({ open, label, onClick, testId }: { open: boolean; label
 }
 
 /**
- * Which 小队, projects and task heads are open (the user 12-18): open by themselves while something in them runs, waits or
- * is stuck; once the person opened or closed one by hand, as they left it. Per machine.
+ * The first time, use the section's default. Remember manual changes on this computer.
  */
-export function useNavFolds(): { isOpen(id: string, busy: boolean): boolean; toggle(id: string, busy: boolean): void } {
+export function useNavFolds(): { isOpen(id: string, defaultOpen: boolean): boolean; toggle(id: string, defaultOpen: boolean): void } {
   const open = useStoredIds("amo.navOpen");
   const shut = useStoredIds("amo.navShut");
-  const isOpen = (id: string, busy: boolean) => (open.has(id) ? true : shut.has(id) ? false : busy);
+  const isOpen = (id: string, defaultOpen: boolean) => (open.has(id) ? true : shut.has(id) ? false : defaultOpen);
   return {
     isOpen,
-    toggle(id, busy) {
-      const [put, take] = isOpen(id, busy) ? [shut, open] : [open, shut];
+    toggle(id, defaultOpen) {
+      const [put, take] = isOpen(id, defaultOpen) ? [shut, open] : [open, shut];
       if (take.has(id)) take.toggle(id);
       if (!put.has(id)) put.toggle(id);
     },

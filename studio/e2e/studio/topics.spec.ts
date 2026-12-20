@@ -18,6 +18,7 @@ test("a topic gathers tasks from two projects on its own canvas, and a task can 
   for (const name of ["alpha", "beta"]) await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace(name) });
 
   // Make the topic in the left column; it becomes the scope.
+  await page.getByTestId("nav-topics").click();
   await page.getByTestId("new-topic").click();
   await page.getByLabel("专题名称").fill("掉落表重构");
   await page.getByRole("button", { name: "建立" }).click();
