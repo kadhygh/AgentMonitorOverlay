@@ -99,12 +99,10 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
 
   // The left column and the page: 3 want the person (批准, 提问, 卡住), over the tree.
   const navRow = page.locator(`[data-testid="nav-squad"][data-squad="${squad.id}"]`);
-  // One dot for each member, excluding the fork and subagent.
-  await expect(navRow.getByTestId("nav-squad-needs")).toHaveText("3 个会话要你处理", { timeout: 15_000 });
-  const dots = navRow.getByTestId("nav-squad-dots").locator("i");
-  await expect(dots).toHaveCount(12);
-  await expect(dots.filter({ hasText: "◆" })).toHaveCount(2);
-  await expect(dots.filter({ hasText: "!" })).toHaveCount(1);
+  // R6-39: the approval and question need decisions. The stop and unseen completions need review.
+  const counts = navRow.getByTestId("nav-squad-needs");
+  await expect(counts).toHaveAttribute("aria-label", /^2 待决策\s+[1-9]\d* 待审核$/, { timeout: 15_000 });
+  await expect(navRow.locator(".sb-spin")).toHaveCount(0);
   await expect(page.getByTestId("needs-you")).toHaveText("需要你 3");
   const needs = squadPage.getByTestId("squad-need");
   await expect(needs).toHaveCount(3);
@@ -209,9 +207,11 @@ test("小队界面: nothing of it with 工作台 off; on, the left column, the �
   // From Focus: the 小队's page, on that session. 知道了 takes it off the count everywhere.
   await fb.getByTestId("focus-squad-stuck").getByRole("button", { name: /R4/ }).click();
   await expect(squadPage.getByTestId("thread-head")).toContainText("R4 · 旧数据迁移");
+  const beforeAck = Number((await counts.getAttribute("aria-label"))!.match(/(\d+) 待审核/)![1]);
   await fb.getByTestId("focus-squad-ack").click();
   await expect(needs).toHaveCount(1);
-  await expect(navRow.getByTestId("nav-squad-needs")).toHaveText("1 个会话要你处理");
+  await expect(counts).toHaveAttribute("aria-label", /^1 待决策(?:\s+\d+ 待审核)?$/);
+  await expect.poll(async () => Number((await counts.getAttribute("aria-label"))?.match(/(\d+) 待审核/)?.[1] ?? 0)).toBe(beforeAck - 1);
   await expect(squadPage.locator('[data-testid="squad-row"][data-state="stuck"]')).toHaveCount(1);
 
   // 「需要你」 (only the 小队 waits) and 搜索 open it there too; the question is answered there.

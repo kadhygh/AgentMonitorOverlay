@@ -8,7 +8,7 @@ import { useStuckAcks } from "./ack.js";
 import { lookOf, personName, squadNow } from "./model.js";
 import { SQUAD_NAME_MAX } from "./parts.js";
 import { NameField } from "../task/EditableName.js";
-import { failed, MARK_WORD, squadRow, waiting, type Marks } from "../sidebar/model.js";
+import { leadTitle, MARK_WORD, squadRow, waiting, type Marks } from "../sidebar/model.js";
 import { Chevron, SquadIcon, StateMark } from "../sidebar/parts.js";
 
 const FOLD_KEY = "amo.navSquadsFolded";
@@ -64,12 +64,12 @@ export function NavSquads({ attention, view, marks, squads, sessions, current, c
       </div>
       {shown.map((r) => {
         const n = r.now;
-        const { lead, members, needs } = r;
+        const { lead, members, needs, decisions, reviews, running } = r;
+        const counts = [decisions && `${decisions} 待决策`, reviews && `${reviews} 待审核`].filter(Boolean).join("  ");
         const key = `q:${n.squad.id}`;
         const open = isOpen(key, false);
         const flip = () => toggle(key, false);
-        const leadName = lead && personName(lead.x.p).main;
-        const title = `领队 · ${leadName && leadName !== "领队" ? leadName : n.squad.lead.title || n.squad.name}`;
+        const title = leadTitle(n.squad.name, lead ? personName(lead.x.p).main : n.squad.lead.title);
         const tip = members.map(({ x, mark, quiet, tracked }) => {
           const name = personName(x.p);
           const state = quiet ? "不打扰" : waiting(mark) && !x.wait ? MARK_WORD[mark] : lookOf(x).label;
@@ -87,7 +87,7 @@ export function NavSquads({ attention, view, marks, squads, sessions, current, c
               <Chevron open={open} label={`小队「${n.squad.name}」`} onClick={flip} testId="nav-squad-chev" />
               <button
                 type="button"
-                className="nav-row sb-grp"
+                className="nav-row sb-grp sb-squad-row"
                 aria-current={n.squad.id === current && !currentSession}
                 aria-expanded={open}
                 onClick={flip}
@@ -95,18 +95,17 @@ export function NavSquads({ attention, view, marks, squads, sessions, current, c
                   e.preventDefault();
                   setMenu({ id: n.squad.id, x: e.clientX, y: e.clientY });
                 }}
-                title={[n.squad.name, !open && lead && `领队 · ${lead.quiet ? "不打扰" : MARK_WORD[lead.mark]}`, tip].filter(Boolean).join("\n")}
+                title={[n.squad.name, counts, !open && lead && `领队 · ${lead.quiet ? "不打扰" : MARK_WORD[lead.mark]}`, tip].filter(Boolean).join("\n")}
                 data-testid="nav-squad"
                 data-squad={n.squad.id}
               >
                 <SquadIcon />
                 <span className="name">{n.squad.name}</span>
-                {needs > 0 && <span className="sb-sr" data-testid="nav-squad-needs">{needs} 个会话要你处理</span>}
-                {members.length > 0 && (
-                  <span className="sb-dots" title={tip} aria-label={tip} data-testid="nav-squad-dots">
-                    {members.map(({ x, mark }) => (
-                      <i key={x.p.sessionId} data-mark={mark} aria-hidden="true">{failed(mark) ? "!" : waiting(mark) ? "◆" : ""}</i>
-                    ))}
+                {running && <i className="sb-spin" role="img" aria-label="队里有人在跑" />}
+                {needs > 0 && (
+                  <span className="sb-sum" role="img" aria-label={counts} data-testid="nav-squad-needs">
+                    <span className="sb-counts">{counts}</span>
+                    {decisions > 0 && reviews > 0 && <span className="sb-total">{needs} 等你</span>}
                   </span>
                 )}
               </button>

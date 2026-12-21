@@ -32,13 +32,15 @@
 .nav-row.sb-grp .nav-kind { margin-right: 0; }
 .sb-under { display: flex; flex-direction: column; gap: 1px; padding-left: 23px; }
 
-.nav-row.sb-grp:has(.sb-dots) { height: auto; min-height: 30px; }
-.sb-dots { display: flex; align-items: center; justify-content: flex-end; gap: 3px; flex-wrap: wrap; max-width: 46%; }
-.sb-dots:has(i:nth-child(12)) { gap: 1px; }
-.sb-dots i { flex: none; display: grid; place-items: center; width: 7px; height: 10px; color: var(--attention); font: 700 9px/1 var(--font-ui); }
-.sb-dots i:empty::before { content: ""; width: 6px; height: 6px; box-sizing: border-box; border: 1px solid var(--text-faint); border-radius: 50%; }
-.sb-dots i[data-mark="run"]:empty::before { background: var(--primary); border-color: var(--primary); }
-.sb-dots i[data-mark="stuck"], .sb-dots i[data-mark="error"] { color: var(--error-text); font-size: 12px; }
+.sb-squad-row { container-type: inline-size; }
+.sb-squad-row .sb-spin { flex: none; }
+.sb-counts { white-space: pre; font-variant-numeric: tabular-nums; }
+.sb-total { display: none; }
+/* Leave space for the squad name even at the minimum column width. The tooltip always has the breakdown. */
+@container (max-width: 190px) {
+  .sb-counts:has(+ .sb-total) { display: none; }
+  .sb-total { display: inline; }
+}
 .sb-flat { display: flex; flex-direction: column; gap: 1px; }
 .sb-task { position: relative; min-width: 0; }
 .nav-row.sb-one { gap: 6px; justify-content: flex-start; }
@@ -93,4 +95,3 @@
 .sb-find-box input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; padding: 0; }
 .sb-find-box input::placeholder { color: var(--text-faint); }
 .sb-find-box input::-webkit-search-cancel-button { display: none; }
-.sb-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

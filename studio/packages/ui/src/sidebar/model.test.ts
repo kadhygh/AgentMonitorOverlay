@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { attentionView, type DecisionRequest, type Session, type SessionStatus, type SquadSession, type SquadState, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { squadNow } from "../squads/model.js";
-import { findIn, markOf, projectNow, sessionMarks, shortAgo, splitRows, squadRow, tally, type NavWorld } from "./model.js";
+import { findIn, leadTitle, markOf, projectNow, sessionMarks, shortAgo, splitRows, squadRow, tally, type NavWorld } from "./model.js";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -92,14 +92,49 @@ describe("projectNow", () => {
   });
 });
 
-it("keeps only the lead as a row, one dot per member, even idle and automatic ones", () => {
-  const q = squad([p("lead", "running", { role: "lead", parentId: null }), p("run", "running"), p("ask", "asking"), p("idle", "idle"), p("done", "handed"), p("kid", "running", { role: "sub", parentId: "done" }), p("auto", "stuck", { mode: "auto" })]);
-  const sessions = [s("lead", "running"), s("run", "running"), s("ask"), s("idle"), s("done"), s("kid", "running"), s("auto", "error")];
-  const a = attentionView({ done: "quiet" });
-  const r = squadRow(squadNow(q, sessions), sessionMarks(world({ sessions, squads: [q] }), [], seen(["idle"]), a), a);
-  expect(r.lead?.mark).toBe("run");
-  expect(r.needs).toBe(1);
-  expect(Object.fromEntries(r.members.map((m) => [m.x.p.sessionId, m.mark]))).toEqual({ run: "run", ask: "answer", idle: "idle", done: "idle", auto: "stuck" });
+describe("squadRow · R6-39", () => {
+  const lead = p("lead", "idle", { role: "lead", parentId: null });
+  const row = (members: SquadSession[], sessions: Session[], options: { decisions?: DecisionRequest[]; read?: string[]; acked?: string[] } = {}) => {
+    const q = squad([lead, ...members]);
+    const a = attentionView({ muted: "quiet" });
+    const marks = sessionMarks(world({ sessions, squads: [q] }), options.decisions ?? [], seen(options.read), a);
+    return squadRow(squadNow(q, sessions, new Set(options.acked)), marks, a);
+  };
+
+  it("summarises a dozen running members with one flag, including automatic members and background work", () => {
+    const members = Array.from({ length: 14 }, (_, i) => p(String(i), "running", { mode: "auto" }));
+    const r = row(members, members.map((x) => s(x.sessionId, "running")));
+    expect(r.members).toHaveLength(14);
+    expect(r).toMatchObject({ running: true, decisions: 0, reviews: 0, needs: 0 });
+    expect(row([p("bg", "background")], [s("bg")])).toMatchObject({ running: true, needs: 0 });
+    expect(row([p("muted", "running")], [s("muted", "running")])).toMatchObject({ running: false, needs: 0 });
+  });
+
+  it("counts the lead's decision and a member's question once each, plus unseen work and unacknowledged stops", () => {
+    const members = [p("ask", "asking"), p("done", "idle"), p("handoff", "handed"), p("stop", "stuck", { mode: "manual" }), p("muted", "asking")];
+    const sessions = [s("lead"), s("ask", "awaiting-answer"), s("done"), s("handoff"), s("stop"), s("muted", "awaiting-answer")];
+    const decisions = [card("a", "lead", ago(10)), card("b", "ask", ago(5))];
+    expect(row(members, sessions, { decisions })).toMatchObject({ decisions: 2, reviews: 3, needs: 5, running: false });
+    expect(row(members, sessions, { decisions, read: ["done", "handoff"], acked: [`stop@${ago(30)}`] })).toMatchObject({ decisions: 2, reviews: 0 });
+    expect(row([], [s("lead", "awaiting-answer")])).toMatchObject({ decisions: 1, reviews: 0 });
+  });
+
+  it("includes real approvals and direct questions from automatic members", () => {
+    const members = [p("a", "approval", { mode: "auto" }), p("b", "asking", { mode: "auto" })];
+    expect(row(members, [s("a", "awaiting-approval"), s("b", "awaiting-answer")])).toMatchObject({ decisions: 2, reviews: 0 });
+  });
+
+  it("excludes an automatic member's stop, completion, handoff and nested stops", () => {
+    const members = [p("a", "stuck", { mode: "auto" }), p("b", "idle", { mode: "auto" }), p("c", "handed", { mode: "auto" }), p("kid", "stuck", { role: "sub", parentId: "a" })];
+    expect(row(members, [s("a", "error"), s("b"), s("c"), s("kid")])).toMatchObject({ decisions: 0, reviews: 0, running: false });
+  });
+});
+
+it("drops the repeated squad name and lead label without removing words from the conversation's title", () => {
+  expect(leadTitle("AMO 维护 · 第 6 轮", "AMO 维护 · 第 6 轮 · 领队")).toBe("领队");
+  expect(leadTitle("WOW教练", "WOW教练 · 领队")).toBe("领队");
+  expect(leadTitle("WOW教练", "领队 · WOW教练 · 梳理工程")).toBe("领队 · 梳理工程");
+  expect(leadTitle("工程", "领队交接 · 梳理工程")).toBe("领队 · 领队交接 · 梳理工程");
 });
 
 describe("findIn", () => {

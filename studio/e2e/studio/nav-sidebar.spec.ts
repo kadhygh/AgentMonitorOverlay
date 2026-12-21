@@ -22,7 +22,7 @@ const dark = async (page: Page, shoot: () => Promise<unknown>) => {
   await page.evaluate((t) => (t === null ? document.documentElement.removeAttribute("data-theme") : document.documentElement.setAttribute("data-theme", t)), before);
 };
 
-test("左栏 A 版: one task per row, one dot per member, lead and latest conversation, search dialog", async () => {
+test("左栏 A 版: one task per row, squad counts and one spinner, lead and latest conversation, search dialog", async () => {
   test.setTimeout(300_000);
   const root = mkdtempSync(join(tmpdir(), "amo-studio-e2e-"));
   studio = await launchStudio({ root, home: "list", env: { AMO_STUDIO_DESK_DIR: join(root, "AMO 工作台") } });
@@ -51,7 +51,7 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
   // A 小队 with a 半自动 队员 stuck and an 自动档 one stuck (its 领队's, R6-33: not 等你).
   await studio.api("PUT", "/api/settings", { experimentalFeatures: ["desk"] });
   await studio.api<DeskInfo>("POST", "/api/desk/setup");
-  const { squad, session: leadSession } = await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", name: "AMO 维护 · 第 6 轮", workspaceId: alpha.id, session: { profileId: "codex-mock", text: "管 AMO 的维护" } });
+  const { squad, session: leadSession } = await studio.api<{ squad: SquadView; session: Session }>("POST", "/api/desk/squads", { template: "AMO 维护", name: "AMO 维护 · 第 6 轮", workspaceId: alpha.id, session: { profileId: "codex-mock", title: "AMO 维护 · 第 6 轮 · 领队", text: "管 AMO 的维护" } });
   const lead = leadSession.id;
   const people = async () => (await studio!.api<DeskSquads>("GET", "/api/desk/squads")).squads.find((q) => q.id === squad.id)!.sessions;
   const who = async (item: string) => (await people()).find((s) => s.item === item);
@@ -60,6 +60,7 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
     await expect.poll(() => statusOf(lead), { timeout: 30_000 }).toBe("idle");
     await send(lead, `[[mcp: desk_session_start ${JSON.stringify({ text: "先看看", item, title: `${item.split(" ")[0]} 的会话`, mode })}]]`);
     await expect.poll(async () => (await who(item))?.state, { timeout: 45_000 }).toBe("idle");
+    if (until === "idle") return;
     if (!handoff) {
       // Running for minutes: 完全访问, then the long command.
       const id = (await who(item))!.sessionId;
@@ -74,6 +75,12 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
   await member("I8 · 整套复验", "semi", { summary: "e2e 端口被占", stuck: true }, "stuck");
   await member("A2 · 自动卡住", "auto", { summary: "缺一份备份", stuck: true }, "stuck");
   await member("R6-21 · 小队数据三处小改", "semi", null, "running", LONG);
+  // R6-39: a large squad. Ten finished automatic members stay in the tooltip without inflating the review count.
+  for (let i = 1; i <= 10; i++) await member(`S${i} · 维护检查`, "auto", null, "idle");
+  await member("R6-22 · 检查配置", "auto", null, "running", LONG);
+  await expect.poll(() => statusOf(lead)).toBe("idle");
+  await send(lead, '[[mcp: decision_request {"question":"先处理哪项？","options":["列表","筛选"]}]]');
+  await expect.poll(async () => (await people()).find((x) => x.sessionId === lead)?.state, { timeout: 30_000 }).toBe("asking");
   const i8 = (await who("I8 · 整套复验"))!.sessionId;
   const a2 = (await who("A2 · 自动卡住"))!.sessionId;
 
@@ -100,14 +107,19 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
   await expect(row(two.id).locator(".sb-spin")).toHaveCount(1);
 
   const group = nav.locator(`[data-testid="nav-squad-group"][data-squad="${squad.id}"]`);
-  const dots = group.getByTestId("nav-squad-dots");
-  await expect(dots.locator("i")).toHaveCount(3);
-  await expect(dots.locator('[data-mark="run"]')).toHaveCount(1);
-  await expect(dots.locator('[data-mark="stuck"]')).toHaveCount(2);
-  await expect(dots).toHaveAttribute("title", /I8 · 整套复验.*e2e 端口被占/);
-  await expect(group.getByTestId("nav-squad-needs")).toHaveText("1 个会话要你处理");
-  await group.getByTestId("nav-squad").click();
+  const squadButton = group.getByTestId("nav-squad");
+  const counts = squadButton.getByTestId("nav-squad-needs");
+  await expect(squadButton.locator(".sb-spin")).toHaveCount(1);
+  await expect(squadButton.getByTestId("nav-squad-dots")).toHaveCount(0);
+  await expect(squadButton).toHaveAttribute("title", /I8 · 整套复验.*e2e 端口被占/);
+  await expect(squadButton).toHaveAttribute("title", /S10 · 维护检查/);
+  await expect.poll(async () => ((await squadButton.getAttribute("title"))?.match(/最后更新/g) ?? []).length).toBe(14);
+  await expect(counts.locator(".sb-counts")).toHaveText("1 待决策 1 待审核");
+  await expect(counts.locator(".sb-counts")).toBeVisible();
+  await expect(counts.locator(".sb-total")).toBeHidden();
+  await squadButton.click();
   const leadRow = group.getByTestId("nav-squad-lead");
+  await expect(leadRow.locator(".name")).toHaveText("领队");
   await expect(leadRow).toHaveAttribute("data-session-id", lead);
   await expect(group.locator(".sb-under .nav-row")).toHaveCount(1);
   for (const id of [i8, a2]) await expect(nav.locator(`[data-nav-session="${id}"]`)).toHaveCount(0);
@@ -122,8 +134,8 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
   await expect(nav.locator(".nav-top .nav-row")).toHaveText(["新任务", "搜索Ctrl K", "全部任务", "工作台", "专题"]);
   await expect.poll(() => nav.locator(".nav-scroll > section").evaluateAll((sections) => sections.map((el) => el.getAttribute("aria-label")))).toEqual(["置顶", "小队", "项目", "对话"]);
   await page.mouse.move(800, 400);
-  await screenshot(app, "studio", "sidebar-r638-light", page);
-  await dark(page, () => screenshot(app, "studio", "sidebar-r638-dark", page));
+  await screenshot(app, "studio", "sidebar-r639-light", page);
+  await dark(page, () => screenshot(app, "studio", "sidebar-r639-dark", page));
 
   const project = nav.getByTestId("nav-project").filter({ has: page.getByTestId("scope-ws-project_mining") });
   await project.getByTestId("nav-project-chev").click();
@@ -161,7 +173,12 @@ test("左栏 A 版: one task per row, one dot per member, lead and latest conver
     const row = mark.parentElement!.getBoundingClientRect();
     return box.top >= row.top && box.bottom <= row.bottom && box.right <= row.right;
   }))).toBe(true);
-  await screenshot(app, "studio", "sidebar-r638-narrow", page);
+  await expect(counts.locator(".sb-counts")).toBeHidden();
+  await expect(counts.locator(".sb-total")).toBeVisible();
+  await expect(counts.locator(".sb-total")).toHaveText("2 等你");
+  await expect(squadButton.locator(".sb-spin")).toHaveCount(1);
+  expect(await squadButton.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await screenshot(app, "studio", "sidebar-r639-narrow", page);
   await handle.dblclick();
 
   await page.keyboard.press("Control+k");

@@ -173,13 +173,13 @@
     {
       "id": "studio.sidebar",
       "label": "左栏：搜索、专题入口、置顶、小队、项目和对话",
-      "aliases": ["左栏", "sidebar", "ScopeNav", "最近", "等你", "在动", "快速找", "Ctrl K", "状态位", "转圈", "显示更多", "蓝点", "NavSquads", "NavProject", "左栏顺序", "navSections", "R6-32", "R6-38"],
+      "aliases": ["左栏", "sidebar", "ScopeNav", "最近", "等你", "在动", "快速找", "Ctrl K", "状态位", "转圈", "显示更多", "蓝点", "NavSquads", "NavProject", "左栏顺序", "navSections", "R6-32", "R6-38", "R6-39", "待审核", "待决策"],
       "category": "ui",
-      "purpose": "R6-38 A 版（2026-12-21）。顶部是新任务、搜索、全部任务、工作台和专题。置顶合并钉住和追踪的任务，下面依次是小队、项目、对话（公共目录）。一行一个任务，点开最近更新的、由人打开的对话（含分支）。小队展开只有领队，队员状态在小队名后。去掉了「最近」，做完没看只在行尾放蓝点。左栏收起时 Ctrl K 仍用顶栏 SearchBox。",
+      "purpose": "R6-38 A 版（2026-12-21）。顶部是新任务、搜索、全部任务、工作台和专题。置顶合并钉住和追踪的任务，下面依次是小队、项目、对话（公共目录）。一行一个任务，点开最近更新的、由人打开的对话（含分支）。小队展开只有领队。行尾显示待决策和待审核数量，窄时合成「N 等你」，队员在跑最多转一个圈（R6-39）。去掉了「最近」，做完没看只在行尾放蓝点。左栏收起时 Ctrl K 仍用顶栏 SearchBox。",
       "steps": [
-        "任务该放在哪、点开哪个会话、前五条外保留谁，见 sidebar/model.ts 的 projectNow 和 splitRows。sessionMarks 复用会话状态、决策、关注、quietOf、unseenSessions 和 leadsTalking。小队用 squadNow 和 squadRow。纯函数测试在 model.test.ts。",
+        "任务该放在哪、点开哪个会话、前五条外保留谁，见 sidebar/model.ts 的 projectNow 和 splitRows。sessionMarks 复用会话状态、决策、关注、quietOf、unseenSessions 和 leadsTalking。小队用 squadNow 和 squadRow，leadTitle 去掉重复名称。纯函数测试在 model.test.ts。",
         "顶部入口、专题弹窗、分组和拖动在 board/ScopeNav.tsx。任务行和右键菜单在 sidebar/NavProject.tsx，小队在 squads/NavSquads.tsx，搜索弹窗在 sidebar/NavFind.tsx。共用标记、项目汇总和开合在 sidebar/parts.tsx，样式在 sidebar/sidebar.css。打开会话和搜索结果在 App.tsx。",
-        "端到端见 e2e/studio/nav-sidebar.spec.ts、attention.spec.ts 和 canvas-refs.spec.ts。浅色、深色和窄栏截图在 screenshots/studio/sidebar-r638-*。"
+        "端到端见 e2e/studio/nav-sidebar.spec.ts、attention.spec.ts 和 canvas-refs.spec.ts。浅色、深色和窄栏截图在 screenshots/studio/sidebar-r639-*。"
       ],
       "anchors": [
         { "label": "会话和决策状态", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function sessionMarks" },

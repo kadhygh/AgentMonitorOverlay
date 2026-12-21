@@ -1,7 +1,7 @@
 import { isCommon, nameLine, type AttentionView, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
 import { leadsTalking, unseenSessions, type SeenData } from "../lib/sessionSeen.js";
-import { isStuck, personName, quietOf, type Person, type SquadNow } from "../squads/model.js";
+import { isStuck, isWorking, personName, quietOf, type Person, type SquadNow } from "../squads/model.js";
 import { listSessions } from "../board/TaskList.js";
 import { searchAll, searchTokens, type SearchHit } from "../shell/search.js";
 
@@ -150,19 +150,40 @@ function personMark(x: Person, marks: Marks): Mark {
   return mark;
 }
 
-/** Every direct member gets a dot, even an 自动档 one. Only unacknowledged, non-automatic stops ask the person. */
+/** Drop complete, repeated labels only. The squad name can itself contain several · separated parts. */
+export function leadTitle(squadName: string, title: string): string {
+  const parts = nameLine(title, "").split(/\s*·\s*/);
+  const team = squadName.trim().split(/\s*·\s*/);
+  const keep = ["领队"];
+  for (let i = 0; i < parts.length; i++) {
+    if (team.every((part, j) => part === parts[i + j])) i += team.length - 1;
+    else if (parts[i] && parts[i] !== "领队") keep.push(parts[i]!);
+  }
+  return keep.join(" · ");
+}
+
+/** R6-39: one count per conversation. A decision takes precedence over the unread reply that raised it. */
 export function squadRow(now: SquadNow, marks: Marks, attention: AttentionView) {
   const automatic = quietOf([now.squad], []);
   const person = (x: Person) => {
     const target = x.s ?? { id: x.p.sessionId, taskId: x.p.taskId };
-    const mark = attention.here(target) ? personMark(x, marks) : "idle";
-    const needs = waiting(mark) || (isStuck(x) && mark === "stuck" && !automatic(x.p.sessionId));
-    return { x, mark, needs, quiet: attention.quiet(target), tracked: attention.tracked(target) };
+    const here = attention.here(target);
+    const mark = here ? personMark(x, marks) : "idle";
+    return { x, mark, here, quiet: attention.quiet(target), tracked: attention.tracked(target) };
   };
-  const lead = now.lead && person(now.lead);
-  const members = now.people.filter((x) => x.p.role === "member").map(person);
-  const needs = members.filter((m) => m.needs).length + Number(!!lead?.needs);
-  return { now, lead, members, needs };
+  const people = now.people.map(person);
+  const lead = people.find(({ x }) => x === now.lead);
+  const members = people.filter(({ x }) => x.p.role === "member");
+  const running = members.some(({ x, here }) => here && (isWorking(x) || x.s?.status === "running"));
+  let decisions = 0;
+  let reviews = 0;
+  for (const { x, mark, here } of people) {
+    if (!here) continue;
+    // As in Focus, only a person can answer a real approval or question, even for an 自动档 member.
+    if (waiting(mark)) decisions++;
+    else if (!automatic(x.p.sessionId) && (mark === "done" || isStuck(x))) reviews++;
+  }
+  return { now, lead, members, running, decisions, reviews, needs: decisions + reviews };
 }
 
 /** What the quick find lists (the user 12-18: by name or number, each with where it comes from). */

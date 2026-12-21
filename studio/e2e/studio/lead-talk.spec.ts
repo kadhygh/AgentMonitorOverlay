@@ -666,7 +666,7 @@ test("追踪 a 小队's session (R4-30): on top in Focus with its reply and a li
   await expect(track).toHaveText("追踪中");
   await expect.poll(order).toEqual([lead.id, r1, r2]);
   await expect(row(r1).getByTestId("squad-tracked")).toBeVisible();
-  await expect(page.getByTestId("nav-squad-dots")).toHaveAttribute("title", /R1 · 列表的筛选.*追踪中/);
+  await expect(page.getByTestId("nav-squad")).toHaveAttribute("title", /R1 · 列表的筛选.*追踪中/);
   await expect(tracked(r1)).toContainText("R1 · 列表的筛选", { timeout: 15_000 });
   await expect(tracked(r1)).toContainText("小队「AMO 维护」");
   await expect(tracked(r1).getByTestId("focus-snippet")).toContainText("MOCK");
