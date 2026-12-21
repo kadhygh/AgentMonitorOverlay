@@ -1,3 +1,4 @@
+import { useNavPins } from "../sidebar/navPins.js";
 import { useEffect, useRef, useState } from "react";
 import { inTurn, MEMBER_ROLE_LABEL, SQUAD_MODE_LABEL, type ArchivedSquad, type Session } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
@@ -34,6 +35,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
   const { link, state, setView } = ctx;
   const acked = useStuckAcks();
   const tracking = useTracked(link);
+  const nav = useNavPins(link);
   const [data, setData] = useSquads(link);
   const clock = useNow();
   const col = useDragWidth("amo.squadWidth", 350, 260, 600);
@@ -287,6 +289,7 @@ export function SquadPage({ view, ctx }: { view: Extract<View, { kind: "squad" }
                     </>
                   ),
                   menu: [
+                    { label: nav.has({ kind: "session", id: picked.p.sessionId }) ? "取消置顶" : "置顶", title: "在左栏置顶这个会话", testId: "squad-session-pin", run: () => nav.toggle({ kind: "session", id: picked.p.sessionId }, picked.p.taskId ?? picked.p.sessionId) },
                     { label: "在单独的窗口打开", title: "在单独的窗口里打开这个对话", testId: "squad-window", run: () => openSessionWindow(picked.p.sessionId) },
                     ...(picked.p.taskId ? [{ label: "打开任务页", title: "这个会话还在一个任务里：打开那个任务", testId: "squad-task", run: () => setView({ kind: "task", taskId: picked.p.taskId!, sessionId: picked.p.sessionId, nav: Date.now() }) }] : []),
                   ],

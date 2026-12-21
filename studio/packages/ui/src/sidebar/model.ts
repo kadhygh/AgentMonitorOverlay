@@ -1,7 +1,7 @@
-import { isCommon, nameLine, type AttentionView, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { isCommon, nameLine, type AttentionView, type DecisionRequest, type NavPin, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { liveDecisions } from "../lib/decisions.js";
 import { leadsTalking, unseenSessions, type SeenData } from "../lib/sessionSeen.js";
-import { isStuck, isWorking, personName, quietOf, type Person, type SquadNow } from "../squads/model.js";
+import { isStuck, isWorking, personName, quietOf, extraPerson, type Person, type SquadNow } from "../squads/model.js";
 import { listSessions } from "../board/TaskList.js";
 import { searchAll, searchTokens, type SearchHit } from "../shell/search.js";
 
@@ -91,8 +91,8 @@ export interface ProjectRow {
   running: boolean;
 }
 
-/** Pinned and tracked tasks are taken out of the project (or 公共) before counting and folding. */
-export function projectNow(world: NavWorld, marks: Marks, attention: AttentionView, pinnedTasks: readonly string[]) {
+/** Pinned tasks are taken out of the project (or 公共) before counting and folding. */
+export function projectNow(world: NavWorld, marks: Marks, attention: AttentionView, pins: readonly NavPin[]) {
   const squadOf = squadIndex(world.squads, world.sessions);
   const byTask = new Map<string, Session[]>();
   for (const s of world.sessions) {
@@ -102,7 +102,7 @@ export function projectNow(world: NavWorld, marks: Marks, attention: AttentionVi
     byTask.set(s.taskId, list);
   }
   const groups = new Map(world.workspaces.filter((w) => !w.archivedAt).map((w) => [w.id, [] as ProjectRow[]]));
-  const pins = new Set(pinnedTasks);
+  const pinnedTasks = new Map(pins.filter((p) => p.kind === "task").map((p, index) => [p.id, index]));
   const pinned: ProjectRow[] = [];
   const common: ProjectRow[] = [];
   const commonIds = new Set(world.workspaces.filter(isCommon).map((w) => w.id));
@@ -111,13 +111,13 @@ export function projectNow(world: NavWorld, marks: Marks, attention: AttentionVi
     if (!project || task.archivedAt) continue;
     const all = byTask.get(task.id) ?? [];
     const mine = all.filter((s) => !squadOf(s.id));
-    if (all.length && !mine.length) continue;
+    if (all.length && !mine.length && !pinnedTasks.has(task.id) && !attention.tracked({ id: task.id, taskId: task.id })) continue;
     // listSessions puts a running turn first. Here even a waiting older conversation must not take over a newer one.
     const own = mine.filter((s) => s.kind !== "sub" && !s.startedBy).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     const session = own[0];
     const target = { id: task.id, taskId: task.id };
     const tracked = attention.tracked(target);
-    const rows = pins.has(task.id) || tracked ? pinned : commonIds.has(task.workspaceId) ? common : project;
+    const rows = pinnedTasks.has(task.id) ? pinned : commonIds.has(task.workspaceId) ? common : project;
     rows.push({
       task, session, count: own.length, tracked, quiet: attention.quiet(target),
       at: session && session.updatedAt > task.updatedAt ? session.updatedAt : task.updatedAt,
@@ -125,7 +125,8 @@ export function projectNow(world: NavWorld, marks: Marks, attention: AttentionVi
       running: all.some((s) => s.status === "running"),
     });
   }
-  for (const rows of [pinned, common, ...groups.values()]) rows.sort((a, b) => b.at.localeCompare(a.at));
+  for (const rows of [common, ...groups.values()]) rows.sort((a, b) => b.at.localeCompare(a.at));
+  pinned.sort((a, b) => pinnedTasks.get(a.task.id)! - pinnedTasks.get(b.task.id)!);
   return { groups, pinned, common };
 }
 
@@ -183,7 +184,31 @@ export function squadRow(now: SquadNow, marks: Marks, attention: AttentionView) 
     if (waiting(mark)) decisions++;
     else if (!automatic(x.p.sessionId) && (mark === "done" || isStuck(x))) reviews++;
   }
-  return { now, lead, members, running, decisions, reviews, needs: decisions + reviews };
+  const session = (id: string) => {
+    const direct = people.find(({ x }) => x.p.sessionId === id);
+    if (direct) return direct;
+    for (const [parent, list] of now.extra) {
+      const s = list.find((x) => x.id === id);
+      if (s) return person(extraPerson(s, parent, 0));
+    }
+    return undefined;
+  };
+  return { now, lead, members, running, decisions, reviews, needs: decisions + reviews, session };
+}
+
+export type SquadRow = ReturnType<typeof squadRow>;
+
+/** Pinned groups retain their contents, except for children that already have their own pin. */
+export function partitionNav(pins: readonly NavPin[], projects: readonly Workspace[], squads: readonly SquadRow[]) {
+  const ids = (kind: NavPin["kind"]) => new Set(pins.filter((p) => p.kind === kind).map((p) => p.id));
+  const projectIds = ids("project");
+  const squadIds = ids("squad");
+  const sessionIds = ids("session");
+  return {
+    projects: projects.filter((w) => !projectIds.has(w.id)),
+    squads: squads.filter((r) => !squadIds.has(r.now.squad.id)),
+    leadPinned: (r: SquadRow) => sessionIds.has(r.now.squad.lead.sessionId),
+  };
 }
 
 /** What the quick find lists (the user 12-18: by name or number, each with where it comes from). */

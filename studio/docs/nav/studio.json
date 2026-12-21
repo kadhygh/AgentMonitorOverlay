@@ -173,19 +173,22 @@
     {
       "id": "studio.sidebar",
       "label": "左栏：搜索、专题入口、置顶、小队、项目和对话",
-      "aliases": ["左栏", "sidebar", "ScopeNav", "最近", "等你", "在动", "快速找", "Ctrl K", "状态位", "转圈", "显示更多", "蓝点", "NavSquads", "NavProject", "左栏顺序", "navSections", "R6-32", "R6-38", "R6-39", "待审核", "待决策"],
+      "aliases": ["左栏", "sidebar", "ScopeNav", "最近", "等你", "在动", "快速找", "Ctrl K", "状态位", "转圈", "显示更多", "蓝点", "NavSquads", "NavProject", "左栏顺序", "navSections", "R6-32", "R6-38", "R6-39", "R6-40", "navPins", "置顶", "待审核", "待决策"],
       "category": "ui",
-      "purpose": "R6-38 A 版（2026-12-21）。顶部是新任务、搜索、全部任务、工作台和专题。置顶合并钉住和追踪的任务，下面依次是小队、项目、对话（公共目录）。一行一个任务，点开最近更新的、由人打开的对话（含分支）。小队展开只有领队。行尾显示待决策和待审核数量，窄时合成「N 等你」，队员在跑最多转一个圈（R6-39）。去掉了「最近」，做完没看只在行尾放蓝点。左栏收起时 Ctrl K 仍用顶栏 SearchBox。",
+      "purpose": "R6-38 A 版（2026-12-21）。顶部是新任务、搜索、全部任务、工作台和专题。置顶区混排小队、小队会话、项目和任务（R6-40），下面依次是小队、项目、对话（公共目录）。一行一个任务，点开最近更新的、由人打开的对话（含分支）。小队展开只有领队。行尾显示待决策和待审核数量，窄时合成「N 等你」，队员在跑最多转一个圈（R6-39）。去掉了「最近」，做完没看只在行尾放蓝点。左栏收起时 Ctrl K 仍用顶栏 SearchBox。",
       "steps": [
         "任务该放在哪、点开哪个会话、前五条外保留谁，见 sidebar/model.ts 的 projectNow 和 splitRows。sessionMarks 复用会话状态、决策、关注、quietOf、unseenSessions 和 leadsTalking。小队用 squadNow 和 squadRow，leadTitle 去掉重复名称。纯函数测试在 model.test.ts。",
+        "四种置顶和拖动在 sidebar/navPins.tsx，分区与去重在 sidebar/model.ts。小队会话菜单在 squads/NavSquads.tsx、SquadTree.tsx 和 SquadPage.tsx。Host 的 features/config/nav-pins.ts 和 service.ts 保存顺序、衔接 pinnedTasks 和追踪、清掉已归档的置顶。旧项目置顶从 amo.pins 搬一次，lib/pins.ts 让选择器读取新顺序。",
         "顶部入口、专题弹窗、分组和拖动在 board/ScopeNav.tsx。任务行和右键菜单在 sidebar/NavProject.tsx，小队在 squads/NavSquads.tsx，搜索弹窗在 sidebar/NavFind.tsx。共用标记、项目汇总和开合在 sidebar/parts.tsx，样式在 sidebar/sidebar.css。打开会话和搜索结果在 App.tsx。",
-        "端到端见 e2e/studio/nav-sidebar.spec.ts、attention.spec.ts 和 canvas-refs.spec.ts。浅色、深色和窄栏截图在 screenshots/studio/sidebar-r639-*。"
+        "端到端见 e2e/studio/nav-sidebar.spec.ts、attention.spec.ts 和 canvas-refs.spec.ts。浅色、深色和窄栏截图在 screenshots/studio/sidebar-r639-*，混排置顶见 sidebar-r640-*。"
       ],
       "anchors": [
         { "label": "会话和决策状态", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function sessionMarks" },
         { "label": "一行的状态", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function markOf" },
         { "label": "项目、置顶和公共任务", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function projectNow" },
         { "label": "搜索", "path": "studio/packages/ui/src/sidebar/model.ts", "anchor": "export function findIn" },
+        { "label": "置顶区和拖动", "path": "studio/packages/ui/src/sidebar/navPins.tsx", "anchor": "export function NavPinned" },
+        { "label": "置顶的存储和兼容", "path": "studio/packages/host/src/features/config/nav-pins.ts", "anchor": "export function changeNavPins" },
         { "label": "任务行和右键菜单", "path": "studio/packages/ui/src/sidebar/NavProject.tsx", "anchor": "export function NavProjectRows" },
         { "label": "领队和队员状态", "path": "studio/packages/ui/src/squads/NavSquads.tsx", "anchor": "export function NavSquads" },
         { "label": "记住开合", "path": "studio/packages/ui/src/sidebar/parts.tsx", "anchor": "export function useNavFolds" },
@@ -199,7 +202,7 @@
       "label": "关注：追踪、正常、不打扰（含我也关心）",
       "aliases": ["关注", "追踪", "不打扰", "我也关心", "置顶", "attention", "useTracked", "alsoMine", "R6-37"],
       "category": "ui",
-      "purpose": "一件事（有任务的按任务，小队会话按会话、它开的子 agent 跟着它）有一个关注档位：追踪（Focus 置顶、任务放在左栏置顶区）、正常（默认，不存）、不打扰（不进 Focus 和顶栏「需要你」，查看包和 Review 不弹窗，左栏任务行变淡、带划掉的铃）。授权给别的设备的任务，正常下面多一个「我也关心」的勾（also）：对方在线时这台也提醒。存在 Host 设置 attention（每台电脑一份，归档的写时丢掉），2026-12-19 前的 localStorage（amo.focusPinned / focusTracked / focusAlsoMine）第一次读到设置时搬过去一次。",
+      "purpose": "一件事（有任务的按任务，小队会话按会话、它开的子 agent 跟着它）有一个关注档位：追踪（Focus 置顶，任务和小队会话加入左栏置顶区，左栏可单独取消）、正常（默认，不存）、不打扰（不进 Focus 和顶栏「需要你」，查看包和 Review 不弹窗，左栏任务行变淡、带划掉的铃）。授权给别的设备的任务，正常下面多一个「我也关心」的勾（also）：对方在线时这台也提醒。存在 Host 设置 attention（每台电脑一份，归档的写时丢掉），2026-12-19 前的 localStorage（amo.focusPinned / focusTracked / focusAlsoMine）第一次读到设置时搬过去一次。",
       "steps": [
         "改档位的意思（谁算在这台提醒）：protocol/src/attention.ts 的 attentionView（here / quiet / tracked / handedOff），attention.test.ts；Focus（FocusApp.tsx 的 mine）、左栏（sidebar/model.ts sessionMarks、projectNow、squadRow）、顶栏计数和弹窗（App.tsx 的 att、popsHere）都只用它。",
         "改存法：Host features/config/service.ts 的 attention / liveAttention / updateSettings 的 attention（一个 patch，null 回到正常），titles.test.ts「关注」；界面 lib/attention.ts 的 useAttention（本窗口先显示、Host 回来再对齐；旧 localStorage 的搬家）。",

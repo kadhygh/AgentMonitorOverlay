@@ -97,7 +97,7 @@ export function NewTaskPage({ link, workspaces, topics, tasks, sessions = [], pr
   useEffect(() => {
     if (squadFirst) setSquadOn(true);
   }, [squadFirst]);
-  const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
+  const rows = useDraftChoices({ link, draft, update, workspaces, topics, tasks });
   const projects = rows.projects;
   const [drawer, setDrawer] = useState(false);
   const [morePerms, setMorePerms] = useState(false);

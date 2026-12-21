@@ -1,3 +1,6 @@
+import { useState, type MouseEvent } from "react";
+import { ContextMenu } from "../lib/ContextMenu.js";
+import { useNavPins, PinItem } from "../sidebar/navPins.js";
 import { nameLine, type Session } from "@amo-studio/protocol";
 import type { HostLink } from "../host/client.js";
 import { useStoredIds } from "../lib/storedIds.js";
@@ -92,8 +95,17 @@ function Fold({ node, under, folds }: { node: SquadNode; under: SquadNode[]; fol
  * `tip`: the row's hover text beyond its name and state (a person's last words).
  */
 export function SquadTreeLevel({ link, nodes, depth, picked, folds, tracked, tip, onPick }: { link: HostLink; nodes: readonly SquadNode[]; depth: number; picked: string | null; folds: SquadFolds; tracked(s: Session): boolean; tip(x: Person): string; onPick(id: string): void }) {
+  const nav = useNavPins(link);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const openMenu = (e: MouseEvent, id: string) => {
+    e.preventDefault();
+    setMenu({ id, x: e.clientX, y: e.clientY });
+  };
   return (
     <>
+      {menu && <ContextMenu at={menu} label="小队会话" onClose={() => setMenu(null)}>
+        <PinItem nav={nav} pin={{ kind: "session", id: menu.id }} attentionId={nodes.find((n) => n.id === menu.id)?.s?.taskId ?? menu.id} close={() => setMenu(null)} />
+      </ContextMenu>}
       {nodes.map((n) => {
         const lead = n.x?.p.role === "lead";
         const own = lead ? n.kids.filter((k) => !k.x) : n.kids;
@@ -116,6 +128,7 @@ export function SquadTreeLevel({ link, nodes, depth, picked, folds, tracked, tip
                 aria-level={depth + 1}
                 title={[nodeName(n), small ? `会话「${small}」` : "", [roleWord(n), state, at ? relativeTime(at) : ""].filter(Boolean).join(" · "), x ? tip(x) : ""].filter(Boolean).join("\n")}
                 onClick={() => onPick(n.id)}
+                onContextMenu={(e) => openMenu(e, n.id)}
                 data-testid={x ? "squad-row" : "squad-extra-row"}
                 data-session={n.id}
                 data-state={x ? x.stand : n.s?.status}
@@ -129,6 +142,7 @@ export function SquadTreeLevel({ link, nodes, depth, picked, folds, tracked, tip
                 {n.s && tracked(n.s) && <TrackedMark />}
                 {x ? <PersonState x={x} /> : n.s && <TreeState status={n.s.status} />}
               </button>
+              <button type="button" className="sq-tree-menu" title="更多" aria-label="会话菜单" data-testid="squad-tree-menu" onClick={(e) => openMenu(e, n.id)}>⋯</button>
               {x && <ModeButton link={link} p={x.p} />}
               <Fold node={n} under={under} folds={folds} />
             </div>

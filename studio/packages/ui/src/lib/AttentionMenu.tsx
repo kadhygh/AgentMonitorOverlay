@@ -14,7 +14,7 @@ export interface AttentionControl {
 }
 
 const AT: Record<"track" | "normal" | "quiet", { label: string; hint(what: string): string }> = {
-  track: { label: "追踪", hint: (what) => `${what}放在 Focus 最上面${what === "这个任务" ? "，也放在左栏「置顶」" : ""}` },
+  track: { label: "追踪", hint: (what) => `追踪时把${what}放在 Focus 和左栏的置顶区。可单独取消左栏置顶` },
   normal: { label: "正常", hint: () => "照常提醒" },
   quiet: { label: "不打扰", hint: () => "左栏不提醒，不进 Focus 和「需要你」，查看包和 Review 不弹窗" },
 };

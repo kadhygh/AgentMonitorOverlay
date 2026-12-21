@@ -7,6 +7,8 @@ import { removeTempDir } from "@amo-studio/testkit";
 import { CodexRuntime } from "../../runtime/codex/codex-runtime.js";
 import { FakeServers } from "../../runtime/codex/fake-servers.test-support.js";
 import { HostService } from "../../service.js";
+import { ATTENTION_KEY, PINNED_TASKS_KEY } from "../../core/shared.js";
+import { writeSquads, type SquadRecord } from "../../core/squads.js";
 import { Store } from "../../store/store.js";
 
 // 项目分组 (2026-10-22): the left column's project groups, kept with Studio's settings.
@@ -104,5 +106,57 @@ describe("左栏的顺序 (R5-10)", () => {
       expect(() => service.config.updateSettings({ navSections: bad })).toThrow(/navSections/);
     }
     expect(service.config.settings().navSections).toEqual(["project", "squad", "topic"]);
+  });
+});
+
+describe("R6-40 · mixed sidebar pins", () => {
+  const change = (navPinChange: unknown) => service.config.updateSettings({ navPinChange });
+  const task = (title: string) => ({ kind: "task", id: store.createTask({ title, workspaceId: alpha.id }).id });
+  const setup = () => {
+    const lead = store.createSession({ taskId: null, topicId: null, squadId: "q1", parentId: null, kind: "main", runtime: "codex", profileId: "p-ds", workspaceId: alpha.id, title: "领队", status: "idle", writer: "workbench", runtimeRef: null });
+    const record = { id: "q1", leadSessionId: lead.id, endedAt: null } as SquadRecord;
+    writeSquads(store, [record]);
+    return { squad: { kind: "squad", id: "q1" }, session: { kind: "session", id: lead.id }, record };
+  };
+
+  it("seeds old pins and tracks once, appends four kinds, moves one without losing others and leaves Focus alone", () => {
+    const a = task("a");
+    const b = task("b");
+    const project = { kind: "project", id: alpha.id };
+    const { squad, session } = setup();
+    store.setKv(PINNED_TASKS_KEY, JSON.stringify([a.id]));
+    store.setKv(ATTENTION_KEY, JSON.stringify({ [a.id]: "track", [session.id]: "track" }));
+    expect(service.config.settings().navPins).toEqual([a, session]);
+    expect(change({ action: "migrate", projects: [alpha.id, alpha.id, "gone"] }).navPins).toEqual([a, session, project]);
+    expect(change({ action: "migrate", projects: [beta.id] }).navPins).toEqual([a, session, project]);
+    expect(change({ action: "add", pin: squad }).navPins).toEqual([a, session, project, squad]);
+    expect(change({ action: "add", pin: b }).pinnedTasks).toEqual([a.id, b.id]);
+    expect(change({ action: "move", pin: b, target: session, after: true }).navPins).toEqual([a, session, b, project, squad]);
+    const removed = change({ action: "remove", pin: a });
+    expect(removed.attention?.[a.id]).toBe("track");
+    expect(removed.pinnedTasks).toEqual([b.id]);
+    expect(service.config.updateSettings({ attention: { [session.id]: null } }).navPins).toEqual([b, project, squad]);
+    expect(service.config.updateSettings({ pinnedTasks: [a.id] }).navPins).toEqual([project, squad, a]);
+    expect(() => change({ action: "add", pin: { kind: "topic", id: "x" } })).toThrow(/invalid nav pin/);
+    expect(() => change({ action: "add", pin: { kind: "squad", id: "gone" } })).toThrow(/失效/);
+  });
+
+  it("drops archived tasks, projects, sessions and squads permanently, including old task and track keys", async () => {
+    const a = task("a");
+    const { squad, session, record } = setup();
+    service.config.updateSettings({ pinnedTasks: [a.id], attention: { [a.id]: "track", [session.id]: "track" } });
+    change({ action: "add", pin: squad });
+    change({ action: "add", pin: { kind: "project", id: beta.id } });
+    await service.tasks.archiveTask(a.id);
+    await service.tasks.unarchiveTask(a.id);
+    await service.projects.archiveWorkspace(beta.id);
+    await service.projects.unarchiveWorkspace(beta.id);
+    expect(service.config.settings()).toMatchObject({ pinnedTasks: [], navPins: [session, squad], attention: { [session.id]: "track" } });
+    await service.tasks.archiveSessions([store.getSession(session.id)!]);
+    expect(service.config.settings()).toMatchObject({ navPins: [squad], attention: {} });
+    writeSquads(store, [{ ...record, endedAt: new Date().toISOString() }]);
+    service.config.pruneNavPins();
+    writeSquads(store, [record]);
+    expect(service.config.settings().navPins).toEqual([]);
   });
 });

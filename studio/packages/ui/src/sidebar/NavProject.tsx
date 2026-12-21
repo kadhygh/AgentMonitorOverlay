@@ -9,6 +9,8 @@ import { showToast } from "../lib/toast.js";
 import { ArchiveIcon } from "../task/Archived.js";
 import { NameField } from "../task/EditableName.js";
 import { MARK_WORD, splitRows, type ProjectRow } from "./model.js";
+import { TrackedMark } from "../squads/parts.js";
+import { PinItem, type NavPins } from "./navPins.js";
 import { StateMark } from "./parts.js";
 
 interface Props {
@@ -16,7 +18,7 @@ interface Props {
   rows: readonly ProjectRow[];
   section: "pinned" | "project" | "common";
   current: string | null;
-  pins: readonly string[];
+  nav: NavPins;
   attentionFor(task: Task): AttentionControl;
   canRename(task: Task): boolean;
   onOpen(row: ProjectRow): void;
@@ -25,14 +27,13 @@ interface Props {
 const fail = (err: unknown) => showToast({ text: err instanceof HostApiError ? err.message : String(err), error: true });
 
 /** The same task actions in all three places. 置顶 edits the task list's pins independently of 关注. */
-export function NavProjectRows({ link, rows, section, current, pins, attentionFor, canRename, onOpen }: Props) {
+export function NavProjectRows({ link, rows, section, current, nav, attentionFor, canRename, onOpen }: Props) {
   const [all, setAll] = useState(false);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [archiving, setArchiving] = useState<Task | null>(null);
   const [busy, setBusy] = useState(false);
   const target = rows.find((r) => r.task.id === menu?.id);
-  const pinned = !!target && pins.includes(target.task.id);
   const shown = section === "project" ? splitRows(rows) : rows;
   const openMenu = (e: MouseEvent, id: string) => {
     e.preventDefault();
@@ -55,12 +56,13 @@ export function NavProjectRows({ link, rows, section, current, pins, attentionFo
     const { task, session, mark, at, quiet, tracked, running } = r;
     if (editing === task.id) return <NameField key={task.id} className="nav-rename" value={task.title} label="任务名" onClose={() => setEditing(null)} onSave={(title) => void call(link, "PATCH /api/tasks/:id", { id: task.id }, { title }).catch(fail)} />;
     const title = task.title || nameLine(session?.title ?? "", "未命名任务");
-    const info = [pins.includes(task.id) && "钉住", tracked && "追踪", quiet ? "不打扰" : MARK_WORD[mark], r.count > 1 && `${r.count} 段对话，打开最近一段`].filter(Boolean).join(" · ");
+    const info = [section === "pinned" && "置顶", tracked && "追踪", quiet ? "不打扰" : MARK_WORD[mark], r.count > 1 && `${r.count} 段对话，打开最近一段`].filter(Boolean).join(" · ");
     const tip = `${title}\n${info}\n最后更新 ${new Date(at).toLocaleString()}`;
     return (
       <div key={task.id} className="sb-task" onContextMenu={(e) => openMenu(e, task.id)}>
         <button type="button" className={quiet ? "nav-row sb-one quiet" : "nav-row sb-one"} aria-current={task.id === current} onClick={() => onOpen(r)} title={tip} data-testid="nav-task" data-task-id={task.id} data-nav-session={session?.id}>
           <span className="name">{title}</span>
+          {tracked && section !== "pinned" && <TrackedMark />}
           {quiet ? <QuietMark /> : <StateMark mark={mark} />}
         </button>
         <div className="sb-acts">
@@ -77,11 +79,7 @@ export function NavProjectRows({ link, rows, section, current, pins, attentionFo
       {shown.length < rows.length && <button type="button" className="nav-more sb-more" aria-expanded={all} onClick={() => setAll(!all)} data-testid="nav-project-more">{all ? "收起" : "显示更多"}</button>}
       {menu && target && (
         <ContextMenu at={menu} label="任务" onClose={() => setMenu(null)} className="attention-menu sb-menu" testId="nav-task-menu">
-          <button type="button" role="menuitem" data-testid="nav-task-pin" onClick={() => {
-            setMenu(null);
-            const id = target.task.id;
-            void call(link, "PUT /api/settings", {}, { pinnedTasks: pinned ? pins.filter((p) => p !== id) : [...pins, id] }).catch(fail);
-          }}>{pinned ? "取消置顶" : "置顶"}{target.tracked && <span className="attention-hint">追踪中的任务也会置顶</span>}</button>
+          <PinItem nav={nav} pin={{ kind: "task", id: target.task.id }} close={() => setMenu(null)} testId="nav-task-pin" />
           <div className="menu-sep" role="separator" />
           <div className="sb-menu-title">关注</div>
           <AttentionItems control={attentionFor(target.task)} what="这个任务" onDone={() => setMenu(null)} />

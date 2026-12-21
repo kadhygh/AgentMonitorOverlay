@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import { ATTENTION_LEVELS, AUTO_TITLE_DEFAULTS, MAX_ATTENTION, MAX_PINNED_TASKS, type AttentionLevel, MAX_QUICK_FILTERS, QUICK_FILTER_NAME_MAX, QUICK_FILTER_TEXT_MAX, type AutoTitleSettings, type FilterChip, type QuickFilter } from "@amo-studio/protocol";
+import { ATTENTION_LEVELS, AUTO_TITLE_DEFAULTS, MAX_ATTENTION, MAX_PINNED_TASKS, type AttentionLevel, type HostEvent, MAX_QUICK_FILTERS, QUICK_FILTER_NAME_MAX, QUICK_FILTER_TEXT_MAX, type AutoTitleSettings, type FilterChip, type QuickFilter } from "@amo-studio/protocol";
+import { changeNavPins, readNavPins } from "./nav-pins.js";
 import { mergeAutoTitle } from "../../core/auto-title-settings.js";
 import { parseRemoteProfileId, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, MAX_PROJECT_GROUPS, MAX_QUICK_MODELS, MAX_SUBSESSION_NOTES, SUBSESSION_NOTE_MAX, SUBSESSION_PERMISSIONS, type SubsessionNote, NAV_SECTIONS, navSectionOrder, type NavSection, type SubsessionPermission, OPTIONAL_FEATURES, EXPERIMENTAL_FEATURES, type ExperimentalFeature, type ProjectGroup, type TopicGroup, type QuickModel, type AccountUsage, type CredentialStatus, type OptionalFeature, type ProfileChoices, type SessionPreset, type Id, type QuotaDisplay, type StudioSettings } from "@amo-studio/protocol";
 import { localClaudeHome, localClaudeSignedIn } from "../../runtime/claude/claude-login.js";
@@ -10,7 +11,7 @@ import { applyModelPrefs, readModelPrefs, writeModelPrefs } from "../../core/mod
 import { readAutoArchived } from "../../core/retention.js";
 import { newId } from "../../store/store.js";
 import { CredentialError, type CredentialStore } from "../../runtime/credentials.js";
-import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, NAV_SECTIONS_KEY, QUICK_FILTERS_KEY, PINNED_TASKS_KEY, ATTENTION_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
+import { HostError, sessionOptions, boundedText, PRESETS_KEY, MAX_PRESETS, WRITABLE_CREDENTIALS, DISABLED_FEATURES_KEY, EXPERIMENTAL_FEATURES_KEY, TEAM_AUTO_SEND_KEY, QUOTA_DISPLAY_KEY, QUICK_MODELS_KEY, PROJECT_GROUPS_KEY, TOPIC_GROUPS_KEY, SUBSESSION_NOTES_KEY, SHOW_BOARD_KEY, NAV_SECTIONS_KEY, QUICK_FILTERS_KEY, NAV_PINS_KEY, PINNED_TASKS_KEY, ATTENTION_KEY, AUTO_TITLE_KEY } from "../../core/shared.js";
 
 /** JSON from the key-value store, or `fallback` when absent or unreadable. */
 function readJson(raw: string | undefined, fallback: unknown): unknown {
@@ -34,7 +35,36 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
     queueMicrotask(() => this.f.claudeAccounts.accounts.onChange(() => this.publish({ type: "settings.updated", settings: this.settings() })));
   }
 
+  watchNavPins(): void {
+    this.host.on("event", (e: HostEvent) => {
+      if (e.type === "data.purged" || e.type === "workspace.removed" || (e.type === "workspace.upserted" && e.workspace.archivedAt)
+        || (e.type === "task.upserted" && e.task.archivedAt) || (e.type === "session.upserted" && e.session.archivedAt)) this.pruneNavPins();
+    });
+  }
+
+  /** Drop the saved pin too: restoring the entity later must not bring it back. */
+  pruneNavPins(): void {
+    const tasks = this.pinnedTasks();
+    const { attention } = this.attention();
+    const pins = readNavPins(this.store, tasks, attention ?? {});
+    const changes: Array<[string, string]> = [];
+    for (const [key, value] of [[PINNED_TASKS_KEY, tasks], [ATTENTION_KEY, attention], [NAV_PINS_KEY, pins]] as const) {
+      const raw = this.store.getKv(key)?.value;
+      if (raw === undefined) continue;
+      const json = JSON.stringify(value);
+      if (raw !== json) changes.push([key, json]);
+    }
+    if (!changes.length) return;
+    this.store.transaction(() => {
+      for (const [key, json] of changes) this.store.setKv(key, json);
+    });
+    this.publish({ type: "settings.updated", settings: this.settings() });
+  }
+
   settings(): StudioSettings {
+    const pinnedTasks = this.pinnedTasks();
+    const levels = this.attention();
+    const pins = readNavPins(this.store, pinnedTasks, levels.attention ?? {});
     const dir = this.options.localClaudeHome ?? localClaudeHome();
     return {
       commonWorkspace: this.commonWorkspace(),
@@ -60,8 +90,10 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
       subsessionNotes: this.subsessionNotes(),
       showBoard: this.store.getKv(SHOW_BOARD_KEY)?.value !== "0",
       quickFilters: this.quickFilters(),
-      pinnedTasks: this.pinnedTasks(),
-      ...this.attention(),
+      pinnedTasks,
+      navPins: pins.items.map(({ kind, id }) => ({ kind, id })),
+      navProjectsMigrated: pins.migrated,
+      ...levels,
       autoTitle: this.autoTitle(),
       autoArchived: readAutoArchived(this.store),
     };
@@ -392,30 +424,38 @@ export class ConfigFeature extends Feature<"claudeAccounts" | "scratchpad"> {
    * Moves the common space to another folder, replaces the 常用预设 list, turns optional features on or off, sets the
    * scratchpad shortcut (便签) and/or how the Claude subscription signs in (sessions started from then on).
    */
-  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; navSections?: unknown; subsessionNotes?: unknown; showBoard?: unknown; quickFilters?: unknown; pinnedTasks?: unknown; attention?: unknown; autoTitle?: unknown }): StudioSettings {
+  updateSettings(input: { commonDir?: unknown; devUiDir?: unknown; presets?: unknown; disabledFeatures?: unknown; experimentalFeatures?: unknown; teamAutoSend?: unknown; shellHelp?: unknown; scratchpadShortcut?: unknown; modelPrefs?: unknown; scratchpadSafeNewlines?: unknown; quotaDisplay?: unknown; quickModels?: unknown; autoCompactTokens?: unknown; autoCompactProfiles?: unknown; projectGroups?: unknown; topicGroups?: unknown; navSections?: unknown; subsessionNotes?: unknown; showBoard?: unknown; quickFilters?: unknown; pinnedTasks?: unknown; navPinChange?: unknown; attention?: unknown; autoTitle?: unknown }): StudioSettings {
     if (input.showBoard !== undefined) {
       if (typeof input.showBoard !== "boolean") throw new HostError("bad_request", "showBoard must be true or false");
       this.store.setKv(SHOW_BOARD_KEY, input.showBoard ? "1" : "0");
     }
     if (input.quickFilters !== undefined) this.store.setKv(QUICK_FILTERS_KEY, JSON.stringify(this.checkQuickFilters(input.quickFilters)));
-    if (input.pinnedTasks !== undefined) {
-      const ids = input.pinnedTasks;
+    if (input.pinnedTasks !== undefined || input.attention !== undefined || input.navPinChange !== undefined) {
+      const before = { tasks: this.pinnedTasks(), attention: this.attention().attention ?? {} };
+      const ids = input.pinnedTasks === undefined ? before.tasks : input.pinnedTasks;
       if (!Array.isArray(ids) || ids.length > MAX_PINNED_TASKS || ids.some((id) => typeof id !== "string")) throw new HostError("bad_request", `pinnedTasks must be a list of at most ${MAX_PINNED_TASKS} task ids`);
-      this.store.setKv(PINNED_TASKS_KEY, JSON.stringify([...new Set(ids as string[])].filter((id) => this.store.getTask(id))));
-    }
-    if (input.attention !== undefined) {
-      // A patch (null: back to 正常), so two windows setting different tasks do not undo each other. What is gone or
-      // archived is dropped here (归档时清掉, the user 12-19).
-      const patch = input.attention;
-      if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new HostError("bad_request", "attention must map task or session ids to track | also | quiet or null");
-      const next = this.liveAttention(readJson(this.store.getKv(ATTENTION_KEY)?.value, {}));
-      for (const [id, level] of Object.entries(patch as Record<string, unknown>)) {
-        if (level !== null && !ATTENTION_LEVELS.includes(level as AttentionLevel)) throw new HostError("bad_request", `attention levels are ${ATTENTION_LEVELS.join(" | ")} or null`);
-        delete next[id];
-        if (level !== null && (this.store.getTask(id) ?? this.store.getSession(id))) next[id] = level as AttentionLevel;
+      const tasks = [...new Set(ids as string[])].filter((id) => {
+        const task = this.store.getTask(id);
+        return task && !task.archivedAt;
+      });
+      const next = { ...before.attention };
+      if (input.attention !== undefined) {
+        const patch = input.attention;
+        if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new HostError("bad_request", "attention must map task or session ids to track | also | quiet or null");
+        for (const [id, level] of Object.entries(patch as Record<string, unknown>)) {
+          if (level !== null && !ATTENTION_LEVELS.includes(level as AttentionLevel)) throw new HostError("bad_request", `attention levels are ${ATTENTION_LEVELS.join(" | ")} or null`);
+          delete next[id];
+          const entity = this.store.getTask(id) ?? this.store.getSession(id);
+          if (level !== null && entity && !entity.archivedAt) next[id] = level as AttentionLevel;
+        }
+        if (Object.keys(next).length > MAX_ATTENTION) throw new HostError("bad_request", `关注最多记 ${MAX_ATTENTION} 件`);
       }
-      if (Object.keys(next).length > MAX_ATTENTION) throw new HostError("bad_request", `关注最多记 ${MAX_ATTENTION} 件`);
-      this.store.setKv(ATTENTION_KEY, JSON.stringify(next));
+      const result = changeNavPins(this.store, before, tasks, next, input.navPinChange);
+      this.store.transaction(() => {
+        this.store.setKv(NAV_PINS_KEY, JSON.stringify(result.state));
+        this.store.setKv(PINNED_TASKS_KEY, JSON.stringify(result.tasks));
+        if (input.attention !== undefined) this.store.setKv(ATTENTION_KEY, JSON.stringify(next));
+      });
     }
     if (input.autoTitle !== undefined) this.store.setKv(AUTO_TITLE_KEY, JSON.stringify(this.checkAutoTitle(input.autoTitle)));
     if (input.subsessionNotes !== undefined) this.store.setKv(SUBSESSION_NOTES_KEY, JSON.stringify(this.checkSubsessionNotes(input.subsessionNotes)));

@@ -33,6 +33,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "settings:show-board", scope: "global", owner: "core/shared.ts", what: "设置 → 任务：显示看板页签（\"0\" 是关）" },
   { key: "settings:nav-sections", scope: "global", owner: "core/shared.ts", what: "左栏专题、小队、项目三块的顺序（R5-10，JSON 列表；设置 → 任务 → 左栏）" },
   { key: "settings:quick-filters", scope: "global", owner: "core/shared.ts", what: "任务列表的快捷标签" },
+  { key: "settings:nav-pins", scope: "global", owner: "core/shared.ts", what: "左栏置顶的项目、任务、小队和会话，按显示顺序" },
   { key: "settings:pinned-tasks", scope: "global", owner: "core/shared.ts", what: "任务列表里钉住的任务" },
   { key: "settings:attention", scope: "global", owner: "core/shared.ts", what: "关注（R6-37）：任务或小队会话的追踪 / 我也关心 / 不打扰" },
   { key: "settings:auto-title", scope: "global", owner: "core/shared.ts", what: "设置 → 任务 → 自动命名" },

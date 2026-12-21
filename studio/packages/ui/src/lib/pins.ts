@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { readStoredJson, writeStoredJson } from "./stored.js";
+import type { HostLink } from "../host/client.js";
+import { useSettings } from "../settings/useSettings.js";
 
-// Topics and projects pinned to the top of the left column (kept per install, shared by the windows). Pinned ones also
+// Topics stay local. Once the old project pins are copied to the Host, pickers use the sidebar's project order. Pins
 // come first wherever they are picked: the new-task chips, @ and # while typing, @ tasks in a conversation.
 
 export type PinKind = "topic" | "project";
@@ -19,14 +21,14 @@ function read(): Pins {
   return { topic: list(p?.topic), project: list(p?.project) };
 }
 
-export function togglePin(kind: PinKind, id: string): void {
+export function togglePin(kind: "topic", id: string): void {
   const pins = read();
   const list = pins[kind].includes(id) ? pins[kind].filter((x) => x !== id) : [...pins[kind], id];
   writeStoredJson(KEY, { ...pins, [kind]: list });
   window.dispatchEvent(new Event(EVENT));
 }
 
-export function usePins(): Pins & { has(kind: PinKind, id: string): boolean } {
+export function usePins(link: HostLink): Pins & { legacyProjects: readonly string[]; has(kind: PinKind, id: string): boolean } {
   const [pins, setPins] = useState<Pins>(read);
   useEffect(() => {
     const refresh = () => setPins(read());
@@ -38,7 +40,9 @@ export function usePins(): Pins & { has(kind: PinKind, id: string): boolean } {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
-  return { ...pins, has: (kind, id) => pins[kind].includes(id) };
+  const settings = useSettings(link);
+  const project = settings?.navPins?.filter((p) => p.kind === "project").map((p) => p.id) ?? pins.project;
+  return { topic: pins.topic, project, legacyProjects: pins.project, has: (kind, id) => (kind === "project" ? project : pins.topic).includes(id) };
 }
 
 /** Pinned first (in pin order), the rest after in their own order. */

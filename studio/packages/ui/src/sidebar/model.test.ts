@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { attentionView, type DecisionRequest, type Session, type SessionStatus, type SquadSession, type SquadState, type SquadView, type Task, type Workspace } from "@amo-studio/protocol";
 import { squadNow } from "../squads/model.js";
-import { findIn, leadTitle, markOf, projectNow, sessionMarks, shortAgo, splitRows, squadRow, tally, type NavWorld } from "./model.js";
+import { findIn, leadTitle, markOf, partitionNav, projectNow, sessionMarks, shortAgo, splitRows, squadRow, tally, type NavWorld } from "./model.js";
 
 const NOW = Date.parse("2026-12-18T12:00:00Z");
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -78,8 +78,8 @@ describe("projectNow", () => {
   it("unions pins and tracking, includes tasks without sessions and keeps 公共 separate", () => {
     const tasks = [t("both"), t("pin"), t("tracked"), t("other"), t("common", { workspaceId: "c" })];
     const input = world({ tasks, workspaces: [w("w1", "mining"), { ...w("c", "公共"), builtin: "common" }] });
-    const n = projectNow(input, new Map(), attentionView({ both: "track", tracked: "track" }), ["pin", "both"]);
-    expect(n.pinned.map((r) => r.task.id)).toEqual(["both", "pin", "tracked"]);
+    const n = projectNow(input, new Map(), attentionView({ both: "track", tracked: "track" }), ["pin", "tracked", "both"].map((id) => ({ kind: "task", id })));
+    expect(n.pinned.map((r) => r.task.id)).toEqual(["pin", "tracked", "both"]);
     expect(n.groups.get("w1")!.map((r) => r.task.id)).toEqual(["other"]);
     expect(n.common.map((r) => r.task.id)).toEqual(["common"]);
   });
@@ -90,6 +90,30 @@ describe("projectNow", () => {
     const rows = projectNow(world({ tasks, sessions }), new Map([["5", "done"], ["6", "run"], ["8", "decision"], ["9", "error"]]), attentionView({}), []).groups.get("w1")!;
     expect(splitRows(rows).map((r) => r.task.id)).toEqual(["0", "1", "2", "3", "4", "6", "8", "9"]);
   });
+});
+
+it("partitions mixed pins without repeating a task under its pinned project or a lead under its squad", () => {
+  const q = squad([p("lead", "idle", { role: "lead", parentId: null }), p("member", "idle")]);
+  const input = world({ tasks: [t("a"), t("b")], squads: [q], sessions: [s("lead"), s("member")] });
+  const a = attentionView({ b: "track" });
+  const row = squadRow(squadNow(q, input.sessions), new Map(), a);
+  const task = { kind: "task", id: "a" } as const;
+  const group = { kind: "squad", id: q.id } as const;
+  const lead = { kind: "session", id: "lead" } as const;
+  const project = { kind: "project", id: "w1" } as const;
+  for (const pins of [[task], [task, project], [lead, task, project, group]]) {
+    const layout = partitionNav(pins, input.workspaces, [row]);
+    expect(layout.projects.length).toBe(pins.includes(project) ? 0 : 1);
+    expect(layout.squads.length).toBe(pins.includes(group) ? 0 : 1);
+    expect(layout.leadPinned(row)).toBe(pins.includes(lead));
+    const tasks = projectNow(input, new Map(), a, pins);
+    expect(tasks.pinned.map((r) => r.task.id)).toEqual(["a"]);
+    expect(tasks.groups.get("w1")).toMatchObject([{ task: { id: "b" }, tracked: true }]);
+  }
+  const onlyLead = partitionNav([lead], input.workspaces, [row]);
+  expect(onlyLead.squads).toHaveLength(1);
+  expect(onlyLead.leadPinned(row)).toBe(true);
+  expect(row.session("member")?.x.p.sessionId).toBe("member");
 });
 
 describe("squadRow · R6-39", () => {

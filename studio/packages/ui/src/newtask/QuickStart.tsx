@@ -41,7 +41,7 @@ export function QuickStart({
   onCreated(task: Task, session: Session | null): void;
 }) {
   const { draft, update, reset } = useTaskDraft(profiles);
-  const rows = useDraftChoices({ draft, update, workspaces, topics, tasks });
+  const rows = useDraftChoices({ link, draft, update, workspaces, topics, tasks });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [picking, setPicking] = useState<"topic" | "project" | null>(null);

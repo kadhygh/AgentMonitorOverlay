@@ -62,7 +62,7 @@ export function useComposerMentions(input: {
   const picked = input.picks?.value ?? ownPicked;
   const setPicked = (next: (cur: ReadonlyMap<string, MentionPick>) => ReadonlyMap<string, MentionPick>) => (input.picks ? input.picks.set(next(input.picks.value)) : setOwnPicked(next));
   const [files, setFiles] = useState<{ workspaceId: string; root: string; files: ProjectFile[] } | null>(null);
-  const pins = usePins();
+  const pins = usePins(link);
   const mention = caret === null ? null : mentionAt(text, caret);
   const active = mention?.sign === "@" ? mention : null;
   const query = active?.query ?? null;

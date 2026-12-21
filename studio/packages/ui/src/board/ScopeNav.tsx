@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type DragEvent, type MouseEvent, type ReactNode } from "react";
-import { attentionView, projectWorkspaces, type AttentionView, remoteHeldTasks, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
+import { attentionView, projectWorkspaces, type NavPin, remoteHeldTasks, type DecisionRequest, type Session, type SquadView, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { togglePin, usePins, type PinKind } from "../lib/pins.js";
 import { ContextMenu } from "../lib/ContextMenu.js";
@@ -20,16 +20,20 @@ import { fromProjectGroups, fromTopicGroups, groupEntries, groupOwners, joinGrou
 import { EditGroupDialog } from "./EditGroupDialog.js";
 import { readStoredJson, writeStoredJson } from "../lib/stored.js";
 import type { SeenData } from "../lib/sessionSeen.js";
-import { projectNow, sessionMarks, waiting as isWaiting, type FindHit, type Marks, type ProjectRow } from "../sidebar/model.js";
+import { partitionNav, projectNow, sessionMarks, squadRow, waiting as isWaiting, type FindHit, type ProjectRow, type SquadRow } from "../sidebar/model.js";
 import { Chevron, TallyView, useNavFolds } from "../sidebar/parts.js";
 import { NavProjectRows } from "../sidebar/NavProject.js";
+import { NavPinned, PinItem, useNavPins } from "../sidebar/navPins.js";
+import { NavSquad, NavSquadSession, NavSquads, type SquadActions } from "../squads/NavSquads.js";
+import { squadNow } from "../squads/model.js";
+import { useStuckAcks } from "../squads/ack.js";
 import { NavFind } from "../sidebar/NavFind.js";
 import { useNavCollapsed } from "../sidebar/navFold.js";
 import "../sidebar/sidebar.css";
 import { showToast } from "../lib/toast.js";
 import { useWaitingQuestions } from "../canvas/useCallouts.js";
 import { pickFolder } from "../lib/profiles.js";
-import { controlOf, useAttention, type Attention } from "../lib/attention.js";
+import { controlOf, useAttention } from "../lib/attention.js";
 import { copyStatus, grantsOf, useRemote } from "../remote/remote.js";
 
 /** A project or topic about to be archived from its right-click menu. */
@@ -72,7 +76,7 @@ interface ScopeNavProps {
   onScope(scope: Scope): void;
   /** 工作台 (测试功能, 2026-12-02): its own entry under 全部任务, left out while it is turned off. While it is in front no scope row is current. */
   desk?: { current: boolean; open(): void };
-  squads?: { current: boolean; section(folds: ReturnType<typeof useNavFolds>, marks: Marks, view: AttentionView, attention: Attention): ReactNode } | undefined;
+  squads?: SquadActions | undefined;
 }
 
 const isCurrent = (a: Scope, b: Scope) => a.kind === b.kind && (a.kind === "all" || (b.kind !== "all" && a.id === b.id));
@@ -105,9 +109,11 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   useNavWidthVar(navW.width, !collapsed);
   const editingWs = editing ? workspaces.find((w) => w.id === editing) : undefined;
   const editingTopic = editingTopicId ? topics.find((t) => t.id === editingTopicId) : undefined;
-  const pins = usePins();
+  const pins = usePins(link);
   const topicOrder = useNavOrder("topic");
   const projectOrder = useNavOrder("project");
+  const legacyProjects = navOrder(pins.legacyProjects, projectOrder.ids, pins.legacyProjects, (id) => id);
+  const nav = useNavPins(link, legacyProjects);
   const orders = { topic: topicOrder, project: projectOrder };
   const [dragging, setDragging] = useState<NavDrag | null>(null);
   const [over, setOver] = useState<NavDrop | GroupDrop | null>(null);
@@ -141,14 +147,17 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   const held = useMemo(() => remoteHeldTasks(remote), [remote]);
   const att = useMemo(() => attentionView(attention.map, held, sessions), [attention.map, held, sessions]);
   const marks = useMemo(() => sessionMarks(world, decisions, seenData, att), [world, decisions, seenData, att]);
-  const projectsNow = useMemo(() => projectNow(world, marks, att, settings?.pinnedTasks ?? []), [world, marks, att, settings?.pinnedTasks]);
+  const acked = useStuckAcks();
+  const squadRows = useMemo(() => (squadViews ?? []).map((q) => squadRow(squadNow(q, sessions, acked), marks, att)), [squadViews, sessions, acked, marks, att]);
+  const regular = partitionNav(nav.pins, projectWorkspaces(workspaces), squadRows);
+  const projectsNow = useMemo(() => projectNow(world, marks, att, nav.pins), [world, marks, att, nav.pins]);
   const taskRows = (rows: ProjectRow[], section: "pinned" | "project" | "common") => (
     <NavProjectRows
       link={link}
       section={section}
       rows={rows}
       current={currentTask}
-      pins={settings?.pinnedTasks ?? []}
+      nav={nav}
       attentionFor={(t) => controlOf(attention, { id: t.id, taskId: t.id }, grantsOf(remote, t.id))}
       canRename={(t) => {
         const copy = copyStatus(t, remote);
@@ -200,12 +209,13 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
   /** `tree` (R6-32, a project's): its ▸ before it, its rows under it, how they stand instead of the count. */
   const row = (kind: PinKind | null, id: string | null, target: Scope, name: string, count: number, testId: string, title?: string, onMenu?: (e: MouseEvent) => void, badge?: ReactNode, tree?: { chevron: ReactNode; tail: ReactNode; under: ReactNode }) => {
     const pinned = !!(kind && id && pins.has(kind, id));
+    const pinnedProject = kind === "project" && pinned;
     const item = (
-      <div key={testId} className={["nav-item", pinned ? "pinned" : "", tree ? "sb-line" : ""].filter(Boolean).join(" ")} title={title}
+      <div key={testId} className={["nav-item", pinned ? "pinned" : "", tree ? "sb-line sb-options" : ""].filter(Boolean).join(" ")} title={title}
         data-dragging={dragging?.type === "item" && dragging.kind === kind && dragging.id === id || undefined}
         data-drop={over?.type === "item" && over.kind === kind && over.id === id ? over.after ? "after" : "before" : undefined}
         onDragOver={(e) => {
-          if (!kind || !id || dragging?.type !== "item" || dragging.kind !== kind || dragging.id === id || !dropsOn(kind, dragging.id, id)) return;
+          if (pinnedProject || !kind || !id || dragging?.type !== "item" || dragging.kind !== kind || dragging.id === id || !dropsOn(kind, dragging.id, id)) return;
           e.preventDefault();
           e.stopPropagation();
           e.dataTransfer.dropEffect = "move";
@@ -215,7 +225,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((cur) => cur?.type === "item" && cur.kind === kind && cur.id === id ? null : cur);
         }}
         onDrop={(e) => {
-          if (!kind || !id || dragging?.type !== "item" || dragging.kind !== kind || !dropsOn(kind, dragging.id, id)) return;
+          if (pinnedProject || !kind || !id || dragging?.type !== "item" || dragging.kind !== kind || !dropsOn(kind, dragging.id, id)) return;
           e.preventDefault();
           e.stopPropagation();
           // Onto an entry of another group (or of none): it changes group there.
@@ -226,12 +236,12 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
       >
         {tree?.chevron}
         <button type="button" className={tree ? "nav-row sb-grp" : "nav-row"} aria-current={!desk?.current && !squads?.current && !currentTask && isCurrent(scope, target)} onClick={() => { setDialog(null); onScope(target); }} onContextMenu={onMenu} data-testid={testId}
-          draggable={!!kind && !!id}
+          draggable={!!kind && !!id && !pinnedProject}
           title={kind ? [title, "拖动排序；Alt ↑ / ↓ 调整顺序（置顶项在前）"].filter(Boolean).join("\n") : title}
-          onDragStart={(e) => { if (kind && id) startDrag(e, { type: "item", kind, id }); }}
+          onDragStart={(e) => { if (!pinnedProject && kind && id) startDrag(e, { type: "item", kind, id }); }}
           onDragEnd={endDrag}
           onKeyDown={(e) => {
-            if (!kind || !id || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+            if (pinnedProject || !kind || !id || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
             e.preventDefault();
             const list = lists[kind].filter((item) => pins.has(kind, item.id) === pinned && ownerOf[kind].get(item.id) === ownerOf[kind].get(id));
             const target = list[list.findIndex((item) => item.id === id) + (e.key === "ArrowDown" ? 1 : -1)];
@@ -240,7 +250,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         >
           {kind && <NavKindIcon kind={kind} />}
           <span className="name">{name}</span>
-          {pinned && (
+          {pinned && !pinnedProject && (
             <svg className="nav-pinned" width="11" height="11" viewBox="0 0 12 12" role="img" aria-label="已置顶">
               <path d="M4 1.5 H8 L7.4 5 L9.5 7 H2.5 L4.6 5 Z M6 7 V11" />
             </svg>
@@ -248,7 +258,10 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           {badge}
           {tree ? tree.tail : <span className="count">{count}</span>}
         </button>
-        {kind && id && (
+        {kind === "project" && id && (
+          <button type="button" className="sb-more-btn" aria-label="项目菜单" title="更多" onClick={onMenu} data-testid="nav-project-more-btn">⋯</button>
+        )}
+        {kind === "topic" && id && (
           <button
             type="button"
             className="pin-btn"
@@ -281,7 +294,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
     return ordered.filter((x) => pins.has(kind, id(x)) || (scope.kind === (kind === "topic" ? "topic" : "workspace") && scope.id === id(x)));
   };
   const liveTopics = topics.filter((t) => !t.archivedAt);
-  const projects = projectWorkspaces(workspaces);
+  const projects = regular.projects;
   const topicRows = shown("topic", liveTopics, (t) => t.id);
   const projectRows = shown("project", projects, (w) => w.id);
   const groupedProjects = groupEntries(projectRows, groupsOf.project);
@@ -340,6 +353,30 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         under: open && taskRows(rows, "project"),
       },
     );
+  };
+
+  const renderSquad = (r: SquadRow) => squads && (
+    <NavSquad key={r.now.squad.id} r={r} actions={squads} nav={nav} attention={attention} folds={folds} leadPinned={regular.leadPinned(r)} />
+  );
+  const renderPin = (pin: NavPin) => {
+    if (pin.kind === "project") {
+      const w = workspaces.find((x) => x.id === pin.id && !x.archivedAt);
+      return w && projectRow(w);
+    }
+    if (pin.kind === "task") {
+      const r = projectsNow.pinned.find((x) => x.task.id === pin.id);
+      return r && taskRows([r], "pinned");
+    }
+    if (!squads) return null;
+    if (pin.kind === "squad") {
+      const r = squadRows.find((x) => x.now.squad.id === pin.id);
+      return r && renderSquad(r);
+    }
+    for (const r of squadRows) {
+      const person = r.session(pin.id);
+      if (person) return <NavSquadSession r={r} actions={squads} nav={nav} attention={attention} person={person} pinned />;
+    }
+    return null;
   };
 
   // A group's heading: folds it, takes entries of its kind dragged onto it, drags to reorder the groups of its kind,
@@ -543,7 +580,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           <div className="add-ws">
             {!adding ? (
               !folded.project &&
-              projects.length === 0 && (
+              !projectWorkspaces(workspaces).length && (
                 <button type="button" className="add-ws-toggle" onClick={() => setAdding(true)}>
                   + 添加项目
                 </button>
@@ -638,8 +675,8 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
         </button>
       </div>
       <div className="nav-scroll">
-        {projectsNow.pinned.length > 0 && <section className="nav-section-box" aria-label="置顶"><div className="sb-label">置顶</div>{taskRows(projectsNow.pinned, "pinned")}</section>}
-        {squads?.section(folds, marks, att, attention)}
+        <NavPinned nav={nav} render={renderPin} />
+        {squads && <NavSquads rows={regular.squads} actions={squads} render={renderSquad} empty={!squadRows.length} />}
         {projectSection}
         {projectsNow.common.length > 0 && <section className="nav-section-box" aria-label="对话"><div className="sb-label">对话</div>{taskRows(projectsNow.common, "common")}</section>}
       </div>
@@ -675,6 +712,7 @@ export function ScopeNav({ link, workspaces, topics, tasks, sessions = [], squad
           link={link}
           at={menu}
           onClose={() => setMenu(null)}
+          pin={<PinItem nav={nav} pin={{ kind: "project", id: menu.workspaceId }} close={() => setMenu(null)} />}
           onEdit={() => setEditing(menu.workspaceId)}
           groups={menuGroups("project", menu.workspaceId)}
           onArchive={() => {

@@ -50,7 +50,6 @@ import { useDeskLead } from "./desk/LeadPop.js";
 import { openSessionWindow, withoutTaskWaiting } from "./desk/windows/openSession.js";
 import { useStuckAcks } from "./squads/ack.js";
 import { isStuck, squadOfSession, squadsNow } from "./squads/model.js";
-import { NavSquads } from "./squads/NavSquads.js";
 import { renameSquad } from "./squads/parts.js";
 import { useDeskWindows } from "./desk/windows/useDeskWindows.js";
 import { useNavCollapsed } from "./sidebar/navFold.js";
@@ -467,24 +466,12 @@ export function App() {
           squads={
             state.squads && views.some((d) => d.kind === "squad")
               ? {
-                  current: squadInFront !== null,
-                  section: (folds, marks, view, attention) => (
-                    <NavSquads
-                      attention={attention}
-                      view={view}
-                      marks={marks}
-                      squads={state.squads ?? []}
-                      sessions={state.sessions}
-                      current={squadInFront}
-                      currentSession={currentSession}
-                      isOpen={folds.isOpen}
-                      toggle={folds.toggle}
-                      onOpen={(squadId) => setView({ kind: "squad", squadId })}
-                      onOpenSession={(squadId, sessionId) => setView({ kind: "squad", squadId, sessionId, nav: Date.now() })}
-                      onNew={() => setView({ kind: "new", squad: true })}
-                      onRename={(id, name) => renameSquad(link, id, name)}
-                    />
-                  ),
+                  current: squadInFront,
+                  currentSession,
+                  onOpen: (squadId) => setView({ kind: "squad", squadId }),
+                  onOpenSession: (squadId, sessionId) => setView({ kind: "squad", squadId, sessionId, nav: Date.now() }),
+                  onNew: () => setView({ kind: "new", squad: true }),
+                  onRename: (id, name) => renameSquad(link, id, name),
                 }
               : undefined
           }

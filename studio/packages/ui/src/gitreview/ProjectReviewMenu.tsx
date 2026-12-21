@@ -63,7 +63,7 @@ export function GroupItems({ groups, what, onClose }: { groups: MenuGroups; what
  * Right-click menu of a project in the left column: Git Review (only when the folder is a git repository), and
  * 编辑项目, 加入分组 / 移出分组 and 归档项目 when the caller offers them.
  */
-export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups }: { link: HostLink; at: ProjectMenuAt; onClose(): void; onArchive?: () => void; onEdit?: () => void; groups?: MenuGroups }) {
+export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups, pin }: { link: HostLink; pin?: React.ReactNode; at: ProjectMenuAt; onClose(): void; onArchive?: () => void; onEdit?: () => void; groups?: MenuGroups }) {
   const [status, setStatus] = useState<GitStatus | null>(null);
   useEffect(() => {
     let live = true;
@@ -78,6 +78,7 @@ export function ProjectReviewMenu({ link, at, onClose, onArchive, onEdit, groups
   const notGit = status !== null && !status.repo;
   return (
     <ContextMenu at={at} label="项目" onClose={onClose}>
+      {pin}
       <button
         type="button"
         role="menuitem"

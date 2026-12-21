@@ -1,42 +1,36 @@
-import { useState, type MouseEvent } from "react";
-import type { AttentionView, Session, SquadView } from "@amo-studio/protocol";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { ContextMenu } from "../lib/ContextMenu.js";
-import { AttentionMenu, QuietMark } from "../lib/AttentionMenu.js";
+import { AttentionItems, QuietMark } from "../lib/AttentionMenu.js";
 import { controlOf, type Attention } from "../lib/attention.js";
 import { readStored, writeStored } from "../lib/stored.js";
-import { useStuckAcks } from "./ack.js";
-import { lookOf, personName, squadNow } from "./model.js";
-import { SQUAD_NAME_MAX } from "./parts.js";
+import { lookOf, personName } from "./model.js";
+import { SQUAD_NAME_MAX, TrackedMark } from "./parts.js";
 import { NameField } from "../task/EditableName.js";
-import { leadTitle, MARK_WORD, squadRow, waiting, type Marks } from "../sidebar/model.js";
-import { Chevron, SquadIcon, StateMark } from "../sidebar/parts.js";
+import { leadTitle, MARK_WORD, waiting, type SquadRow } from "../sidebar/model.js";
+import { Chevron, SquadIcon, StateMark, type useNavFolds } from "../sidebar/parts.js";
+import { PinItem, type NavPins } from "../sidebar/navPins.js";
 
 const FOLD_KEY = "amo.navSquadsFolded";
 
-export function NavSquads({ attention, view, marks, squads, sessions, current, currentSession, isOpen, toggle, onOpen, onOpenSession, onNew, onRename }: {
-  attention: Attention;
-  view: AttentionView;
-  marks: Marks;
-  squads: readonly SquadView[];
-  sessions: readonly Session[];
-  /** The 小队 in front. */
+export interface SquadActions {
   current: string | null;
-  /** The conversation in front. */
   currentSession: string | null;
-  isOpen(id: string, defaultOpen: boolean): boolean;
-  toggle(id: string, defaultOpen: boolean): void;
   onOpen(squadId: string): void;
   onOpenSession(squadId: string, sessionId: string): void;
   onNew(): void;
   onRename(squadId: string, name: string): void;
-}) {
-  const acked = useStuckAcks();
-  const [leadMenu, setLeadMenu] = useState<{ session: Session; x: number; y: number } | null>(null);
+}
+
+interface RowProps {
+  r: SquadRow;
+  actions: SquadActions;
+  attention: Attention;
+  nav: NavPins;
+}
+
+export function NavSquads({ rows, actions, render, empty }: { rows: SquadRow[]; actions: SquadActions; render(r: SquadRow): ReactNode; empty: boolean }) {
   const [folded, setFolded] = useState(() => readStored(FOLD_KEY) === "1");
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const all = squads.map((q) => squadRow(squadNow(q, sessions, acked), marks, view));
-  const shown = folded ? all.filter((r) => r.needs || r.now.squad.id === current || r.now.squad.id === renaming) : all;
+  const shown = folded ? rows.filter((r) => r.needs || r.now.squad.id === actions.current) : rows;
   return (
     <section className="nav-section-box" aria-label="小队" data-testid="nav-squads">
       <div className="nav-head">
@@ -58,99 +52,101 @@ export function NavSquads({ attention, view, marks, squads, sessions, current, c
           小队
         </button>
         <span className="nav-rule" aria-hidden="true" />
-        <button type="button" className="nav-add" onClick={onNew} aria-label="起小队" title="起小队" data-testid="nav-squad-new">
+        <button type="button" className="nav-add" onClick={actions.onNew} aria-label="起小队" title="起小队" data-testid="nav-squad-new">
           +
         </button>
       </div>
-      {shown.map((r) => {
-        const n = r.now;
-        const { lead, members, needs, decisions, reviews, running } = r;
-        const counts = [decisions && `${decisions} 待决策`, reviews && `${reviews} 待审核`].filter(Boolean).join("  ");
-        const key = `q:${n.squad.id}`;
-        const open = isOpen(key, false);
-        const flip = () => toggle(key, false);
-        const title = leadTitle(n.squad.name, lead ? personName(lead.x.p).main : n.squad.lead.title);
-        const tip = members.map(({ x, mark, quiet, tracked }) => {
-          const name = personName(x.p);
-          const state = quiet ? "不打扰" : waiting(mark) && !x.wait ? MARK_WORD[mark] : lookOf(x).label;
-          return [name.main, name.small, state, !quiet && x.p.stuck, tracked && "追踪中", `最后更新 ${new Date(x.s?.updatedAt ?? x.at).toLocaleString()}`].filter(Boolean).join(" · ");
-        }).join("\n");
-        const openLeadMenu = (e: MouseEvent) => {
-          e.preventDefault();
-          if (lead?.x.s) setLeadMenu({ session: lead.x.s, x: e.clientX, y: e.clientY });
-        };
-        return n.squad.id === renaming ? (
-          <NameField key={n.squad.id} className="nav-rename" value={n.squad.name} label="小队名" maxLength={SQUAD_NAME_MAX} onSave={(name) => onRename(n.squad.id, name)} onClose={() => setRenaming(null)} />
-        ) : (
-          <div key={n.squad.id} className="sb-group" data-testid="nav-squad-group" data-squad={n.squad.id}>
-            <div className="nav-item sb-line">
-              <Chevron open={open} label={`小队「${n.squad.name}」`} onClick={flip} testId="nav-squad-chev" />
-              <button
-                type="button"
-                className="nav-row sb-grp sb-squad-row"
-                aria-current={n.squad.id === current && !currentSession}
-                aria-expanded={open}
-                onClick={flip}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  setMenu({ id: n.squad.id, x: e.clientX, y: e.clientY });
-                }}
-                title={[n.squad.name, counts, !open && lead && `领队 · ${lead.quiet ? "不打扰" : MARK_WORD[lead.mark]}`, tip].filter(Boolean).join("\n")}
-                data-testid="nav-squad"
-                data-squad={n.squad.id}
-              >
-                <SquadIcon />
-                <span className="name">{n.squad.name}</span>
-                {running && <i className="sb-spin" role="img" aria-label="队里有人在跑" />}
-                {needs > 0 && (
-                  <span className="sb-sum" role="img" aria-label={counts} data-testid="nav-squad-needs">
-                    <span className="sb-counts">{counts}</span>
-                    {decisions > 0 && reviews > 0 && <span className="sb-total">{needs} 等你</span>}
-                  </span>
-                )}
-              </button>
-            </div>
-            {open && (
-              <div className="sb-under">
-                {lead ? (
-                  <div className="sb-task" onContextMenu={openLeadMenu}>
-                    <button type="button" className={lead.quiet ? "nav-row sb-one quiet" : "nav-row sb-one"} aria-current={lead.x.p.sessionId === currentSession} onClick={() => onOpenSession(n.squad.id, lead.x.p.sessionId)}
-                      title={`${title}\n${lead.quiet ? "不打扰" : MARK_WORD[lead.mark]}${lead.tracked ? " · 追踪中" : ""}\n最后更新 ${new Date(lead.x.s?.updatedAt ?? lead.x.at).toLocaleString()}`} data-testid="nav-squad-lead" data-session-id={lead.x.p.sessionId}>
-                      <span className="name">{title}</span>
-                      {lead.quiet ? <QuietMark /> : <StateMark mark={lead.mark} />}
-                    </button>
-                    <div className="sb-acts"><button type="button" aria-label="关注领队" title="关注领队" onClick={openLeadMenu}>⋯</button></div>
-                  </div>
-                ) : <button type="button" className="nav-more" onClick={() => onOpen(n.squad.id)}>领队已归档，打开小队</button>}
-              </div>
-            )}
-          </div>
-        );
-      })}
-      {leadMenu && <AttentionMenu at={leadMenu} control={controlOf(attention, leadMenu.session)} what={leadMenu.session.taskId ? "这个任务" : "这个会话"} onClose={() => setLeadMenu(null)} />}
+      {shown.map(render)}
+      {empty && !folded && <button type="button" className="nav-more" onClick={() => actions.onOpen("")} data-testid="nav-squads-none">还没有小队</button>}
+    </section>
+  );
+}
+
+export function NavSquadSession({ r, person, actions, nav, attention, pinned }: RowProps & { person: SquadRow["members"][number]; pinned: boolean }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const { x, mark, quiet, tracked } = person;
+  const { squad } = r.now;
+  const id = x.p.sessionId;
+  const name = personName(x.p);
+  const lead = x.p.role === "lead";
+  const title = lead ? leadTitle(squad.name, name.main) : name.main;
+  const showMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
+  const close = () => setMenu(null);
+  return (
+    <div className="sb-task" onContextMenu={showMenu}>
+      <button type="button" className={quiet ? "nav-row sb-one quiet" : "nav-row sb-one"} aria-current={id === actions.currentSession} onClick={() => actions.onOpenSession(squad.id, id)}
+        title={[`小队「${squad.name}」`, title, name.small, quiet ? "不打扰" : MARK_WORD[mark], tracked && "追踪中", `最后更新 ${new Date(x.s?.updatedAt ?? x.at).toLocaleString()}`].filter(Boolean).join("\n")}
+        data-testid={lead ? "nav-squad-lead" : "nav-squad-session"} data-session-id={id}>
+        <span className="name">{title}</span>
+        {pinned && <span className="sb-squad-name">{squad.name}</span>}
+        {tracked && !pinned && <TrackedMark />}
+        {quiet ? <QuietMark /> : <StateMark mark={mark} />}
+      </button>
+      <div className="sb-acts"><button type="button" aria-label="更多" title="更多" onClick={showMenu} data-testid="nav-session-more">⋯</button></div>
       {menu && (
-        <ContextMenu at={menu} label="小队" onClose={() => setMenu(null)}>
-          <button type="button" role="menuitem" onClick={() => { onOpen(menu.id); setMenu(null); }} data-testid="nav-squad-open">打开小队</button>
-          <button
-            type="button"
-            role="menuitem"
-            title="只改显示的名字；领队、队员和会话标题都不变"
-            onClick={() => {
-              setRenaming(menu.id);
-              setMenu(null);
-            }}
-            data-testid="nav-squad-rename"
-          >
-            改名…
-          </button>
+        <ContextMenu at={menu} label="小队会话" onClose={close} className="attention-menu sb-menu">
+          <PinItem nav={nav} pin={{ kind: "session", id }} attentionId={x.s?.taskId ?? id} close={close} />
+          {x.s && <AttentionItems control={controlOf(attention, x.s)} what={x.s.taskId ? "这个任务" : "这个会话"} onDone={close} />}
         </ContextMenu>
       )}
-      {!all.length && !folded && (
-        // Where the archived ones are restored, too.
-        <button type="button" className="nav-more" onClick={() => onOpen("")} data-testid="nav-squads-none">
-          还没有小队
+    </div>
+  );
+}
+
+export function NavSquad({ r, actions, nav, attention, folds, leadPinned }: RowProps & { folds: ReturnType<typeof useNavFolds>; leadPinned: boolean }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const { now: n, lead, members, needs, decisions, reviews, running } = r;
+  const { id, name } = n.squad;
+  const counts = [decisions && `${decisions} 待决策`, reviews && `${reviews} 待审核`].filter(Boolean).join("  ");
+  const key = `q:${id}`;
+  const open = !leadPinned && folds.isOpen(key, false);
+  const flip = () => leadPinned ? actions.onOpen(id) : folds.toggle(key, false);
+  const tip = members.map(({ x, mark, quiet, tracked }) => {
+    const name = personName(x.p);
+    const state = quiet ? "不打扰" : waiting(mark) && !x.wait ? MARK_WORD[mark] : lookOf(x).label;
+    return [name.main, name.small, state, !quiet && x.p.stuck, tracked && "追踪中", `最后更新 ${new Date(x.s?.updatedAt ?? x.at).toLocaleString()}`].filter(Boolean).join(" · ");
+  }).join("\n");
+  const showMenu = (e: MouseEvent) => {
+    e.preventDefault();
+    setMenu({ x: e.clientX, y: e.clientY });
+  };
+  const close = () => setMenu(null);
+  if (renaming) return <NameField className="nav-rename" value={name} label="小队名" maxLength={SQUAD_NAME_MAX} onSave={(next) => actions.onRename(id, next)} onClose={() => setRenaming(false)} />;
+  return (
+    <div className="sb-group" data-testid="nav-squad-group" data-squad={id}>
+      <div className="nav-item sb-line sb-options" onContextMenu={showMenu}>
+        {leadPinned ? <span className="sb-chev-gap" /> : <Chevron open={open} label={`小队「${name}」`} onClick={flip} testId="nav-squad-chev" />}
+        <button type="button" className="nav-row sb-grp sb-squad-row" aria-current={id === actions.current && !actions.currentSession}
+          aria-expanded={leadPinned ? undefined : open} onClick={flip}
+          title={[name, counts, leadPinned && "领队会话已单独置顶，点击打开小队", !open && lead && `领队 · ${lead.quiet ? "不打扰" : MARK_WORD[lead.mark]}`, tip].filter(Boolean).join("\n")}
+          data-testid="nav-squad" data-squad={id}>
+          <SquadIcon />
+          <span className="name">{name}</span>
+          {running && <i className="sb-spin" role="img" aria-label="队里有人在跑" />}
+          {needs > 0 && (
+            <span className="sb-sum" role="img" aria-label={counts} data-testid="nav-squad-needs">
+              <span className="sb-counts">{counts}</span>
+              {decisions > 0 && reviews > 0 && <span className="sb-total">{needs} 等你</span>}
+            </span>
+          )}
         </button>
+        <button type="button" className="sb-more-btn" aria-label="小队菜单" title="更多" onClick={showMenu} data-testid="nav-squad-more">⋯</button>
+      </div>
+      {open && <div className="sb-under">
+        {lead ? <NavSquadSession r={r} actions={actions} nav={nav} attention={attention} person={lead} pinned={false} />
+          : <button type="button" className="nav-more" onClick={() => actions.onOpen(id)}>领队已归档，打开小队</button>}
+      </div>}
+      {menu && (
+        <ContextMenu at={menu} label="小队" onClose={close}>
+          <PinItem nav={nav} pin={{ kind: "squad", id }} close={close} />
+          <button type="button" role="menuitem" onClick={() => { actions.onOpen(id); close(); }} data-testid="nav-squad-open">打开小队</button>
+          <button type="button" role="menuitem" title="只改显示的名字，领队、队员和会话标题都不变" onClick={() => { setRenaming(true); close(); }} data-testid="nav-squad-rename">改名…</button>
+        </ContextMenu>
       )}
-    </section>
+    </div>
   );
 }

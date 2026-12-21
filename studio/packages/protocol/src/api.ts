@@ -384,6 +384,16 @@ export function experimentalEnabled(on: readonly ExperimentalFeature[] | undefin
   return !parent || experimentalEnabled(list, parent);
 }
 
+/** Mixed sidebar order. Session ids are global, including sessions a squad opened in a task. */
+export interface NavPin {
+  kind: "project" | "task" | "squad" | "session";
+  id: Id;
+}
+export type NavPinChange =
+  | { action: "add" | "remove"; pin: NavPin }
+  | { action: "move"; pin: NavPin; target: NavPin; after: boolean }
+  | { action: "migrate"; projects: Id[] };
+
 /** Studio-wide settings kept by the Host (the look of the UI is per install, in the UI itself). */
 export interface StudioSettings {
   /**
@@ -461,6 +471,9 @@ export interface StudioSettings {
   quickFilters: QuickFilter[];
   /** 钉住的任务, in the order they were pinned (kept here, not on the task: pinning is no activity). */
   pinnedTasks: Id[];
+  /** R6-40: oldest pin first unless moved. Absent on older Hosts. */
+  navPins?: NavPin[];
+  navProjectsMigrated?: boolean;
   /**
    * 关注 (R6-37, attention.ts): 追踪 / 我也关心 / 不打扰 by task (or 小队 session), live and not archived ones, in the order
    * they were set. Absent until first written: the workbench then moves this computer's older 追踪 and 我也关心 over.
@@ -1071,7 +1084,7 @@ export interface HostRoutes
   /** The file itself; also accepts `?token=` so an <img> can load it. */
   "GET /api/attachments/:id": { req: void; res: Blob };
   /** `commonDir`: moves the common space to this folder (created if missing; it must not be a registered project). */
-  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; /** R5-10: all three, in order. */ navSections?: NavSection[]; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; /** R6-37: a patch, null takes one back to 正常. */ attention?: Record<Id, AttentionLevel | null>; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
+  "PUT /api/settings": { req: { commonDir?: string; devUiDir?: string | null; presets?: SessionPreset[]; disabledFeatures?: OptionalFeature[]; experimentalFeatures?: ExperimentalFeature[]; teamAutoSend?: boolean; shellHelp?: boolean; scratchpadShortcut?: string; modelPrefs?: Record<string, ModelPrefs | null>; scratchpadSafeNewlines?: boolean; quotaDisplay?: Record<string, QuotaDisplay | null>; quickModels?: QuickModel[]; autoCompactTokens?: number | null; autoCompactProfiles?: Record<string, AutoCompactChoice | null>; projectGroups?: Array<Omit<ProjectGroup, "id"> & { id?: Id }>; topicGroups?: Array<Omit<TopicGroup, "id"> & { id?: Id }>; /** R5-10: all three, in order. */ navSections?: NavSection[]; subsessionNotes?: SubsessionNote[]; showBoard?: boolean; quickFilters?: Array<Omit<QuickFilter, "id"> & { id?: Id }>; pinnedTasks?: Id[]; navPinChange?: NavPinChange; /** R6-37: a patch, null takes one back to 正常. */ attention?: Record<Id, AttentionLevel | null>; autoTitle?: Partial<AutoTitleSettings> }; res: StudioSettings };
   /** 自动命名 → 试一下 (2026-12-01): names a sample conversation with these settings (the saved ones for what is left out). */
   "POST /api/auto-title/try": { req: Partial<AutoTitleSettings>; res: { title: string; ms: number } };
   /** Models (with reasoning efforts) and permission settings of a profile, asked from its CLI. */

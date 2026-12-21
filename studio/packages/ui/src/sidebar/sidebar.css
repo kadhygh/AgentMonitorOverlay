@@ -95,3 +95,21 @@
 .sb-find-box input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; padding: 0; }
 .sb-find-box input::placeholder { color: var(--text-faint); }
 .sb-find-box input::-webkit-search-cancel-button { display: none; }
+
+/* R6-40: one mixed list. Only its top-level entries participate in reordering. */
+.sb-pin-entry { min-width: 0; }
+.sb-pin-entry[data-drop="before"] { box-shadow: 0 -2px 0 var(--primary); }
+.sb-pin-entry[data-drop="after"] { box-shadow: 0 2px 0 var(--primary); }
+.sb-pin-entry[data-dragging="true"] { opacity: .45; }
+.sb-pin-entry :is(.sb-grp, .sb-one) { cursor: grab; }
+.sb-pin-entry .sb-under .sb-one { cursor: pointer; }
+.sb-squad-name { flex: 0 1 auto; min-width: 0; max-width: 37%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 400 11px var(--font-ui); color: var(--text-faint); }
+.sb-chev-gap { flex: none; width: 16px; }
+.sb-options .sb-more-btn { position: absolute; right: 3px; width: 23px; height: 23px; padding: 0; opacity: 0; border: 0; border-radius: 5px; color: var(--text-dim); background: none; cursor: pointer; }
+.sb-options:is(:hover, :has(:focus-visible)) .sb-more-btn { opacity: 1; }
+.sb-options .sb-more-btn:hover { background: var(--panel); color: var(--text); }
+.sb-options:is(:hover, :has(:focus-visible)) .sb-grp { padding-right: 29px; }
+.sb-squad-row .sb-spin { pointer-events: none; }
+.squad-tree .sq-tree-menu { flex: none; width: 19px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--text-dim); opacity: 0; cursor: pointer; }
+.squad-tree .tree-line:is(:hover, :focus-within) .sq-tree-menu { opacity: 1; }
+.squad-tree .sq-tree-menu:hover { background: var(--chip); }

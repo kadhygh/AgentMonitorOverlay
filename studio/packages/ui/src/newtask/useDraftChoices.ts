@@ -1,3 +1,4 @@
+import type { HostLink } from "../host/client.js";
 import { useRef } from "react";
 import { projectWorkspaces, topicWorkspaceIds, type Task, type Topic, type Workspace } from "@amo-studio/protocol";
 import { pinnedFirst, usePins } from "../lib/pins.js";
@@ -9,19 +10,21 @@ import type { TaskDraft } from "./draft.js";
  * topic picks its one preferred project too — unless the person picked a project themselves since the page opened.
  */
 export function useDraftChoices({
+  link,
   draft,
   update,
   workspaces,
   topics,
   tasks,
 }: {
+  link: HostLink;
   draft: TaskDraft;
   update(patch: Partial<TaskDraft>): void;
   workspaces: readonly Workspace[];
   topics: readonly Topic[];
   tasks: readonly Task[];
 }) {
-  const pins = usePins();
+  const pins = usePins(link);
   const projects = projectWorkspaces(workspaces);
   const liveTopics = pinnedFirst(
     topics.filter((t) => !t.archivedAt),

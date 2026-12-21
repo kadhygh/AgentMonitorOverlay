@@ -1005,6 +1005,7 @@ export class DeskFeature extends Feature<"config" | "projects" | "sessions" | "t
     // Marked first: no session is opened in it meanwhile, and what is archived from now on comes back with it.
     const ended = this.squads.patch(squad.id, { endedAt: new Date().toISOString(), grants: [], archivedGrants: squad.grants });
     this.squads.event(squad.id, "squad", { event: "ended", by: who });
+    this.f.config.pruneNavPins();
     await this.f.tasks.archiveSessions(owned);
     return ended;
   }

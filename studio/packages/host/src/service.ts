@@ -172,6 +172,7 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     router.on("event", (e) => this.emit("event", e));
     router.on("log", (line) => this.log(line));
     this.config.watchClaudeAccounts();
+    this.config.watchNavPins();
     this.agy.watch();
     this.accounts.watch();
     this.tasks.ensureStructure();

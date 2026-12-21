@@ -82,10 +82,14 @@ test("pinned entries stay first, reorder within their group, and folding preserv
   const nav = page.getByRole("navigation", { name: "范围", exact: true });
   const rows = nav.locator('[data-testid^="scope-ws-"] .name');
   const row = (name: string) => nav.getByTestId(`scope-ws-${name}`);
-  const pin = (name: string) => row(name).locator("..").getByTestId("pin");
+  const pin = async (name: string) => {
+    await row(name).click({ button: "right" });
+    await page.getByTestId("nav-pin-item").click();
+    await expect(nav.getByTestId("nav-pinned")).toContainText(name);
+  };
   await expect(rows).toHaveCount(4);
-  await pin("beta").click();
-  await pin("delta").click();
+  await pin("beta");
+  await pin("delta");
   await expect(rows).toHaveText(["beta", "delta", "alpha", "gamma"]);
   await row("delta").dragTo(row("beta"), { targetPosition: { x: 30, y: 4 } });
   await expect(rows).toHaveText(["delta", "beta", "alpha", "gamma"]);
@@ -101,4 +105,25 @@ test("pinned entries stay first, reorder within their group, and folding preserv
   await expect(rows).toHaveText(["beta", "delta", "gamma", "alpha"]);
   await page.reload();
   await expect(rows).toHaveText(["beta", "delta", "gamma", "alpha"]);
+});
+
+test("R6-40: import local project pins once in their old order and leave the local data alone", async () => {
+  studio = await launchStudio();
+  const { page } = studio;
+  const a = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("alpha") });
+  const b = await studio.api<Workspace>("POST", "/api/workspaces", { path: studio.workspace("beta") });
+  const legacy = JSON.stringify({ project: [a.id, b.id], topic: [] });
+  await page.evaluate(({ legacy, order }) => {
+    localStorage.setItem("amo.pins", legacy);
+    localStorage.setItem("amo.navOrder.project", JSON.stringify(order));
+  }, { legacy, order: [b.id, a.id] });
+  await page.reload();
+  const list = page.getByTestId("nav-pinned").locator('[data-testid^="scope-ws-"] .name');
+  await expect(list).toHaveText(["beta", "alpha"]);
+  await page.getByTestId("scope-ws-beta").click({ button: "right" });
+  await page.getByTestId("nav-pin-item").click();
+  await expect(list).toHaveText(["alpha"]);
+  await page.reload();
+  await expect(list).toHaveText(["alpha"]);
+  expect(await page.evaluate(() => localStorage.getItem("amo.pins"))).toBe(legacy);
 });
