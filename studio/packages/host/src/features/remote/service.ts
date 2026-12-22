@@ -309,7 +309,10 @@ export class RemoteFeature extends Feature<RemoteUses> {
       if (push && push.type === "request") this.asks.apply(f.from, push.request);
       // 2026-10-30: the new-task page showing that device takes it as it is (ui/src/newtask/RemoteDraft.tsx).
       else if (push && push.type === "catalog") {
-        this.catalogPick.set(`${f.from.account}\n${f.from.device}`, push.catalog.pickModel);
+        const key = `${f.from.account}\n${f.from.device}`;
+        // What it lets this computer pick changed: its model lists say so (`locked`), so they are asked before shown again.
+        if (this.catalogPick.has(key) && this.catalogPick.get(key) !== push.catalog.pickModel) this.copies.modelLists.clear();
+        this.catalogPick.set(key, push.catalog.pickModel);
         this.host.emit("event", { type: "remote.catalog", account: f.from.account, device: f.from.device, catalog: push.catalog, seq: this.store.lastEventSeq() });
       }
       // 远程额度 (2026-11-06): what that device has read of its quota.
@@ -800,7 +803,8 @@ export class RemoteFeature extends Feature<RemoteUses> {
   /** 远程选型号 (R6-35): the models of one of the device's channels (A's id) for a task created there. */
   async catalogChoices(peer: DeviceRef, profileId: Id): Promise<RemoteChoices> {
     const p = this.creatable(peer);
-    return this.copies.ask<RemoteChoices>(peer, REMOTE_KINDS.choices, { profileId }, 30_000, `${p.name} 不在线`);
+    // Its own key: asked without a task, A answers for 远端允许的模型 only.
+    return this.copies.modelLists.get(`catalog\n${peer.account}\n${peer.device}\n${profileId}`, () => this.copies.ask<RemoteChoices>(peer, REMOTE_KINDS.choices, { profileId }, 30_000, `${p.name} 不在线`));
   }
 
   /** The device's templates for a task created there in that project (null: the common folder); 问题 #1. */

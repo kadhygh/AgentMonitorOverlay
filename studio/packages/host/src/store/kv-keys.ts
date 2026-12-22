@@ -64,6 +64,7 @@ export const KV_KEYS: readonly KvKey[] = [
   { key: "dsh:check", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 上次「检查」的结果" },
   { key: "dsh:config-options", scope: "global", owner: "runtime/dsh/install.ts", what: "DSH 上次给的模型和选项（API Key）" },
   { key: "dsh:config-options:account", scope: "global", owner: "runtime/dsh/install.ts", what: "同上，用桌面版账号时" },
+  { key: "claude.models", scope: "global", owner: "runtime/claude/claude-runtime.ts", what: "Claude Code 上次报的型号，按渠道和登录分（问不到时用它，不退回别名列表，R6-41）" },
   { key: "agy:check", scope: "global", owner: "runtime/agy/install.ts", what: "Antigravity 上次「检查」的结果" },
   { key: "agy:config-options", scope: "global", owner: "runtime/agy/install.ts", what: "agy 上次给的型号、思考强度和模式" },
   { key: "agy:tier", scope: "global", owner: "runtime/agy/install.ts", what: "agy 在 _meta.antigravity 里报的套餐名（设置页显示）" },

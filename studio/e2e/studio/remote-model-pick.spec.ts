@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { REMOTE_PICK_MODEL_SINCE, type RemoteState, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
+import { REMOTE_PICK_MODEL_SINCE, type ModelChannel, type RemoteState, type Session, type StateSnapshot, type Task } from "@amo-studio/protocol";
 import { removeTempDir } from "@amo-studio/testkit";
 import { launchStudio, screenshot, studioRoot, type Studio } from "../support/studio.js";
 
@@ -166,4 +166,53 @@ test("远程选型号: B changes a granted session's model on its head and start
   await oldForm.getByRole("button", { name: "取消" }).click();
   await b.page.getByTestId("switch-model").click();
   await expect(b.page.getByTestId("options-tray").getByTestId("remote-pick-locked")).toContainText(old);
+});
+
+// R6-41 (2026-12-22, the user: 被控机已经有新模型更新了，但是控制机依然没有新模型): B's window asked a channel's list once for as
+// long as it lived. A's channel gets another model here (its own list changes, as when its Claude Code updates).
+test("A's model list changes: B's 新会话 and session head show it without a reload, what was picked stays", async () => {
+  test.setTimeout(300_000);
+  const { a, b } = await pairedStudios();
+  const bDevice = (await b.api<RemoteState>("GET", "/api/remote")).device!.id;
+  const channel = await a.api<ModelChannel>("POST", "/api/channels", { kind: "claude", label: "中转 Claude", baseUrl: a.claudeMock!.baseUrl, model: "opus-old", key: "mock-key" });
+  await a.api("PUT", "/api/remote/allowed", { profiles: [channel.id], defaultProfile: channel.id, permission: null });
+  const ws = await a.api<{ id: string }>("POST", "/api/workspaces", { path: a.workspace("远程新型号") });
+  const { task, session } = await a.api<{ task: Task; session: Session }>("POST", "/api/tasks", { title: "远程看新型号", workspaceId: ws.id, firstSession: { profileId: channel.id, text: "第一句", options: { model: "opus-old" } } });
+  await until(() => sessionOnA(a, session.id), (s) => !!s && s.status !== "running", "A's first turn done", 60_000);
+  await a.api("POST", "/api/remote/grants", { taskId: task.id, account: "笔记本的我", device: bDevice });
+  await until(() => b.api<StateSnapshot>("GET", "/api/state"), (s) => s.tasks.some((t) => t.id === task.id && t.remote?.pickModel === "on"), "B's copy says A takes a model");
+  await b.page.getByTestId("task-card").filter({ hasText: "远程看新型号" }).click();
+  await b.page.evaluate(() => ((window as unknown as { notReloaded: boolean }).notReloaded = true));
+
+  // B has the old list, and picks from it.
+  await b.page.getByTestId("new-session-toggle").click();
+  const form = b.page.getByTestId("new-session-dialog");
+  const types = form.getByTestId("new-session-remote-type");
+  await expect(types).toHaveText(["opus-old", "Opus", "Sonnet", "Fable", "Haiku"], { timeout: 30_000 });
+  await types.filter({ hasText: "Sonnet" }).click();
+  await form.getByTestId("effort").getByRole("button", { name: "高", exact: true }).click();
+
+  // A's list changes: B's open dialog takes it by itself, the pick and its effort as they were.
+  await a.api("PATCH", `/api/channels/${channel.id}`, { model: "opus-new" });
+  await expect(types).toHaveText(["opus-new", "Opus", "Sonnet", "Fable", "Haiku"], { timeout: 40_000 });
+  await expect(types.filter({ hasText: "Sonnet" })).toHaveAttribute("aria-pressed", "true");
+  await expect(form.getByTestId("effort")).toContainText("高");
+  await screenshot(b.app, "studio", "remote-new-model-session", b.page);
+
+  // A picked model the next list has no more stays picked, and says so.
+  await types.filter({ hasText: "opus-new" }).click();
+  await a.api("PATCH", `/api/channels/${channel.id}`, { model: "opus-newer" });
+  // The list is asked again when a picker opens: another one, over this dialog's session… the dialog opened again.
+  await form.getByRole("button", { name: "取消" }).click();
+  await b.page.getByTestId("switch-model").click();
+  const tray = b.page.getByTestId("options-tray");
+  await expect(tray.getByRole("button", { name: "opus-newer" })).toBeVisible({ timeout: 60_000 });
+  // The session runs opus-old, which left the list: still named, not shown as the default.
+  await expect(b.page.getByTestId("switch-model")).toContainText("opus-old");
+  await expect(tray.getByTestId("gone-model")).toContainText("opus-old");
+  await screenshot(b.app, "studio", "remote-new-model-tray", b.page);
+  await theme(b.page, "dark");
+  await screenshot(b.app, "studio", "remote-new-model-tray-dark", b.page);
+  await theme(b.page, "light");
+  expect(await b.page.evaluate(() => (window as unknown as { notReloaded?: boolean }).notReloaded)).toBe(true);
 });

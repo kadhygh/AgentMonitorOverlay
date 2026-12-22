@@ -281,7 +281,8 @@ test("a third-party DeepSeek channel run by DSH: its address, its own key and th
   await page.getByTestId("switch-model").click();
   await studio.api("PATCH", `/api/channels/${channel.id}`, { models: ["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-ocr"] });
   await page.getByTestId("switch-model").click();
-  await expect(tray).toHaveText(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-ocr"]);
+  // The session still runs the one that left the list: named so, not shown as another (R6-41, 2026-12-22).
+  await expect(tray).toHaveText(["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-ocr", "deepseek/deepseek-v4-pro（列表里没有了）"]);
   await page.getByTestId("switch-model").click();
   await page.getByRole("button", { name: "设置" }).click();
   await dialog.getByRole("tab", { name: "模型" }).click();

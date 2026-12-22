@@ -220,6 +220,16 @@ export interface ProfileChoices {
   locked?: string;
 }
 
+const CLAUDE_ALIASES = new Set(["default", "opus", "sonnet", "fable", "haiku"]);
+
+/**
+ * Whether a list is only what stands in when Claude Code could not be asked (the Host's CLAUDE_BUILTIN_MODELS; a
+ * channel's own list never has "default"): it must not replace the real models known from before (R6-41).
+ */
+export function isClaudeAliasList(c: Pick<ProfileChoices, "models" | "source">): boolean {
+  return c.source === "builtin" && Array.isArray(c.models) && c.models.some((m) => m.id === "default") && c.models.every((m) => CLAUDE_ALIASES.has(m.id));
+}
+
 /**
  * 设置 → 模型: the person's order of a profile's models (every picker lists them so) and what a new session gets when
  * nothing is chosen. Ids the CLI no longer offers are ignored.

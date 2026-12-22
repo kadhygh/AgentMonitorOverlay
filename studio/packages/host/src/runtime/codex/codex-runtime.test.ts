@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment, HostEvent, ModelProfile, Session, SessionItem, Workspace } from "@amo-studio/protocol";
 import { Store } from "../../store/store.js";
 import { describeReview, CodexRuntime } from "./codex-runtime.js";
@@ -45,6 +45,31 @@ const lastAgent = (sessionId: string) => items(sessionId).filter((i): i is Extra
 const idle = (id: string) => () => session(id).status === "idle" && !items(id).some((i) => i.type === "agent" && i.streaming);
 
 describe("CodexRuntime", () => {
+  // R6-41 (2026-12-22): as Claude's (claude-models.test.ts).
+  it("answers an old model list at once, asks again behind it and tells when it changed", async () => {
+    const told = vi.fn();
+    runtime.on("models", told);
+    const first = (await runtime.choices("p-ds")).models;
+    const handle = await servers.ensure("p-ds");
+    const real = handle.client.request.bind(handle.client) as (...a: unknown[]) => Promise<unknown>;
+    vi.spyOn(handle.client, "request").mockImplementation((async (method: string, params: unknown) => {
+      const r = await real(method, params);
+      if (method !== "model/list") return r;
+      const { data } = r as { data: Array<Record<string, unknown>> };
+      return { data: [...data, { ...data[0], id: "gpt-new", model: "gpt-new", displayName: "GPT New", isDefault: false }] };
+    }) as never);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+    try {
+      expect((await runtime.choices("p-ds")).models).toEqual(first);
+      await vi.waitFor(() => expect(told).toHaveBeenCalledTimes(1));
+      expect((await runtime.choices("p-ds")).models.map((m) => m.id)).toEqual([...first.map((m) => m.id), "gpt-new"]);
+      expect(told).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("starts a session, streams the reply and settles to idle", async () => {
     const s = await runtime.startSession({ taskId, topicId: null, profileId: "p-ds", workspace, text: "hello" });
     expect(s.runtimeRef).toBeTruthy();

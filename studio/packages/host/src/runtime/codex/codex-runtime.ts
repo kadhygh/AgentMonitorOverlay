@@ -492,7 +492,9 @@ export class CodexRuntime extends RuntimeBase {
         const models = r.data.map((m) => toModelOption(m, profile));
         // A profile pinned to a model the list does not show (hidden, or a custom catalog) still offers it.
         if (profile.model && !models.some((m) => m.id === profile.model)) models.unshift({ id: profile.model, label: profile.model, efforts: [], isDefault: true });
+        const before = this.modelCache.get(cacheKey);
         this.modelCache.set(cacheKey, { at: Date.now(), models });
+        if (before && JSON.stringify(before.models) !== JSON.stringify(models)) this.emit("models");
         return models;
       })().finally(() => this.listingModels.delete(cacheKey));
       this.listingModels.set(cacheKey, asking);

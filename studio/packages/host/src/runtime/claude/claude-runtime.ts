@@ -44,7 +44,7 @@ import { ClaudeMessages } from "./messages.js";
 import { askCommands, askModels, askOnce, CLI_SETTING_SOURCES, withTimeout } from "./probe.js";
 import { ClaudeSubagents } from "./subagents.js";
 import { firstLine } from "./tool-use.js";
-import { requireClaudeCode } from "./executable.js";
+import { claudeCodeStamp, requireClaudeCode } from "./executable.js";
 import { handoffKey, hasTranscript, importTranscript, lookForTranscript, readTranscript, withConfigDir } from "./transcripts.js";
 import { ClaudeTurns } from "./turns.js";
 import { ClaudeUsageTracker } from "./usage-tracker.js";
@@ -111,7 +111,15 @@ export interface ClaudeRuntimeOptions {
   firstMessage?: (sessionId: Id, text: string) => { text: string; told: () => void };
   /** MCP 设置 (2026-11-04): the session's other MCP servers. Without it, only amo (strict with the local login, as before). */
   mcp?: McpSource;
+  /** Instead of asking Claude Code for its models (tests). */
+  askModels?: typeof askModels;
 }
+
+/** A list of models this old is asked again behind its answer; one Claude Code did not give, sooner. */
+const MODELS_OLD_MS = 10 * 60_000;
+const MODELS_RETRY_MS = 60_000;
+/** What Claude Code last said, by profile and login. */
+const MODELS_KEY = "claude.models";
 
 /** How long after a process is up its MCP servers' statuses are read (they connect in the background). */
 const MCP_STATUS_DELAY_MS = 8_000;
@@ -145,8 +153,9 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
   private readonly live = new Map<Id, Live>();
   /** Sessions whose AMO tools just changed in place, told when the CLI lists them again (alignAmoTools). */
   private readonly amoRelisted = new Map<Id, () => void>();
-  private readonly modelCache = new Map<string, { at: number; models: ModelOption[] }>();
-  private readonly askingModels = new Map<string, Promise<ModelOption[]>>();
+  /** What `choices` answers by profile and login; `failed`: Claude Code did not say, so it is asked again sooner. */
+  private readonly modelCache = new Map<string, { at: number; exe: string; models: ModelOption[]; source: ProfileChoices["source"]; failed?: boolean }>();
+  private readonly askingModels = new Map<string, Promise<void>>();
   /** Queries being closed: a new one for the same session must wait, or the CLI says the session id is in use. */
   private readonly closing = new Map<Id, Promise<void>>();
   /** Skill names per profile, from the CLI's init message (its command list does not tell skills apart). */
@@ -776,32 +785,52 @@ export class ClaudeRuntime extends RuntimeBase implements SessionRuntimeApi {
     const base = { profileId, permissions, defaultPermission: CLAUDE_DEFAULT_PERMISSION };
     if (provider?.models) return { ...base, models: provider.models.map((m) => ({ ...m, ...(m.id === profile.model ? { isDefault: true } : {}) })), source: "builtin" };
     const cacheKey = `${profileId}|${this.newHome(profile).login}|${this.isSubscription(profile) ? this.accounts.currentId() : ""}`;
-    const cached = this.modelCache.get(cacheKey);
     // An older list is answered at once and asked again behind it: asking starts a CLI, seconds that 开始 and 新会话
-    // waited for (2026-10-23).
-    if (cached) {
-      if (Date.now() - cached.at >= 10 * 60_000) this.askModelsFor(profile, cacheKey).catch((err: unknown) => this.emit("log", `could not ask Claude Code for its models (${profileId}): ${firstLine(err)}`));
-      return { ...base, models: cached.models, source: "cli" };
-    }
-    try {
-      return { ...base, models: await this.askModelsFor(profile, cacheKey), source: "cli" };
-    } catch (err) {
-      this.emit("log", `could not ask Claude Code for its models (${profileId}): ${firstLine(err)}`);
-      return { ...base, models: CLAUDE_BUILTIN_MODELS, source: "builtin" };
-    }
+    // waited for (2026-10-23). Old is ten minutes, a minute after a failed ask, or another Claude Code since (R6-41).
+    const cached = this.modelCache.get(cacheKey);
+    if (!cached) await this.askModelsFor(profile, cacheKey);
+    else if (Date.now() - cached.at >= (cached.failed ? MODELS_RETRY_MS : MODELS_OLD_MS) || cached.exe !== claudeCodeStamp()) void this.askModelsFor(profile, cacheKey);
+    const { models, source } = cached ?? this.modelCache.get(cacheKey)!;
+    return { ...base, models, source };
   }
 
-  /** Asks the CLI for the profile's models into the cache; one ask at a time per profile and login. */
-  private async askModelsFor(profile: ModelProfile, cacheKey: string): Promise<ModelOption[]> {
+  /**
+   * Asks the CLI for the profile's models into the cache; one ask at a time per profile and login. Never throws: when
+   * Claude Code does not say, what it said last stays (also from before a restart of the Host: a list this Host never
+   * asked), and only without any its aliases stand in (R6-41). A list that changed is told (`models`).
+   */
+  private askModelsFor(profile: ModelProfile, cacheKey: string): Promise<void> {
     let asking = this.askingModels.get(cacheKey);
     if (!asking) {
-      const env = claudeEnv(profile, this.options.providers, this.options.credentials, this.newHome(profile), this.options.baseEnv);
-      asking = askModels(profile, env, this.options.claudeHome).finally(() => this.askingModels.delete(cacheKey));
+      asking = (async () => {
+        const exe = claudeCodeStamp();
+        const before = this.modelCache.get(cacheKey);
+        try {
+          const env = claudeEnv(profile, this.options.providers, this.options.credentials, this.newHome(profile), this.options.baseEnv);
+          const models = await (this.options.askModels ?? askModels)(profile, env, this.options.claudeHome);
+          this.modelCache.set(cacheKey, { at: Date.now(), exe, models, source: "cli" });
+          const said = this.saidModels();
+          if (JSON.stringify(said[cacheKey]) !== JSON.stringify(models)) this.store.setKv(MODELS_KEY, JSON.stringify({ ...said, [cacheKey]: models }));
+          if (before && JSON.stringify(before.models) !== JSON.stringify(models)) this.emit("models");
+        } catch (err) {
+          this.emit("log", `could not ask Claude Code for its models (${profile.id}): ${firstLine(err)}`);
+          const last = before?.source === "cli" ? before.models : this.saidModels()[cacheKey];
+          this.modelCache.set(cacheKey, { at: Date.now(), exe, models: last ?? CLAUDE_BUILTIN_MODELS, source: last ? "cli" : "builtin", failed: true });
+        }
+      })().finally(() => this.askingModels.delete(cacheKey));
       this.askingModels.set(cacheKey, asking);
     }
-    const models = await asking;
-    this.modelCache.set(cacheKey, { at: Date.now(), models });
-    return models;
+    return asking;
+  }
+
+  /** The models Claude Code last said, by profile and login; kept over a restart of the Host. */
+  private saidModels(): Record<string, ModelOption[]> {
+    try {
+      const v = JSON.parse(this.store.getKv(MODELS_KEY)?.value ?? "{}") as unknown;
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, ModelOption[]>) : {};
+    } catch {
+      return {};
+    }
   }
 
   async archive(sessionId: Id): Promise<Session[]> {

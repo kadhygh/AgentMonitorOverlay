@@ -11,6 +11,7 @@ import { RemoteViews } from "./views.js";
 import { RemoteComments } from "./comments.js";
 import { sendAlong } from "./uploads.js";
 import { CopyImages } from "./copy-images.js";
+import { ModelLists } from "./model-lists.js";
 
 // 远程, step 2 on B (plans/done/remote-session.md, 2026-10-29): this computer's copies of the tasks paired devices granted
 // it. A copy is an ordinary task of this Host (in the common space, Task.remote saying where it runs) with sessions whose
@@ -61,8 +62,8 @@ export class RemoteCopies {
   /** The catch-up progress (syncState()) changed: the remote state is told again. */
   onProgress: (() => void) | null = null;
   private readonly progress = new Map<string, Progress>();
-  /** 远程选型号 (R6-35): A's model lists by this computer's id of the channel, kept a few minutes (every picker asks). */
-  private readonly modelLists = new Map<Id, { at: number; list: RemoteChoices }>();
+  /** 远程选型号 (R6-35): the devices' model lists; one that changed there reaches the windows as `profiles.updated` (R6-41). */
+  readonly modelLists = new ModelLists(() => this.publish({ type: "profiles.updated", profiles: this.ctx.host.allProfiles() }));
 
   constructor(private readonly ctx: RemoteContext) {
     this.files = new RemoteFiles(ctx, (peer, kind, body, timeoutMs, offline) => this.ask(peer, kind, body, timeoutMs, offline));
@@ -690,8 +691,8 @@ export class RemoteCopies {
 
   /**
    * A's models of one of its channels (this computer's id of it), as GET /api/profiles/:id/choices answers for a copy:
-   * asked of A for a copy that names the channel (its sessions run on it, or A allows it), kept a few minutes. An older
-   * A has no list: none, with why (`locked`). No permissions: those are A's 远程设置's.
+   * asked of A for a copy that names the channel (its sessions run on it, or A allows it); one already known is answered
+   * at once and asked again behind it (ModelLists). An older A has no list: none, with why (`locked`). No permissions: those are A's 远程设置's.
    */
   async choices(profileId: Id): Promise<ProfileChoices> {
     const ref = parseRemoteProfileId(profileId);
@@ -702,12 +703,7 @@ export class RemoteCopies {
     if (!task) return none();
     const old = !task.remote!.pickModel ? this.pickLocked(task) : undefined;
     if (old) return none(old);
-    const kept = this.modelLists.get(profileId);
-    let list = kept && Date.now() - kept.at < MODEL_LIST_MS ? kept.list : null;
-    if (!list) {
-      list = await this.ask<RemoteChoices>(peerOf(task), REMOTE_KINDS.choices, { taskId: task.id, profileId: ref.profileId }, COMMAND_MS, `${task.remote!.name} 不在线，读不到它的型号`);
-      this.modelLists.set(profileId, { at: Date.now(), list });
-    }
+    const list = await this.modelLists.get(profileId, () => this.ask<RemoteChoices>(peerOf(task), REMOTE_KINDS.choices, { taskId: task.id, profileId: ref.profileId }, COMMAND_MS, `${task.remote!.name} 不在线，读不到它的型号`));
     const locked = this.pickLocked(task) ?? (typeof list.locked === "string" ? list.locked : undefined);
     return { profileId, models: Array.isArray(list.models) ? list.models : [], permissions: [], defaultPermission: "", source: list.source === "cli" ? "cli" : "builtin", ...(locked ? { locked } : {}) };
   }
@@ -729,9 +725,6 @@ export class RemoteCopies {
     return this.putSession(peer, session);
   }
 }
-
-/** How long A's model list of a channel is kept here before it is asked again. */
-const MODEL_LIST_MS = 5 * 60_000;
 
 /** The model, effort and Fast of a new session's options (R6-35); undefined when none is picked. */
 export function pickOf(options: NewSessionInput["options"] | undefined): RemoteModelPick | undefined {

@@ -53,6 +53,8 @@ export interface RuntimeEvents {
   /** Every change, already persisted (except `item.delta`, which carries the last persisted seq). */
   event: [HostEvent];
   log: [string];
+  /** What `choices` answers for some profile changed since it was last answered (R6-41): the windows ask again. */
+  models: [];
 }
 
 export interface SessionRuntimeApi {
@@ -160,6 +162,7 @@ export interface SessionRuntimeApi {
   mcpStatus?(sessionId: Id): Promise<Array<{ name: string; status: string; error?: string; source?: string }> | null>;
   on(event: "event", listener: (e: HostEvent) => void): unknown;
   on(event: "log", listener: (line: string) => void): unknown;
+  on(event: "models", listener: () => void): unknown;
 }
 
 /** The optional operations: a router made `around` one runtime offers only those that runtime has. */
@@ -217,6 +220,7 @@ export class RuntimeRouter extends EventEmitter<RuntimeEvents> implements Sessio
   private listen(r: SessionRuntimeApi): void {
     r.on("event", (e) => this.emit("event", e));
     r.on("log", (line) => this.emit("log", line));
+    r.on("models", () => this.emit("models"));
   }
 
   private byRuntime(runtime: SessionRuntime): SessionRuntimeApi {

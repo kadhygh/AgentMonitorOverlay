@@ -52,7 +52,7 @@ export function SessionBar({
 }) {
   const id = session.id;
   // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
-  const { choices } = useProfileChoices(link, session.profileId);
+  const { choices } = useProfileChoices(link, session.profileId, true);
   const workspace = workspaces.find((w) => w.id === session.workspaceId);
   // The session's project (2026-11-09): a copy's as its own computer names it (its workspace here is the common folder).
   const project: string | null | undefined = task?.remote ? (task.remote.sessionProjects?.[id] !== undefined ? task.remote.sessionProjects[id] : task.remote.project) : workspace && !isCommon(workspace) ? workspace.name : null;

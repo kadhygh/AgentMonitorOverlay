@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { REMOTE_PICK_MODEL_SINCE, type ProfileChoices, type RemoteCatalog, type RemoteChoices, type RemoteModelPick, type RemoteState, type Task } from "@amo-studio/protocol";
+import { REMOTE_PICK_MODEL_SINCE, type RemoteCatalog, type RemoteChoices, type RemoteModelPick, type RemoteState, type Task } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { StartingCover } from "../lib/StartingCover.js";
@@ -15,7 +15,7 @@ import type { TaskDraft } from "./draft.js";
 import { catalogProblem, catalogProjectChoices, catalogTopicChoices, defaultProject, keptPicks, PRESENCE_TAG, remoteTargets, targetKey } from "./remoteTargets.js";
 import { readStored, writeStored } from "../lib/stored.js";
 import { McpPick, mcpToSend, useMcpOffer } from "../mcp/McpPick.js";
-import { activeModel, modelName } from "../lib/choices.js";
+import { activeModel, GONE_MODEL_NOTE, goneModel, modelName, rememberModels, useChoicesVersion } from "../lib/choices.js";
 import { EffortBars, FastToggle } from "../chat/pickers.js";
 
 // 新任务页的「在别的设备上」 (plans/done/remote-page-and-new-task.md 4.1, 2026-10-29): 设备 first (paired devices that allowed
@@ -135,22 +135,33 @@ export function RemoteDraft({
   useEffect(() => input.current?.focus(), []);
 
   // The picked channel's models there, when that computer takes a model picked here (an older one: none, saying so).
+  // One that changed there (R6-41) is taken as it is, and what was picked stays.
   const typesKey = `${deviceKey} ${profileId ?? ""}`;
+  const typesVersion = useChoicesVersion();
   useEffect(() => {
     setPick({});
-    if (!target || !profileId || loaded?.catalog?.pickModel !== "on") return setTypes(null);
-    let cancelled = false;
     setTypes(null);
+  }, [typesKey, loaded?.catalog?.pickModel, link.url]);
+  useEffect(() => {
+    if (!target || !profileId || loaded?.catalog?.pickModel !== "on") return;
+    let cancelled = false;
     call(link, "GET /api/remote/catalog/choices", {}, undefined, { account: target.account, device: target.device, profile: profileId })
-      .then((list) => !cancelled && setTypes({ key: typesKey, list, error: null }))
-      .catch((err: unknown) => !cancelled && setTypes({ key: typesKey, list: null, error: message(err) }));
+      .then((list) => {
+        if (cancelled) return;
+        rememberModels(typesKey, list.models);
+        setTypes({ key: typesKey, list, error: null });
+      })
+      .catch((err: unknown) => !cancelled && setTypes((cur) => (cur?.key === typesKey && cur.list ? cur : { key: typesKey, list: null, error: message(err) })));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typesKey, loaded?.catalog?.pickModel, link.url]);
+  }, [typesKey, loaded?.catalog?.pickModel, link.url, typesVersion]);
   const typeList = types?.key === typesKey && types.list && !types.list.locked ? types.list : null;
-  const typeModel = typeList?.models.length ? activeModel({ models: typeList.models } as ProfileChoices, pick.model ? { model: pick.model } : {}) : undefined;
+  const typeChoices = typeList?.models.length ? { profileId: typesKey, models: typeList.models } : null;
+  const typePick = pick.model ? { model: pick.model } : {};
+  const typeModel = typeChoices ? activeModel(typeChoices, typePick) : undefined;
+  const typeGone = typeChoices ? goneModel(typeChoices, typePick) : null;
 
   // The copy is here: open it. Not after a while: say so (it still comes with the next sync).
   const open = useRef(onOpenTask);
@@ -407,6 +418,11 @@ export function RemoteDraft({
                       {modelName(m)}
                     </button>
                   ))}
+                  {typeGone && (
+                    <button type="button" className="chip" aria-pressed="true" disabled title={GONE_MODEL_NOTE} data-testid="gone-model">
+                      {modelName(typeGone)}（列表里没有了）
+                    </button>
+                  )}
                   {typeModel && typeModel.efforts.length > 0 && <EffortBars efforts={typeModel.efforts} value={pick.effort ?? null} fallback={typeModel.defaultEffort} onChange={(effort) => setPick((p) => ({ ...p, effort }))} small />}
                   <FastToggle fast={typeModel?.fast} value={pick.fast} onChange={(fast) => setPick((p) => ({ ...p, fast }))} small />
                 </>

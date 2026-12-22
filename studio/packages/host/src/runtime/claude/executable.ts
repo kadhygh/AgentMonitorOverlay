@@ -99,6 +99,16 @@ export async function claudeCodeVersion(path: string): Promise<string | null> {
 
 export { olderVersion };
 
+/** Which Claude Code is there now: another one after an update or a reinstall (R6-41: its models are asked again); "" when there is none. */
+export function claudeCodeStamp(env: NodeJS.ProcessEnv = process.env): string {
+  const found = findClaudeCode(env);
+  try {
+    return found ? `${found.path}|${statSync(found.path).mtimeMs}` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** 设置 → 模型: the Claude Code sessions run on, its version, and the SDK's. */
 export async function claudeCodeStatus(env: NodeJS.ProcessEnv = process.env): Promise<ClaudeCodeStatus> {
   const found = findClaudeCode(env);

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ModelProfile, Session, SessionOptions, SessionPreset, SessionRuntime } from "@amo-studio/protocol";
 import { capabilitiesOf } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
-import { activeModel, optionsSummary, sameOptions, useProfileChoices } from "../lib/choices.js";
+import { activeModel, GONE_MODEL_NOTE, goneModel, loadChoices, optionsSummary, sameOptions, useProfileChoices } from "../lib/choices.js";
 import { rememberPick } from "../lib/recents.js";
 import { EffortBars, FastToggle, Mark, nextEffort, PermissionTiles, pickLabel } from "./pickers.js";
 import { DSH_FULL_ACCESS, SandboxHint } from "../settings/SandboxHint.js";
@@ -36,8 +36,12 @@ export function SessionOptionsBar({
    */
   remote?: { name: string; mcp: boolean; writable: boolean; runtime?: Exclude<SessionRuntime, "remote"> };
 }) {
-  const { choices } = useProfileChoices(link, session.profileId);
+  const { choices } = useProfileChoices(link, session.profileId, true);
   const [tray, setTray] = useState<Tray>(null);
+  // This bar stays up for days: its list is asked again when it is opened, behind the one it shows (R6-41).
+  useEffect(() => {
+    if (tray === "model") loadChoices(link, session.profileId).catch(() => undefined);
+  }, [tray, link, session.profileId]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -45,6 +49,7 @@ export function SessionOptionsBar({
   const mcpOn = mcp.state?.entries.filter((e) => e.on).length ?? 0;
   const mine = presets.filter((p) => p.profileId === session.profileId);
   const model = choices ? activeModel(choices, session.options) : undefined;
+  const gone = choices ? goneModel(choices, session.options) : null;
   const runtime = remote?.runtime ?? session.runtime;
   const when = runtime === "claude" ? "立即生效" : "下一轮生效";
   // What can be changed here: a copy's model, effort and Fast when its computer lets this one pick (R6-35); never its
@@ -125,7 +130,7 @@ export function SessionOptionsBar({
   });
 
   // The model by name also when it is the profile's default ("Opus 5.5", not just "Claude").
-  const label = pickLabel(profile, model?.id ?? session.options.model ?? null, choices?.models);
+  const label = pickLabel(profile, model?.id ?? session.options.model ?? null, gone ? [gone] : choices?.models);
   const permission = choices?.permissions.find((p) => p.id === (session.options.permission ?? choices.defaultPermission));
 
   return (
@@ -151,6 +156,12 @@ export function SessionOptionsBar({
                     <span className="mtile-main">{m.label}</span>
                   </button>
                 ))}
+                {gone && (
+                  <button type="button" className="mtile" aria-pressed="true" disabled title={GONE_MODEL_NOTE} data-testid="gone-model">
+                    <Mark profile={profile} small />
+                    <span className="mtile-main">{gone.label}（列表里没有了）</span>
+                  </button>
+                )}
               </div>
               {locked && (
                 <span className="settings-hint" role="note" data-testid="remote-pick-locked">

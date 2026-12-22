@@ -1389,7 +1389,12 @@ export class AgyRuntime extends RuntimeBase implements SessionRuntimeApi {
   /** Keeps what agy offered (session/new, resume, 检查), for the pickers. */
   private remember(setup: SessionSetup | undefined): void {
     if (!setup?.configOptions?.length) return;
-    this.store.setKv(AGY_OPTIONS_KEY, JSON.stringify({ configOptions: setup.configOptions, availableModels: setup.models?.availableModels ?? this.offered()?.availableModels ?? [] } satisfies Offered));
+    const before = this.offered();
+    const now: Offered = { configOptions: setup.configOptions, availableModels: setup.models?.availableModels ?? before?.availableModels ?? [] };
+    this.store.setKv(AGY_OPTIONS_KEY, JSON.stringify(now));
+    // A session or a 检查 told other models than the pickers have (R6-41).
+    const names = (o: Offered | null) => (o ? agyModels(o, readAgyModels(this.store)).map((m) => m.id).join("\n") : "");
+    if (names(before) !== names(now)) this.emit("models");
   }
 
   /** After a model switch agy answers with its options again (thought_level only for the models that have it). */

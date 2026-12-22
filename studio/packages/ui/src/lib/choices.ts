@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ModelOption, ProfileChoices, SessionOptions } from "@amo-studio/protocol";
+import { isClaudeAliasList, type ModelOption, type ProfileChoices, type SessionOptions } from "@amo-studio/protocol";
 import { call, HostApiError, type HostLink } from "../host/client.js";
 import { onHostEvent } from "../host/events.js";
 import { readStoredJson, writeStoredJson } from "./stored.js";
@@ -30,10 +30,23 @@ export function modelEffortLabel(m: Pick<ModelOption, "efforts"> | null | undefi
   return fixedEffort(m) ? FIXED_EFFORT_LABEL : effortLabel(e);
 }
 
-// One request per profile for the page's life; a failed one is asked again next time. 设置 → 模型 (order, defaults)
-// and the channels themselves (a channel's model list, 10-22) change what the Host answers, so a change to either drops
-// the cache and the pickers ask again. `profiles.updated` does not say which channel changed: every profile is asked.
-const cache = new Map<string, Promise<ProfileChoices>>();
+// One request per profile at a time; a failed one is asked again next time. A picker that opens asks again unless it was
+// just asked (R6-41, 2026-12-22: it was once for the page's life, days for a window that only goes to the tray, and a
+// model that came with an update never showed). The Host answers what it knows and asks the CLI behind it, so this costs
+// one local request. 设置 → 模型 (order, defaults), the channels themselves (a channel's model list, 10-22) and a list the
+// Host found changed behind its answer drop the cache and the pickers ask again. `profiles.updated` does not say which
+// channel changed: every profile is asked.
+interface Asked {
+  at: number;
+  answer: Promise<ProfileChoices>;
+  /** The answer, once it came. */
+  got?: ProfileChoices;
+}
+const cache = new Map<string, Asked>();
+/** Asked this recently: not again (one picker opening asks from several places). */
+const FRESH_MS = 5_000;
+/** Nothing to pick (a CLI that cannot be asked: the Host starts it on every ask): not again for a while. */
+const EMPTY_FRESH_MS = 10 * 60_000;
 const CHANGED = "amo:choices-changed";
 let prefsSeen: string | null = null;
 const dropChoices = () => {
@@ -58,18 +71,48 @@ export function storedChoices(profileId: string): ProfileChoices | null {
   return c && c.profileId === profileId && Array.isArray(c.models) && Array.isArray(c.permissions) ? c : null;
 }
 
-export function loadChoices(link: HostLink, profileId: string): Promise<ProfileChoices> {
-  let p = cache.get(profileId);
-  if (!p) {
-    p = call(link, "GET /api/profiles/:id/choices", { id: profileId });
-    p.then((c) => writeStoredJson(storedKey(profileId), c), () => cache.delete(profileId));
-    cache.set(profileId, p);
-  }
-  return p;
+/** The models each profile offered while this window ran, so one that left the list keeps its name (goneModel). */
+const known = new Map<string, Map<string, ModelOption>>();
+export function rememberModels(profileId: string, models: readonly ModelOption[]): void {
+  let m = known.get(profileId);
+  if (!m) known.set(profileId, (m = new Map()));
+  for (const x of models) m.set(x.id, x);
 }
 
-/** Goes up when 设置 → 模型 changes what the Host answers, so the hooks below ask again. */
-function useChoicesVersion(): number {
+/** `kept`: any answer this window has will do (names in headers); a picker's opening asks again behind what it shows. */
+export function loadChoices(link: HostLink, profileId: string, kept = false): Promise<ProfileChoices> {
+  const had = cache.get(profileId);
+  if (had && (kept || !had.got || Date.now() - had.at < (had.got.models.length ? FRESH_MS : EMPTY_FRESH_MS))) return had.answer;
+  const asked: Asked = {
+    at: Date.now(),
+    answer: call(link, "GET /api/profiles/:id/choices", { id: profileId }).then((c) => {
+      const last = storedChoices(profileId);
+      if (last) rememberModels(profileId, last.models);
+      // Claude Code could not be asked: the real list from before stays.
+      const real = last?.source === "cli" && isClaudeAliasList(c) ? { ...c, models: last.models, source: last.source } : c;
+      rememberModels(profileId, real.models);
+      return real;
+    }),
+  };
+  cache.set(profileId, asked);
+  asked.answer.then(
+    (c) => {
+      asked.got = c;
+      asked.at = Date.now();
+      if (cache.get(profileId) !== asked) return;
+      writeStoredJson(storedKey(profileId), c);
+      // The other places showing this profile take it too.
+      if (had?.got && JSON.stringify(had.got) !== JSON.stringify(c)) window.dispatchEvent(new Event(CHANGED));
+    },
+    () => {
+      if (cache.get(profileId) === asked) cache.delete(profileId);
+    },
+  );
+  return asked.answer;
+}
+
+/** Goes up when what the Host answers changed, so the hooks below ask again. */
+export function useChoicesVersion(): number {
   const [version, setVersion] = useState(0);
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
@@ -79,24 +122,30 @@ function useChoicesVersion(): number {
   return version;
 }
 
-export function useProfileChoices(link: HostLink, profileId: string | null | undefined): { choices: ProfileChoices | null; error: string | null } {
+/** `names`: only to name the model (a header): never a reason to ask the Host again. */
+export function useProfileChoices(link: HostLink, profileId: string | null | undefined, names = false): { choices: ProfileChoices | null; error: string | null } {
   const [state, setState] = useState<{ id: string; choices: ProfileChoices | null; error: string | null } | null>(null);
   const version = useChoicesVersion();
   useEffect(() => {
     if (!profileId) return;
     let cancelled = false;
     setState((cur) => (cur?.id === profileId && cur.choices ? cur : { id: profileId, choices: storedChoices(profileId), error: null }));
-    loadChoices(link, profileId)
+    loadChoices(link, profileId, names)
       .then((choices) => !cancelled && setState({ id: profileId, choices, error: null }))
-      .catch((err: unknown) => !cancelled && setState({ id: profileId, choices: null, error: err instanceof HostApiError ? err.message : String(err) }));
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // A list on show stays when it could not be asked again (its computer offline…), not when the Host refuses it.
+        const refused = err instanceof HostApiError && ["bad_request", "not_found", "read_only"].includes(err.code);
+        setState((cur) => ({ id: profileId, choices: !refused && cur?.id === profileId ? cur.choices : null, error: err instanceof HostApiError ? err.message : String(err) }));
+      });
     return () => {
       cancelled = true;
     };
-  }, [link, profileId, version]);
+  }, [link, profileId, version, names]);
   return state && state.id === profileId ? { choices: state.choices, error: state.error } : { choices: null, error: null };
 }
 
-export function defaultModel(choices: ProfileChoices): ModelOption | undefined {
+export function defaultModel(choices: Pick<ProfileChoices, "models">): ModelOption | undefined {
   return choices.models.find((m) => m.isDefault) ?? choices.models[0];
 }
 
@@ -116,9 +165,21 @@ export function sessionModelName(choices: ProfileChoices | null, options: Sessio
   return modelName(activeModel(choices, options)) ?? options.model ?? null;
 }
 
-/** The model a session runs: the chosen one, else the profile's default. */
-export function activeModel(choices: ProfileChoices, options: SessionOptions): ModelOption | undefined {
-  return (options.model && choices.models.find((m) => m.id === options.model)) || defaultModel(choices);
+/**
+ * The chosen model when the list does not have it (any more; R6-41): by the name it had while this window knew it, else
+ * its id. Null when none is chosen, it is on the list, or the list is not known.
+ */
+export function goneModel(choices: Pick<ProfileChoices, "profileId" | "models">, options: SessionOptions): ModelOption | null {
+  const id = options.model;
+  if (!id || !choices.models.length || choices.models.some((m) => m.id === id)) return null;
+  const { isDefault: _, ...m } = known.get(choices.profileId)?.get(id) ?? { id, label: id, efforts: [] };
+  return m;
+}
+export const GONE_MODEL_NOTE = "现在的型号列表里没有它了，建议换一个";
+
+/** The model a session runs: the chosen one (also when the list has it no more: never shown as another), else the default. */
+export function activeModel(choices: Pick<ProfileChoices, "profileId" | "models">, options: SessionOptions): ModelOption | undefined {
+  return (options.model && choices.models.find((m) => m.id === options.model)) || goneModel(choices, options) || defaultModel(choices);
 }
 
 /** "GPT-6.1 Sol · 高 · 逐条询问" — what a session runs with, defaults filled in. */

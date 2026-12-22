@@ -106,7 +106,7 @@ export function SessionThread({ link, task, session, sessions, tasks, workspaces
   const notices = useNotices(link);
   const profile = (id: string) => profiles.find((p) => p.id === id);
   // The model by name ("GPT-6.1 Sol", "Opus 5.5"), also when it is the profile's default.
-  const { choices } = useProfileChoices(link, session?.profileId);
+  const { choices } = useProfileChoices(link, session?.profileId, true);
   const modelText = session ? sessionModelName(choices, session.options) : null;
   const forkRuntime = sessionRuntime(task, session);
   const forkOff = forkOffOf(task, copy);

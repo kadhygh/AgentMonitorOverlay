@@ -131,4 +131,4 @@
 ## 没查清的
 
 - Fable 额度已由 `remote-usage.spec.ts` 断言 B 的折叠行和展开行都有「Fable 每周」。
-- Claude 的型号目录 A 上有缓存（`claude-runtime.ts:778` 的 `modelCache`，旧于 10 分钟先答旧的、后台再问）[码]；但 A 从没问过这个渠道时第一次要起一次 Claude Code，多慢没量过（测试只用了假的 Claude、Codex，没对真的渠道跑过）。B 这边把 A 答的列表缓存 5 分钟（`copies.ts` 的 `MODEL_LIST_MS`）。
+- Claude 的型号目录 A 上有缓存（`claude-runtime.ts:778` 的 `modelCache`，旧于 10 分钟先答旧的、后台再问）[码]；但 A 从没问过这个渠道时第一次要起一次 Claude Code，多慢没量过（测试只用了假的 Claude、Codex，没对真的渠道跑过）。B 这边当时把 A 答的列表缓存 5 分钟；12-22 改成先答旧的、后台再问（R6-41，`model-lists.ts`）。

@@ -171,6 +171,8 @@ export class HostService extends EventEmitter<HostServiceEvents> {
     this.runtime = router;
     router.on("event", (e) => this.emit("event", e));
     router.on("log", (line) => this.log(line));
+    // A list of models found changed behind an answer (R6-41): the windows, and the paired devices' (RemoteGrants), ask again.
+    router.on("models", () => this.publish({ type: "profiles.updated", profiles: this.allProfiles() }));
     this.config.watchClaudeAccounts();
     this.config.watchNavPins();
     this.agy.watch();

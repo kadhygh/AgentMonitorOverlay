@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { REMOTE_SESSION_TITLE_SINCE, type ModelProfile, type NewSessionInput, type SessionOptions } from "@amo-studio/protocol";
 import { call, type HostLink } from "../host/client.js";
-import { activeModel, modelName, useProfileChoices } from "../lib/choices.js";
+import { activeModel, GONE_MODEL_NOTE, goneModel, modelName, useProfileChoices } from "../lib/choices.js";
 import { defaultProfile, rememberProfile, repick } from "../lib/profiles.js";
 import { rememberPick, type ModelPick } from "../lib/recents.js";
 import { EffortBars, FastToggle, PermissionSegments } from "../chat/pickers.js";
@@ -123,6 +123,7 @@ function RemoteModelPick({ setup, busy }: { setup: SessionSetup; busy: boolean }
       </span>
     );
   if (!choices.models.length) return null;
+  const gone = goneModel(choices, pick.model ? { model: pick.model } : {});
   return (
     <>
       <div className="tray-row" role="group" aria-label="型号" data-testid="new-session-remote-types">
@@ -131,6 +132,11 @@ function RemoteModelPick({ setup, busy }: { setup: SessionSetup; busy: boolean }
             {modelName(m)}
           </button>
         ))}
+        {gone && (
+          <button type="button" className="chip" aria-pressed="true" disabled title={GONE_MODEL_NOTE} data-testid="gone-model">
+            {modelName(gone)}（列表里没有了）
+          </button>
+        )}
       </div>
       <div className="cbar">
         {model && model.efforts.length > 0 && <EffortBars efforts={model.efforts} value={options.effort ?? null} fallback={model.defaultEffort} onChange={(effort) => st.setOptions((o) => ({ ...o, effort }))} small />}

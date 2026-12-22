@@ -1609,6 +1609,38 @@ describe("远程选型号 between two Hosts (R6-35, 2026-12-19)", () => {
     expect(a.store.getSession(plain.id)!.options.model).toBeUndefined();
   }, 60_000);
 
+  // R6-41 (2026-12-22, the user: 被控机已经有新模型更新了，但是控制机依然没有新模型).
+  it("A's list changes: B's next picker still gets an answer at once, and its windows are told when A's new one is here — for a task's sessions and for a new task there", async () => {
+    const { a, b, toB, aDevice } = await paired();
+    const { task } = await taskOnA(a);
+    a.remote.grant(task.id, toB);
+    a.remote.setAllowed({ profiles: ["p"], defaultProfile: "p", permission: null });
+    await until(() => b.store.getTask(task.id), (t) => t?.remote?.state === "active" && t.remote.pickModel === "on", "B's copy");
+    const p = remoteProfileId(aDevice, "p");
+    Object.assign(b.remote.copies.modelLists.timing, { freshMs: 0, askAtMs: [0, 50] });
+    const ids = (c: { models: Array<{ id: string }> }) => c.models.map((x) => x.id);
+    const was = ["m", "fake-model", "fake-slow"];
+    expect(ids(await b.remote.copies.choices(p))).toEqual(was);
+    expect(ids(await b.remote.catalogChoices(toA(a), "p"))).toEqual(was);
+    await until(() => (b.remote.copies.modelLists as unknown as { rounds: Map<string, object> }).rounds.size, (n) => n === 0, "the first round over");
+    const real = a.service.config.choices.bind(a.service.config);
+    vi.spyOn(a.service.config, "choices").mockImplementation(async (id) => {
+      const c = await real(id);
+      return { ...c, models: [...c.models, { id: "opus-5.6", label: "Opus 5.6", efforts: ["low", "high"] }] };
+    });
+    const told: HostEvent[] = [];
+    b.service.on("event", (e: HostEvent) => void (e.type === "profiles.updated" && told.push(e)));
+    await b.remote.copies.choices(p);
+    await until(() => told.length, (n) => n > 0, "B's windows told");
+    expect(ids(await b.remote.copies.choices(p))).toEqual([...was, "opus-5.6"]);
+    await b.remote.catalogChoices(toA(a), "p");
+    await until(() => told.length, (n) => n > 1, "told of the new-task page's too");
+    expect(ids(await b.remote.catalogChoices(toA(a), "p"))).toEqual([...was, "opus-5.6"]);
+    // And A starts a session on it.
+    const s = await b.service.tasks.addSession(task.id, { profileId: p, options: { model: "opus-5.6", effort: "high" } });
+    expect(a.store.getSession(s.id)!.options).toMatchObject({ model: "opus-5.6", effort: "high" });
+  }, 60_000);
+
   it("a task B creates on A (3b) starts on the picked model and effort; one waiting for a yes keeps them until then; an older A's catalog is refused on B", async () => {
     const { a, b } = await paired();
     const A = toA(a);

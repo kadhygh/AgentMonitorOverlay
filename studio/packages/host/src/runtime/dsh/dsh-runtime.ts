@@ -1232,7 +1232,13 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
     // Under the sign-in the process was started on, not the one chosen now: 设置 switched from the key to the account
     // while a probe ran, and the key's models were kept as the account's — none of the account's listed until the next
     // check (2026-12-04, R3-9: dsh.spec.ts「signs in with the DSH desktop app's account」, 6 of 8 with 4 at once).
-    if (config?.length && !(profile && this.ownModels(profile))) this.store.setKv(this.spawnedOn.get(conn) ?? this.optionsKey(profile), JSON.stringify(config));
+    if (!config?.length || (profile && this.ownModels(profile))) return;
+    const key = this.spawnedOn.get(conn) ?? this.optionsKey(profile);
+    const names = (c: readonly ConfigOption[] | null) => (c ? dshModels(c).map((m) => m.id).join("\n") : "");
+    const before = names(this.keptOptions(key));
+    this.store.setKv(key, JSON.stringify(config));
+    // A session or a 检查 told other models than the pickers have (R6-41).
+    if (before !== names(config)) this.emit("models");
   }
 
   /** The options key (optionsKey) of the sign-in each process was started on. */
@@ -1337,8 +1343,12 @@ export class DshRuntime extends RuntimeBase implements SessionRuntimeApi {
   }
 
   private cachedOptions(profile: ModelProfile | null): ConfigOption[] | null {
+    return this.keptOptions(this.optionsKey(profile));
+  }
+
+  private keptOptions(key: string): ConfigOption[] | null {
     try {
-      const v = JSON.parse(this.store.getKv(this.optionsKey(profile))?.value ?? "null") as unknown;
+      const v = JSON.parse(this.store.getKv(key)?.value ?? "null") as unknown;
       return Array.isArray(v) ? (v as ConfigOption[]) : null;
     } catch {
       return null;
